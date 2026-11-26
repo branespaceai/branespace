@@ -192,7 +192,9 @@ def invoke_model_inference_with_trace(
         )
         traced = trace_capability_provider_invocation_result(invocation_result)
         if traced.invocation_result._open_trace_storage is not None:
-            traced = replace(traced, invocation_result=replace(traced.invocation_result, _storage_provider=None))
+            traced = replace(
+                traced, invocation_result=replace(traced.invocation_result, _storage_provider=None)
+            )
         return traced
 
 
@@ -214,7 +216,7 @@ def invoke_model_inference(
     native_stats_repository=None,
     _runtime_owners: ExitStack | None = None,
 ) -> CapabilityProviderInvocationResult:
-    with (ExitStack() if _runtime_owners is None else nullcontext(_runtime_owners)) as owners:
+    with ExitStack() if _runtime_owners is None else nullcontext(_runtime_owners) as owners:
         prepared = prepare_model_inference_provider_invocation(
             native_stats_repository=native_stats_repository,
             storage_provider=storage_provider,
@@ -234,20 +236,29 @@ def invoke_model_inference(
         result = None
         owners.enter_context(
             runtime_result_scope(
-                runtime, owned=runtime_loading_result is None, preserve_result=lambda: result is not None,
+                runtime,
+                owned=runtime_loading_result is None,
+                preserve_result=lambda: result is not None,
             )
         )
         result = invoke_prepared_model_inference_provider(prepared)
-        selection = runtime._owned_storage if runtime_loading_result is None and runtime is not None else None
+        selection = (
+            runtime._owned_storage
+            if runtime_loading_result is None and runtime is not None
+            else None
+        )
         if selection is not None:
             # A separately requested trace can verify this exact binding and history later.
             preparation = result.preparation
             if preparation is not None and preparation.preflight is not None:
                 preparation = replace(
-                    preparation, preflight=replace(preparation.preflight, runtime_loading_result=None)
+                    preparation,
+                    preflight=replace(preparation.preflight, runtime_loading_result=None),
                 )
             result = replace(
-                result, preparation=preparation, _open_trace_storage=selection.deferred_trace_storage(),
+                result,
+                preparation=preparation,
+                _open_trace_storage=selection.deferred_trace_storage(),
                 _storage_provider=result._storage_provider if _runtime_owners is not None else None,
             )
         return result
@@ -272,15 +283,21 @@ def _invoke_prepared_model_inference_provider(
     try:
         with _model_fact_transaction(prepared.runtime_loading_result) as (session, scope):
             current_prepared = revalidate_prepared_model_inference_provider(
-                prepared, _storage_session=session, _transaction_scope=scope,
+                prepared,
+                _storage_session=session,
+                _transaction_scope=scope,
             )
             if current_prepared is None:
                 report_failure = capture_operational_failure(
-                    prepared, model_event_context, storage_session=session,
+                    prepared,
+                    model_event_context,
+                    storage_session=session,
                 )
                 if model_event_context is not None:
                     record_model_invocation_started_event_in_current_transaction(
-                        events=session.events, context=model_event_context, scope=scope,
+                        events=session.events,
+                        context=model_event_context,
+                        scope=scope,
                     )
     except Exception:
         return model_invocation_record_failed_result(prepared)
@@ -447,7 +464,9 @@ def prepare_model_inference_provider_invocation(
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
     storage_provider=None,
     native_stats_repository=None,
-    _storage_session=None, _transaction_scope=None, _admission_read=None,
+    _storage_session=None,
+    _transaction_scope=None,
+    _admission_read=None,
 ) -> PreparedCapabilityProviderInvocation:
     prepared = None
     with ExitStack() as handoff:
@@ -457,11 +476,18 @@ def prepare_model_inference_provider_invocation(
                 or _storage_session is not None
                 or _transaction_scope is not None
             ):
-                raise PermissionGrantReadError("Model preparation received conflicting read owners.")
-            with (nullcontext(_admission_read) if _admission_read is not None else ModelAdmissionRead(
-                storage_session=_storage_session, transaction_scope=_transaction_scope,
-                provider_id=provider_id,
-            )) as admission:
+                raise PermissionGrantReadError(
+                    "Model preparation received conflicting read owners."
+                )
+            with (
+                nullcontext(_admission_read)
+                if _admission_read is not None
+                else ModelAdmissionRead(
+                    storage_session=_storage_session,
+                    transaction_scope=_transaction_scope,
+                    provider_id=provider_id,
+                )
+            ) as admission:
                 prepared = _prepare_untyped_capability_provider_invocation(
                     _permission_reader=admission.read_grants,
                     native_stats_repository=native_stats_repository,
@@ -477,11 +503,15 @@ def prepare_model_inference_provider_invocation(
                     storage_provider=storage_provider,
                 )
 
-                handoff.enter_context(runtime_result_handoff(
-                    prepared.runtime_loading_result, owned=runtime_loading_result is None,
-                ))
+                handoff.enter_context(
+                    runtime_result_handoff(
+                        prepared.runtime_loading_result,
+                        owned=runtime_loading_result is None,
+                    )
+                )
                 return prepare_model_inference_provider_invocation_result(
-                    storage_session=admission.session, transaction_scope=admission.scope,
+                    storage_session=admission.session,
+                    transaction_scope=admission.scope,
                     admission_read=admission,
                     prepared=prepared,
                     original_payload=payload,
@@ -492,13 +522,18 @@ def prepare_model_inference_provider_invocation(
             if prepared is None:
                 raise
             return prepared_with_model_preparation_state(
-                prepared=prepared, state="unavailable",
-                reason=MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON, request_envelope=None,
+                prepared=prepared,
+                state="unavailable",
+                reason=MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON,
+                request_envelope=None,
             )
 
 
 def revalidate_prepared_model_inference_provider(
-    prepared: PreparedCapabilityProviderInvocation, *, _storage_session=None, _transaction_scope=None,
+    prepared: PreparedCapabilityProviderInvocation,
+    *,
+    _storage_session=None,
+    _transaction_scope=None,
 ) -> PreparedCapabilityProviderInvocation | None:
     request_envelope = prepared.request_envelope
     if not isinstance(request_envelope, CapabilityInvocationRequestEnvelope):
@@ -511,8 +546,10 @@ def revalidate_prepared_model_inference_provider(
 
     if selected_model_inference_authority(prepared) is None:
         return prepared_with_model_preparation_state(
-            prepared=prepared, state="admission_denied",
-            reason=MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON, request_envelope=None,
+            prepared=prepared,
+            state="admission_denied",
+            reason=MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON,
+            request_envelope=None,
         )
 
     binding_context = prepared.operation_binding_context
@@ -524,7 +561,8 @@ def revalidate_prepared_model_inference_provider(
         downstream_provider_id = binding_context.downstream.provider_id
 
     current_prepared = prepare_model_inference_provider_invocation(
-        _storage_session=_storage_session, _transaction_scope=_transaction_scope,
+        _storage_session=_storage_session,
+        _transaction_scope=_transaction_scope,
         native_stats_repository=prepared._native_stats_repository,
         home=prepared.preparation.app_home,
         caller_plugin_id=request_envelope.caller_plugin_id,
@@ -590,7 +628,9 @@ def revalidate_prepared_model_inference_provider(
 
 def prepare_model_inference_provider_invocation_result(
     *,
-    storage_session, transaction_scope, admission_read=None,
+    storage_session,
+    transaction_scope,
+    admission_read=None,
     prepared: PreparedCapabilityProviderInvocation,
     original_payload: Any,
     downstream_provider_id: str | None = None,
@@ -626,7 +666,9 @@ def prepare_model_inference_provider_invocation_result(
         return prepared
     request_payload = model_request_payload(prepared, original_payload)
     decision = decide_model_inference_authority(
-        storage_session=storage_session, transaction_scope=transaction_scope, admission_read=admission_read,
+        storage_session=storage_session,
+        transaction_scope=transaction_scope,
+        admission_read=admission_read,
         app_home=prepared.preparation.app_home,
         caller_plugin_id=prepared.preparation.caller_plugin_id,
         selected_provider_id=prepared.preparation.preflight.selected_provider_id,
@@ -670,7 +712,8 @@ def prepare_model_inference_provider_invocation_result(
         )
 
     return prepared_with_model_inference_operation_binding_context(
-        storage_session=storage_session, transaction_scope=transaction_scope,
+        storage_session=storage_session,
+        transaction_scope=transaction_scope,
         prepared=prepared_with_scoped_model_authority(
             prepared=prepared,
             request=request,
@@ -682,7 +725,8 @@ def prepare_model_inference_provider_invocation_result(
 
 def prepared_with_model_inference_operation_binding_context(
     *,
-    storage_session, transaction_scope,
+    storage_session,
+    transaction_scope,
     prepared: PreparedCapabilityProviderInvocation,
     downstream_provider_id: str | None,
 ) -> PreparedCapabilityProviderInvocation:
@@ -730,14 +774,16 @@ def prepared_with_model_inference_operation_binding_context(
     return prepared_with_original_caller_downstream_authority(
         replace(prepared, operation_binding_context=binding_context),
         runtime_authorities=runtime.model_inference_authorities,
-        storage_session=storage_session, transaction_scope=transaction_scope,
+        storage_session=storage_session,
+        transaction_scope=transaction_scope,
     )
 
 
 def prepared_with_original_caller_downstream_authority(
     prepared: PreparedCapabilityProviderInvocation,
     *,
-    storage_session, transaction_scope,
+    storage_session,
+    transaction_scope,
     runtime_authorities: Iterable[ModelInferenceProviderAuthorityDescriptor],
 ) -> PreparedCapabilityProviderInvocation:
     binding_context = prepared.operation_binding_context
@@ -771,7 +817,8 @@ def prepared_with_original_caller_downstream_authority(
             request_envelope=None,
         )
     decision = decide_model_inference_authority(
-        storage_session=storage_session, transaction_scope=transaction_scope,
+        storage_session=storage_session,
+        transaction_scope=transaction_scope,
         app_home=preparation.app_home,
         caller_plugin_id=preparation.caller_plugin_id,
         selected_provider_id=downstream.provider_id,

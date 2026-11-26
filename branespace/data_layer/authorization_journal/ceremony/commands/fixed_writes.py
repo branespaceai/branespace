@@ -38,12 +38,19 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operatio
 )
 
 _RESERVATION = (
-    OPERATION_RESERVED_EVENT, OPERATION_STAGED_EVENT, _LIFECYCLE,
-    EFFECT_RESERVED_EVENT, CUSTODY_RESERVED,
+    OPERATION_RESERVED_EVENT,
+    OPERATION_STAGED_EVENT,
+    _LIFECYCLE,
+    EFFECT_RESERVED_EVENT,
+    CUSTODY_RESERVED,
 )
 _CANDIDATE = (CUSTODY_OBSERVED, CANDIDATE_VALIDATED)
 _PUBLICATION = (
-    POINTER_PUBLISHED, CUSTODY_OBSERVED, CUSTODY_OBSERVED, OPERATION_SETTLED_EVENT, _LIFECYCLE,
+    POINTER_PUBLISHED,
+    CUSTODY_OBSERVED,
+    CUSTODY_OBSERVED,
+    OPERATION_SETTLED_EVENT,
+    _LIFECYCLE,
 )
 _EVENT_COLUMNS = ("id", "event_type", "actor_id", "source", "payload_json")
 _RETURNED_EVENT_COLUMNS = "sequence,id,event_type,actor_id,source,payload_json,created_at"
@@ -77,7 +84,8 @@ def _append(owner, records, expected_kinds):
         raise AuthorizationCeremonyUnavailable
     before = entry.reducer.state()
     operation = (
-        replay_operation_event(None, *records[0]).record if expected_kinds == _RESERVATION
+        replay_operation_event(None, *records[0]).record
+        if expected_kinds == _RESERVATION
         else before.operations[records[0][1]["operation_id"]].record
     )
     if operation.payload["operation_kind"] != "refresh":
@@ -88,16 +96,22 @@ def _append(owner, records, expected_kinds):
         payload = to_json_compatible(payload)
         validate_event_payload(kind, OPERATION_EVENT_SOURCE, payload)
         if (payload["authorization_id"], payload["operation_id"]) != (
-            authorization_id, operation.payload["operation_id"]
+            authorization_id,
+            operation.payload["operation_id"],
         ):
             raise AuthorizationCeremonyUnavailable
         owner._require_unused_identity(kind, payload)
         values.append(
             dict(
-                id=str(uuid4()), event_type=kind, actor_id="ai.branespace.core.connections",
+                id=str(uuid4()),
+                event_type=kind,
+                actor_id="ai.branespace.core.connections",
                 source=OPERATION_EVENT_SOURCE,
                 payload_json=json.dumps(
-                    payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                    payload,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=False,
                     allow_nan=False,
                 ),
             )
@@ -136,12 +150,16 @@ def _append_events(owner, values):
     if owner._dialect in ("sqlite", "postgresql"):
         rows = owner._read(
             prefix + ",".join(groups) + " RETURNING " + _RETURNED_EVENT_COLUMNS,
-            parameters, count,
+            parameters,
+            count,
         )
     else:
         statement = (
-            "SELECT " + _RETURNED_EVENT_COLUMNS + " FROM events WHERE id IN ("
-            + ",".join(owner._bind(f"r{i}_id") for i in range(count)) + ")"
+            "SELECT "
+            + _RETURNED_EVENT_COLUMNS
+            + " FROM events WHERE id IN ("
+            + ",".join(owner._bind(f"r{i}_id") for i in range(count))
+            + ")"
         )
         identity_parameters = {f"r{i}_id": value["id"] for i, value in enumerate(values)}
         if owner._dialect == "mysql":
@@ -152,7 +170,8 @@ def _append_events(owner, values):
             # Its admitted event trigger accepts one ordered fact at a time.
             rows = owner._read(
                 "; ".join(prefix + group for group in groups) + "; " + statement,
-                parameters, count,
+                parameters,
+                count,
             )
         elif owner._dialect == "oracle":
             from branespace.data_layer.oracle.database.statements import execute
@@ -161,13 +180,15 @@ def _append_events(owner, values):
             # required order of independently triggered canonical facts. Avoid
             # temporary LOB work for the ordinary bounded refresh payloads.
             large_payloads = tuple(
-                f"r{i}_payload_json" for i, value in enumerate(values)
+                f"r{i}_payload_json"
+                for i, value in enumerate(values)
                 if len(value["payload_json"].encode("utf-8")) > 32767
             )
             execute(
                 owner._journal._db,
                 "BEGIN " + "; ".join(prefix + group for group in groups) + "; END;",
-                parameters, clob_parameters=large_payloads,
+                parameters,
+                clob_parameters=large_payloads,
             )
             rows = owner._read(statement, identity_parameters, count)
         else:
@@ -181,7 +202,8 @@ def _append_events(owner, values):
             (event.event_type, event.actor_id, event.source)
             != (value["event_type"], value["actor_id"], value["source"])
             or to_json_compatible(event.payload) != json.loads(value["payload_json"])
-            or index and event.sequence != events[index - 1].sequence + 1
+            or index
+            and event.sequence != events[index - 1].sequence + 1
         ):
             raise AuthorizationCeremonyUnavailable
     return events
@@ -200,10 +222,15 @@ def _insert_rows(owner, table, columns, values):
         # Triggers can suppress native rowcount. Capture each submitted row in
         # the same batch; independently committed graph evidence is still read.
         rows = owner._read(
-            "DECLARE @written TABLE (id nvarchar(512)); " + prefix
-            + "OUTPUT INSERTED." + columns[0] + " INTO @written VALUES "
-            + ",".join(groups) + "; SELECT COUNT(*) AS affected FROM @written",
-            parameters, 1,
+            "DECLARE @written TABLE (id nvarchar(512)); "
+            + prefix
+            + "OUTPUT INSERTED."
+            + columns[0]
+            + " INTO @written VALUES "
+            + ",".join(groups)
+            + "; SELECT COUNT(*) AS affected FROM @written",
+            parameters,
+            1,
         )
         if len(rows) != 1 or rows[0]["affected"] != len(values):
             raise AuthorizationCeremonyUnavailable
@@ -224,30 +251,56 @@ def _introduce_graph(owner, before, after):
     relations = {key: value for key, value in relations.items() if key not in prior_relations}
     if len(branes) != 3 or len(relations) != 2:
         raise AuthorizationCeremonyUnavailable
-    _insert_rows(owner, "branes", ("id", "brane_type", "source_event_id"), tuple(
-        dict(id=key, brane_type=value.schema, source_event_id=value.event.id)
-        for key, value in branes.items()
-    ))
-    _insert_rows(owner, "relations", ("id", "relation_type", "source_event_id", "weight",
-                                       "schema_version"), tuple(
-        dict(id=key, relation_type=value.schema, source_event_id=value.event.id, weight=1.0,
-             schema_version=1) for key, value in relations.items()
-    ))
+    _insert_rows(
+        owner,
+        "branes",
+        ("id", "brane_type", "source_event_id"),
+        tuple(
+            dict(id=key, brane_type=value.schema, source_event_id=value.event.id)
+            for key, value in branes.items()
+        ),
+    )
+    _insert_rows(
+        owner,
+        "relations",
+        ("id", "relation_type", "source_event_id", "weight", "schema_version"),
+        tuple(
+            dict(
+                id=key,
+                relation_type=value.schema,
+                source_event_id=value.event.id,
+                weight=1.0,
+                schema_version=1,
+            )
+            for key, value in relations.items()
+        ),
+    )
     participants = tuple(
-        dict(relation_id=key, position=p.position, role=p.role,
-             target_type=p.target_type.value, target_id=p.target_id)
-        for key, relation in relations.items() for p in relation.participants
+        dict(
+            relation_id=key,
+            position=p.position,
+            role=p.role,
+            target_type=p.target_type.value,
+            target_id=p.target_id,
+        )
+        for key, relation in relations.items()
+        for p in relation.participants
     )
     if owner._dialect != "sqlite":
-        _insert_rows(owner, "relation_participants",
-                     ("relation_id", "position", "role", "target_type", "target_id"), participants)
+        _insert_rows(
+            owner,
+            "relation_participants",
+            ("relation_id", "position", "role", "target_type", "target_id"),
+            participants,
+        )
         return
     # SQLite stores the derived adjacency; native adapters derive it from the
     # participants. Keep its actual two batches visible to execution accounting.
     connection = owner._journal._db
     cursor = connection.executemany(
         "INSERT INTO relation_participants (relation_id,position,role,target_type,target_id) "
-        "VALUES (:relation_id,:position,:role,:target_type,:target_id)", participants,
+        "VALUES (:relation_id,:position,:role,:target_type,:target_id)",
+        participants,
     )
     try:
         if cursor.rowcount != 4:
@@ -255,8 +308,16 @@ def _introduce_graph(owner, before, after):
     finally:
         cursor.close()
     adjacency = tuple(
-        (a.target_type.value, a.target_id, relation.schema, b.role, b.target_type.value,
-         b.target_id, key, relation.event.id)
+        (
+            a.target_type.value,
+            a.target_id,
+            relation.schema,
+            b.role,
+            b.target_type.value,
+            b.target_id,
+            key,
+            relation.event.id,
+        )
         for key, relation in relations.items()
         for a, b in (relation.participants, relation.participants[::-1])
     )
@@ -266,7 +327,8 @@ def _introduce_graph(owner, before, after):
         "relation_created_at,source_event_id) "
         "SELECT ?,?,?,e.sequence,r.id,?,?,?,r.created_at,e.id "
         "FROM relations r JOIN events e ON e.id=r.source_event_id "
-        "WHERE r.id=? AND r.source_event_id=?", adjacency,
+        "WHERE r.id=? AND r.source_event_id=?",
+        adjacency,
     )
     try:
         if cursor.rowcount != 4:

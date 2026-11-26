@@ -207,7 +207,9 @@ def _require_closure_eligible_running_facts(
     lifecycle: AgentRunLifecycle,
     agent_run_invocation_id: str,
 ) -> tuple[AgentRunFactValidationResult, AgentRunTerminalEligibility]:
-    identity = lifecycle_identity(lifecycle=lifecycle, agent_run_invocation_id=agent_run_invocation_id)
+    identity = lifecycle_identity(
+        lifecycle=lifecycle, agent_run_invocation_id=agent_run_invocation_id
+    )
     facts = validate_agent_run_running_prefix(
         runtime=runtime,
         events=events,

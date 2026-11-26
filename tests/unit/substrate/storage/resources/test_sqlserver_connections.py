@@ -77,11 +77,15 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
         from branespace.data_layer.transactions import schema_maintenance
 
         self.eligibility = change_tracking.change_tracking_eligible
-        self.profile_audit = self.enterContext(patch.object(change_tracking,
-            "change_tracking_eligible", return_value=True))
-        self.profile_head = self.enterContext(patch.object(schema_maintenance, "_head",
-            return_value={"complete": 1, "revision": 1}))
-        self.enterContext(patch.object(locks, "session_lock", side_effect=lambda *a, **k: nullcontext()))
+        self.profile_audit = self.enterContext(
+            patch.object(change_tracking, "change_tracking_eligible", return_value=True)
+        )
+        self.profile_head = self.enterContext(
+            patch.object(schema_maintenance, "_head", return_value={"complete": 1, "revision": 1})
+        )
+        self.enterContext(
+            patch.object(locks, "session_lock", side_effect=lambda *a, **k: nullcontext())
+        )
         self.secret = "synthetic-first-credential"
         self.binding_reads = 0
         self.destination = SQLServerDestination(
@@ -121,7 +125,9 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
             )
             try:
                 with (
-                    patch.object(composition, "require_current_session_admission", return_value=history),
+                    patch.object(
+                        composition, "require_current_session_admission", return_value=history
+                    ),
                     getattr(provider, entry)(readonly=readonly) as yielded,
                 ):
                     session = getattr(yielded, "_session", yielded)
@@ -243,8 +249,9 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
         identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "a" * 64)
         revision = CoreStorageRevision(identity, 1, "b" * 64, identity.bootstrap_digest)
         history = CoreHistoryAdmission(identity, identity.history_id)
-        owner = ownership.SQLServerRuntimeConnections(self.destination,
-            expected_revision=revision, expected_history=history)
+        owner = ownership.SQLServerRuntimeConnections(
+            self.destination, expected_revision=revision, expected_history=history
+        )
         self.addCleanup(owner.close)
         return owner, dict(expected_revision=revision, expected_history=history)
 
@@ -275,14 +282,23 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
         from branespace.data_layer.transactions import fact_readers
 
         owner, pins = self.selected_owner()
-        context = dict(profile_database_id=5, profile_user_id=2, profile_login_sid=b"runtime",
-            profile_namespace="dbo", profile_phase="ready")
+        context = dict(
+            profile_database_id=5,
+            profile_user_id=2,
+            profile_login_sid=b"runtime",
+            profile_namespace="dbo",
+            profile_phase="ready",
+        )
         with owner.borrow(self.destination, readonly=True, **pins) as connection:
             unit = SQLServerUnitOfWork(connection, readonly=True)
             session = SimpleNamespace(_connection=connection, transactions=unit)
-            with (patch.object(fixed_reads, "read_boundary", side_effect=lambda _: nullcontext()),
-                  patch.object(fixed_reads, "rows", return_value=(context,)) as reads,
-                  patch.object(fact_readers, "_current_clock", return_value=("admitted", "clock")) as clock):
+            with (
+                patch.object(fixed_reads, "read_boundary", side_effect=lambda _: nullcontext()),
+                patch.object(fixed_reads, "rows", return_value=(context,)) as reads,
+                patch.object(
+                    fact_readers, "_current_clock", return_value=("admitted", "clock")
+                ) as clock,
+            ):
                 components = object()
                 with fixed_reads.currentness_snapshot(session, components) as result:
                     self.assertEqual(result[:2], ("admitted", "clock"))
@@ -296,8 +312,12 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
         with owner.borrow(self.destination, **pins) as connection:
             unit = SQLServerUnitOfWork(connection)
             self.assertTrue(unit._physical_clock_profile((5, 2, b"runtime", "dbo")))
-            for context in ((6, 2, b"runtime", "dbo"), (5, 3, b"runtime", "dbo"),
-                    (5, 2, b"other", "dbo"), (5, 2, b"runtime", "other")):
+            for context in (
+                (6, 2, b"runtime", "dbo"),
+                (5, 3, b"runtime", "dbo"),
+                (5, 2, b"other", "dbo"),
+                (5, 2, b"runtime", "other"),
+            ):
                 with self.subTest(context=context), self.assertRaises(TransactionScopeError):
                     unit._physical_clock_profile(context)
 
@@ -329,7 +349,8 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
             self.profile_audit.return_value = audit
             self.profile_head.return_value = {"complete": complete, "revision": 1}
             with (
-                self.subTest(audit=audit), self.assertRaises(ConversationStorageError),
+                self.subTest(audit=audit),
+                self.assertRaises(ConversationStorageError),
                 owner.borrow(self.destination, **pins),
             ):
                 self.fail("An unaudited SQL Server transport was exposed")
@@ -394,7 +415,9 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
         with patch.object(ownership, "row", side_effect=AssertionError("redundant idle query")):
             for _ in range(2):
                 receipt = SQLServerCleanupReceipt()
-                with self.owner.borrow(self.destination, readonly=True, cleanup_receipt=receipt) as connection:
+                with self.owner.borrow(
+                    self.destination, readonly=True, cleanup_receipt=receipt
+                ) as connection:
                     with _snapshot(SQLServerUnitOfWork(connection, readonly=True)):
                         pass
                     self.assertFalse(receipt.confirmed)
@@ -408,7 +431,11 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
         from branespace.data_layer.sqlserver.transactions.fixed_reads import _snapshot
 
         for before in (True, False):
-            with self.subTest(before=before), self.owner.borrow(self.destination, readonly=True) as connection:
+            with (
+                self.subTest(before=before),
+                self.owner.borrow(self.destination, readonly=True) as connection,
+            ):
+
                 def activity():
                     with owned_cursor(connection) as cursor:
                         cursor.execute("SET ROWCOUNT 1")
@@ -424,8 +451,10 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
     def test_fixed_read_cleanup_does_not_survive_the_original_borrow(self):
         from branespace.data_layer.sqlserver.transactions.fixed_reads import _snapshot
 
-        with (self.owner.borrow(self.destination, readonly=True) as connection,
-              _snapshot(SQLServerUnitOfWork(connection, readonly=True))):
+        with (
+            self.owner.borrow(self.destination, readonly=True) as connection,
+            _snapshot(SQLServerUnitOfWork(connection, readonly=True)),
+        ):
             pass
         self.reset.assert_not_called()
         with self.owner.borrow(self.destination, readonly=True):
@@ -451,16 +480,21 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
         )
 
         control = fixed_reads._control
+
         def failed(connection, statement):
             control(connection, statement)
             if statement == fixed_reads._END:
                 raise OSError("lost native cleanup reply")
 
         receipt = SQLServerCleanupReceipt()
-        with (self.owner.borrow(self.destination, readonly=True, cleanup_receipt=receipt) as connection,
-              patch.object(fixed_reads, "_control", failed),
-              self.assertRaises(TransactionRollbackOutcomeUnknownError),
-              fixed_reads._snapshot(SQLServerUnitOfWork(connection, readonly=True))):
+        with (
+            self.owner.borrow(
+                self.destination, readonly=True, cleanup_receipt=receipt
+            ) as connection,
+            patch.object(fixed_reads, "_control", failed),
+            self.assertRaises(TransactionRollbackOutcomeUnknownError),
+            fixed_reads._snapshot(SQLServerUnitOfWork(connection, readonly=True)),
+        ):
             pass
         self.assertFalse(receipt.confirmed)
         self.assertTrue(self.native[0].closed)
@@ -590,7 +624,9 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
         receipt = SQLServerCleanupReceipt()
         with (
             patch.object(ownership, "row", wraps=self.native_state) as observed,
-            self.owner.borrow(self.destination, readonly=True, cleanup_receipt=receipt) as connection,
+            self.owner.borrow(
+                self.destination, readonly=True, cleanup_receipt=receipt
+            ) as connection,
         ):
             SQLServerUnitOfWork(connection)
             self.assertFalse(receipt.confirmed)
@@ -605,7 +641,9 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
         self.owner.close()
         self.owner = ownership.SQLServerRuntimeConnections(self.destination, retain=False)
         receipt = SQLServerCleanupReceipt()
-        with self.owner.borrow(self.destination, readonly=True, cleanup_receipt=receipt) as connection:
+        with self.owner.borrow(
+            self.destination, readonly=True, cleanup_receipt=receipt
+        ) as connection:
             SQLServerUnitOfWork(connection)
             self.native[-1].close = Mock(side_effect=OSError("synthetic close failure"))
         self.assertFalse(receipt.confirmed)
@@ -617,7 +655,9 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
         self.owner.close()
         self.owner = ownership.SQLServerRuntimeConnections(self.destination, retain=False)
         receipt = SQLServerCleanupReceipt()
-        with self.owner.borrow(self.destination, readonly=True, cleanup_receipt=receipt) as connection:
+        with self.owner.borrow(
+            self.destination, readonly=True, cleanup_receipt=receipt
+        ) as connection:
             SQLServerUnitOfWork(connection)._uncertain = True
         self.assertFalse(receipt.confirmed)
         self.assertTrue(self.native[-1].closed)
@@ -629,7 +669,9 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
         receipt = SQLServerCleanupReceipt()
         with (
             patch.object(ownership, "row", return_value={"depth": 1}),
-            self.owner.borrow(self.destination, readonly=True, cleanup_receipt=receipt) as connection,
+            self.owner.borrow(
+                self.destination, readonly=True, cleanup_receipt=receipt
+            ) as connection,
         ):
             SQLServerUnitOfWork(connection)
         self.assertFalse(receipt.confirmed)
@@ -695,12 +737,26 @@ class SQLServerFailedOpenCleanupTests(unittest.TestCase):
             with (
                 patch.object(connection.pyodbc, "connect", return_value=native),
                 patch.object(connection, "_configure_session"),
-                patch.object(connection, "row", return_value=dict(
-                    version=17, db=destination.database, principal=destination.user,
-                    namespace=destination.namespace, login=destination.user, owns_database=0,
-                    snapshots=1, database_id=5, user_id=2, login_sid=b"runtime", session_id=7,
-                )),
-                connection.open_connection(destination, namespace_required=False, cleanup_receipt=receipt),
+                patch.object(
+                    connection,
+                    "row",
+                    return_value=dict(
+                        version=17,
+                        db=destination.database,
+                        principal=destination.user,
+                        namespace=destination.namespace,
+                        login=destination.user,
+                        owns_database=0,
+                        snapshots=1,
+                        database_id=5,
+                        user_id=2,
+                        login_sid=b"runtime",
+                        session_id=7,
+                    ),
+                ),
+                connection.open_connection(
+                    destination, namespace_required=False, cleanup_receipt=receipt
+                ),
             ):
                 yield receipt, native.close
 

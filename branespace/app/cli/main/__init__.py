@@ -844,7 +844,8 @@ def _dispatch(args: argparse.Namespace, *, selected_storage: SelectedCoreStorage
         return args.func(args, storage_provider=conversation_storage(selected_storage))
     if args.func in (
         agents.run_agent_runs_invoke,
-        agents.run_model_provider_options_list, agents.run_model_provider_account_catalog_list,
+        agents.run_model_provider_options_list,
+        agents.run_model_provider_account_catalog_list,
     ):
         return args.func(args, **invocation_storage_arguments(selected_storage))
     if args.func in plugin_registries.STORAGE_COMMANDS:

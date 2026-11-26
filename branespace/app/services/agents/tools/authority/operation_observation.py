@@ -36,11 +36,18 @@ def require_pending_observation(owner, *, phase=None, resolve_presenter=None, ch
     )
 
     try:
-        with (owner._journal._storage.read("tool_approval_observation")
-              if phase is None else nullcontext(phase)) as observed:
+        with (
+            owner._journal._storage.read("tool_approval_observation")
+            if phase is None
+            else nullcontext(phase)
+        ) as observed:
             return _observe_pending(owner, observed, resolve_presenter, check_pending)
-    except (_ApprovalObservationInvalidated, FunctionToolOperationApprovalUnavailable,
-            FunctionToolOperationApprovalOutcomeUnknown, FunctionToolApprovalObservationUnavailable):
+    except (
+        _ApprovalObservationInvalidated,
+        FunctionToolOperationApprovalUnavailable,
+        FunctionToolOperationApprovalOutcomeUnknown,
+        FunctionToolApprovalObservationUnavailable,
+    ):
         raise
     except TransactionOutcomeUnknownError:
         owner._uncertain()
@@ -54,9 +61,7 @@ def _observe_pending(owner, phase, resolve_presenter=None, check_pending=None):
     pending = owner._pending
     approval = pending.review.approval
     try:
-        current = owner._read_approval(
-            approval.payload["approval_id"], phase=phase
-        )
+        current = owner._read_approval(approval.payload["approval_id"], phase=phase)
     except TransactionOutcomeUnknownError:
         owner._uncertain()
     except Exception:
@@ -65,8 +70,11 @@ def _observe_pending(owner, phase, resolve_presenter=None, check_pending=None):
         owner._uncertain()
     owner._last_acknowledged = current
     try:
-        presenter = (owner._resolve_presenter(for_review=True) if resolve_presenter is None
-                     else owner._checked_presenter(resolve_presenter(phase.session)))
+        presenter = (
+            owner._resolve_presenter(for_review=True)
+            if resolve_presenter is None
+            else owner._checked_presenter(resolve_presenter(phase.session))
+        )
     except WebShellPresenterVerificationUnavailableError:
         _observation_unavailable(owner, pending)
     if presenter != owner._presenter:

@@ -101,8 +101,10 @@ class OracleMessageRecoveryTests(
         artifact = self.capture()
         (saved,) = self.manifest()
         table = table_name(request.vector_space)
-        self.assertEqual((saved["family"], saved["table"], saved["identity"], saved["indexed"]),
-                         ("message-space", table, request.vector_space.digest, True))
+        self.assertEqual(
+            (saved["family"], saved["table"], saved["identity"], saved["indexed"]),
+            ("message-space", table, request.vector_space.digest, True),
+        )
         with open_connection(self.operator) as connection:
             execute(connection, f'DELETE FROM "{table}"')
             connection.commit()

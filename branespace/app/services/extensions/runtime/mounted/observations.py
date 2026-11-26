@@ -44,7 +44,12 @@ class _ObservedRuntimeSources:
 
 @contextmanager
 def _borrow_published_runtime_sources(
-    *, home, plugin_source_roots, mounted_runtime, runtime, storage_session=None,
+    *,
+    home,
+    plugin_source_roots,
+    mounted_runtime,
+    runtime,
+    storage_session=None,
     transaction_scope=None,
 ):
     """Validate inert sources in the caller's cut, without publishing its frontier."""
@@ -57,19 +62,25 @@ def _borrow_published_runtime_sources(
         if transaction_scope is not None:
             raise ValueError("mounted_runtime_storage_scope_unavailable")
         with _borrow_independent_runtime_sources(
-            home=home, plugin_source_roots=plugin_source_roots,
-            mounted_runtime=mounted_runtime, runtime=runtime,
+            home=home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            runtime=runtime,
         ) as inputs:
             yield inputs
         return
     with _borrow_observed_runtime_sources(
-        home=home, plugin_source_roots=plugin_source_roots,
-        mounted_runtime=mounted_runtime, runtime=runtime,
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        mounted_runtime=mounted_runtime,
+        runtime=runtime,
     ) as observed:
         if storage_session.admitted_history != observed.history:
             raise ValueError("mounted_runtime_history_changed")
         changes = storage_session.preparation_changes.read(
-            cursor=observed.cursor, runtime_only=True, scope=transaction_scope,
+            cursor=observed.cursor,
+            runtime_only=True,
+            scope=transaction_scope,
         )
         _require_publication_changes(observed.cursor, changes)
         if changes.invalidate_all or changes.changed_keys:
@@ -80,16 +91,22 @@ def _borrow_published_runtime_sources(
 def _require_publication_changes(before, changes):
     if (
         type(before) is not ProfilePreparationChangeCursor
-        or type(before.sequence) is not int or not 0 <= before.sequence < 2**63
+        or type(before.sequence) is not int
+        or not 0 <= before.sequence < 2**63
         or type(changes) is not ProfilePreparationChanges
         or type(changes.cursor) is not ProfilePreparationChangeCursor
         or type(changes.invalidate_all) is not bool
         or type(changes.changed_keys) is not frozenset
-        or any(type(key) is not tuple or len(key) != 2
-               or any(type(value) is not str or not value for value in key)
-               for key in changes.changed_keys)
-        or changes.reason is not None and type(changes.reason) is not str
-        or not changes.invalidate_all and changes.reason is not None
+        or any(
+            type(key) is not tuple
+            or len(key) != 2
+            or any(type(value) is not str or not value for value in key)
+            for key in changes.changed_keys
+        )
+        or changes.reason is not None
+        and type(changes.reason) is not str
+        or not changes.invalidate_all
+        and changes.reason is not None
     ):
         raise ValueError("runtime_observation_unavailable")
     changes.affects(changes.changed_keys)
@@ -160,7 +177,8 @@ def observe_runtime_publications(publications, *, storage_session=None, transact
                 raise ValueError("runtime_observation_owner_changed")
             value._require_local_identity(
                 runtime_snapshot=first._state.runtime,
-                home=first._home, plugin_source_roots=first._roots,
+                home=first._home,
+                plugin_source_roots=first._roots,
             )
         cursors = tuple(
             value._state.cursor if storage_session is None else value._state.publication.cursor
@@ -170,7 +188,9 @@ def observe_runtime_publications(publications, *, storage_session=None, transact
     if storage_session is not None:
         storage_session.require_observed_history(first._state.publication.history)
         changes = storage_session.preparation_changes.read(
-            cursor=cursor, runtime_only=True, scope=transaction_scope,
+            cursor=cursor,
+            runtime_only=True,
+            scope=transaction_scope,
         )
     else:
         if transaction_scope is not None:
@@ -179,9 +199,13 @@ def observe_runtime_publications(publications, *, storage_session=None, transact
         changes = (
             read_profile_preparation_changes(
                 first._state.publication.storage_provider, cursor=cursor, runtime_only=True
-            ) if reader is None else reader.read(cursor=cursor, runtime_only=True)
+            )
+            if reader is None
+            else reader.read(cursor=cursor, runtime_only=True)
         )
-    observation = RuntimePublicationObservation(publications, cursors, (changes,) * len(publications))
+    observation = RuntimePublicationObservation(
+        publications, cursors, (changes,) * len(publications)
+    )
     try:
         yield observation
         observation.finish(publish=storage_session is None)
@@ -229,9 +253,12 @@ class RuntimePublicationObservation:
                 self._metadata.clear()
                 if type(changes) is not tuple or len(changes) != len(self._entries):
                     raise ValueError("runtime_observation_unavailable")
-                entries = tuple((publication, before, observed)
-                                for (publication, before, _), observed
-                                in zip(self._entries, changes, strict=True))
+                entries = tuple(
+                    (publication, before, observed)
+                    for (publication, before, _), observed in zip(
+                        self._entries, changes, strict=True
+                    )
+                )
                 for _, before, observed in entries:
                     _require_publication_changes(before, observed)
                 self._entries = entries
@@ -269,10 +296,14 @@ class RuntimePublicationObservation:
         with publication._currentness_read_scope():
             _require_publication_changes(before, observed)
             shared = publication._state.cursor
-            if ((shared.store_id, shared.history_id) != (before.store_id, before.history_id)
-                    or shared.sequence < before.sequence
-                    or shared.sequence == before.sequence and shared != before
-                    or observed.cursor.sequence == shared.sequence and observed.cursor != shared):
+            if (
+                (shared.store_id, shared.history_id) != (before.store_id, before.history_id)
+                or shared.sequence < before.sequence
+                or shared.sequence == before.sequence
+                and shared != before
+                or observed.cursor.sequence == shared.sequence
+                and observed.cursor != shared
+            ):
                 raise ValueError("runtime_observation_frontier_changed")
             publication._require_local_identity(
                 runtime_snapshot=runtime_snapshot,
@@ -355,12 +386,12 @@ class _RuntimeNamespaceObservation:
         self._require_open()
         self._used = True
         borrowed = self._borrowed
-        if (home != borrowed._home or roots != borrowed._roots
-                or mounted is not borrowed._mounted):
+        if home != borrowed._home or roots != borrowed._roots or mounted is not borrowed._mounted:
             raise ValueError("runtime_observation_owner_changed")
         borrowed.require_current()
         state = _mounted_publication_state(home, mounted, borrowed._runtime)
-        state.require_observed_current(selected, strict=strict,
-                                       before=borrowed.cursor, changes=self._changes)
+        state.require_observed_current(
+            selected, strict=strict, before=borrowed.cursor, changes=self._changes
+        )
         borrowed.require_current()
         return borrowed._runtime

@@ -106,7 +106,9 @@ class _Facts:
         )
         return SequentialMoveIntentEvidence(role=_ROLE, intent_event_id=self.intent.id)
 
-    def require_computer_artifact_acquisition_intent_readback(self, *, move, evidence, storage_phase):
+    def require_computer_artifact_acquisition_intent_readback(
+        self, *, move, evidence, storage_phase
+    ):
         assert storage_phase.session.events.get_event(evidence.intent_event_id) == self.intent
 
     def append_computer_artifact_acquisition_terminal_in_current_transaction(
@@ -448,9 +450,11 @@ class ArtifactAcquisitionModelPrefixTests(unittest.TestCase):
         )
         owner._bound = SimpleNamespace(identity=identity)
         owner._prefix = ()
-        phase = SimpleNamespace(session=SimpleNamespace(
-            runtime=SimpleNamespace(list_moves_for_run=lambda _: (move,)),
-        ))
+        phase = SimpleNamespace(
+            session=SimpleNamespace(
+                runtime=SimpleNamespace(list_moves_for_run=lambda _: (move,)),
+            )
+        )
         self.assertEqual(owner._completed_prefix(phase), (move,))
         for changed in (
             replace(move, state=MoveState.RUNNING),
@@ -461,7 +465,9 @@ class ArtifactAcquisitionModelPrefixTests(unittest.TestCase):
             ),
         ):
             with self.subTest(changed=changed.state):
-                phase.session.runtime = SimpleNamespace(list_moves_for_run=lambda _, value=changed: (value,))
+                phase.session.runtime = SimpleNamespace(
+                    list_moves_for_run=lambda _, value=changed: (value,)
+                )
                 with self.assertRaises(ValueError):
                     owner._completed_prefix(phase)
         phase.session.runtime = SimpleNamespace(list_moves_for_run=lambda _: (move,))

@@ -15,10 +15,17 @@ from tests.integration.relevance.runtime import test_selected_message_pages as f
 @contextmanager
 def candidate_reads():
     with (
-        patch.object(RelevanceQueryGrantReads, "revision", RelevanceQueryGrantReads.closed_revision),
-        patch.object(canonical, "_current_message_claims_match", canonical._message_claims_match_set),
-        patch.object(AppRelevanceMessageNeighborhoodEndpoint, "_message_facts",
-            AppRelevanceMessageNeighborhoodEndpoint._message_facts_set),
+        patch.object(
+            RelevanceQueryGrantReads, "revision", RelevanceQueryGrantReads.closed_revision
+        ),
+        patch.object(
+            canonical, "_current_message_claims_match", canonical._message_claims_match_set
+        ),
+        patch.object(
+            AppRelevanceMessageNeighborhoodEndpoint,
+            "_message_facts",
+            AppRelevanceMessageNeighborhoodEndpoint._message_facts_set,
+        ),
     ):
         yield
 
@@ -54,19 +61,28 @@ class MessageFactsContract:
         storage = self.case.composition.query_service._projection_storage
         with storage.open(readonly=True) as owner:
             source = owner.source
-            request = RelevanceQueryMessageRequest(source.history, source.principal,
-                self.case.focus, self.case.targets)
+            request = RelevanceQueryMessageRequest(
+                source.history, source.principal, self.case.focus, self.case.targets
+            )
             with self.assertRaises(TransactionScopeError):
                 source.session.relevance_query_message_facts(request)
             with source.snapshot():
-                facts = query_message_facts(source, focus_conversation_id=self.case.focus,
-                    message_ids=(*self.case.targets, self.case.targets[0]))
-                self.assertEqual({value.message_id for value in facts.messages}, set(self.case.targets))
-                self.assertEqual({value.resource_id for value in facts.conversations},
-                    {self.case.focus, self.case.target_conversation})
+                facts = query_message_facts(
+                    source,
+                    focus_conversation_id=self.case.focus,
+                    message_ids=(*self.case.targets, self.case.targets[0]),
+                )
+                self.assertEqual(
+                    {value.message_id for value in facts.messages}, set(self.case.targets)
+                )
+                self.assertEqual(
+                    {value.resource_id for value in facts.conversations},
+                    {self.case.focus, self.case.target_conversation},
+                )
                 with self.assertRaises(ValueError):
-                    source.session.relevance_query_message_facts(replace(request,
-                        principal=PrincipalScope(str(uuid4()), str(uuid4()))))
+                    source.session.relevance_query_message_facts(
+                        replace(request, principal=PrincipalScope(str(uuid4()), str(uuid4())))
+                    )
 
 
 class SQLiteQueryMessageFactsTests(MessageFactsContract, unittest.TestCase):
@@ -78,8 +94,11 @@ class PostgreSQLQueryMessageFactsTests(MessageFactsContract, unittest.TestCase):
 
 
 def _native_pages_fixture(retrieval_fixture):
-    return type("SelectedMessagePagesFixture", (fixture.SelectedMessagePagesContract, unittest.TestCase),
-        {"setUp": retrieval_fixture.setUp})
+    return type(
+        "SelectedMessagePagesFixture",
+        (fixture.SelectedMessagePagesContract, unittest.TestCase),
+        {"setUp": retrieval_fixture.setUp},
+    )
 
 
 @unittest.skipUnless(fixture.retrieval.MYSQL_AVAILABLE, fixture.retrieval.MYSQL_REQUIRED)

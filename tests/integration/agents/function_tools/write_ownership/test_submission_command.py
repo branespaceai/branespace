@@ -98,13 +98,20 @@ class SubmissionCommandContract(owner_tests.SubmissionOwnerContract):
         return observe_calls(apply_personal_submission)
 
     def require_exact_graph(self, before, claimed):
-        added = self.events()[len(before):]
-        self.assertEqual(tuple(event.event_type for event in added), (
-            BRANE_CREATED_EVENT_TYPE, BRANE_CREATED_EVENT_TYPE,
-            RELATION_CREATED_EVENT_TYPE, RELATION_CREATED_EVENT_TYPE,
-            RELATION_CREATED_EVENT_TYPE, RELATION_CREATED_EVENT_TYPE,
-            AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE, AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,
-        ))
+        added = self.events()[len(before) :]
+        self.assertEqual(
+            tuple(event.event_type for event in added),
+            (
+                BRANE_CREATED_EVENT_TYPE,
+                BRANE_CREATED_EVENT_TYPE,
+                RELATION_CREATED_EVENT_TYPE,
+                RELATION_CREATED_EVENT_TYPE,
+                RELATION_CREATED_EVENT_TYPE,
+                RELATION_CREATED_EVENT_TYPE,
+                AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
+                AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,
+            ),
+        )
         accepted, dispatched = added[-2:]
         self.assertEqual(accepted.id, claimed.accepted_event_id)
         self.assertEqual(accepted.sequence, claimed.accepted_event_sequence)
@@ -123,12 +130,19 @@ class SubmissionCommandContract(owner_tests.SubmissionOwnerContract):
                 self.assertIsNotNone(relation)
                 self.assertEqual(relation.source_event_id, event.id)
                 self.assertEqual(relation.relation_type, event.payload["relation_type"])
-                self.assertEqual(relation_participants_payload(relation.participants),
-                                 event.payload["participants"])
-            self.assertEqual(reader.structured_content.read(
-                brane_id=claimed.submitted_message_id, schema_id=MESSAGE_CONTENT_SCHEMA_ID,
-                object_id=ObjectId(claimed.submitted_content_object_id), max_bytes=4096,
-            ), message_content_bytes_from_text_blocks(self.request["text_blocks"]))
+                self.assertEqual(
+                    relation_participants_payload(relation.participants),
+                    event.payload["participants"],
+                )
+            self.assertEqual(
+                reader.structured_content.read(
+                    brane_id=claimed.submitted_message_id,
+                    schema_id=MESSAGE_CONTENT_SCHEMA_ID,
+                    object_id=ObjectId(claimed.submitted_content_object_id),
+                    max_bytes=4096,
+                ),
+                message_content_bytes_from_text_blocks(self.request["text_blocks"]),
+            )
         self.require_receipt(claimed)
 
     def test_closed_command_keeps_exact_graph_receipt_and_single_claim(self):
@@ -203,15 +217,22 @@ class SubmissionCommandContract(owner_tests.SubmissionOwnerContract):
         expired_key = self.request["idempotency_key"] if same_key else "expired-other-key"
         with self.reopen().session() as writer, writer.transaction():
             expired = writer.idempotency.reserve(
-                scope=self.receipt_scope, idempotency_key=expired_key,
+                scope=self.receipt_scope,
+                idempotency_key=expired_key,
                 request_digest="sha256:" + "e" * 64,
                 selected_provider_id=self.profile.record.document.agent_provider_id,
-                invocation_id=None, now="2000-01-01T00:00:00Z", expires_at="2000-01-02T00:00:00Z",
+                invocation_id=None,
+                now="2000-01-01T00:00:00Z",
+                expires_at="2000-01-02T00:00:00Z",
             )
             self.assertIs(expired.state, CommandIdempotencyReservationState.RESERVED)
-            self.assertEqual(writer.idempotency.get(
-                scope=self.receipt_scope, idempotency_key=expired_key,
-            ), expired.record)
+            self.assertEqual(
+                writer.idempotency.get(
+                    scope=self.receipt_scope,
+                    idempotency_key=expired_key,
+                ),
+                expired.record,
+            )
         before = self.events()
         with self.observe_apply() as calls:
             result, claimed = self.submit()
@@ -220,14 +241,18 @@ class SubmissionCommandContract(owner_tests.SubmissionOwnerContract):
         self.require_exact_graph(before, claimed)
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             current = reader.idempotency.get(
-                scope=self.receipt_scope, idempotency_key=self.request["idempotency_key"],
+                scope=self.receipt_scope,
+                idempotency_key=self.request["idempotency_key"],
             )
             self.assertNotEqual(current.request_digest, expired.record.request_digest)
             self.assertNotEqual(current.expires_at, expired.record.expires_at)
             if not same_key:
-                self.assertIsNone(reader.idempotency.get(
-                    scope=self.receipt_scope, idempotency_key=expired_key,
-                ))
+                self.assertIsNone(
+                    reader.idempotency.get(
+                        scope=self.receipt_scope,
+                        idempotency_key=expired_key,
+                    )
+                )
 
     def test_expired_same_key_uses_ordinary_receipt_replacement(self):
         self.expired_receipt_is_pruned(same_key=True)
@@ -242,17 +267,26 @@ class SubmissionCommandContract(owner_tests.SubmissionOwnerContract):
 
         self.arrange_submission()
         before, inserted = self.events(), []
-        mutation = dict(event_type="fixture.submission.unowned_mutation",
-                        actor_id="local.node.operator", source="fixture.submission",
-                        payload={"attempt": "must_roll_back"})
-        Event(sequence=1, id="synthetic-validation", created_at="2000-01-01T00:00:00Z",
-              **mutation)
+        mutation = dict(
+            event_type="fixture.submission.unowned_mutation",
+            actor_id="local.node.operator",
+            source="fixture.submission",
+            payload={"attempt": "must_roll_back"},
+        )
+        Event(sequence=1, id="synthetic-validation", created_at="2000-01-01T00:00:00Z", **mutation)
         code = _PreparedFunctionToolConfiguration._require_profile_matches.__code__
         with self.observe_apply() as calls:
+
             def inject(frame, event, result):
-                if (event != "call" or frame.f_code is not code or inserted or not calls
-                        or frame.f_back is None
-                        or frame.f_back.f_code is not owners._PersonalSubmissionOwner._require_current.__code__):
+                if (
+                    event != "call"
+                    or frame.f_code is not code
+                    or inserted
+                    or not calls
+                    or frame.f_back is None
+                    or frame.f_back.f_code
+                    is not owners._PersonalSubmissionOwner._require_current.__code__
+                ):
                     return
                 session = frame.f_back.f_locals["session"]
                 inserted.append(session.events.append(**mutation))
@@ -284,15 +318,21 @@ class SubmissionCommandContract(owner_tests.SubmissionOwnerContract):
                     caught.append(True)
 
         def fail_after_insert(frame, event, result):
-            if (event == "return" and frame.f_code is append_code and not inserted
-                    and getattr(result, "event_type", None)
-                    == AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE):
+            if (
+                event == "return"
+                and frame.f_code is append_code
+                and not inserted
+                and getattr(result, "event_type", None)
+                == AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE
+            ):
                 inserted.append(result)
                 raise OSError("synthetic return loss after dispatch event insertion")
 
         previous = sys.getprofile()
-        with (self.observe_apply() as calls,
-              patch.object(owners._PersonalSubmissionOwner, "transaction", catch_fragment)):
+        with (
+            self.observe_apply() as calls,
+            patch.object(owners._PersonalSubmissionOwner, "transaction", catch_fragment),
+        ):
             sys.setprofile(fail_after_insert)
             try:
                 with self.assertRaises(AgentSessionError):
@@ -313,9 +353,11 @@ class SubmissionCommandContract(owner_tests.SubmissionOwnerContract):
             raise error_type("synthetic closed submission acknowledgement loss")
 
         before = self.events()
-        with (self.observe_apply() as calls,
-              after_return(owners._PersonalSubmissionOwner.transaction, lost),
-              self.assertRaises(AgentSessionOutcomeUnknown)):
+        with (
+            self.observe_apply() as calls,
+            after_return(owners._PersonalSubmissionOwner.transaction, lost),
+            self.assertRaises(AgentSessionOutcomeUnknown),
+        ):
             self.submit()
         self.assertEqual(finished, [True])
         self.assertEqual(len(calls), 1)
@@ -336,14 +378,14 @@ class SubmissionCommandContract(owner_tests.SubmissionOwnerContract):
 
 
 class SQLiteSubmissionCommandTests(SubmissionCommandContract, unittest.TestCase):
-    test_metadata_savepoint_rollback_is_not_admitted_as_command_writes = (
-        owner_tests.SQLiteSubmissionOwnerTests.test_metadata_savepoint_rollback_is_not_admitted_as_command_writes
-    )
+    test_metadata_savepoint_rollback_is_not_admitted_as_command_writes = owner_tests.SQLiteSubmissionOwnerTests.test_metadata_savepoint_rollback_is_not_admitted_as_command_writes
     setUp = test_profile.SQLiteProfileTests.setUp
     reopen = test_profile.SQLiteProfileTests.reopen
 
 
-@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required")
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
 class PostgreSQLSubmissionCommandTests(SubmissionCommandContract, unittest.TestCase):
     setUp = test_profile.PostgreSQLProfileTests.setUp
     reopen = test_profile.PostgreSQLProfileTests.reopen
@@ -359,7 +401,10 @@ class _NativeSubmissionFixture:
         self.home = Path(self.enterContext(TemporaryDirectory())) / "home"
         self.addCleanup(restore_fixture_runtime_artifact_acls, self.home)
         self.provider = select_initialized_native_provider(
-            self, native.provider(), engine=self.engine, identity=native.identity,
+            self,
+            native.provider(),
+            engine=self.engine,
+            identity=native.identity,
         )
         profiles.arrange(self)
 
@@ -368,18 +413,24 @@ class _NativeSubmissionFixture:
 
 
 class OracleSubmissionCommandTests(
-    _NativeSubmissionFixture, SubmissionCommandContract, OracleRestoreFixture,
+    _NativeSubmissionFixture,
+    SubmissionCommandContract,
+    OracleRestoreFixture,
 ):
     fixture_type, engine = OracleRestoreFixture, "oracle"
 
 
 class MySQLSubmissionCommandTests(
-    _NativeSubmissionFixture, SubmissionCommandContract, MySQLRestoreFixture,
+    _NativeSubmissionFixture,
+    SubmissionCommandContract,
+    MySQLRestoreFixture,
 ):
     fixture_type, engine = MySQLRestoreFixture, "mysql"
 
 
 class SQLServerSubmissionCommandTests(
-    _NativeSubmissionFixture, SubmissionCommandContract, SQLServerRestoreFixture,
+    _NativeSubmissionFixture,
+    SubmissionCommandContract,
+    SQLServerRestoreFixture,
 ):
     fixture_type, engine = SQLServerRestoreFixture, "sqlserver"

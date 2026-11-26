@@ -37,9 +37,11 @@ class RelevanceQueryAuthorityRequest:
     grant: ScopedPermissionGrant
 
     def __post_init__(self):
-        if (type(self.history) is not CoreHistoryAdmission
-                or type(self.principal) is not PrincipalScope
-                or type(self.grant) is not ScopedPermissionGrant):
+        if (
+            type(self.history) is not CoreHistoryAdmission
+            or type(self.principal) is not PrincipalScope
+            or type(self.grant) is not ScopedPermissionGrant
+        ):
             raise ValueError("Query authority selectors are invalid.")
         self.history.__post_init__()
         self.principal.__post_init__()
@@ -57,29 +59,43 @@ class RelevanceQueryAuthorityFacts:
     grant_revision: int | None
 
     def __post_init__(self):
-        if (type(self.request) is not RelevanceQueryAuthorityRequest
-                or type(self.cursor) is not ProfilePreparationChangeCursor
-                or self.identity is not None and type(self.identity) is not LocalIdentity
-                or self.grant_record is not None
-                and type(self.grant_record) is not ScopedPermissionGrantRecord):
+        if (
+            type(self.request) is not RelevanceQueryAuthorityRequest
+            or type(self.cursor) is not ProfilePreparationChangeCursor
+            or self.identity is not None
+            and type(self.identity) is not LocalIdentity
+            or self.grant_record is not None
+            and type(self.grant_record) is not ScopedPermissionGrantRecord
+        ):
             raise ValueError("Query authority facts are invalid.")
         self.request.__post_init__()
-        if ((self.cursor.store_id, self.cursor.history_id)
-                != (self.request.history.identity.store_id, self.request.history.history_id)
-                or type(self.cursor.sequence) is not int
-                or not 0 <= self.cursor.sequence < 2**63
-                or (self.grant_record is None) != (self.grant_revision is None)):
+        if (
+            (self.cursor.store_id, self.cursor.history_id)
+            != (self.request.history.identity.store_id, self.request.history.history_id)
+            or type(self.cursor.sequence) is not int
+            or not 0 <= self.cursor.sequence < 2**63
+            or (self.grant_record is None) != (self.grant_revision is None)
+        ):
             raise ValueError("Query authority facts have inconsistent coordinates.")
         if self.identity is not None:
             self.identity.__post_init__()
         if self.grant_record is not None:
             self.grant_record.__post_init__()
-            keys = ("caller_plugin_id", "capability_name", "risk_class",
-                    "authority_scope_schema_id", "authority_scope_digest")
-            if (any(getattr(self.grant_record, key) != getattr(self.request.grant, key)
-                    for key in keys)
-                    or type(self.grant_revision) is not int
-                    or not 1 <= self.grant_revision <= self.cursor.sequence):
+            keys = (
+                "caller_plugin_id",
+                "capability_name",
+                "risk_class",
+                "authority_scope_schema_id",
+                "authority_scope_digest",
+            )
+            if (
+                any(
+                    getattr(self.grant_record, key) != getattr(self.request.grant, key)
+                    for key in keys
+                )
+                or type(self.grant_revision) is not int
+                or not 1 <= self.grant_revision <= self.cursor.sequence
+            ):
                 raise ValueError("Query authority grant belongs to another selector.")
 
 
@@ -93,11 +109,14 @@ class RelevanceQueryMessageRequest:
     message_ids: tuple[str, ...]
 
     def __post_init__(self):
-        if (type(self.history) is not CoreHistoryAdmission
-                or type(self.principal) is not PrincipalScope
-                or type(self.message_ids) is not tuple or len(self.message_ids) > 512
-                or any(type(value) is not str for value in self.message_ids)
-                or len(set(self.message_ids)) != len(self.message_ids)):
+        if (
+            type(self.history) is not CoreHistoryAdmission
+            or type(self.principal) is not PrincipalScope
+            or type(self.message_ids) is not tuple
+            or len(self.message_ids) > 512
+            or any(type(value) is not str for value in self.message_ids)
+            or len(set(self.message_ids)) != len(self.message_ids)
+        ):
             raise ValueError("Query message selectors are invalid.")
         self.history.__post_init__()
         self.principal.__post_init__()
@@ -117,23 +136,34 @@ class RelevanceQueryMessageFacts:
     conversations: tuple[ResourceOwnership, ...]
 
     def __post_init__(self):
-        if (type(self.request) is not RelevanceQueryMessageRequest
-                or type(self.messages) is not tuple
-                or any(type(value) is not MessageRelevanceSource for value in self.messages)
-                or type(self.conversations) is not tuple
-                or any(type(value) is not ResourceOwnership for value in self.conversations)):
+        if (
+            type(self.request) is not RelevanceQueryMessageRequest
+            or type(self.messages) is not tuple
+            or any(type(value) is not MessageRelevanceSource for value in self.messages)
+            or type(self.conversations) is not tuple
+            or any(type(value) is not ResourceOwnership for value in self.conversations)
+        ):
             raise ValueError("Query message facts are invalid.")
         self.request.__post_init__()
         ids = tuple(value.message_id for value in self.messages)
         conversations = tuple(value.resource_id for value in self.conversations)
-        wanted = {self.request.focus_conversation_id, *(value.conversation_id for value in self.messages)}
-        if (len(set(ids)) != len(ids) or set(ids) - set(self.request.message_ids)
-                or len(set(conversations)) != len(conversations) or set(conversations) - wanted):
+        wanted = {
+            self.request.focus_conversation_id,
+            *(value.conversation_id for value in self.messages),
+        }
+        if (
+            len(set(ids)) != len(ids)
+            or set(ids) - set(self.request.message_ids)
+            or len(set(conversations)) != len(conversations)
+            or set(conversations) - wanted
+        ):
             raise ValueError("Query message facts contain duplicate or foreign rows.")
         for value in self.conversations:
             value.__post_init__()
-        if any(PrincipalScope(value.principal_id, value.private_space_id) != self.request.principal
-               for value in self.conversations):
+        if any(
+            PrincipalScope(value.principal_id, value.private_space_id) != self.request.principal
+            for value in self.conversations
+        ):
             raise ValueError("Query conversation authority belongs to another private scope.")
 
 
@@ -165,18 +195,24 @@ class RelevanceCompletedFocusFacts:
     feedback_revision: int
 
     def __post_init__(self):
-        if (type(self.request) is not RelevanceCompletedFocusRequest
-                or type(self.identity) is not LocalIdentity
-                or type(self.ownership) is not ResourceOwnership):
+        if (
+            type(self.request) is not RelevanceCompletedFocusRequest
+            or type(self.identity) is not LocalIdentity
+            or type(self.ownership) is not ResourceOwnership
+        ):
             raise ValueError("Completed focus facts are invalid.")
         self.request.__post_init__()
         self.identity.__post_init__()
         self.ownership.__post_init__()
-        if (self.ownership.resource_id != self.request.conversation_id
-                or (self.ownership.principal_id, self.ownership.private_space_id)
-                != (self.identity.principal_id, self.identity.private_space_id)
-                or any(type(value) is not int or not 0 <= value < 2**63 for value in (
-                    self.message_count, self.message_revision, self.feedback_revision))):
+        if (
+            self.ownership.resource_id != self.request.conversation_id
+            or (self.ownership.principal_id, self.ownership.private_space_id)
+            != (self.identity.principal_id, self.identity.private_space_id)
+            or any(
+                type(value) is not int or not 0 <= value < 2**63
+                for value in (self.message_count, self.message_revision, self.feedback_revision)
+            )
+        ):
             raise ValueError("Completed focus facts have inconsistent coordinates.")
 
 
@@ -277,7 +313,8 @@ class _RelevanceSessionFacts(Protocol):
     """Private organization of the existing ConversationStorageSession contract."""
 
     def relevance_query_message_facts(
-        self, request: RelevanceQueryMessageRequest,
+        self,
+        request: RelevanceQueryMessageRequest,
     ) -> RelevanceQueryMessageFacts:
         """Read complete raw reference/ownership sets in this exact disclosure snapshot.
 
@@ -286,9 +323,9 @@ class _RelevanceSessionFacts(Protocol):
         """
         ...
 
-
     def projection_planning_fixed_facts(
-        self, request: ProjectionPlanningCurrentRequest,
+        self,
+        request: ProjectionPlanningCurrentRequest,
     ) -> ProjectionPlanningFixedFacts | NotImplementedType:
         """Optional fixed raw planning inputs in this already-admitted read phase.
 

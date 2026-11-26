@@ -68,5 +68,6 @@ class SQLServerSequentialInitializationRuntimeStore(SQLServerRuntimeStore):
 
 
 _PINNED_RUNTIME_IMPLEMENTATIONS = (
-    SQLServerSequentialInitializationRuntimeStore, capture_command_implementations({"runtime": SQLServerSequentialInitializationRuntimeStore})
+    SQLServerSequentialInitializationRuntimeStore,
+    capture_command_implementations({"runtime": SQLServerSequentialInitializationRuntimeStore}),
 )

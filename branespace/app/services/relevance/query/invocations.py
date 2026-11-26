@@ -469,7 +469,8 @@ def _invoke_while_mounted(
                 return unavailable(RelevanceQueryInvocationReason.DEADLINE_EXCEEDED)
             try:
                 current_handler = _relevance_provider_handler_for_invocation(
-                    sealed_route, mounted_runtime=mounted_runtime,
+                    sealed_route,
+                    mounted_runtime=mounted_runtime,
                 )
                 if current_handler is not handler:
                     raise RelevanceRouteNoLongerCurrent
@@ -480,9 +481,11 @@ def _invoke_while_mounted(
         def check_operation_authority(storage=None) -> bool:
             if not check_local_authority():
                 return False
-            current = (validation.grant(request, sealed_route, storage)
-                       if storage is not None and validation is not None else
-                       _callback_succeeds(revalidate_grant, request, sealed_route))
+            current = (
+                validation.grant(request, sealed_route, storage)
+                if storage is not None and validation is not None
+                else _callback_succeeds(revalidate_grant, request, sealed_route)
+            )
             if not current:
                 return unavailable(RelevanceQueryInvocationReason.GRANT_NO_LONGER_CURRENT)
             return not _deadline_expired(request, clock=clock)
@@ -490,8 +493,11 @@ def _invoke_while_mounted(
         def timed_authority(storage=None):
             return timings.invoke("query_authority", check_operation_authority, storage)
 
-        operation_authority_guard = (timed_authority if validation is None else
-            RelevanceQueryOperationAuthority(timed_authority, check_local_authority))
+        operation_authority_guard = (
+            timed_authority
+            if validation is None
+            else RelevanceQueryOperationAuthority(timed_authority, check_local_authority)
+        )
 
         storage_provider, validate_connection = bind_relevance_connection(
             mounted_runtime,
@@ -601,13 +607,16 @@ def _invoke_while_mounted(
         )
     except _ArchivedFocusRead as stop:
         if (
-            archive_stop is not None and stop.key is archive_stop
-            and nonce_consumed and completion._local_work_settled
+            archive_stop is not None
+            and stop.key is archive_stop
+            and nonce_consumed
+            and completion._local_work_settled
             and not _deadline_expired(request, clock=clock)
         ):
             return _result(
                 RelevanceQueryInvocationState.UNAVAILABLE,
-                RelevanceQueryInvocationReason.FOCUS_ARCHIVED, completion_proven=True,
+                RelevanceQueryInvocationReason.FOCUS_ARCHIVED,
+                completion_proven=True,
             )
         return _result(
             RelevanceQueryInvocationState.PROVIDER_FAILED,
@@ -657,11 +666,15 @@ def _invoke_while_mounted(
     # settlement even when the release deadline has passed.
     completion_proven = completion._local_work_settled
     reason = validate_invocation_release(
-        request, response, sealed_route,
+        request,
+        response,
+        sealed_route,
         deadline_expired=lambda: _deadline_expired(request, clock=clock),
-        handler_is_current=(operation_authority_guard.local
-                            if type(operation_authority_guard) is RelevanceQueryOperationAuthority
-                            else check_local_authority),
+        handler_is_current=(
+            operation_authority_guard.local
+            if type(operation_authority_guard) is RelevanceQueryOperationAuthority
+            else check_local_authority
+        ),
         revalidate_currentness=revalidate_currentness,
         revalidate_grant=revalidate_grant,
         revalidate_response=revalidate_response,
@@ -670,18 +683,24 @@ def _invoke_while_mounted(
     if reason is not None:
         if (
             reason in ("response_lane_unavailable", "source_no_longer_current")
-            and completion_proven and source_access is not None
+            and completion_proven
+            and source_access is not None
             and _callback_succeeds(source_access.focus_is_archived)
             and not _deadline_expired(request, clock=clock)
         ):
             return _result(
                 RelevanceQueryInvocationState.UNAVAILABLE,
-                RelevanceQueryInvocationReason.FOCUS_ARCHIVED, completion_proven=True,
+                RelevanceQueryInvocationReason.FOCUS_ARCHIVED,
+                completion_proven=True,
             )
         return _result(
-            (RelevanceQueryInvocationState.DEADLINE_EXCEEDED if reason == "deadline_exceeded"
-             else RelevanceQueryInvocationState.UNAVAILABLE),
-            RelevanceQueryInvocationReason(reason), completion_proven=completion_proven,
+            (
+                RelevanceQueryInvocationState.DEADLINE_EXCEEDED
+                if reason == "deadline_exceeded"
+                else RelevanceQueryInvocationState.UNAVAILABLE
+            ),
+            RelevanceQueryInvocationReason(reason),
+            completion_proven=completion_proven,
         )
     return _result(
         RelevanceQueryInvocationState.RESPONSE_ACCEPTED,

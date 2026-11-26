@@ -125,9 +125,15 @@ class ProviderHandlerReference:
             validate_model_provider_options_resolver(self.model_request_preparer)
         if self.static_model_context is not None:
             metadata = self.static_model_context
-            if (self.model_request_preparer is None or type(metadata) is not tuple or len(metadata) != 2
-                    or type(metadata[0]) is not ModelContextFacts):
-                raise TypeError("Static model context requires an inference preparer and model facts.")
+            if (
+                self.model_request_preparer is None
+                or type(metadata) is not tuple
+                or len(metadata) != 2
+                or type(metadata[0]) is not ModelContextFacts
+            ):
+                raise TypeError(
+                    "Static model context requires an inference preparer and model facts."
+                )
             facts = replace(metadata[0])
             if facts.requires_runtime_allocation or facts.runtime_context_tokens is not None:
                 raise ValueError("Runtime allocation must be discovered for the selected model.")

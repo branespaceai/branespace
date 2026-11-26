@@ -65,7 +65,10 @@ class ReviewWakeTests(unittest.TestCase):
                     return _original(*args, **kwargs)
 
                 checkpoint = self.wake.checkpoint()
-                with ThreadPoolExecutor(max_workers=1) as pool, patch.object(self.condition, "wait", wait):
+                with (
+                    ThreadPoolExecutor(max_workers=1) as pool,
+                    patch.object(self.condition, "wait", wait),
+                ):
                     future = pool.submit(self.wake.wait, checkpoint, time.monotonic() + 2)
                     self.assertTrue(parked.wait(1))
                     self.wake.signal(cause)

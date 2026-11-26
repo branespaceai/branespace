@@ -41,12 +41,20 @@ __all__: tuple[str, ...] = ()
 @contextmanager
 def current_pair_snapshot(home, runtime, recall_plan, observe_plan):
     """Leave the snapshot before a missing grant is created or reactivated."""
-    if (type(recall_plan) is PreparedMemoryRecallPlan and type(observe_plan) is PreparedMemoryObservePlan
-            and len(recall_plan.participants) == len(observe_plan.participants) == 1):
-        with initial_runtime_authority_snapshot(home=home, runtime_loading_result=runtime,
-                storage_provider=runtime._publication_metadata.storage_provider) as session:
+    if (
+        type(recall_plan) is PreparedMemoryRecallPlan
+        and type(observe_plan) is PreparedMemoryObservePlan
+        and len(recall_plan.participants) == len(observe_plan.participants) == 1
+    ):
+        with initial_runtime_authority_snapshot(
+            home=home,
+            runtime_loading_result=runtime,
+            storage_provider=runtime._publication_metadata.storage_provider,
+        ) as session:
             if session is not None:
-                active_pair = _ActiveMemoryGrantPair(session, recall_plan.participants[0], observe_plan.participants[0])
+                active_pair = _ActiveMemoryGrantPair(
+                    session, recall_plan.participants[0], observe_plan.participants[0]
+                )
                 with closing(active_pair) as pair:
                     if pair.active():
                         yield pair
@@ -59,14 +67,20 @@ def _pair_writer(*, home, runtime, provider, session, scope, confirm_active):
     if session is None:
         if scope is not None:
             raise ValueError("Memory pair writer is incomplete.")
-        with runtime_authority_transaction(home=home, runtime_loading_result=runtime,
-                                           storage_provider=provider) as current:
+        with runtime_authority_transaction(
+            home=home, runtime_loading_result=runtime, storage_provider=provider
+        ) as current:
             yield current
     else:
         if scope is None and not confirm_active:
             raise ValueError("Memory pair writer is incomplete.")
-        with runtime_authority_snapshot(home=home, runtime_loading_result=runtime,
-                storage_provider=provider, storage_session=session, transaction_scope=scope) as current:
+        with runtime_authority_snapshot(
+            home=home,
+            runtime_loading_result=runtime,
+            storage_provider=provider,
+            storage_session=session,
+            transaction_scope=scope,
+        ) as current:
             yield current, scope
 
 
@@ -116,11 +130,19 @@ def _grant_sequential_memory_profile_pair_authority(
         # execution identity use the same fresh writer; no result escapes before
         # its acknowledged commit, and a failed second grant rolls back both.
         try:
-            with _pair_writer(home=home, runtime=runtime_snapshot, provider=storage_provider,
-                              session=_storage_session, scope=_transaction_scope,
-                              confirm_active=_existing_pair is not None) as (session, transaction):
-                with observe_runtime_publications(execution_identity._runtime_publications(),
-                        storage_session=session, transaction_scope=transaction) as observed:
+            with _pair_writer(
+                home=home,
+                runtime=runtime_snapshot,
+                provider=storage_provider,
+                session=_storage_session,
+                scope=_transaction_scope,
+                confirm_active=_existing_pair is not None,
+            ) as (session, transaction):
+                with observe_runtime_publications(
+                    execution_identity._runtime_publications(),
+                    storage_session=session,
+                    transaction_scope=transaction,
+                ) as observed:
                     execution_identity._revalidate_currentness(runtime_observation=observed)
                 recall = _grant_prepared_memory_operation_authority(
                     storage_provider=storage_provider,
@@ -129,7 +151,8 @@ def _grant_sequential_memory_profile_pair_authority(
                     command_origin=command_origin,
                     actor_id=actor_id,
                     runtime_snapshot=runtime_snapshot,
-                    _storage_session=session, _transaction_scope=transaction,
+                    _storage_session=session,
+                    _transaction_scope=transaction,
                     **({"_existing_pair": _existing_pair} if _existing_pair is not None else {}),
                 )
                 execution_identity._revalidate_pair_structure(
@@ -143,7 +166,8 @@ def _grant_sequential_memory_profile_pair_authority(
                     command_origin=command_origin,
                     actor_id=actor_id,
                     runtime_snapshot=runtime_snapshot,
-                    _storage_session=session, _transaction_scope=transaction,
+                    _storage_session=session,
+                    _transaction_scope=transaction,
                     **({"_existing_pair": _existing_pair} if _existing_pair is not None else {}),
                 )
                 execution_identity._revalidate_pair_structure(
@@ -151,7 +175,9 @@ def _grant_sequential_memory_profile_pair_authority(
                     observe_plan=observe_plan,
                 )
         except TransactionOutcomeUnknownError as exc:
-            raise MemoryOperationAuthorityOutcomeUnknown(AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON) from exc
+            raise MemoryOperationAuthorityOutcomeUnknown(
+                AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON
+            ) from exc
         return recall, observe
     except BaseException:
         if type(execution_identity) is _MemoryProfileCallerExecutionIdentity:

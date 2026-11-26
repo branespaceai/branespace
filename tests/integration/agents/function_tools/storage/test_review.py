@@ -449,7 +449,9 @@ class SelectedReviewContract(SelectedReviewFixture):
                 with write(owner, operation) as phase:
                     yield phase
             except _ApprovalObservationInvalidated:
-                raise TransactionRollbackOutcomeUnknownError("synthetic rollback unavailable") from None
+                raise TransactionRollbackOutcomeUnknownError(
+                    "synthetic rollback unavailable"
+                ) from None
 
         with (
             self.terminal(approve),
@@ -499,14 +501,19 @@ class SelectedReviewContract(SelectedReviewFixture):
             replacement = expected.transition("denied", expected_revision=1, now=now)
             with self.reopen().session() as writer, writer.transaction() as scope:
                 writer.tool_approvals.compare_and_set(
-                    scope=scope, expected=expected, replacement=replacement, transitioned_at=now,
+                    scope=scope,
+                    expected=expected,
+                    replacement=replacement,
+                    transitioned_at=now,
                 )
             return True
 
         with self.terminal(approve), self.assertRaises(FunctionToolOperationApprovalOutcomeUnknown):
             self.presenter.present(**self.command)
         (expected,) = approvals
-        self.assertEqual(self.approval_row(expected.payload["approval_id"]).payload["state"], "denied")
+        self.assertEqual(
+            self.approval_row(expected.payload["approval_id"]).payload["state"], "denied"
+        )
         self.assertTrue(self.owner._closed.is_set())
         self.assertIsNone(self.run_storage._phase)
         self.assert_no_tool_move()

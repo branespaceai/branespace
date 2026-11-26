@@ -143,8 +143,8 @@ def _serve_owner_process():
         conversations = selected.conversation_storage()
     else:
         from branespace.data_layer.postgresql.agents.composition.provider import (
-    PostgreSQLConversationProofProvider,
-)
+            PostgreSQLConversationProofProvider,
+        )
         from branespace.data_layer.postgresql.database.connection import PostgreSQLDestination
         from branespace.data_layer.postgresql.governance.identity.browser_bindings import (
             PostgreSQLLocalShellBrowserBindingStore,
@@ -450,8 +450,9 @@ class SelectedShellWorkflow:
             selector = dict(job_id=job_id, presenter_session_id=child.presenter_session_id)
             binding = owner.registry.resolve_tool_operation_session(**selector)
             self.assertIsNotNone(binding)
-            self.assertEqual(owner.registry.resolve_tool_operation_session(
-                **selector, preliminary=True), binding)
+            self.assertEqual(
+                owner.registry.resolve_tool_operation_session(**selector, preliminary=True), binding
+            )
             operations = []
             with patch.object(
                 owner.gate._store, "is_active", side_effect=RuntimeError("read unavailable")
@@ -460,7 +461,8 @@ class SelectedShellWorkflow:
                 self.assertIsNone(owner.registry.describe_tool_operation_session(**selector))
                 with self.assertRaises(WebShellPresenterVerificationUnavailableError):
                     owner.registry.resolve_tool_operation_session(
-                        **selector, for_review=True, preliminary=True)
+                        **selector, for_review=True, preliminary=True
+                    )
                 with self.assertRaises(WebShellPresenterUnavailableError):
                     owner.registry.run_while_tool_operation_session_active(
                         job_id=job_id,
@@ -476,7 +478,9 @@ class SelectedShellWorkflow:
             revoked = self.revoke(owner)
             self.assertEqual(revoked.status_code, 201, revoked.text)
             self.assertIsNone(owner.registry.resolve_tool_operation_session(**selector))
-            self.assertIsNone(owner.registry.resolve_tool_operation_session(**selector, preliminary=True))
+            self.assertIsNone(
+                owner.registry.resolve_tool_operation_session(**selector, preliminary=True)
+            )
             with patch.object(owner.gate._store, "is_active", return_value=True):
                 self.assertIsNone(owner.registry.resolve_tool_operation_session(**selector))
 
@@ -687,8 +691,8 @@ class PostgreSQLSelectedShellTests(
         super().setUp()
         self.initialize_shell(selected=False)
         from branespace.data_layer.postgresql.agents.composition.provider import (
-    PostgreSQLConversationProofProvider,
-)
+            PostgreSQLConversationProofProvider,
+        )
         from branespace.data_layer.postgresql.governance.identity.browser_bindings import (
             PostgreSQLLocalShellBrowserBindingStore,
         )

@@ -52,13 +52,20 @@ class PluginSettingsReleaseReviewTests(unittest.TestCase):
         self.plugin.mkdir(parents=True)
         (self.plugin / "records_provider.py").write_text("def register(context):\n    pass\n")
         self.manifest = _manifest_data()
-        self.manifest.update(connection_types=[], capabilities={
-            "provides": [{"name": "model.embed", "risk_class": "high"}], "requires": []
-        })
-        self.manifest["provider_runtime_artifacts"] = [{
-            "provider_id": "fixture.embeddings", "capability_name": "model.embed",
-            "artifact_paths": ["records_provider.py"],
-        }]
+        self.manifest.update(
+            connection_types=[],
+            capabilities={
+                "provides": [{"name": "model.embed", "risk_class": "high"}],
+                "requires": [],
+            },
+        )
+        self.manifest["provider_runtime_artifacts"] = [
+            {
+                "provider_id": "fixture.embeddings",
+                "capability_name": "model.embed",
+                "artifact_paths": ["records_provider.py"],
+            }
+        ]
         self.manifest["settings_schema"]["properties"]["storage_mode"]["enum"] = ["local"]
         self.manifest["settings_schema"]["properties"]["caption"] = {"type": "string"}
         self.manifest["domain_record_authority"]["modes"] = [{"id": "local", "kind": "core_local"}]
@@ -86,7 +93,8 @@ class PluginSettingsReleaseReviewTests(unittest.TestCase):
             expected_revision=revision,
             expected_manifest_digest=(
                 manifest_contract_digest(PluginManifest.from_mapping(self.manifest))
-                if reviewed else None
+                if reviewed
+                else None
             ),
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
@@ -171,19 +179,22 @@ class PluginSettingsReleaseReviewTests(unittest.TestCase):
         with self.assertRaises(PluginSettingsReleaseReviewError):
             self._save(self.saved.settings, self.saved.revision)
         with self.assertRaises(PluginSettingsReleaseReviewError):
-            self._save({**self.saved.settings, "caption": "changed"}, self.saved.revision,
-                       reviewed=True)
+            self._save(
+                {**self.saved.settings, "caption": "changed"}, self.saved.revision, reviewed=True
+            )
         self.assertEqual(self._events(), before)
         result = self._save(self.saved.settings, self.saved.revision, reviewed=True)
         self.assertEqual(result.settings, self.saved.settings)
         self.assertEqual(result.plugin_version, "1.0.1")
-        self.assertEqual([e.event_type for e in self._events()[len(before):]],
-                         [PLUGIN_SETTINGS_REPLACED_EVENT_TYPE])
+        self.assertEqual(
+            [e.event_type for e in self._events()[len(before) :]],
+            [PLUGIN_SETTINGS_REPLACED_EVENT_TYPE],
+        )
         with self.assertRaises(PluginSettingsRevisionConflictError):
             self._save(self.saved.settings, self.saved.revision, reviewed=True)
 
     def test_missing_previous_stage_cannot_authorize_a_packaging_renewal(self):
-        prior_stage, = (self.home / "runtime_artifacts").iterdir()
+        (prior_stage,) = (self.home / "runtime_artifacts").iterdir()
         self.manifest["version"] = "1.0.1"
         (self.plugin / "renderer.js").write_text("export {}")
         self.manifest["runtime_artifacts"].append("renderer.js")

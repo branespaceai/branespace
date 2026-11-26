@@ -286,10 +286,7 @@ class _SequentialHostExecutionCoordination:
 
         state = self._execution_state()
         with state.condition:
-            if (
-                state.execution_phase != "executing"
-                or state.attempt_admission_closed
-            ):
+            if state.execution_phase != "executing" or state.attempt_admission_closed:
                 return None
             return _reserve_cancellation_attempt(state)
 
@@ -511,9 +508,11 @@ def _reserve_cancellation_attempt(state):
     if state.active_reservation is not None or state.request_seen or state.handoff_closed:
         return None
     reservation = SequentialAgentCancellationAttemptReservation(
-        run_id=state.run_id, session_id=state.session_id,
+        run_id=state.run_id,
+        session_id=state.session_id,
         worker_generation_id=state.worker_generation_id,
-        publisher_thread_id=get_ident(), _seal=_RESERVATION_SEAL,
+        publisher_thread_id=get_ident(),
+        _seal=_RESERVATION_SEAL,
     )
     state.active_reservation = reservation
     state.request_seen = True

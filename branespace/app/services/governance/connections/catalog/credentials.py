@@ -106,7 +106,9 @@ def create_catalog_bearer_custody(context):
     def require_current():
         require_catalog_bearer_current(context)
 
-    return _make_catalog_custody(context, current, require_current, lambda: _read_bearer(context, metadata))
+    return _make_catalog_custody(
+        context, current, require_current, lambda: _read_bearer(context, metadata)
+    )
 
 
 def _make_catalog_custody(context, current, require_current, read_bearer, *, scan_lifetime=None):
@@ -131,19 +133,29 @@ def _original_oauth_release(context):
     from .context import _RELEASE_METHODS, _CatalogContext
     from .saved_observations import _original_source_pipeline, public_materializers_original
 
-    if (type(context) is not _CatalogContext or type(context._scope) is not PluginRuntimeOperationScope
-            or context._require_parent_current is not None):
+    if (
+        type(context) is not _CatalogContext
+        or type(context._scope) is not PluginRuntimeOperationScope
+        or context._require_parent_current is not None
+    ):
         return False
     registry = getattr(context._scope._run, "__self__", None)
-    return (type(registry) is PluginRuntimeOperationScopeRegistry
-            and getattr(context._scope._run, "__func__", None) is _SCOPE_RUN
-            and context_module.create_catalog_bearer_custody is create_catalog_bearer_custody
-            and context._record.payload["credential_fences"]["credential_revision"] is not None
-            and context._requirement.generation._publication_metadata is not None
-            and all(getattr_static(type(context), name) is original for name, original in _RELEASE_METHODS)
-            and all(getattr_static(kind, name) is original for kind, name, original in _RELEASE_PARTICIPANTS)
-            and all(globals()[name] is original for name, original in _RELEASE_OWNERS)
-            and _original_source_pipeline(context._owner) and public_materializers_original())
+    return (
+        type(registry) is PluginRuntimeOperationScopeRegistry
+        and getattr(context._scope._run, "__func__", None) is _SCOPE_RUN
+        and context_module.create_catalog_bearer_custody is create_catalog_bearer_custody
+        and context._record.payload["credential_fences"]["credential_revision"] is not None
+        and context._requirement.generation._publication_metadata is not None
+        and all(
+            getattr_static(type(context), name) is original for name, original in _RELEASE_METHODS
+        )
+        and all(
+            getattr_static(kind, name) is original for kind, name, original in _RELEASE_PARTICIPANTS
+        )
+        and all(globals()[name] is original for name, original in _RELEASE_OWNERS)
+        and _original_source_pipeline(context._owner)
+        and public_materializers_original()
+    )
 
 
 def release_catalog_oauth(context):
@@ -151,14 +163,24 @@ def release_catalog_oauth(context):
     if not _original_oauth_release(context):
         return NotImplemented
     current, metadata = require_catalog_bearer_current(context)
-    record, requirement, owner, scope = context._record, context._requirement, context._owner, context._scope
+    record, requirement, owner, scope = (
+        context._record,
+        context._requirement,
+        context._owner,
+        context._scope,
+    )
     first = True
     releasing = True
 
     def local():
-        if (not _original_oauth_release(context) or context._record is not record
-                or context._requirement is not requirement or context._owner is not owner
-                or context._scope is not scope or not context._acknowledged):
+        if (
+            not _original_oauth_release(context)
+            or context._record is not record
+            or context._requirement is not requirement
+            or context._owner is not owner
+            or context._scope is not scope
+            or not context._acknowledged
+        ):
             raise ValueError("catalog_bearer_unavailable")
         context._require_local()
 
@@ -172,8 +194,11 @@ def release_catalog_oauth(context):
         if releasing:
             local()
             expected_fence = current.dispatch_fact["dispatch_fence_digest"]
-            if (selected != metadata or observed.record != record
-                    or observed.dispatch_fact["dispatch_fence_digest"] != expected_fence):
+            if (
+                selected != metadata
+                or observed.record != record
+                or observed.dispatch_fact["dispatch_fence_digest"] != expected_fence
+            ):
                 raise ValueError("catalog_bearer_unavailable")
 
     def read_bearer():
@@ -181,8 +206,10 @@ def release_catalog_oauth(context):
             raise ValueError("catalog_bearer_unavailable")
         local()
         material = OAuthCredentialVault(owner._vault).read_candidate(
-            connection_id=requirement.selection.connection_id, metadata=metadata,
-            require_before_read=local, require_current=local,
+            connection_id=requirement.selection.connection_id,
+            metadata=metadata,
+            require_before_read=local,
+            require_current=local,
         )
         try:
             return material.take_access_token()
@@ -192,7 +219,9 @@ def release_catalog_oauth(context):
     local()
     if context._bearer is not None:
         raise ValueError("catalog_bearer_unavailable")
-    custody = _make_catalog_custody(context, current, require_current, read_bearer, scan_lifetime=local)
+    custody = _make_catalog_custody(
+        context, current, require_current, read_bearer, scan_lifetime=local
+    )
     context._bearer = custody
     try:
         return custody.release_oauth_access_token()
@@ -303,25 +332,39 @@ def _coherent_oauth_bearer_current(context):
 
     owner, requirement = context._owner, context._requirement
     authority, selection = owner._authority, requirement.selection
-    if (requirement.generation._publication_metadata is None
-            or not _original_source_pipeline(owner) or not public_materializers_original()):
+    if (
+        requirement.generation._publication_metadata is None
+        or not _original_source_pipeline(owner)
+        or not public_materializers_original()
+    ):
         return NotImplemented
     with (
-        authority._lock, authority._options._lock,
+        authority._lock,
+        authority._options._lock,
         _borrow_observed_runtime_sources(
-            home=authority._home, plugin_source_roots=authority._roots,
-            mounted_runtime=authority._mounted, runtime=requirement.generation,
-        ) as observed
+            home=authority._home,
+            plugin_source_roots=authority._roots,
+            mounted_runtime=authority._mounted,
+            runtime=requirement.generation,
+        ) as observed,
     ):
         if observed.source_inputs is None:
             return NotImplemented
-        with (nullcontext() if context._observations is None else context._observations.decode_events(),
-              _catalog_read_session(owner, runtime_cursor=observed.cursor) as storage,
-              nullcontext() if context._observations is None else context._observations.bind_session(storage)):
+        with (
+            nullcontext()
+            if context._observations is None
+            else context._observations.decode_events(),
+            _catalog_read_session(owner, runtime_cursor=observed.cursor) as storage,
+            nullcontext()
+            if context._observations is None
+            else context._observations.bind_session(storage),
+        ):
             storage.require_observed_history(observed.history)
             changes = storage.preparation_changes.read(cursor=observed.cursor, runtime_only=True)
             authority._options._revalidate_selection(
-                selection, requirement.generation, _storage_session=storage,
+                selection,
+                requirement.generation,
+                _storage_session=storage,
                 _source_inputs=observed.source_inputs,
                 _prompt_observations=context._observations,
                 _catalog_grant=context._record.grant,
@@ -330,21 +373,30 @@ def _coherent_oauth_bearer_current(context):
             if current is None or current.record != context._record:
                 raise ValueError("catalog_bearer_unavailable")
             current, oauth = _resolve_catalog_dispatch_snapshot(
-                storage=storage, home=authority._home, roots=authority._roots,
-                mounted=authority._mounted, selection=selection, expected=current,
+                storage=storage,
+                home=authority._home,
+                roots=authority._roots,
+                mounted=authority._mounted,
+                selection=selection,
+                expected=current,
                 source_inputs=observed.source_inputs,
             )
             saved = authority._options._require_saved_selection(selection, _storage_session=storage)
         with observed.namespace_observation(changes) as namespace:
             participants = authority._prepare_catalog_participants(
-                selection, requirement.generation, _source_inputs=observed.source_inputs,
+                selection,
+                requirement.generation,
+                _source_inputs=observed.source_inputs,
                 _namespace_observation=namespace,
             )
         scope, grant, _ = authority._catalog_scope_from_participants(
             selection, requirement.generation, participants, oauth=oauth, recipient=None
         )
-        if (scope != requirement.authority or grant != requirement.grant
-                or saved != requirement.saved_selection):
+        if (
+            scope != requirement.authority
+            or grant != requirement.grant
+            or saved != requirement.saved_selection
+        ):
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
         observed.require_current()
     _revalidate_exact_provider_runtime_route(
@@ -438,13 +490,26 @@ def _persist_invalidation(context):
 
 _SCOPE_RUN = PluginRuntimeOperationScopeRegistry._run_while_accepting
 _RELEASE_PARTICIPANTS = tuple(
-    (kind, name, getattr_static(kind, name)) for kind, names in (
+    (kind, name, getattr_static(kind, name))
+    for kind, names in (
         (PluginRuntimeOperationScope, ("_run_while_active",)),
         (OAuthCredentialVault, ("__init__", "read_candidate", "_reference")),
-        (McpBearerResponseCustody, ("__init__", "release_oauth_access_token", "_release_bearer", "_require_live")),
-    ) for name in names
+        (
+            McpBearerResponseCustody,
+            ("__init__", "release_oauth_access_token", "_release_bearer", "_require_live"),
+        ),
+    )
+    for name in names
 )
-_RELEASE_OWNERS = tuple((name, globals()[name]) for name in (
-    "require_catalog_bearer_current", "_coherent_oauth_bearer_current", "_require_oauth_bearer_current",
-    "create_catalog_bearer_custody", "_make_catalog_custody", "McpBearerResponseCustody", "OAuthCredentialVault",
-))
+_RELEASE_OWNERS = tuple(
+    (name, globals()[name])
+    for name in (
+        "require_catalog_bearer_current",
+        "_coherent_oauth_bearer_current",
+        "_require_oauth_bearer_current",
+        "create_catalog_bearer_custody",
+        "_make_catalog_custody",
+        "McpBearerResponseCustody",
+        "OAuthCredentialVault",
+    )
+)

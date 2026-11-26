@@ -33,32 +33,44 @@ class _MemoryPairSettingsObservation:
     """Settings from this pair's fresh acquisition; no storage or retained allow answer."""
 
     def __init__(self, *, home, roots, runtime, facts):
-        if (type(facts) is not RuntimeAuthorityFacts
-                or tuple(key for key, _ in facts.settings) != facts.request.settings_plugin_ids
-                or runtime._publication_metadata.history != facts.request.history):
+        if (
+            type(facts) is not RuntimeAuthorityFacts
+            or tuple(key for key, _ in facts.settings) != facts.request.settings_plugin_ids
+            or runtime._publication_metadata.history != facts.request.history
+        ):
             raise _plan_unavailable()
         self.home, self.roots, self.runtime = home, roots, runtime
         self.publication, self._thread = runtime._publication_metadata, get_ident()
         self._settings = dict(facts.settings)
 
     def settings(self, *, home, roots, runtime, activation, dependency):
-        if (self._settings is None or get_ident() != self._thread
-                or (home, roots) != (self.home, self.roots) or runtime is not self.runtime
-                or runtime._publication_metadata is not self.publication
-                or activation not in runtime.activated_manifest_digests
-                or activation.plugin_id not in self._settings
-                or dependency.desired_embedding_settings_revision is None):
+        if (
+            self._settings is None
+            or get_ident() != self._thread
+            or (home, roots) != (self.home, self.roots)
+            or runtime is not self.runtime
+            or runtime._publication_metadata is not self.publication
+            or activation not in runtime.activated_manifest_digests
+            or activation.plugin_id not in self._settings
+            or dependency.desired_embedding_settings_revision is None
+        ):
             raise _plan_unavailable()
         _, candidates = self.publication.host_source_inputs()
-        matches = tuple(candidate.manifest for candidate in candidates
-            if candidate.plugin_id == activation.plugin_id and candidate.manifest is not None
-            and manifest_contract_digest(candidate.manifest) == activation.manifest_digest)
+        matches = tuple(
+            candidate.manifest
+            for candidate in candidates
+            if candidate.plugin_id == activation.plugin_id
+            and candidate.manifest is not None
+            and manifest_contract_digest(candidate.manifest) == activation.manifest_digest
+        )
         if len(matches) != 1 or not matches[0].settings_schema:
             raise _plan_unavailable()
         manifest = matches[0]
         return PluginSettingsSchemaArtifact(
-            plugin_id=manifest.id, plugin_version=manifest.version,
-            manifest_digest=activation.manifest_digest, schema=manifest.settings_schema,
+            plugin_id=manifest.id,
+            plugin_version=manifest.version,
+            manifest_digest=activation.manifest_digest,
+            schema=manifest.settings_schema,
         ), self._settings[activation.plugin_id]
 
     def close(self):
@@ -87,11 +99,9 @@ def _revalidate_desired_embedding_settings(
     if settings_observation is not None:
         from .participant_facts import _MemoryParticipantObservation
 
-        if (
-            storage_session is not None
-            or type(settings_observation) not in (
-                _MemoryParticipantObservation, _MemoryPairSettingsObservation,
-            )
+        if storage_session is not None or type(settings_observation) not in (
+            _MemoryParticipantObservation,
+            _MemoryPairSettingsObservation,
         ):
             raise _plan_unavailable()
         artifact, snapshot = settings_observation.settings(

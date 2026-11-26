@@ -75,7 +75,8 @@ async def inspect_setup(
     values = dict(pairs)
     try:
         profiles = PermissionReviewRequest(
-            updated_plugin_ids=ids, affected_profile_ids=request.query_params.getlist("affected_profile_id")
+            updated_plugin_ids=ids,
+            affected_profile_ids=request.query_params.getlist("affected_profile_id"),
         ).affected_profile_ids
         allowance = (
             None if "computer_allowance" not in values else int(values["computer_allowance"])

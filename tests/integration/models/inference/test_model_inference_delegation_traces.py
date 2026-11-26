@@ -513,12 +513,17 @@ class SelectedCompositeDelegationContract:
     def test_selected_composite_commits_parent_child_provenance(self):
         self.configure()
         from branespace.app.services.models.inference import delegation_runtime
+
         original, scopes = delegation_runtime._delegation_write, []
 
         @contextmanager
         def owned(controller):
             with (
-                patch.object(type(self.provider), "session", side_effect=AssertionError("helper opened raw storage")),
+                patch.object(
+                    type(self.provider),
+                    "session",
+                    side_effect=AssertionError("helper opened raw storage"),
+                ),
                 original(controller) as values,
             ):
                 scopes.append(values[1])
@@ -736,7 +741,11 @@ class SelectedCompositeDelegationContract:
         intercepted = []
 
         active = False
-        method = "record_delegation_intent_event" if target == "intent" else "finalize_composite_model_delegation"
+        method = (
+            "record_delegation_intent_event"
+            if target == "intent"
+            else "finalize_composite_model_delegation"
+        )
         original_operation = getattr(delegation_runtime, method)
 
         def operation(**values):
@@ -756,6 +765,7 @@ class SelectedCompositeDelegationContract:
                 selected = active and not intercepted
                 try:
                     with provider.phase_session(**options) as owner:
+
                         class Phase:
                             def __getattr__(self, name):
                                 return getattr(owner, name)
@@ -767,8 +777,14 @@ class SelectedCompositeDelegationContract:
                                         yield values
                                         if selected:
                                             intercepted.append(target)
-                                            if fault in ("rollback", "rollback_ack", "rollback_cleanup"):
-                                                raise ConversationStorageError("private rollback diagnostic")
+                                            if fault in (
+                                                "rollback",
+                                                "rollback_ack",
+                                                "rollback_cleanup",
+                                            ):
+                                                raise ConversationStorageError(
+                                                    "private rollback diagnostic"
+                                                )
                                 except ConversationStorageError:
                                     if selected and fault == "rollback_ack":
                                         raise TransactionRollbackOutcomeUnknownError(
@@ -776,7 +792,10 @@ class SelectedCompositeDelegationContract:
                                         ) from None
                                     raise
                                 if selected and fault == "commit_ack":
-                                    raise TransactionCommitOutcomeUnknownError("private commit diagnostic")
+                                    raise TransactionCommitOutcomeUnknownError(
+                                        "private commit diagnostic"
+                                    )
+
                         yield Phase()
                 finally:
                     if selected and fault in ("cleanup", "rollback_cleanup"):
@@ -884,9 +903,9 @@ class PostgreSQLSelectedCompositeDelegationTests(
     run_cli = cli_fixture.PostgreSQLSelectedConversationCliTests.run_cli
 
 
-
-
-@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required")
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
 class PostgreSQLOwnedCompositeTests(SelectedCompositeDelegationContract, unittest.TestCase):
     reopen = runtime_fixture.PostgreSQLRuntimeStorageTests.reopen
 
@@ -912,16 +931,22 @@ class _NativeCompositeFixture:
         self.provider = replace(provider, expected_history=history)
 
 
-class MySQLOwnedCompositeTests(SelectedCompositeDelegationContract, _NativeCompositeFixture, MySQLRestoreFixture):
+class MySQLOwnedCompositeTests(
+    SelectedCompositeDelegationContract, _NativeCompositeFixture, MySQLRestoreFixture
+):
     fixture_type = MySQLRestoreFixture
 
 
-class OracleOwnedCompositeTests(SelectedCompositeDelegationContract, _NativeCompositeFixture, OracleRestoreFixture):
+class OracleOwnedCompositeTests(
+    SelectedCompositeDelegationContract, _NativeCompositeFixture, OracleRestoreFixture
+):
     fixture_type = OracleRestoreFixture
 
 
 class SQLServerOwnedCompositeTests(
-    SelectedCompositeDelegationContract, _NativeCompositeFixture, SQLServerRestoreFixture,
+    SelectedCompositeDelegationContract,
+    _NativeCompositeFixture,
+    SQLServerRestoreFixture,
 ):
     fixture_type = SQLServerRestoreFixture
 

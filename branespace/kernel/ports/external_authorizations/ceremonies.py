@@ -134,8 +134,14 @@ class ExternalAuthorizationCeremonyStore(Protocol):
         ...
 
     def get_catalog_source_inputs(
-        self, *, connection_id: str, registration_id: str, selection_id: str, source_id: str | None,
-        authorization_profile_id: str, expected_authorization_id: str,
+        self,
+        *,
+        connection_id: str,
+        registration_id: str,
+        selection_id: str,
+        source_id: str | None,
+        authorization_profile_id: str,
+        expected_authorization_id: str,
     ) -> object:
         """Read the same source facts with their unique canonical authorization coordinate."""
         return NotImplemented

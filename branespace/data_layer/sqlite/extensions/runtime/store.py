@@ -68,12 +68,23 @@ class SQLiteRuntimeStore:
         return _materialize_runtime_rows(label="jobs", rows=rows, mapper=job_from_row)
 
     def read_jobs_for_agent_invocation(
-        self, *, job_type: str, invocation_id: str, limit: int, offset: int = 0,
+        self,
+        *,
+        job_type: str,
+        invocation_id: str,
+        limit: int,
+        offset: int = 0,
     ):
         from branespace.data_layer.agent_custody.graph_sets.selections import read_agent_jobs
 
-        records = read_agent_jobs(self._connection, job_type=job_type, invocation_id=invocation_id,
-                                  limit=limit, offset=offset, dialect="sqlite")
+        records = read_agent_jobs(
+            self._connection,
+            job_type=job_type,
+            invocation_id=invocation_id,
+            limit=limit,
+            offset=offset,
+            dialect="sqlite",
+        )
         if records is NotImplemented:
             return NotImplemented
         return _materialize_runtime_rows(label="jobs", rows=records, mapper=job_from_row)
@@ -194,37 +205,68 @@ class SQLiteRuntimeStore:
     def read_inspection_prefix(self, job_id):
         from branespace.data_layer.agent_custody.terminal.inspection import read_inspection_prefix
 
-        return read_inspection_prefix(self, job_id, dialect="sqlite", originals=_INSPECTION_READERS,
-                                      decoders=(job_from_row, run_from_row, move_from_row))
+        return read_inspection_prefix(
+            self,
+            job_id,
+            dialect="sqlite",
+            originals=_INSPECTION_READERS,
+            decoders=(job_from_row, run_from_row, move_from_row),
+        )
 
     def single_move_rows(self, job_id: str):
         from branespace.data_layer.agent_custody.currentness.parents import single_move_rows
 
-        return single_move_rows(self, job_id, dialect="sqlite", original=_SINGLE_MOVE_READERS,
-                                decoders=(job_from_row, run_from_row, move_from_row))
+        return single_move_rows(
+            self,
+            job_id,
+            dialect="sqlite",
+            original=_SINGLE_MOVE_READERS,
+            decoders=(job_from_row, run_from_row, move_from_row),
+        )
 
-    def read_single_move_evidence(self, job_id, *, events, roots, windows, child_types, relations, move_id, _admission=None):
+    def read_single_move_evidence(
+        self, job_id, *, events, roots, windows, child_types, relations, move_id, _admission=None
+    ):
         from branespace.data_layer.agent_custody.currentness.parents import single_move_rows
 
-        return single_move_rows(self, job_id, dialect="sqlite", original=_SINGLE_MOVE_READERS,
-                                evidence=(events, roots, windows, child_types, relations, move_id), admission=_admission,
-                                decoders=(job_from_row, run_from_row, move_from_row))
+        return single_move_rows(
+            self,
+            job_id,
+            dialect="sqlite",
+            original=_SINGLE_MOVE_READERS,
+            evidence=(events, roots, windows, child_types, relations, move_id),
+            admission=_admission,
+            decoders=(job_from_row, run_from_row, move_from_row),
+        )
 
     def get_job_and_run(self, job_id: str, run_id: str):
         from branespace.data_layer.agent_custody.currentness.parents import read_runtime_parents
 
         return read_runtime_parents(
-            self, job_id, run_id, dialect="sqlite", readers=self._parent_readers,
-            decode_job=job_from_row, decode_run=run_from_row,
+            self,
+            job_id,
+            run_id,
+            dialect="sqlite",
+            readers=self._parent_readers,
+            decode_job=job_from_row,
+            decode_run=run_from_row,
         )
 
     def get_job_run_moves(self, job_id, run_id, move_ids=(), *, prefix_limit=None):
         from branespace.data_layer.agent_custody.currentness.parents import read_runtime_parents
 
         return read_runtime_parents(
-            self, job_id, run_id, dialect="sqlite", readers=self._parent_readers,
-            decode_job=job_from_row, decode_run=run_from_row, decode_move=move_from_row,
-            move_ids=move_ids, prefix_limit=prefix_limit, move_readers=_MOVE_RECEIPT_READERS,
+            self,
+            job_id,
+            run_id,
+            dialect="sqlite",
+            readers=self._parent_readers,
+            decode_job=job_from_row,
+            decode_run=run_from_row,
+            decode_move=move_from_row,
+            move_ids=move_ids,
+            prefix_limit=prefix_limit,
+            move_readers=_MOVE_RECEIPT_READERS,
         )
 
     def list_runs_for_job(self, job_id: str) -> tuple[Run, ...]:
@@ -273,7 +315,13 @@ class SQLiteRuntimeStore:
                 FROM runs r LEFT JOIN moves m ON m.run_id=r.id
                 WHERE r.id=? GROUP BY r.id RETURNING *
                 """,
-                (move_id, normalized_move_type, MoveState.PENDING.value, payload_json, normalized_run_id),
+                (
+                    move_id,
+                    normalized_move_type,
+                    MoveState.PENDING.value,
+                    payload_json,
+                    normalized_run_id,
+                ),
             ).fetchone()
         except sqlite3.IntegrityError as exc:
             raise RuntimeValidationError(f"run not found: {normalized_run_id}.") from exc
@@ -468,14 +516,32 @@ def new_id() -> str:
 
 
 _INITIAL_RUNTIME_IMPLEMENTATIONS = SQLiteRuntimeStore, capture_command_implementations(globals())
-_MOVE_RECEIPT_READERS = tuple((name, getattr(SQLiteRuntimeStore, name)) for name in (
-    "get_job_and_run", "get_move", "list_moves_for_run",
-))
-_INSPECTION_READERS = tuple((name, getattr(SQLiteRuntimeStore, name)) for name in (
-    "get_job", "read_runs_for_job", "read_moves_for_run", "count_moves_for_run",
-))
+_MOVE_RECEIPT_READERS = tuple(
+    (name, getattr(SQLiteRuntimeStore, name))
+    for name in (
+        "get_job_and_run",
+        "get_move",
+        "list_moves_for_run",
+    )
+)
+_INSPECTION_READERS = tuple(
+    (name, getattr(SQLiteRuntimeStore, name))
+    for name in (
+        "get_job",
+        "read_runs_for_job",
+        "read_moves_for_run",
+        "count_moves_for_run",
+    )
+)
 _MODEL_EVIDENCE_READER = SQLiteRuntimeStore.read_single_move_evidence
-_SINGLE_MOVE_READERS = tuple((name, getattr(SQLiteRuntimeStore, name)) for name in (
-    "single_move_rows",
-    "get_job", "list_jobs", "list_runs_for_job", "list_moves_for_run", "read_jobs_for_agent_invocation",
-))
+_SINGLE_MOVE_READERS = tuple(
+    (name, getattr(SQLiteRuntimeStore, name))
+    for name in (
+        "single_move_rows",
+        "get_job",
+        "list_jobs",
+        "list_runs_for_job",
+        "list_moves_for_run",
+        "read_jobs_for_agent_invocation",
+    )
+)

@@ -382,8 +382,14 @@ class ExecutionCommandStore:
         from branespace.data_layer.oracle.database.records import insert
 
         insert(
-            self._owner._connection, "personal_execution_read_arguments",
-            {"object_id": identity, "request_position": request_position, "position": position, "arguments_json": text},
+            self._owner._connection,
+            "personal_execution_read_arguments",
+            {
+                "object_id": identity,
+                "request_position": request_position,
+                "position": position,
+                "arguments_json": text,
+            },
             clob_parameters=("arguments_json",),
         )
 

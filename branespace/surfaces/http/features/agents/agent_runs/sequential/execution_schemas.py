@@ -215,7 +215,11 @@ class SequentialComputerOperationApprovalQueryResponse(StrictSchema):
                 "state": projection.state.value,
                 "approval_id": projection.approval_id,
                 "packet": packet_payload,
-                **({"folder_for_request": projection.folder} if folder_scope and projection.folder else {}),
+                **(
+                    {"folder_for_request": projection.folder}
+                    if folder_scope and projection.folder
+                    else {}
+                ),
                 **(
                     {"can_remember_for_request": True}
                     if request_scope and domain_packet is not None

@@ -54,12 +54,16 @@ def record_context_progress(provider, command, *, dialect, expected_history=None
         raise
     except BaseException as error:
         if committed:
-            raise TransactionOutcomeUnknownError("Committed Context progress cleanup is unconfirmed.") from error
+            raise TransactionOutcomeUnknownError(
+                "Committed Context progress cleanup is unconfirmed."
+            ) from error
         raise
 
 
 def _native_witness(transactions, dialect):
-    value = transactions.mutation_witness() if dialect == "sqlite" else transactions._callback_witness()
+    value = (
+        transactions.mutation_witness() if dialect == "sqlite" else transactions._callback_witness()
+    )
     if value is None:
         raise TransactionScopeError("Context progress has no native writer witness.")
     return value
@@ -79,8 +83,14 @@ def _execute(owner, command, *, dialect):
                 selected = NotImplemented
                 if read_progress_events is _READ_PROGRESS_EVENTS:
                     selected = read_progress_events(
-                        session, command.principal, command.conversation_id, command.progress.operation_id, None,
-                        dialect=dialect, implementations=_COMMAND_IMPLEMENTATIONS, entry=owner,
+                        session,
+                        command.principal,
+                        command.conversation_id,
+                        command.progress.operation_id,
+                        None,
+                        dialect=dialect,
+                        implementations=_COMMAND_IMPLEMENTATIONS,
+                        entry=owner,
                     )
                 if selected is NotImplemented:
                     observation = owner._acquire_current()
@@ -88,12 +98,20 @@ def _execute(owner, command, *, dialect):
                     observation, events = selected
                 remember_event_prefix(transactions, observation)
             if selected is NotImplemented:
-                events = read_progress_events(session, command.principal, command.conversation_id,
-                    command.progress.operation_id, observation, dialect=dialect, implementations=_COMMAND_IMPLEMENTATIONS)
+                events = read_progress_events(
+                    session,
+                    command.principal,
+                    command.conversation_id,
+                    command.progress.operation_id,
+                    observation,
+                    dialect=dialect,
+                    implementations=_COMMAND_IMPLEMENTATIONS,
+                )
             if events is NotImplemented:
                 _require_operation(session, command)
                 events = session.events.list_events_by_type(
-                    event_types=(CONTEXT_OPERATION_STATUS,), operation_id=command.progress.operation_id,
+                    event_types=(CONTEXT_OPERATION_STATUS,),
+                    operation_id=command.progress.operation_id,
                 )
             previous = context_operation_status(events, command.progress.operation_id)
             append = context_progress_needs_append(previous, command.progress)
@@ -105,13 +123,19 @@ def _execute(owner, command, *, dialect):
             transactions._storage_phase = phase
             try:
                 if append:
-                    payload = {key: value for key, value in asdict(command.progress).items()
-                               if value is not None and key != "revision"}
+                    payload = {
+                        key: value
+                        for key, value in asdict(command.progress).items()
+                        if value is not None and key != "revision"
+                    }
                     domains = preserved_context_domains(session, dialect, _COMMAND_IMPLEMENTATIONS)
                     with prompt_domain_command(transactions, preserved=domains):
                         event = session.events.append_in_current_transaction(
-                            scope=scope, event_type=CONTEXT_OPERATION_STATUS, actor_id=command.actor_id,
-                            source=CONTEXT_EVENT_SOURCE, payload=payload,
+                            scope=scope,
+                            event_type=CONTEXT_OPERATION_STATUS,
+                            actor_id=command.actor_id,
+                            source=CONTEXT_EVENT_SOURCE,
+                            payload=payload,
                         )
                     result = replace(command.progress, revision=event.sequence)
                 else:
@@ -140,7 +164,8 @@ def _require_operation(session, command, *, operation_id=None):
     operation_id = command.progress.operation_id if operation_id is None else operation_id
     session.ownership.require_private_scope(command.principal)
     for resource_id, kind in (
-        (command.conversation_id, "core.conversation"), (operation_id, CONTEXT_OPERATION_BRANE),
+        (command.conversation_id, "core.conversation"),
+        (operation_id, CONTEXT_OPERATION_BRANE),
     ):
         if session.ownership.get_owned(resource_id, command.principal, brane_type=kind) is None:
             raise ResourceAuthorityError("Context resource is unavailable.")
@@ -149,8 +174,10 @@ def _require_operation(session, command, *, operation_id=None):
 
 def _require_operation_link(session, conversation_id, operation_id):
     entries = session.relations.read_adjacency_window(
-        anchor_target_type="brane", anchor_target_id=operation_id,
-        relation_type=CONVERSATION_CONTEXT_OPERATION, limit=2,
+        anchor_target_type="brane",
+        anchor_target_id=operation_id,
+        relation_type=CONVERSATION_CONTEXT_OPERATION,
+        limit=2,
     )
     relation_ids = {entry.relation_id for entry in entries}
     if len(relation_ids) != 1:
@@ -160,7 +187,8 @@ def _require_operation_link(session, conversation_id, operation_id):
     if relation is not None and relation.id != relation_id:
         raise ResourceAuthorityError("Context operation is unavailable.")
     require_relation_fact(
-        relation, None if relation is None else session.events.get_event(relation.source_event_id),
+        relation,
+        None if relation is None else session.events.get_event(relation.source_event_id),
         relation_type=CONVERSATION_CONTEXT_OPERATION,
         participants=(
             RelationParticipant("conversation", RelationTargetType.BRANE, conversation_id, 1),

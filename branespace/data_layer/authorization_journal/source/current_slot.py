@@ -45,6 +45,7 @@ def _definition(kind):
 def _query(kind, dialect):
     """Compile only fixed SQL, never user data or an authority result."""
     table, columns, events, maximum, unavailable = _definition(kind)
+
     def bind(name):
         return _bind(dialect, name)
 
@@ -55,17 +56,26 @@ def _query(kind, dialect):
         parameters[name] = value
         choices.append(bind(name))
     heads = _bounded(
-        "SELECT id FROM events WHERE oauth_slot_digest=" + bind("current_slot")
-        + " AND event_type IN (" + ",".join(choices) + ") ORDER BY sequence DESC",
-        maximum, dialect,
+        "SELECT id FROM events WHERE oauth_slot_digest="
+        + bind("current_slot")
+        + " AND event_type IN ("
+        + ",".join(choices)
+        + ") ORDER BY sequence DESC",
+        maximum,
+        dialect,
     )
     sql = (
-        "WITH current_slot_key AS (" + _constant(
-            "SELECT " + bind("current_slot") + " AS slot_digest", dialect
-        ) + "),current_slot_head_keys AS (" + heads + ") SELECT "
-        + ",".join("p." + name + " AS slot_" + name for name in columns) + ","
+        "WITH current_slot_key AS ("
+        + _constant("SELECT " + bind("current_slot") + " AS slot_digest", dialect)
+        + "),current_slot_head_keys AS ("
+        + heads
+        + ") SELECT "
+        + ",".join("p." + name + " AS slot_" + name for name in columns)
+        + ","
         + ",".join("e." + name + " AS event_" + name for name in _EVENT)
-        + " FROM current_slot_key k LEFT JOIN " + table + " p ON p.slot_digest=k.slot_digest "
+        + " FROM current_slot_key k LEFT JOIN "
+        + table
+        + " p ON p.slot_digest=k.slot_digest "
         "LEFT JOIN current_slot_head_keys h ON 1=1 LEFT JOIN events e ON e.id=h.id "
         "ORDER BY e.sequence DESC"
     )
@@ -94,18 +104,37 @@ def _pair_query(dialect):
             name = f"current_pair_{kind}_{index}"
             parameters[name] = event_type
             choices.append(_bind(dialect, name))
-        heads.append(f"{kind}_head_keys AS (" + _bounded(
-            "SELECT id FROM events WHERE oauth_slot_digest=" + slot
-            + " AND event_type IN (" + ",".join(choices) + ") ORDER BY sequence DESC",
-            maximum, dialect) + ")")
+        heads.append(
+            f"{kind}_head_keys AS ("
+            + _bounded(
+                "SELECT id FROM events WHERE oauth_slot_digest="
+                + slot
+                + " AND event_type IN ("
+                + ",".join(choices)
+                + ") ORDER BY sequence DESC",
+                maximum,
+                dialect,
+            )
+            + ")"
+        )
     common = ("slot_digest", "revision", "record_digest", "last_event_id")
     statement = (
-        "WITH current_pair_slots AS (" + " UNION ALL ".join(selectors) + "),"
-        + ",".join(heads) + ",current_pair_heads AS ("
+        "WITH current_pair_slots AS ("
+        + " UNION ALL ".join(selectors)
+        + "),"
+        + ",".join(heads)
+        + ",current_pair_heads AS ("
         "SELECT 'registration' AS slot_kind,id FROM registration_head_keys UNION ALL "
         "SELECT 'selection' AS slot_kind,id FROM selection_head_keys) SELECT k.slot_kind,"
-        + ",".join("CASE WHEN k.slot_kind='registration' THEN r." + name + " ELSE s." + name
-                   + " END AS slot_" + name for name in common)
+        + ",".join(
+            "CASE WHEN k.slot_kind='registration' THEN r."
+            + name
+            + " ELSE s."
+            + name
+            + " END AS slot_"
+            + name
+            for name in common
+        )
         + ",r.registration_id AS slot_registration_id,s.selection_id AS slot_selection_id,"
         + ",".join("e." + name + " AS event_" + name for name in _EVENT)
         + " FROM current_pair_slots k LEFT JOIN external_authorization_registration_slots r"
@@ -118,20 +147,33 @@ def _pair_query(dialect):
     return statement, tuple(parameters.items())
 
 
-def read_current_slot_pair(store, registration_slot_digest, selection_slot_digest, *, dialect, event):
+def read_current_slot_pair(
+    store, registration_slot_digest, selection_slot_digest, *, dialect, event
+):
     """Acquire the two exact requested slots, without substituting either validator."""
     sql, constants = _pair_query(dialect)
-    parameters = dict(constants) | {"current_pair_registration": registration_slot_digest,
-                                   "current_pair_selection": selection_slot_digest}
+    parameters = dict(constants) | {
+        "current_pair_registration": registration_slot_digest,
+        "current_pair_selection": selection_slot_digest,
+    }
     with closing(_rows(store._connection, sql, parameters, dialect)) as records:
         rows = tuple(islice(records, 6))
-    if not 2 <= len(rows) <= 5 or any(row["slot_kind"] not in ("registration", "selection") for row in rows):
+    if not 2 <= len(rows) <= 5 or any(
+        row["slot_kind"] not in ("registration", "selection") for row in rows
+    ):
         raise RegistrationSelectionUnavailable
     result = []
     for kind in ("registration", "selection"):
         _, columns, _, maximum, unavailable = _definition(kind)
-        result.append(_decode(tuple(row for row in rows if row["slot_kind"] == kind),
-                              columns, maximum, unavailable, event))
+        result.append(
+            _decode(
+                tuple(row for row in rows if row["slot_kind"] == kind),
+                columns,
+                maximum,
+                unavailable,
+                event,
+            )
+        )
     return tuple(result)
 
 

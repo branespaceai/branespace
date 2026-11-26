@@ -138,7 +138,8 @@ class AgentSessionService:
 
     def corpus_revision(self) -> tuple[int, int]:
         return read_agent_session_corpus_revision_details(
-            app_home=self._app_home, storage_provider=self._execution.provider,
+            app_home=self._app_home,
+            storage_provider=self._execution.provider,
             expected_history=self._execution.expected_history,
         )
 
@@ -383,7 +384,9 @@ class AgentSessionService:
             origin=origin,
         )
         publish_agent_turn_completion(
-            turn_id, storage_provider=self._execution.provider, conversation_id=session_id,
+            turn_id,
+            storage_provider=self._execution.provider,
+            conversation_id=session_id,
             observed_state=result.turn.state,
         )
         return result
@@ -397,7 +400,10 @@ class AgentSessionService:
         return self.session_catalog(limit=limit, include_archived=include_archived).sessions
 
     def session_catalog(
-        self, *, limit: int = DEFAULT_AGENT_SESSION_LIMIT, include_archived: bool = False,
+        self,
+        *,
+        limit: int = DEFAULT_AGENT_SESSION_LIMIT,
+        include_archived: bool = False,
     ) -> AgentSessionCatalog:
         """Read session summaries and their invalidation watermark in one snapshot."""
         normalized_limit = _limit(limit, maximum=MAX_AGENT_SESSION_LIMIT)
@@ -502,7 +508,8 @@ class AgentSessionService:
             self,
             claimed=claimed,
             generation_id=generation_id,
-            authority_revalidator=authority_revalidator, include_cancellation=_include_cancellation,
+            authority_revalidator=authority_revalidator,
+            include_cancellation=_include_cancellation,
         )
 
     def read_bounded_conversation_history(
@@ -512,7 +519,8 @@ class AgentSessionService:
         generation_id: str,
         authority_revalidator: AgentRunConversationHistoryAuthorityRevalidator,
         actor_id: str | None = AGENT_SESSION_ACTOR_ID,
-        context_activity_sink=None, _prompt_lifetime=None,
+        context_activity_sink=None,
+        _prompt_lifetime=None,
     ) -> AgentRunConversationHistorySource:
         from branespace.app.services.agents.sessions.personal.history import (
             read_bounded_conversation_history,
@@ -524,7 +532,8 @@ class AgentSessionService:
             generation_id=generation_id,
             authority_revalidator=authority_revalidator,
             actor_id=actor_id,
-            context_activity_sink=context_activity_sink, _prompt_lifetime=_prompt_lifetime,
+            context_activity_sink=context_activity_sink,
+            _prompt_lifetime=_prompt_lifetime,
         )
 
     def settle_requested_cancellation(
@@ -585,7 +594,9 @@ class AgentSessionService:
                     return QueuedAnswerInput(locator)
             owner = self.queued_answer_owner
             if owner is not None:
-                return QueuedAnswerInput(owner.linked_input_for_answer(turn.conversation_id, turn.turn_id))
+                return QueuedAnswerInput(
+                    owner.linked_input_for_answer(turn.conversation_id, turn.turn_id)
+                )
         return None
 
     def _publish_terminal(self, record, *, expected_history=None, queued_answer=None):
@@ -593,26 +604,42 @@ class AgentSessionService:
             TERMINAL_AGENT_SESSION_TURN_STATES,
         )
 
-        if record.state in TERMINAL_AGENT_SESSION_TURN_STATES and self.terminal_turn_listener is not None:
+        if (
+            record.state in TERMINAL_AGENT_SESSION_TURN_STATES
+            and self.terminal_turn_listener is not None
+        ):
             # A scheduling failure cannot change the committed turn. The ordinary
             # queue-revision subscription and restart recovery still reconcile it.
             with suppress(Exception):
                 owner = self.queued_answer_owner
-                if (queued_answer is not None and queued_answer.settled is not None and owner is not None
-                        and self.terminal_turn_listener == owner.offer_terminal_turn):
-                    owner.offer_terminal_turn(record.conversation_id, record.turn_id, settled=queued_answer.settled)
+                if (
+                    queued_answer is not None
+                    and queued_answer.settled is not None
+                    and owner is not None
+                    and self.terminal_turn_listener == owner.offer_terminal_turn
+                ):
+                    owner.offer_terminal_turn(
+                        record.conversation_id, record.turn_id, settled=queued_answer.settled
+                    )
                 else:
                     self.terminal_turn_listener(record.conversation_id, record.turn_id)
         publish_agent_turn_completion(
-            record.turn_id, storage_provider=self._execution.provider, expected_history=expected_history,
-            conversation_id=record.conversation_id, observed_state=record.state,
+            record.turn_id,
+            storage_provider=self._execution.provider,
+            expected_history=expected_history,
+            conversation_id=record.conversation_id,
+            observed_state=record.state,
         )
 
     def claim_next_turn(self, *, generation_id: str, _work_observed=False, _return_backlog=False):
         from branespace.app.services.agents.sessions.personal.operations import claim_next_turn
 
-        return claim_next_turn(self, generation_id=validate_uuid("generation_id", generation_id),
-                               work_observed=_work_observed, return_backlog=_return_backlog)
+        return claim_next_turn(
+            self,
+            generation_id=validate_uuid("generation_id", generation_id),
+            work_observed=_work_observed,
+            return_backlog=_return_backlog,
+        )
 
     def prepare_worker_inventory(self) -> None:
         """Audit the initial closure prefix before the worker accepts prompts."""
@@ -705,7 +732,9 @@ class AgentSessionService:
             expected_history=expected_history,
             queued_answer=queued_answer,
         )
-        self._publish_terminal(result, expected_history=expected_history, queued_answer=queued_answer)
+        self._publish_terminal(
+            result, expected_history=expected_history, queued_answer=queued_answer
+        )
         return result
 
     def fail_turn(

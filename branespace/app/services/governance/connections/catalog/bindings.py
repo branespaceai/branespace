@@ -263,12 +263,19 @@ class PreparedRemoteFunctionTool:
         self._require_current_with_observations({})
 
     def _require_current_with_observations(
-        self, observations, *, _storage_session=None, _transaction_scope=None, _require_credentials=False,
+        self,
+        observations,
+        *,
+        _storage_session=None,
+        _transaction_scope=None,
+        _require_credentials=False,
     ) -> None:
         """Share exact witness reads within one caller-owned checkpoint only."""
         self._require_source_current(
-            observations, result_release=False,
-            _storage_session=_storage_session, _transaction_scope=_transaction_scope,
+            observations,
+            result_release=False,
+            _storage_session=_storage_session,
+            _transaction_scope=_transaction_scope,
             **({"_require_credentials": True} if _require_credentials else {}),
         )
 
@@ -277,22 +284,44 @@ class PreparedRemoteFunctionTool:
     ) -> None:
         """Recheck frozen lineage; the admitted Run owner enforces its original lease."""
         self._require_source_current(
-            observations, result_release=False, admitted_run=True,
-            _storage_session=_storage_session, _transaction_scope=_transaction_scope,
+            observations,
+            result_release=False,
+            admitted_run=True,
+            _storage_session=_storage_session,
+            _transaction_scope=_transaction_scope,
         )
 
     def _require_result_release_with_observations(
-        self, observations, *, _storage_session=None, _transaction_scope=None, _prompt_observations=None,
+        self,
+        observations,
+        *,
+        _storage_session=None,
+        _transaction_scope=None,
+        _prompt_observations=None,
     ) -> None:
         """Recheck a completed result's authority, without renewing invocation."""
         self._require_source_current(
-            observations, result_release=True, _storage_session=_storage_session, _transaction_scope=_transaction_scope,
-            **({} if _prompt_observations is None else {"_prompt_observations": _prompt_observations}),
+            observations,
+            result_release=True,
+            _storage_session=_storage_session,
+            _transaction_scope=_transaction_scope,
+            **(
+                {}
+                if _prompt_observations is None
+                else {"_prompt_observations": _prompt_observations}
+            ),
         )
 
     def _require_source_current(
-        self, observations, *, result_release, admitted_run=False, _storage_session=None, _transaction_scope=None,
-        _prompt_observations=None, _require_credentials=False,
+        self,
+        observations,
+        *,
+        result_release,
+        admitted_run=False,
+        _storage_session=None,
+        _transaction_scope=None,
+        _prompt_observations=None,
+        _require_credentials=False,
     ):
         try:
             with self._catalog._mounted.open_operation_scope() as scope:
@@ -328,10 +357,14 @@ class PreparedRemoteFunctionTool:
                             maintenance=request is None and not _require_credentials,
                             result_release=result_release,
                             admitted_run=admitted_run,
-                            _storage_session=_storage_session, _transaction_scope=_transaction_scope,
+                            _storage_session=_storage_session,
+                            _transaction_scope=_transaction_scope,
                             **({} if sources is None else {"_source_inputs": sources}),
-                            _prompt_observations=(_prompt_observations if _prompt_observations is not None
-                                                  else borrowed_prompt_observations(observations)),
+                            _prompt_observations=(
+                                _prompt_observations
+                                if _prompt_observations is not None
+                                else borrowed_prompt_observations(observations)
+                            ),
                         )
                     self._require_binding_observation_current(
                         observations[key], result_release=result_release, admitted_run=admitted_run
@@ -345,9 +378,16 @@ class PreparedRemoteFunctionTool:
             raise RemoteFunctionToolUnavailable("remote_tool_preparation_unavailable") from None
 
     def _binding_observation(
-        self, *, maintenance=False, result_release=False, admitted_run=False,
-        _storage_session=None, _transaction_scope=None, _source_inputs=None,
-        _prompt_observations=None, _with_authorization=False,
+        self,
+        *,
+        maintenance=False,
+        result_release=False,
+        admitted_run=False,
+        _storage_session=None,
+        _transaction_scope=None,
+        _source_inputs=None,
+        _prompt_observations=None,
+        _with_authorization=False,
     ):
         if _with_authorization and (not admitted_run or result_release or _storage_session is None):
             raise ValueError("A tool resource must be acquired in its admitted Run read.")
@@ -358,7 +398,8 @@ class PreparedRemoteFunctionTool:
             item = self._catalog._saved_result_source_observation_at(
                 *arguments,
                 readiness_revision=self._readiness_revision,
-                _storage_session=_storage_session, _transaction_scope=_transaction_scope,
+                _storage_session=_storage_session,
+                _transaction_scope=_transaction_scope,
                 **({} if _source_inputs is None else {"_source_inputs": _source_inputs}),
                 **locator,
                 _prompt_observations=_prompt_observations,
@@ -369,7 +410,8 @@ class PreparedRemoteFunctionTool:
                 *arguments,
                 maintenance=maintenance,
                 readiness_revision=self._readiness_revision,
-                _storage_session=_storage_session, _transaction_scope=_transaction_scope,
+                _storage_session=_storage_session,
+                _transaction_scope=_transaction_scope,
                 **({} if _source_inputs is None else {"_source_inputs": _source_inputs}),
                 **locator,
                 _prompt_observations=_prompt_observations,
@@ -381,7 +423,8 @@ class PreparedRemoteFunctionTool:
                 *arguments,
                 maintenance=maintenance,
                 readiness_revision=self._readiness_revision,
-                _storage_session=_storage_session, _transaction_scope=_transaction_scope,
+                _storage_session=_storage_session,
+                _transaction_scope=_transaction_scope,
                 **({} if _source_inputs is None else {"_source_inputs": _source_inputs}),
                 **locator,
                 _prompt_observations=_prompt_observations,
@@ -410,7 +453,8 @@ class PreparedRemoteFunctionTool:
             item.journal.record.payload["operation_id"] != self._operation_id
             or item.readiness_revision != self._readiness_revision
             or item.generation is not self._route._runtime_snapshot
-            or item.selection.source_binding.payload["owner_plugin_id"] != self._source_owner_plugin_id
+            or item.selection.source_binding.payload["owner_plugin_id"]
+            != self._source_owner_plugin_id
             or type(self._review_destination) is not str
             or self._review_destination != item.selection.endpoint_projection.payload["endpoint"]
         ):
@@ -501,8 +545,9 @@ def prepare_remote_function_tools(
 ) -> tuple[PreparedRemoteFunctionTool, ...]:
     """Validate selections in catalog groups; retain existing witness/cutoff on recheck."""
     try:
-        return _prepare_remote_tools(catalog, bindings, home, roots, mounted, _retained,
-                                     _storage_session)
+        return _prepare_remote_tools(
+            catalog, bindings, home, roots, mounted, _retained, _storage_session
+        )
     except RemoteCatalogObservationChanged:
         raise RemoteFunctionToolCatalogChanged("profile_tools_changed") from None
     except RemoteCatalogReadinessExpired, RemoteFunctionToolPreparationExpired:
@@ -549,7 +594,10 @@ def _prepare_remote_tools(catalog, bindings, home, roots, mounted, retained, sto
         )
         if key not in observations:
             observations[key] = catalog._saved_binding_observation_at(
-                revision, key[1], maintenance=True, readiness_revision=key[2],
+                revision,
+                key[1],
+                maintenance=True,
+                readiness_revision=key[2],
                 _storage_session=storage_session,
                 **saved_source_locator(catalog, value),
                 _selected_definitions=selections[(revision, key[1])],
@@ -649,16 +697,25 @@ def _require_saved_binding_metadata(binding, observation):
         raise ValueError
 
 
-_TRANSFER_IMPLEMENTATIONS = tuple((name, getattr(PreparedRemoteFunctionTool, name)) for name in (
-    "_require_admitted_run_current_with_observations", "_require_source_current",
-    "_binding_observation", "_require_binding_observation_current", "_require_route_current",
-))
+_TRANSFER_IMPLEMENTATIONS = tuple(
+    (name, getattr(PreparedRemoteFunctionTool, name))
+    for name in (
+        "_require_admitted_run_current_with_observations",
+        "_require_source_current",
+        "_binding_observation",
+        "_require_binding_observation_current",
+        "_require_route_current",
+    )
+)
 
 
-_PUBLIC_CONTEXT_METHODS = (*_TRANSFER_IMPLEMENTATIONS, (
-    "_require_result_release_with_observations",
-    PreparedRemoteFunctionTool._require_result_release_with_observations,
-))
+_PUBLIC_CONTEXT_METHODS = (
+    *_TRANSFER_IMPLEMENTATIONS,
+    (
+        "_require_result_release_with_observations",
+        PreparedRemoteFunctionTool._require_result_release_with_observations,
+    ),
+)
 
 
 def _public_context_original(live, selected, sources):
@@ -676,33 +733,58 @@ def _public_context_original(live, selected, sources):
 
     from .saved_observations import public_materializers_original
 
-    if (not _original_dispatch(live, currentness.FunctionToolRunCurrentness,
-                               (*currentness._REVALIDATION_IMPLEMENTATIONS, *currentness._INVOCATION_IMPLEMENTATIONS))
-            or not _original_dispatch(selected, selected_currentness.SelectedFunctionToolCurrentness,
-                                      selected_currentness._PUBLIC_CONTEXT_DISPATCH)):
+    if not _original_dispatch(
+        live,
+        currentness.FunctionToolRunCurrentness,
+        (*currentness._REVALIDATION_IMPLEMENTATIONS, *currentness._INVOCATION_IMPLEMENTATIONS),
+    ) or not _original_dispatch(
+        selected,
+        selected_currentness.SelectedFunctionToolCurrentness,
+        selected_currentness._PUBLIC_CONTEXT_DISPATCH,
+    ):
         return False
-    if (not _original_dispatch(selected.storage, persistence.RunStorage, persistence._PUBLIC_CURRENTNESS_DISPATCH)
-            or not selected.storage.public_catalog_composition_supported()
-            or not public_materializers_original() or selected._remote_context is not None or live._memory is not None
-            or not _original_dispatch(live._computer, computer.SequentialComputerCurrentnessProof,
-                                      computer._CURRENTNESS_INSPECTION_IMPLEMENTATIONS)
-            or not original_profile_configuration(live._profile)
-            or (selected_currentness._require_typed_authorizations, services.require_profile_tool_services)
-            != selected_currentness._PUBLIC_CONTEXT_AUTHORIZATION):
+    if (
+        not _original_dispatch(
+            selected.storage, persistence.RunStorage, persistence._PUBLIC_CURRENTNESS_DISPATCH
+        )
+        or not selected.storage.public_catalog_composition_supported()
+        or not public_materializers_original()
+        or selected._remote_context is not None
+        or live._memory is not None
+        or not _original_dispatch(
+            live._computer,
+            computer.SequentialComputerCurrentnessProof,
+            computer._CURRENTNESS_INSPECTION_IMPLEMENTATIONS,
+        )
+        or not original_profile_configuration(live._profile)
+        or (
+            selected_currentness._require_typed_authorizations,
+            services.require_profile_tool_services,
+        )
+        != selected_currentness._PUBLIC_CONTEXT_AUTHORIZATION
+    ):
         return False
     profile = live._profile
-    if (type(profile.remote_tools) is not tuple
-            or any(not _original_dispatch(item, PreparedRemoteFunctionTool, _PUBLIC_CONTEXT_METHODS)
-                   for item in profile.remote_tools)):
+    if type(profile.remote_tools) is not tuple or any(
+        not _original_dispatch(item, PreparedRemoteFunctionTool, _PUBLIC_CONTEXT_METHODS)
+        for item in profile.remote_tools
+    ):
         return False
-    bindings = tuple(item for item in profile.record.document.function_tool_bindings.bindings
-                     if item.digest in sources)
+    bindings = tuple(
+        item
+        for item in profile.record.document.function_tool_bindings.bindings
+        if item.digest in sources
+    )
     tools = tuple(item for item in profile.remote_tools if item.binding.digest in sources)
     return (
-        bool(sources) and len(bindings) == len(tools) == len(sources)
-        and all(item.payload["source_class"] == "remote_mcp"
-                and item.payload["authentication_class"] == "none"
-                and item.payload["schema_version"] == 1 for item in bindings)
+        bool(sources)
+        and len(bindings) == len(tools) == len(sources)
+        and all(
+            item.payload["source_class"] == "remote_mcp"
+            and item.payload["authentication_class"] == "none"
+            and item.payload["schema_version"] == 1
+            for item in bindings
+        )
     )
 
 
@@ -731,19 +813,34 @@ def prepare_public_context_sources(live, selected, sources):
         if tool.binding.digest not in sources:
             continue
         catalog, value = tool._catalog, tool.binding.payload
-        captured = _capture_public_saved(catalog, generation, value["source_id"], tool._readiness_revision)
+        captured = _capture_public_saved(
+            catalog, generation, value["source_id"], tool._readiness_revision
+        )
         if captured is NotImplemented:
             return None
-        if (tool._route._runtime_snapshot is not generation
-                or catalog._mounted is not profile.mounted_runtime
-                or catalog._provider is not selected.storage.provider):
+        if (
+            tool._route._runtime_snapshot is not generation
+            or catalog._mounted is not profile.mounted_runtime
+            or catalog._provider is not selected.storage.provider
+        ):
             return None
-        selector = PublicCatalogSelector(value["source_id"], value["observed_catalog_revision"],
-                                         tool._readiness_revision, value["remote_client_options_snapshot_id"],
-                                         tool._selected_definitions)
+        selector = PublicCatalogSelector(
+            value["source_id"],
+            value["observed_catalog_revision"],
+            tool._readiness_revision,
+            value["remote_client_options_snapshot_id"],
+            tool._selected_definitions,
+        )
         entries.append((tool, captured, selector))
-    return _PublicContextSources(live, selected, sources, tuple(entries), inputs,
-                                 time.time_ns() // 1_000_000, time.monotonic_ns())
+    return _PublicContextSources(
+        live,
+        selected,
+        sources,
+        tuple(entries),
+        inputs,
+        time.time_ns() // 1_000_000,
+        time.monotonic_ns(),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -774,21 +871,38 @@ class _PublicContextSources:
         if any(tool is not entry[0] for tool, entry in zip(tools, self.entries, strict=True)):
             return NotImplemented
         for tool, captured, selector in self.entries:
-            current = _capture_public_saved(tool._catalog, profile.agent.generation,
-                                            selector.source_id, selector.readiness_revision)
-            if (current is NotImplemented or current[0] is not captured[0]
-                    or current[1] is not captured[1] or current[2] != captured[2]):
+            current = _capture_public_saved(
+                tool._catalog,
+                profile.agent.generation,
+                selector.source_id,
+                selector.readiness_revision,
+            )
+            if (
+                current is NotImplemented
+                or current[0] is not captured[0]
+                or current[1] is not captured[1]
+                or current[2] != captured[2]
+            ):
                 return NotImplemented
         try:
             with runtime.namespace_observation(facts.runtime_changes) as namespace:
-                namespace.consume(home=profile.home, roots=profile.source_roots,
-                                  mounted=profile.mounted_runtime, selected=(), strict=True)
+                namespace.consume(
+                    home=profile.home,
+                    roots=profile.source_roots,
+                    mounted=profile.mounted_runtime,
+                    selected=(),
+                    strict=True,
+                )
         except _MountedRuntimeNamespaceChanged:
             return NotImplemented
         with runtime.namespace_observation(facts.runtime_changes) as namespace:
             self.selected._require_participant_callbacks(
-                self.live, facts.delegation, self.sources, runtime_observation=namespace,
-                resolve_computer=False, public_catalogs=(self, facts, runtime),
+                self.live,
+                facts.delegation,
+                self.sources,
+                runtime_observation=namespace,
+                resolve_computer=False,
+                public_catalogs=(self, facts, runtime),
             )
         return True
 
@@ -798,14 +912,28 @@ class _PublicContextSources:
         values = dict(zip(self.selectors, facts.public_catalogs, strict=True))
         result = {}
         for tool, captured, selector in self.entries:
-            key = (tool._catalog, selector.revision, selector.snapshot_id,
-                   selector.readiness_revision, selector.selected_definitions, True, False)
+            key = (
+                tool._catalog,
+                selector.revision,
+                selector.snapshot_id,
+                selector.readiness_revision,
+                selector.selected_definitions,
+                True,
+                False,
+            )
             if key not in result:
                 with runtime.namespace_observation(facts.runtime_changes) as namespace:
                     item, _ = _materialize_public_saved(
-                        tool._catalog, selector.snapshot_id, generation=self.live._profile.agent.generation,
-                        facts=values[selector], captured=captured, source_inputs=self.inputs,
-                        namespace=namespace, maintenance=True, anchor_ms=self.anchor_ms, anchor_ns=self.anchor_ns,
+                        tool._catalog,
+                        selector.snapshot_id,
+                        generation=self.live._profile.agent.generation,
+                        facts=values[selector],
+                        captured=captured,
+                        source_inputs=self.inputs,
+                        namespace=namespace,
+                        maintenance=True,
+                        anchor_ms=self.anchor_ms,
+                        anchor_ns=self.anchor_ns,
                     )
                 result[key] = item
         return result

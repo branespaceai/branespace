@@ -48,7 +48,7 @@ def _await(self, owner, service, claimed, wake):
         observed = wake.checkpoint()
         try:
             settled = _settle_cancellation(service, claimed)
-        except (CoreStorageUnavailable, TransactionScopeError):
+        except CoreStorageUnavailable, TransactionScopeError:
             self._require_initial_wait_current(owner)
             wake.failed()
             _wait(wake, observed, owner)
@@ -103,8 +103,11 @@ def _deadline(owner):
     expires = prepared.prepare_result.plan.payload["challenge_expires_at"]
     remaining = (datetime.fromisoformat(expires) - datetime.now(UTC)).total_seconds()
     for tool in prepared.profile.remote_tools:
-        remaining = min(remaining, (tool._cutoff_ns - time.monotonic_ns()) / 1e9,
-                        tool._expires_at_epoch_ms / 1000 - time.time())
+        remaining = min(
+            remaining,
+            (tool._cutoff_ns - time.monotonic_ns()) / 1e9,
+            tool._expires_at_epoch_ms / 1000 - time.time(),
+        )
     return time.monotonic() + max(0, remaining)
 
 
@@ -119,14 +122,17 @@ def _settle_cancellation(service, claimed):
 
     _require_claimed_record(claimed, generation_id=claimed.claimed_generation_id)
     _timestamp_milliseconds(service._clock())
-    with personal_turn_session(service._execution, readonly=True,
-                               profiles=(claimed.execution_profile,)) as phase:
+    with personal_turn_session(
+        service._execution, readonly=True, profiles=(claimed.execution_profile,)
+    ) as phase:
         current = phase.turns.get(claimed.turn_id)
         if current is not None and current.state is AgentSessionTurnState.RUNNING:
-            _require_current_claim(current, claimed=claimed,
-                                   generation_id=claimed.claimed_generation_id)
+            _require_current_claim(
+                current, claimed=claimed, generation_id=claimed.claimed_generation_id
+            )
             return None
     # A cancellation still has to be observed again and settled in its writer.
     return service.settle_requested_cancellation(
-        claimed=claimed, generation_id=claimed.claimed_generation_id,
+        claimed=claimed,
+        generation_id=claimed.claimed_generation_id,
     )

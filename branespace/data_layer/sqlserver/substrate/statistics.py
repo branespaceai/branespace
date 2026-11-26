@@ -92,8 +92,13 @@ class SQLServerNativeStatsRepository:
         with owner.coherent_read():
             owner.require_readable(connection)
             if self._connections is not None and self._revision is not None:
-                read_current_admission(connection, owner, expected_identity=self._identity,
-                                       expected_revision=self._revision, expected_history=self._history)
+                read_current_admission(
+                    connection,
+                    owner,
+                    expected_identity=self._identity,
+                    expected_revision=self._revision,
+                    expected_history=self._history,
+                )
                 return
             if self._revision is not None:
                 require_selected_revision(connection, self._revision, transactions=owner)
@@ -226,10 +231,18 @@ class SQLServerNativeStatsRepository:
         requested = json.dumps(
             [{"root_id": s.invocation_id, "job_id": s.job_id, "run_id": s.run_id} for s in scopes]
         )
-        parameters = dict(usage_requested=requested, input_metric=INPUT_TOKENS, output_metric=OUTPUT_TOKENS)
+        parameters = dict(
+            usage_requested=requested, input_metric=INPUT_TOKENS, output_metric=OUTPUT_TOKENS
+        )
         if self._stats_reader is not None:
-            return admitted_run_usage(self, scopes, dialect="sqlserver", ctes=AGENT_RUN_CTES,
-                                      totals=AGENT_RUN_TOTALS, parameters=parameters)
+            return admitted_run_usage(
+                self,
+                scopes,
+                dialect="sqlserver",
+                ctes=AGENT_RUN_CTES,
+                totals=AGENT_RUN_TOTALS,
+                parameters=parameters,
+            )
         with self._read() as connection:
             records = native_rows(connection, AGENT_RUN_QUERY, parameters)
             return aggregate_usage(scopes, records, indexed=True)

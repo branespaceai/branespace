@@ -26,15 +26,16 @@ _KEY = (
 
 PROFILE_EVENT_MATCH = (
     'JSON_EXISTS(payload_json, \'$?(@.preset_id.type() == "string" && @.preset_id == '
-        '$identity)\' PASSING w.preset_id AS "identity")'
+    '$identity)\' PASSING w.preset_id AS "identity")'
 )
 
 
 def _currents(store, identities):
     return iter_current_profiles(
-        store, identities, dialect='oracle', event_match=(
-            PROFILE_EVENT_MATCH
-        ),
+        store,
+        identities,
+        dialect="oracle",
+        event_match=(PROFILE_EVENT_MATCH),
         event_decoder=_event,
     )
 

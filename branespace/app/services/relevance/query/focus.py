@@ -80,10 +80,14 @@ def read_completed_relevance_focus(
         if source_storage is not None:
             if source_storage.history != expected_history:
                 raise CoreStorageUnavailable("Focus observation belongs to another history.")
-            count, revision, feedback_revision = _snapshot_focus_values(source_storage, focus_session_id)
+            count, revision, feedback_revision = _snapshot_focus_values(
+                source_storage, focus_session_id
+            )
         else:
             count, revision, feedback_revision = _read_focus_values(
-                storage_provider, expected_history, focus_session_id,
+                storage_provider,
+                expected_history,
+                focus_session_id,
             )
         if count == 0:
             raise RelevanceCompletedFocusEmpty("conversation has no eligible messages")
@@ -159,8 +163,10 @@ def _snapshot_focus_values(owner, focus_session_id):
 def _closed_focus_values(storage_provider, expected_history, focus_session_id):
     # Initial/unpinned compatibility callers and restored history retain the
     # original reader. This choice happens before any fixed acquisition.
-    if (expected_history is None
-            or expected_history.history_id != expected_history.identity.history_id):
+    if (
+        expected_history is None
+        or expected_history.history_id != expected_history.identity.history_id
+    ):
         return _generic_focus_values(storage_provider, expected_history, focus_session_id)
     request = RelevanceCompletedFocusRequest(expected_history, focus_session_id)
     facts = storage_provider.relevance_completed_focus_facts(request)

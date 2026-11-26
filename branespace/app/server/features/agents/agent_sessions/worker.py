@@ -229,12 +229,16 @@ class AgentSessionWorker:
         """A committed submission can go straight to the current FIFO claim writer."""
         loop = self._event_loop
         if not self._stopping and loop is not None and loop.is_running():
-            wake = (self._work_poll.wake if self._work_poll is not None
-                    else lambda: loop.call_soon_threadsafe(self._wake.set))
+            wake = (
+                self._work_poll.wake
+                if self._work_poll is not None
+                else lambda: loop.call_soon_threadsafe(self._wake.set)
+            )
             self._queued_offers.offer(turn_id, wake)
 
     def notify_cancellation(self, *, session_id, turn_id):
         """Deliver an acknowledged local request to this exact running turn."""
+
         def signal():
             key = (session_id, turn_id)
             if key in self._active_turns:
@@ -301,7 +305,7 @@ class AgentSessionWorker:
             try:
                 try:
                     claimed = await asyncio.to_thread(self._poll_next_turn, notified=notified)
-                except (AgentSessionUnavailable, CoreStorageUnavailable):
+                except AgentSessionUnavailable, CoreStorageUnavailable:
                     failed = True
             except BaseException:
                 self._active_claims -= 1
@@ -338,9 +342,14 @@ class AgentSessionWorker:
                     if callable(consume):
                         consume()
                 claimed, more = claim(
-                    generation_id=self._generation_id, _return_backlog=True,
-                    _work_observed=bool(queued_offer or self._queue_may_have_work
-                                        or observed is not None and observed.queued_turns),
+                    generation_id=self._generation_id,
+                    _return_backlog=True,
+                    _work_observed=bool(
+                        queued_offer
+                        or self._queue_may_have_work
+                        or observed is not None
+                        and observed.queued_turns
+                    ),
                 )
             else:
                 claimed = claim(generation_id=self._generation_id)
@@ -390,13 +399,18 @@ class AgentSessionWorker:
                     raise AgentSessionUnavailable("Contextual input authority is unavailable.")
                 materialization_authority = factory(claimed=claimed)
             read = self._service.read_submitted_request_blocks
-            checked = (claimed.execution_profile == AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE
-                       and not claimed.attachments and materialization_authority is None
-                       and getattr(read, "__func__", None) is _READ_SUBMISSION
-                       and getattr(self._service.settle_requested_cancellation, "__func__", None)
-                       is _SETTLE_CANCELLATION)
+            checked = (
+                claimed.execution_profile == AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE
+                and not claimed.attachments
+                and materialization_authority is None
+                and getattr(read, "__func__", None) is _READ_SUBMISSION
+                and getattr(self._service.settle_requested_cancellation, "__func__", None)
+                is _SETTLE_CANCELLATION
+            )
             result = await asyncio.to_thread(
-                read, claimed=claimed, generation_id=self._generation_id,
+                read,
+                claimed=claimed,
+                generation_id=self._generation_id,
                 authority_revalidator=materialization_authority,
                 **({"_include_cancellation": True} if checked else {}),
             )
@@ -416,7 +430,8 @@ class AgentSessionWorker:
             try:
                 settled = await asyncio.to_thread(
                     self._service.settle_requested_cancellation,
-                    claimed=claimed, generation_id=self._generation_id,
+                    claimed=claimed,
+                    generation_id=self._generation_id,
                 )
             except AgentSessionConflict, AgentSessionUnavailable:
                 return
@@ -471,12 +486,15 @@ class AgentSessionWorker:
 
         def invoke():
             with ExitStack() as lifetime:
+
                 def read_history(authority_revalidator):
                     nonlocal selected_history
                     source = self._service.read_bounded_conversation_history(
-                        claimed=claimed, generation_id=self._generation_id,
+                        claimed=claimed,
+                        generation_id=self._generation_id,
                         authority_revalidator=authority_revalidator,
-                        context_activity_sink=core_activity_sink, _prompt_lifetime=lifetime,
+                        context_activity_sink=core_activity_sink,
+                        _prompt_lifetime=lifetime,
                     )
                     selected_history = getattr(source, "selected_turns", ())
                     return source
@@ -526,11 +544,15 @@ class AgentSessionWorker:
             try:
                 completion = self._service.complete_turn
                 history = {}
-                if (getattr(completion, "__func__", None) is AgentSessionService.complete_turn
-                        and type(selected_history) is tuple and selected_history):
+                if (
+                    getattr(completion, "__func__", None) is AgentSessionService.complete_turn
+                    and type(selected_history) is tuple
+                    and selected_history
+                ):
                     history["_selected_history"] = selected_history
                 await asyncio.to_thread(
-                    completion, **history,
+                    completion,
+                    **history,
                     claimed=claimed,
                     generation_id=self._generation_id,
                     response_payload=projection.response_payload,

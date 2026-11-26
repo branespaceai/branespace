@@ -170,8 +170,13 @@ class OraclePersonalTurnStore:
     def inspect_local(self, turn_id, *, principal_scope, allowed_profiles, scope=None):
         from branespace.data_layer.agent_custody.turns.personal_reads import inspect_local_turn
 
-        return inspect_local_turn(self, turn_id, principal_scope=principal_scope,
-                                  allowed_profiles=allowed_profiles, scope=scope)
+        return inspect_local_turn(
+            self,
+            turn_id,
+            principal_scope=principal_scope,
+            allowed_profiles=allowed_profiles,
+            scope=scope,
+        )
 
     def get(self, turn_id, *, principal_scope, allowed_profiles, scope=None):
         with self._snapshot(principal_scope, allowed_profiles, scope) as current:
@@ -323,7 +328,9 @@ class OraclePersonalTurnStore:
                         selected.append(record)
                         selected.sort(key=lambda item: item.accepted_event_sequence)
                         del selected[limit:]
-                self._no_work_proof.stage_frontier(observed, transactions=self._transactions, scope=scope)
+                self._no_work_proof.stage_frontier(
+                    observed, transactions=self._transactions, scope=scope
+                )
                 return tuple(selected)
             proof = self._no_work_proof if reuse_idle else None
             if proof is not None and not proof.eligible(scope):
@@ -351,7 +358,9 @@ class OraclePersonalTurnStore:
                     witness, _ = self._idle_selection(principal_scope, allowed_profiles, current)
                 proof.stage(witness)
             if observed is not None:
-                self._no_work_proof.stage_frontier(observed, transactions=self._transactions, scope=scope)
+                self._no_work_proof.stage_frontier(
+                    observed, transactions=self._transactions, scope=scope
+                )
             return tuple(selected)
 
     def next_queued(self, *, principal_scope, allowed_profiles, scope=None):
@@ -474,11 +483,18 @@ class OraclePersonalTurnStore:
         ownership = self._ownership.get_owned(conversation_id, principal_scope)
         if ownership is None:
             raise AgentSessionTurnValidationError("Conversation is outside the private scope.")
-        selectors = dict(conversation_id=conversation_id, after_sequence=after_sequence,
-                         before_sequence=before_sequence, limit=limit, terminal=terminal)
+        selectors = dict(
+            conversation_id=conversation_id,
+            after_sequence=after_sequence,
+            before_sequence=before_sequence,
+            limit=limit,
+            terminal=terminal,
+        )
         records = NotImplemented
         if type(self._read_adapter) is PersonalTurnReadAdapter:
-            records = self._read_adapter.acquire_page(self, principal_scope, current, ownership, **selectors)
+            records = self._read_adapter.acquire_page(
+                self, principal_scope, current, ownership, **selectors
+            )
         if records is NotImplemented:
             records = tuple(
                 self._read_inventory_record(row["turn_id"], principal_scope, current, ownership)
@@ -522,7 +538,13 @@ class OraclePersonalTurnStore:
 
         with self._snapshot(principal_scope, allowed_profiles, scope) as current:
             return read_history_page(
-                self, conversation_id, before_sequence, limit, principal_scope, allowed_profiles, current
+                self,
+                conversation_id,
+                before_sequence,
+                limit,
+                principal_scope,
+                allowed_profiles,
+                current,
             )
 
     def list_for_conversation(
@@ -570,25 +592,54 @@ class OraclePersonalTurnStore:
     def publish_turn_message(self, registry, content_store, events, message, fields, **transition):
         from branespace.data_layer.agent_custody.turns.transitions import publish_turn_message
 
-        return publish_turn_message(self, registry, content_store, events, message, fields, **transition)
+        return publish_turn_message(
+            self, registry, content_store, events, message, fields, **transition
+        )
 
     publish_reserved_queued_turn = publish_turn_message
     publish_queued_turn_answer = publish_turn_message
     publish_constructed_turn_message = publish_turn_message
 
-    def append_queued_acceptance(self, events, fields, values, *, principal_scope, allowed_profiles, scope):
+    def append_queued_acceptance(
+        self, events, fields, values, *, principal_scope, allowed_profiles, scope
+    ):
         from branespace.data_layer.agent_custody.turns.transitions import append_queued_acceptance
 
-        return append_queued_acceptance(self, events, fields, values, principal_scope=principal_scope,
-                                        allowed_profiles=allowed_profiles, scope=scope)
+        return append_queued_acceptance(
+            self,
+            events,
+            fields,
+            values,
+            principal_scope=principal_scope,
+            allowed_profiles=allowed_profiles,
+            scope=scope,
+        )
 
     def append_transition(
-        self, events, previous, fields, timestamp, *, reason, principal_scope, allowed_profiles, scope
+        self,
+        events,
+        previous,
+        fields,
+        timestamp,
+        *,
+        reason,
+        principal_scope,
+        allowed_profiles,
+        scope,
     ):
         from branespace.data_layer.agent_custody.turns.transitions import append_transition
 
-        return append_transition(self, events, previous, fields, timestamp, reason=reason,
-                                 principal_scope=principal_scope, allowed_profiles=allowed_profiles, scope=scope)
+        return append_transition(
+            self,
+            events,
+            previous,
+            fields,
+            timestamp,
+            reason=reason,
+            principal_scope=principal_scope,
+            allowed_profiles=allowed_profiles,
+            scope=scope,
+        )
 
     def insert_queued(
         self, record, *, principal_scope, allowed_profiles, scope, attachment_relation_ids=()
@@ -598,7 +649,10 @@ class OraclePersonalTurnStore:
             self._require_selected(record, allowed_profiles)
             reader = self._read_adapter
             if type(reader) is not PersonalTurnReadAdapter or not reader.require_new_acceptance(
-                self, record, principal_scope, current,
+                self,
+                record,
+                principal_scope,
+                current,
             ):
                 self._validate(record, self._facts(record.turn_id), principal_scope, current)
             with repository_write(self, scope, prompt_unchanged=("catalog", "authorization")):
@@ -637,9 +691,14 @@ class OraclePersonalTurnStore:
                 before_sequence=values["event_sequence"],
             )
             self._require_selected(previous, allowed_profiles)
-            with repository_write(
-                self, scope, prompt_unchanged=("catalog", "authorization"),
-            ), self._atomic_projection():
+            with (
+                repository_write(
+                    self,
+                    scope,
+                    prompt_unchanged=("catalog", "authorization"),
+                ),
+                self._atomic_projection(),
+            ):
                 result = getattr(self._turns, method)(**values)
                 return acknowledge_personal_write(self, result, principal_scope, current)
 

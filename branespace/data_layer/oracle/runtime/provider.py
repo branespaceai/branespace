@@ -104,7 +104,8 @@ def compose_core_storage(context):
             connection_owner=connections,
         ),
         statistics=OracleNativeStatsRepository(
-            runtime, stats_reader=provider,
+            runtime,
+            stats_reader=provider,
             expected_identity=revision.identity,
             expected_revision=revision,
             expected_history=context.history,

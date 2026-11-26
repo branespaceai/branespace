@@ -256,7 +256,10 @@ def check_native_tool_compatibility(
                 raise ValueError("native tool check response invalid")
 
         report_failure, report_unsettled_rejection = check_result_reporter(
-            home=app_home, storage_provider=storage_provider, history=history, envelope=envelope,
+            home=app_home,
+            storage_provider=storage_provider,
+            history=history,
+            envelope=envelope,
             connection_type_id=route.authority.connection_type_id,
         )
         result = _invoke_provider_handler_membrane(

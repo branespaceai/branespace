@@ -56,10 +56,17 @@ class ChannelConversationHostTests(unittest.TestCase):
             profile = submission.fixture.FunctionToolProfilePreparationTests
             options = submission.fixture.options_fixture
             with (
-                patch.object(startup.model_fixture, "WORKER_SOURCE", startup.worker_fixture.WORKER_SOURCE),
-                patch.object(options, "_install", with_context_install(
-                    options._install, expand_tool_result=False,
-                )),
+                patch.object(
+                    startup.model_fixture, "WORKER_SOURCE", startup.worker_fixture.WORKER_SOURCE
+                ),
+                patch.object(
+                    options,
+                    "_install",
+                    with_context_install(
+                        options._install,
+                        expand_tool_result=False,
+                    ),
+                ),
                 patch.object(profile, "harness", with_context_profile(profile.harness)),
             ):
                 f.setUp()
@@ -111,13 +118,19 @@ class ChannelConversationHostTests(unittest.TestCase):
 
         @contextmanager
         def observe_transport(publications, **coordinates):
-            if type(publications) is tuple and len(publications) == 1 and publications[0] is calls.participant:
+            if (
+                type(publications) is tuple
+                and len(publications) == 1
+                and publications[0] is calls.participant
+            ):
                 yield observed_transport
             else:
                 with observe_real(publications, **coordinates) as observed:
                     yield observed
 
-        self.enterContext(patch.object(channel_setup, "observe_runtime_publications", observe_transport))
+        self.enterContext(
+            patch.object(channel_setup, "observe_runtime_publications", observe_transport)
+        )
         self.enterContext(
             patch.object(
                 calls,
@@ -286,10 +299,14 @@ class ChannelConversationHostTests(unittest.TestCase):
 
         with (
             patch.object(profile, "harness", with_memory),
-            patch.object(startup.worker_fixture, "WORKER_SOURCE", memory_fixture.WORKER.replace(
-                "layout=handles + base",
-                "layout=(*context.conversation_history_handles, *handles, *base)",
-            )),
+            patch.object(
+                startup.worker_fixture,
+                "WORKER_SOURCE",
+                memory_fixture.WORKER.replace(
+                    "layout=handles + base",
+                    "layout=(*context.conversation_history_handles, *handles, *base)",
+                ),
+            ),
         ):
             f, host, texts = self.fixture()
         return f, host, texts, logs[0]

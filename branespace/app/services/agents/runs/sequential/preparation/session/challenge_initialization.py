@@ -247,7 +247,8 @@ def _capture_sequential_run_consumption_authority_snapshot(
             _require_unbound_turn_in_session(session, function_tool_consent)
         lifecycle_store = session.lifecycle
         lifecycles, statuses = _current_participant_facts(
-            lifecycle_store, tuple(item.activation.plugin_id for item in normalized_activations),
+            lifecycle_store,
+            tuple(item.activation.plugin_id for item in normalized_activations),
         )
         participant_snapshots = tuple(
             _capture_participant_snapshot(
@@ -259,7 +260,8 @@ def _capture_sequential_run_consumption_authority_snapshot(
         )
         grant_store = session.scoped_permissions
         current_grants = _read_consumption_grants(
-            grant_store, tuple(expectation.grant for expectation in normalized_grants),
+            grant_store,
+            tuple(expectation.grant for expectation in normalized_grants),
         )
         grant_snapshots = tuple(
             _capture_grant_snapshot(
@@ -604,7 +606,10 @@ def _invalidate_challenge_if_consumption_authority_changed_in_current_transactio
 
         try:
             _require_current_in_writer(
-                consent, storage=storage, scope=scope, provider=sealed.storage_provider,
+                consent,
+                storage=storage,
+                scope=scope,
+                provider=sealed.storage_provider,
                 now=datetime.fromisoformat(transitioned_at),
             )
             _require_unbound_turn_in_session(storage, consent)
@@ -650,7 +655,8 @@ def _consumption_authority_drift_in_current_transaction(
         storage.scoped_permissions,
     )
     lifecycles, statuses = _current_participant_facts(
-        lifecycle_store, tuple(item.activation.plugin_id for item in sealed.participants),
+        lifecycle_store,
+        tuple(item.activation.plugin_id for item in sealed.participants),
     )
     for participant in sealed.participants:
         lifecycle = lifecycles.get(participant.activation.plugin_id)
@@ -665,7 +671,8 @@ def _consumption_authority_drift_in_current_transaction(
             return participant.invalidation_code
 
     current_grants = _read_consumption_grants(
-        grant_store, tuple(expected.record.to_grant() for expected in sealed.grants),
+        grant_store,
+        tuple(expected.record.to_grant() for expected in sealed.grants),
     )
     for expected, current in zip(sealed.grants, current_grants, strict=True):
         if current != expected.record:
@@ -686,13 +693,16 @@ def _read_consumption_grants(grant_store: AuthorityScopedPermissions, grants):
         if type(records) is not tuple or len(records) != len(grants):
             raise ValueError("Consumption grant projection set is incomplete.")
         return records
-    return tuple(grant_store.get(
-        caller_plugin_id=grant.caller_plugin_id,
-        capability_name=grant.capability_name,
-        risk_class=grant.risk_class,
-        authority_scope_schema_id=grant.authority_scope_schema_id,
-        authority_scope_digest=grant.authority_scope_digest,
-    ) for grant in grants)
+    return tuple(
+        grant_store.get(
+            caller_plugin_id=grant.caller_plugin_id,
+            capability_name=grant.capability_name,
+            risk_class=grant.risk_class,
+            authority_scope_schema_id=grant.authority_scope_schema_id,
+            authority_scope_digest=grant.authority_scope_digest,
+        )
+        for grant in grants
+    )
 
 
 def _require_function_tool_consent(value, *, binding_digest, physical_resource_lock_id):
@@ -765,17 +775,22 @@ def _require_initialization_turn_readback(*, challenge, authority, storage_phase
             read_bound_function_tool_turn_in_session,
         )
 
-        if (storage_phase.owner.provider is not authority.storage_provider
-                or storage_phase.owner.history != authority.history):
+        if (
+            storage_phase.owner.provider is not authority.storage_provider
+            or storage_phase.owner.history != authority.history
+        ):
             raise ValueError("initialization confirmation belongs to another owner")
         return read_bound_function_tool_turn_in_session(
-            consent=authority.function_tool_consent, challenge=challenge,
+            consent=authority.function_tool_consent,
+            challenge=challenge,
             storage=storage_phase.session,
         )
 
 
 def _strict_sequential_run_challenge_readback(
-    *, expected: SequentialRunSupervisedChallenge, storage_phase: RunStoragePhase,
+    *,
+    expected: SequentialRunSupervisedChallenge,
+    storage_phase: RunStoragePhase,
 ) -> SequentialRunSupervisedChallenge:
     storage_phase.require(scope=None)
     current = storage_phase.session.sequential_challenges.get(expected.challenge_id)

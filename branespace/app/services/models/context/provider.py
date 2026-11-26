@@ -111,11 +111,14 @@ def read_compaction_selection(*, session, runtime, record):
     if (reason := compaction_configuration_error(runtime, record.document)) is not None:
         raise ContextBudgetError(reason)
     _, activation = compaction_binding(
-        runtime, record.document.compaction_provider_id,
+        runtime,
+        record.document.compaction_provider_id,
         record.document.compaction_provider_plugin_id,
     )
     return compaction_selection_from_settings(
-        runtime=runtime, record=record, settings=session.settings.get(plugin_id=activation.plugin_id),
+        runtime=runtime,
+        record=record,
+        settings=session.settings.get(plugin_id=activation.plugin_id),
     )
 
 
@@ -210,11 +213,16 @@ class BoundCompactionProvider:
         self.profile_record = context_owner.compaction_record()
         document = self.profile_record.document
         self.provider_id, self.plugin_id = (
-            document.compaction_provider_id, document.compaction_provider_plugin_id,
+            document.compaction_provider_id,
+            document.compaction_provider_plugin_id,
         )
-        self.handler, self.activation = compaction_binding(runtime, self.provider_id, self.plugin_id)
+        self.handler, self.activation = compaction_binding(
+            runtime, self.provider_id, self.plugin_id
+        )
         self.authority = compaction_selection_from_settings(
-            runtime=runtime, record=self.profile_record, settings=None,
+            runtime=runtime,
+            record=self.profile_record,
+            settings=None,
         ).authority
         self._settings = self._selection = None
 
@@ -235,7 +243,9 @@ class BoundCompactionProvider:
             runtime_admission_unavailable_reason(self.runtime, caller_plugin_id=self.caller)
             is not None
             or not self.runtime.active_capabilities.has_plugin(self.caller)
-            or not self.runtime.active_capabilities.plugin_requires(self.caller, CONTEXT_COMPACT_CAPABILITY)
+            or not self.runtime.active_capabilities.plugin_requires(
+                self.caller, CONTEXT_COMPACT_CAPABILITY
+            )
         ):
             raise ContextBudgetError("compaction capability unavailable")
 
@@ -249,8 +259,11 @@ class BoundCompactionProvider:
         publication = self._current_publication()
         cursors, plugins = [publication.cursor], [self.plugin_id]
         selector = ScopedPermissionGrant(
-            self.caller, CONTEXT_COMPACT_CAPABILITY, RiskClass.HIGH,
-            self.authority.schema_id, self.authority.digest,
+            self.caller,
+            CONTEXT_COMPACT_CAPABILITY,
+            RiskClass.HIGH,
+            self.authority.schema_id,
+            self.authority.digest,
         )
         grants = [selector]
         if type(owner) is RoutingContextOwner:
@@ -265,16 +278,23 @@ class BoundCompactionProvider:
             cursors.append(route_publication.cursor)
             plugins.append(owner.binding.plugin_id)
             selection = compaction_selection_from_settings(
-                runtime=self.runtime, record=owner.compaction_record(), settings=self._settings,
+                runtime=self.runtime,
+                record=owner.compaction_record(),
+                settings=self._settings,
             )
             grants.extend(item[1].grant for item in owner.currentness_grants(selection))
         request = ContextCurrentnessRequest(
             str(uuid4()) if acquisition_id is None else acquisition_id,
             RuntimeAuthorityRequest(
-                publication.history, tuple(dict.fromkeys(cursors)), tuple(dict.fromkeys(plugins)),
-                tuple(dict.fromkeys(grants)), include_identity=True,
+                publication.history,
+                tuple(dict.fromkeys(cursors)),
+                tuple(dict.fromkeys(plugins)),
+                tuple(dict.fromkeys(grants)),
+                include_identity=True,
             ),
-            owner.principal, owner.conversation_id, owner.currentness_selector(),
+            owner.principal,
+            owner.conversation_id,
+            owner.currentness_selector(),
         )
         return publication, request
 
@@ -287,13 +307,19 @@ class BoundCompactionProvider:
         """
         owner = self._context_owner
         publication, request = self._context_request(owner)
-        read_model_current = self._model_current if read_model_current is None else read_model_current
+        read_model_current = (
+            self._model_current if read_model_current is None else read_model_current
+        )
         facts = read_model_current(request)
         current_publication, current_request = self._context_request(
-            self._context_owner, acquisition_id=request.acquisition_id,
+            self._context_owner,
+            acquisition_id=request.acquisition_id,
         )
-        if (self._context_owner is not owner or current_publication is not publication
-                or current_request != request):
+        if (
+            self._context_owner is not owner
+            or current_publication is not publication
+            or current_request != request
+        ):
             raise ContextBudgetError("context currentness selectors changed")
         if facts is None:
             request = replace(request, fresh_authority=True)
@@ -308,13 +334,18 @@ class BoundCompactionProvider:
         owner = self._context_owner
         if (
             type(facts) is not ContextCurrentnessFacts
-            or facts.request != request or facts.authority.request != request.authority
+            or facts.request != request
+            or facts.authority.request != request.authority
             or self._current_publication() is not publication
             or len(facts.authority.runtime_changes) != len(request.authority.runtime_cursors)
-            or any(item.invalidate_all or item.changed_keys for item in facts.authority.runtime_changes)
+            or any(
+                item.invalidate_all or item.changed_keys for item in facts.authority.runtime_changes
+            )
             or len({item.cursor for item in facts.authority.runtime_changes}) != 1
-            or tuple(item[0] for item in facts.authority.settings) != request.authority.settings_plugin_ids
-            or tuple(item.selector for item in facts.authority.scoped_grants) != request.authority.scoped_grants
+            or tuple(item[0] for item in facts.authority.settings)
+            != request.authority.settings_plugin_ids
+            or tuple(item.selector for item in facts.authority.scoped_grants)
+            != request.authority.scoped_grants
             or facts.authority.permissions is not None
         ):
             raise ContextBudgetError("context currentness facts changed")
@@ -326,13 +357,17 @@ class BoundCompactionProvider:
         if record != self.profile_record:
             raise ContextBudgetError("compaction Profile selection changed")
         selected = compaction_selection_from_settings(
-            runtime=self.runtime, record=record, settings=settings,
+            runtime=self.runtime,
+            record=record,
+            settings=settings,
         )
         if selected.authority != self.authority:
             raise ContextBudgetError("compaction Profile authority changed")
         if type(owner) is RoutingContextOwner:
             owner.require_compaction_grants(facts, selected)
-        _require_scoped_context_grant(facts.authority, request.authority.scoped_grants[0], self.authority.payload)
+        _require_scoped_context_grant(
+            facts.authority, request.authority.scoped_grants[0], self.authority.payload
+        )
         if self._selection is None:
             self._settings, self._selection = settings, selected
         return True
@@ -340,8 +375,10 @@ class BoundCompactionProvider:
     def _current_publication(self):
         publication = self.runtime._publication_metadata
         if (
-            publication is None or publication.home != self.home
-            or publication.storage_provider is not self.storage or publication.history is None
+            publication is None
+            or publication.home != self.home
+            or publication.storage_provider is not self.storage
+            or publication.history is None
         ):
             raise ContextBudgetError("compaction runtime publication unavailable")
         return publication
@@ -352,10 +389,14 @@ class BoundCompactionProvider:
         publication, request = self._context_request(owner)
         facts = session.context_currentness_facts(request, scope=scope)
         current_publication, current_request = self._context_request(
-            self._context_owner, acquisition_id=request.acquisition_id,
+            self._context_owner,
+            acquisition_id=request.acquisition_id,
         )
-        if (self._context_owner is not owner or current_publication is not publication
-                or current_request != request):
+        if (
+            self._context_owner is not owner
+            or current_publication is not publication
+            or current_request != request
+        ):
             raise ContextBudgetError("context writer selectors changed")
         return self.require_facts(facts, request=request, publication=publication)
 
@@ -406,7 +447,9 @@ class BoundCompactionProvider:
             compaction_context=operation,
             operation_authority_guard=self.require_current,
             _operational_result_reporter=_capture_invocation(
-                self.home, envelope, storage_provider=self.storage,
+                self.home,
+                envelope,
+                storage_provider=self.storage,
                 expected_history=self._current_publication().history,
             ),
         )
@@ -436,12 +479,20 @@ def _require_scoped_context_grant(authority, selector, payload):
     value = values[0]
     record = value.record
     if (
-        record is None or record.status is not ScopedPermissionGrantStatus.ACTIVE
-        or type(value.event_revision) is not int or value.event_revision <= 0
-        or any(getattr(record, key) != getattr(selector, key) for key in (
-            "caller_plugin_id", "capability_name", "risk_class", "authority_scope_schema_id",
-            "authority_scope_digest",
-        ))
+        record is None
+        or record.status is not ScopedPermissionGrantStatus.ACTIVE
+        or type(value.event_revision) is not int
+        or value.event_revision <= 0
+        or any(
+            getattr(record, key) != getattr(selector, key)
+            for key in (
+                "caller_plugin_id",
+                "capability_name",
+                "risk_class",
+                "authority_scope_schema_id",
+                "authority_scope_digest",
+            )
+        )
         or canonical_json_bytes(record.authority_scope) != canonical_json_bytes(payload)
     ):
         raise ContextAuthorityDenied("exact Profile compaction authority required")

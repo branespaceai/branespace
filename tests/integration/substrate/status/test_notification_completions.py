@@ -35,9 +35,7 @@ from tests.support.agents.runs.session_service import (
 )
 from tests.support.substrate.home import sqlite_storage_provider
 
-PUBLICATION = (
-    "branespace.app.services.governance.notifications.completions._publish_completion"
-)
+PUBLICATION = "branespace.app.services.governance.notifications.completions._publish_completion"
 
 
 def notices(home):
@@ -74,7 +72,9 @@ class AgentCompletionNotificationTests(unittest.TestCase):
         )
 
     def test_committed_response_stays_in_conversation_without_opening_the_inbox(self):
-        with patch("branespace.app.services.governance.notifications.completions.notification_storage") as inbox:
+        with patch(
+            "branespace.app.services.governance.notifications.completions.notification_storage"
+        ) as inbox:
             completed, _, _ = _completed_turn_and_claimed_successor(
                 self.service,
                 preset_id=self.preset_id,
@@ -82,7 +82,9 @@ class AgentCompletionNotificationTests(unittest.TestCase):
                 suffix="notice",
             )
         inbox.assert_not_called()
-        view = self.service.get_turn(session_id=completed.conversation_id, turn_id=completed.turn_id)
+        view = self.service.get_turn(
+            session_id=completed.conversation_id, turn_id=completed.turn_id
+        )
         self.assertEqual(view.output_text_blocks, ("Completed answer",))
         publish_agent_turn_completion(completed.turn_id, storage_provider=self.provider)
         self.assertEqual(notices(self.home), ())
@@ -101,7 +103,9 @@ class AgentCompletionNotificationTests(unittest.TestCase):
         self.assertEqual(notices(self.home), first)
         self.assertIsNone(self.service.claim_next_turn(generation_id=new_worker_generation_id()))
 
-    def test_completion_writer_verifies_captured_history_and_reads_private_terminal_facts_once(self):
+    def test_completion_writer_verifies_captured_history_and_reads_private_terminal_facts_once(
+        self,
+    ):
         from dataclasses import replace
         from uuid import uuid4
 
@@ -121,8 +125,11 @@ class AgentCompletionNotificationTests(unittest.TestCase):
             terminal = storage.turns.get(terminal.turn_id)
         self.assertIsNotNone(terminal)
         publish_agent_turn_completion(
-            terminal.turn_id, storage_provider=self.provider,
-            expected_history=replace(history, identity=replace(history.identity, store_id=str(uuid4()))),
+            terminal.turn_id,
+            storage_provider=self.provider,
+            expected_history=replace(
+                history, identity=replace(history.identity, store_id=str(uuid4()))
+            ),
         )
         self.assertEqual(notices(self.home), ())
         from branespace.data_layer.agent_custody.graph_sets.command import _receipt
@@ -140,7 +147,9 @@ class AgentCompletionNotificationTests(unittest.TestCase):
         timer.watch(SQLiteEventStore.get_event, kind="count", label="individual_event")
         with timer:
             publish_agent_turn_completion(
-                terminal.turn_id, storage_provider=self.provider, expected_history=history,
+                terminal.turn_id,
+                storage_provider=self.provider,
+                expected_history=history,
                 conversation_id=submitted.session_id,
             )
         snapshot = timer.snapshot()
@@ -172,6 +181,7 @@ class AgentCompletionNotificationTests(unittest.TestCase):
             @contextmanager
             def phase_session(self, **options):
                 with provider.phase_session(**options) as phase:
+
                     @contextmanager
                     def transaction():
                         with phase.transaction() as pair:
@@ -219,9 +229,7 @@ class AgentCompletionNotificationTests(unittest.TestCase):
         publish.assert_called_once()
         self.assertIs(failed.state, AgentSessionTurnState.FAILED)
         self.assertEqual(notices(self.home), ())
-        publish_agent_turn_completion(
-            submitted.turn_id, storage_provider=self.provider
-        )
+        publish_agent_turn_completion(submitted.turn_id, storage_provider=self.provider)
         first = notices(self.home)
         self.assertEqual(len(first), 1)
         self.assertEqual(first[0].severity, "error")
@@ -251,9 +259,7 @@ class AgentCompletionNotificationTests(unittest.TestCase):
                 (submitted.turn_id,),
             )
         with patch(PUBLICATION) as publish:
-            publish_agent_turn_completion(
-                submitted.turn_id, storage_provider=self.provider
-            )
+            publish_agent_turn_completion(submitted.turn_id, storage_provider=self.provider)
         publish.assert_not_called()
         self.assertEqual(notices(self.home), ())
 
@@ -301,6 +307,7 @@ class IndexCompletionNotificationTests(unittest.TestCase):
         inbox.assert_not_called()
         self.assertIs(self.fixture._job(self.record.job_id).state, JobState.COMPLETED)
         self.assertEqual(notices(self.home), ())
+
 
 if __name__ == "__main__":
     unittest.main()

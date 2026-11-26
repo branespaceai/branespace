@@ -404,7 +404,8 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
         with self.run_storage.write("fixture.approval.consume") as phase:
             scope = phase.scope
             consumed = custody.consume_in_current_transaction(
-                scope=scope, storage_phase=phase,
+                scope=scope,
+                storage_phase=phase,
                 preparation=_Preparation(custody.operation_id),
                 delegation=self.delegation,
                 request=_request(),
@@ -425,7 +426,8 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
             self.assertRaises(SequentialComputerOperationApprovalUnavailable),
         ):
             custody.consume_in_current_transaction(
-                scope=phase.scope, storage_phase=phase,
+                scope=phase.scope,
+                storage_phase=phase,
                 preparation=_Preparation(custody.operation_id),
                 delegation=self.delegation,
                 request=_request(),

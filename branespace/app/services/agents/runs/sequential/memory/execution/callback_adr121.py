@@ -133,8 +133,11 @@ class SequentialADR121MemoryRecallOwner:
     def _bind_run_storage(self, storage: RunStorage) -> None:
         """Attach the executing Run's owner before the first intent is claimed."""
         self._require_state("ready")
-        if (type(storage) is not RunStorage
-                or self._storage is not None and self._storage is not storage):
+        if (
+            type(storage) is not RunStorage
+            or self._storage is not None
+            and self._storage is not storage
+        ):
             raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
         storage._require_available("memory.bind_storage")
         self._storage = storage
@@ -166,21 +169,25 @@ class SequentialADR121MemoryRecallOwner:
                     )
                 else:
                     self._prepared_owner._claim_for_fanout(runtime_observation=observed)
-                app_home, source_roots, plan, lanes, identities = _validate_profile_structural_inputs(
-                    app_home=self._app_home,
-                    plugin_source_roots=self._plugin_source_roots,
-                    mounted_runtime=self._mounted_runtime,
-                    prepared_owner=self._prepared_owner,
-                    command_origin=self._command_origin,
-                    revalidate_outer_flow=self._revalidate,
-                    runtime_observation=observed,
+                app_home, source_roots, plan, lanes, identities = (
+                    _validate_profile_structural_inputs(
+                        app_home=self._app_home,
+                        plugin_source_roots=self._plugin_source_roots,
+                        mounted_runtime=self._mounted_runtime,
+                        prepared_owner=self._prepared_owner,
+                        command_origin=self._command_origin,
+                        revalidate_outer_flow=self._revalidate,
+                        runtime_observation=observed,
+                    )
                 )
                 if len(plan.participants) != 1 or len(lanes) != 1 or len(identities) != 1:
                     raise ValueError
                 participant, operation_id = identities[0]
                 participant_snapshot = self._prepared_owner._participant_snapshot(participant)
                 metadata = (
-                    participant if participant_snapshot is None else participant_snapshot._materialize()
+                    participant
+                    if participant_snapshot is None
+                    else participant_snapshot._materialize()
                 )
                 if (
                     type(participant) is not PreparedMemoryRecallParticipant
@@ -226,7 +233,8 @@ class SequentialADR121MemoryRecallOwner:
             if self._intent_receipt is not None or self._intent_draft is None:
                 raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
             proven = _prove_memory_operation_intent_draft(
-                draft=self._intent_draft, intent_event=intent_event,
+                draft=self._intent_draft,
+                intent_event=intent_event,
             )
             self._intent_receipt = (move_id, intent_event, proven)
             self._state = "intent_acknowledged"

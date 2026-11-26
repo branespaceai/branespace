@@ -102,8 +102,10 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture, observe, _ = self.fixture(Path(tmpdir))
             intent = _record_memory_operation_intent(
-                runtime_snapshot=fixture.runtime, app_home=fixture.app_home,
-                operation_id=_OPERATION_IDS[0], parent_operation_id=_PARENT_OPERATION_ID,
+                runtime_snapshot=fixture.runtime,
+                app_home=fixture.app_home,
+                operation_id=_OPERATION_IDS[0],
+                parent_operation_id=_PARENT_OPERATION_ID,
                 participant=observe,
             )
             original = SQLiteEventStore.get_event
@@ -123,8 +125,10 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture, observe, _ = self.fixture(Path(tmpdir))
             intent = _record_memory_operation_intent(
-                runtime_snapshot=fixture.runtime, app_home=fixture.app_home,
-                operation_id=_OPERATION_IDS[0], parent_operation_id=_PARENT_OPERATION_ID,
+                runtime_snapshot=fixture.runtime,
+                app_home=fixture.app_home,
+                operation_id=_OPERATION_IDS[0],
+                parent_operation_id=_PARENT_OPERATION_ID,
                 participant=observe,
             )
             original = invocation_events._facts_for_operation_id
@@ -391,7 +395,9 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
                     _publication_metadata=replace(publication, history=history),
                 )
                 with patch.object(
-                    type(provider), "session", side_effect=AssertionError("Audit expectation read"),
+                    type(provider),
+                    "session",
+                    side_effect=AssertionError("Audit expectation read"),
                 ):
                     captured = invocation_events._capture_event_storage(fixture.app_home, runtime)
                 self.assertEqual(captured, (provider, history))

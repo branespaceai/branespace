@@ -69,7 +69,9 @@ class PersonalCommandContentStore:
 
     def capture_published(self, *, brane_id, stored, raw, scope, capture=None):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
-        capture_published_command(self, brane_id, stored, raw, scope, _CAPTURE_IMPLEMENTATIONS, capture=capture)
+        capture_published_command(
+            self, brane_id, stored, raw, scope, _CAPTURE_IMPLEMENTATIONS, capture=capture
+        )
 
     def capture_fields(self, identity, raw, *, scope):
         return self._capture_fields(identity, raw, scope=scope, known_new=False)
@@ -146,13 +148,23 @@ class PersonalCommandContentStore:
 
     def _read_command_batch(self, selectors, *, allow_uncaptured=False, intake_command=None):
         self._require_readable()
-        return read_command_set(self, selectors=selectors, allow_uncaptured=allow_uncaptured, intake_command=intake_command,
-            dialect="postgresql", classes=(PersonalCommandContentStore, ExecutionCommandStore,
+        return read_command_set(
+            self,
+            selectors=selectors,
+            allow_uncaptured=allow_uncaptured,
+            intake_command=intake_command,
+            dialect="postgresql",
+            classes=(
+                PersonalCommandContentStore,
+                ExecutionCommandStore,
                 native_content.PostgreSQLStructuredContentStore,
-                captured_models.PostgreSQLManagedInputContentStore, native_events.PostgreSQLEventStore),
+                captured_models.PostgreSQLManagedInputContentStore,
+                native_events.PostgreSQLEventStore,
+            ),
             implementations=_CAPTURE_IMPLEMENTATIONS,
             content_program=native_content._PROMPT_CONTENT_IMPLEMENTATIONS,
-            event_program=native_events._EVENT_COMMAND_IMPLEMENTATIONS)
+            event_program=native_events._EVENT_COMMAND_IMPLEMENTATIONS,
+        )
 
     def read_fields(self, identity):
         """Reconstruct native fields; the owner verifies its complete envelope."""
@@ -389,32 +401,52 @@ class PersonalCommandContentStore:
                 self.publish(brane_id=brane_id, raw=raw, scope=scope)
 
 
-
-
 def capture_preserved_domains(store):
     """Only the original fixed personal capture may retain unrelated graphs."""
     commands, content, steer = store._commands, store._content, store._steering
-    participants = (commands, content, steer, commands._execution, commands._models,
-                    commands._models._events)
-    if (type(commands) is not PersonalCommandContentStore
-            or type(content) is not native_content.PostgreSQLStructuredContentStore
-            or type(steer) is not steering.PostgreSQLSteeringInputContentStore
-            or type(commands._execution) is not execution_commands.ExecutionCommandStore
-            or type(commands._models) is not captured_models.PostgreSQLManagedInputContentStore
-            or type(commands._models._events) is not native_events.PostgreSQLEventStore
-            or not command_implementations_current(_CAPTURE_IMPLEMENTATIONS, participants=participants)
-            or not command_implementations_current(native_content._PROMPT_CONTENT_IMPLEMENTATIONS,
-                                                   participants=(content,))):
+    participants = (
+        commands,
+        content,
+        steer,
+        commands._execution,
+        commands._models,
+        commands._models._events,
+    )
+    if (
+        type(commands) is not PersonalCommandContentStore
+        or type(content) is not native_content.PostgreSQLStructuredContentStore
+        or type(steer) is not steering.PostgreSQLSteeringInputContentStore
+        or type(commands._execution) is not execution_commands.ExecutionCommandStore
+        or type(commands._models) is not captured_models.PostgreSQLManagedInputContentStore
+        or type(commands._models._events) is not native_events.PostgreSQLEventStore
+        or not command_implementations_current(_CAPTURE_IMPLEMENTATIONS, participants=participants)
+        or not command_implementations_current(
+            native_content._PROMPT_CONTENT_IMPLEMENTATIONS, participants=(content,)
+        )
+    ):
         return ()
-    if not command_implementations_current(native_events._EVENT_COMMAND_IMPLEMENTATIONS,
-                                           participants=(store._events, commands._models._events)):
+    if not command_implementations_current(
+        native_events._EVENT_COMMAND_IMPLEMENTATIONS,
+        participants=(store._events, commands._models._events),
+    ):
         return ()
     return ("catalog", "authorization")
 
 
-_CAPTURE_IMPLEMENTATIONS = ImplementationBindings(binding for namespace in (
-    globals(), vars(captured_models), vars(execution_commands), vars(steering),
-) for binding in capture_command_implementations(namespace))
+_CAPTURE_IMPLEMENTATIONS = ImplementationBindings(
+    binding
+    for namespace in (
+        globals(),
+        vars(captured_models),
+        vars(execution_commands),
+        vars(steering),
+    )
+    for binding in capture_command_implementations(namespace)
+)
 
 
-_CLAIM_COMMAND = (PersonalCommandContentStore, PersonalCommandContentStore.read, PersonalCommandContentStore._read_command_batch)
+_CLAIM_COMMAND = (
+    PersonalCommandContentStore,
+    PersonalCommandContentStore.read,
+    PersonalCommandContentStore._read_command_batch,
+)

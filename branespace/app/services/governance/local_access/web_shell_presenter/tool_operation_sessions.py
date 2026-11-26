@@ -133,7 +133,10 @@ class _ToolOperationPresenterSessions:
         identity = _uuid("presenter_session_id", presenter_session_id)
         with self._owner._lock:
             record = self._active_locked(
-                identity, job_id, self._owner._utc_snapshot(), for_review=for_review,
+                identity,
+                job_id,
+                self._owner._utc_snapshot(),
+                for_review=for_review,
                 preliminary=preliminary and not for_review,
             )
             return None if record is None else record.binding
@@ -142,7 +145,9 @@ class _ToolOperationPresenterSessions:
         job_id = _uuid("job_id", job_id)
         identity = _uuid("presenter_session_id", presenter_session_id)
         with self._owner._lock:
-            record = self._active_locked(identity, job_id, self._owner._utc_snapshot(), preliminary=True)
+            record = self._active_locked(
+                identity, job_id, self._owner._utc_snapshot(), preliminary=True
+            )
             return (
                 None if record is None else _public_metadata(job_id, record.parent, record.binding)
             )
@@ -180,11 +185,16 @@ class _ToolOperationPresenterSessions:
             record is not None
             and record.binding == parent
             and _timestamp("issued_at", parent.issued_at) <= now
-            and owner._presenter_authority_is_active(parent, preliminary=preliminary,
-                **({} if storage_session is None else {"storage_session": storage_session}))
+            and owner._presenter_authority_is_active(
+                parent,
+                preliminary=preliminary,
+                **({} if storage_session is None else {"storage_session": storage_session}),
+            )
         )
 
-    def _active_locked(self, identity, job_id, now, *, for_review=False, preliminary=False, storage_session=None):
+    def _active_locked(
+        self, identity, job_id, now, *, for_review=False, preliminary=False, storage_session=None
+    ):
         record = self._records.get(identity)
         if record is None or record.job_id != job_id:
             return None
@@ -198,8 +208,12 @@ class _ToolOperationPresenterSessions:
             self._retire_locked(identity)
             return None
         record.last_monotonic = monotonic
-        if not self._parent_current_locked(record.parent, now, preliminary=preliminary,
-                **({} if storage_session is None else {"storage_session": storage_session})):
+        if not self._parent_current_locked(
+            record.parent,
+            now,
+            preliminary=preliminary,
+            **({} if storage_session is None else {"storage_session": storage_session}),
+        ):
             # A failed binding read denies this use without proving retirement.
             # Keep the original deadline and nonces; never follow a new parent.
             parent = self._owner._sessions.get(record.parent.presenter_session_id)
@@ -212,10 +226,14 @@ class _ToolOperationPresenterSessions:
             return None
         return record
 
-    def _apply_locked(self, *, proof, approval, host_generation_id, approval_cas, now, storage_session=None):
+    def _apply_locked(
+        self, *, proof, approval, host_generation_id, approval_cas, now, storage_session=None
+    ):
         """Called only under the parent lock; CAS must not reenter this registry."""
         record = self._active_locked(
-            proof.payload["presenter_session_id"], approval.payload["job_id"], now,
+            proof.payload["presenter_session_id"],
+            approval.payload["job_id"],
+            now,
             **({} if storage_session is None else {"storage_session": storage_session}),
         )
         if (
@@ -289,6 +307,13 @@ def _rejected():
     return WebShellPresenterProofRejectedError("Tool operation presenter proof is unavailable.")
 
 
-_DECISION_METHODS = tuple((name, vars(_ToolOperationPresenterSessions)[name]) for name in (
-    "resolve", "_parent_current_locked", "_active_locked", "_apply_locked", "_retire_locked",
-))
+_DECISION_METHODS = tuple(
+    (name, vars(_ToolOperationPresenterSessions)[name])
+    for name in (
+        "resolve",
+        "_parent_current_locked",
+        "_active_locked",
+        "_apply_locked",
+        "_retire_locked",
+    )
+)

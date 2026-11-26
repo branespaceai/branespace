@@ -49,11 +49,20 @@ class _CanonicalSettingStore:
         coordinate = self._coordinate if coordinate is None else coordinate
         from branespace.data_layer.transactions.setting_facts import current_setting
 
-        if (type(self._rows) is _SettingRows and self._rows._connection is self._connection
-                and self._rows._transactions is self._transactions
-                and getattr(self._rows.get, "__func__", None) is _SETTING_GET):
-            observed = current_setting(self, coordinate, dialect="oracle", decode_setting=_setting,
-                                       decode_event=_event, encode=encode)
+        if (
+            type(self._rows) is _SettingRows
+            and self._rows._connection is self._connection
+            and self._rows._transactions is self._transactions
+            and getattr(self._rows.get, "__func__", None) is _SETTING_GET
+        ):
+            observed = current_setting(
+                self,
+                coordinate,
+                dialect="oracle",
+                decode_setting=_setting,
+                decode_event=_event,
+                encode=encode,
+            )
             if observed is not NotImplemented:
                 return observed
         record = self._rows.get(tuple(coordinate.values()))
@@ -178,7 +187,10 @@ class OracleAgentRunPolicyStore(_CanonicalPolicySetting):
     def read_captured(self, *, run_id, require_capture=False) -> AgentRunPolicySnapshot:
         self._snapshot_required()
         return read_captured_policy(
-            self._connection, run_id=run_id, require_capture=require_capture, dialect="oracle",
+            self._connection,
+            run_id=run_id,
+            require_capture=require_capture,
+            dialect="oracle",
         )
 
 

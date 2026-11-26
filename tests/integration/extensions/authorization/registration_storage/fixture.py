@@ -61,7 +61,8 @@ class RegistrationFixture:
         # phase must not discover its own expected database identity.
         self.reopen = lambda: replace(
             runtime.SQLiteRuntimeStorageTests.reopen(self),
-            expected_identity=history.identity, expected_history=history,
+            expected_identity=history.identity,
+            expected_history=history,
         )
         self.provider = self.reopen()
         self.arrange()
@@ -81,7 +82,10 @@ class RegistrationFixture:
         # Select the DML runtime once before consumers mount. The separate
         # operator is reserved for explicit fixture corruption, never Core work.
         selected = select_initialized_native_provider(
-            self, native.provider(), engine="postgresql", identity=native.identity,
+            self,
+            native.provider(),
+            engine="postgresql",
+            identity=native.identity,
         )
         self.provider = selected
         self.reopen = lambda: selected
@@ -114,8 +118,11 @@ def prepare_native_selected_store(case):
     if case.dialect == "mysql":
         from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
 
-        resources = MySQLRuntimeConnections(provider.destination,
-            expected_revision=provider.expected_revision, expected_history=history)
+        resources = MySQLRuntimeConnections(
+            provider.destination,
+            expected_revision=provider.expected_revision,
+            expected_history=history,
+        )
         case.addCleanup(resources.close)
         provider = replace(provider, resources=resources)
     case.provider = replace(provider, expected_history=history)

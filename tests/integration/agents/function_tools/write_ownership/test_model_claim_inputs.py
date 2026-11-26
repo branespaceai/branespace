@@ -35,8 +35,11 @@ class ModelClaimInputTests(test_agent_runtime.AgentContextRuntimeTests):
         def observe(frame, event, result):
             if previous is not None:
                 previous(frame, event, result)
-            if (event == "call" and frame.f_code.co_filename.endswith("/model_claim_inputs.py")
-                    and frame.f_code.co_name in {"__init__", "retire"}):
+            if (
+                event == "call"
+                and frame.f_code.co_filename.endswith("/model_claim_inputs.py")
+                and frame.f_code.co_name in {"__init__", "retire"}
+            ):
                 observed.append(frame.f_code.co_name)
 
         sys.setprofile(observe)
@@ -60,17 +63,28 @@ class ModelClaimInputTests(test_agent_runtime.AgentContextRuntimeTests):
         self.assertEqual(len(self.source.requests()), 1)
         report = meter.report()
         self.assertTrue(report["valid"])
-        statements = [call for call in report["calls"]
-                      if call["method"] == "execute" and not call["driver_internal"]
-                      and any("/model_start/facts.py:" in site for site in call["sites"])]
-        data = [call for call in statements
-                if any("/model_start/rowsets.py:" in site for site in call["sites"])]
+        statements = [
+            call
+            for call in report["calls"]
+            if call["method"] == "execute"
+            and not call["driver_internal"]
+            and any("/model_start/facts.py:" in site for site in call["sites"])
+        ]
+        data = [
+            call
+            for call in statements
+            if any("/model_start/rowsets.py:" in site for site in call["sites"])
+        ]
         self.assertEqual(len(data), 1)
         # Admission/exit witnesses stay separate. No old prefix, parent or
         # policy acquisition remains inside the fixed claim's data read.
         for call in statements:
-            self.assertFalse(any("/graph_sets/run_policy.py:" in site
-                                 or "acquire_model_prefix" in site for site in call["sites"]))
+            self.assertFalse(
+                any(
+                    "/graph_sets/run_policy.py:" in site or "acquire_model_prefix" in site
+                    for site in call["sites"]
+                )
+            )
 
     def test_original_claim_getters_borrow_checkpoint_and_retirement_checks_native(self):
         custody = self.consume()
@@ -116,17 +130,24 @@ class ModelClaimInputTests(test_agent_runtime.AgentContextRuntimeTests):
                 called.append(reader.call_count)
 
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-        with (patch.object(RunStorage, "model_start_writer", substituted),
-              meter.enabled(), meter.measure("ordinary_claim")):
+        with (
+            patch.object(RunStorage, "model_start_writer", substituted),
+            meter.enabled(),
+            meter.measure("ordinary_claim"),
+        ):
             result = execute_function_tool_cli_turn(custody)
         self.assertEqual(result.state.value, "completed")
         self.assertEqual(len(called), 1)
         self.assertGreater(called[0], 0)
         report = meter.report()
         self.assertTrue(report["valid"])
-        self.assertFalse(any(call["method"] == "execute"
-                            and any("/model_start/rowsets.py:" in site for site in call["sites"])
-                            for call in report["calls"]))
+        self.assertFalse(
+            any(
+                call["method"] == "execute"
+                and any("/model_start/rowsets.py:" in site for site in call["sites"])
+                for call in report["calls"]
+            )
+        )
 
     def test_two_model_rounds_keep_complete_tool_prefix_and_steering(self):
         with self.claim_calls() as calls:
@@ -148,16 +169,22 @@ class ModelClaimInputTests(test_agent_runtime.AgentContextRuntimeTests):
             result = capture(bound)
             if result is not None and not changed:
                 self.assertIsNone(bound._storage._phase)
-                changed.append(self.sessions.cancel_turn(
-                    session_id=self.turn.conversation_id, turn_id=self.turn.turn_id,
-                    command_origin="local.cli", authority_scope=f"app_home:{self.home}",
-                    idempotency_key=str(uuid4()),
-                ))
+                changed.append(
+                    self.sessions.cancel_turn(
+                        session_id=self.turn.conversation_id,
+                        turn_id=self.turn.turn_id,
+                        command_origin="local.cli",
+                        authority_scope=f"app_home:{self.home}",
+                        idempotency_key=str(uuid4()),
+                    )
+                )
             return result
 
         custody = self.consume()
-        with (patch.object(model_claim_inputs, "capture_claim_inputs", before_acquisition),
-              self.claim_calls() as calls):
+        with (
+            patch.object(model_claim_inputs, "capture_claim_inputs", before_acquisition),
+            self.claim_calls() as calls,
+        ):
             result = execute_function_tool_cli_turn(custody)
         self.assertEqual(len(changed), 1)
         self.assertNotEqual(result.state.value, "completed")
@@ -179,8 +206,10 @@ class ModelClaimInputTests(test_agent_runtime.AgentContextRuntimeTests):
             return capture(bound)
 
         custody = self.consume()
-        with (patch.object(model_claim_inputs, "capture_claim_inputs", before_acquisition),
-              self.claim_calls() as calls):
+        with (
+            patch.object(model_claim_inputs, "capture_claim_inputs", before_acquisition),
+            self.claim_calls() as calls,
+        ):
             result = execute_function_tool_cli_turn(custody)
         self.assertEqual(result.state.value, "completed")
         self.assertEqual(reached, [True])
@@ -195,8 +224,12 @@ class ModelClaimInputTests(test_agent_runtime.AgentContextRuntimeTests):
             session = owner.phase.session
             connection = session._connection
             connection.execute("SAVEPOINT model_claim_probe").close()
-            event = session.events.append(event_type="fixture.model_claim_mutated",
-                source="fixture.model_claim", actor_id=None, payload={})
+            event = session.events.append(
+                event_type="fixture.model_claim_mutated",
+                source="fixture.model_claim",
+                actor_id=None,
+                payload={},
+            )
             self.assertEqual(session.events.get_event(event.id), event)
             mutations.append(event.id)
             connection.execute("ROLLBACK TO SAVEPOINT model_claim_probe").close()
@@ -210,8 +243,10 @@ class ModelClaimInputTests(test_agent_runtime.AgentContextRuntimeTests):
             return result
 
         custody = self.consume()
-        with (patch.object(model_claim_inputs._ClaimInputs, "parents", changed),
-              self.claim_calls() as calls):
+        with (
+            patch.object(model_claim_inputs._ClaimInputs, "parents", changed),
+            self.claim_calls() as calls,
+        ):
             result = execute_function_tool_cli_turn(custody)
         self.assertEqual(len(mutations), 1)
         self.assertEqual(refused, [True])
@@ -264,8 +299,10 @@ class ModelClaimInputTests(test_agent_runtime.AgentContextRuntimeTests):
             raise error("synthetic model claim acknowledgement failure")
 
         custody = self.consume()
-        with (patch.object(RunStorage, "model_start_writer", unacknowledged),
-              self.claim_calls() as calls):
+        with (
+            patch.object(RunStorage, "model_start_writer", unacknowledged),
+            self.claim_calls() as calls,
+        ):
             result = execute_function_tool_cli_turn(custody)
         self.assertEqual(failed, [True])
         self.assertEqual(calls, ["__init__", "retire"])

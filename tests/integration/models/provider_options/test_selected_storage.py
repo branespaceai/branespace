@@ -85,46 +85,84 @@ class SelectedModelReadContract:
         with self.storage.session() as writer:
             with writer.transaction() as scope:
                 initialize_local_identity_in_session(writer, scope=scope)
-                writer.settings.upsert(plugin_id="test.settings", plugin_version="1.0.0",
-                    manifest_digest="sha256:" + "b" * 64, revision=str(uuid4()), settings={"value": 1})
-            PermissionGrantService(grants=writer.permissions, events=writer.events,
-                transactions=writer.transactions).grant(caller_plugin_id="test.caller",
-                    capability_name="fixture.ordinary", risk_class="high", actor_id="test-user")
-        request = RuntimeAuthorityRequest(self.publication.history, (self.publication.cursor,),
-            ("test.settings", "test.absent"), (ScopedPermissionGrant(**self.selectors),),
-            PermissionRequest("test.caller", "fixture.ordinary"), True)
+                writer.settings.upsert(
+                    plugin_id="test.settings",
+                    plugin_version="1.0.0",
+                    manifest_digest="sha256:" + "b" * 64,
+                    revision=str(uuid4()),
+                    settings={"value": 1},
+                )
+            PermissionGrantService(
+                grants=writer.permissions, events=writer.events, transactions=writer.transactions
+            ).grant(
+                caller_plugin_id="test.caller",
+                capability_name="fixture.ordinary",
+                risk_class="high",
+                actor_id="test-user",
+            )
+        request = RuntimeAuthorityRequest(
+            self.publication.history,
+            (self.publication.cursor,),
+            ("test.settings", "test.absent"),
+            (ScopedPermissionGrant(**self.selectors),),
+            PermissionRequest("test.caller", "fixture.ordinary"),
+            True,
+        )
         previous = None
         for status in ("active", "revoked", "active"):
-            with self.storage.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            with (
+                self.storage.phase_session(readonly=True) as owner,
+                owner.admitted_read() as (session, _),
+            ):
                 meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
                 with meter.enabled(), meter.measure("authority"):
                     result = acquire_runtime_authority(session, request, dialect=self.dialect)
                 self.assertEqual(result.identity, session.local_identity.read())
-                self.assertEqual(result.settings, tuple((key, session.settings.get(plugin_id=key))
-                    for key in request.settings_plugin_ids))
+                self.assertEqual(
+                    result.settings,
+                    tuple(
+                        (key, session.settings.get(plugin_id=key))
+                        for key in request.settings_plugin_ids
+                    ),
+                )
                 self.assertEqual(result.scoped_grants[0].record.status.value, status)
-                self.assertEqual((result.scoped_grants[0].record, result.scoped_grants[0].event_revision),
-                    session.scoped_permissions.get_current_with_event_revision(**self.selectors))
-                self.assertEqual(result.permissions, session.permissions.list_filtered_grants(
-                    caller_plugin_id="test.caller", capability_name="fixture.ordinary", status="active"))
+                self.assertEqual(
+                    (result.scoped_grants[0].record, result.scoped_grants[0].event_revision),
+                    session.scoped_permissions.get_current_with_event_revision(**self.selectors),
+                )
+                self.assertEqual(
+                    result.permissions,
+                    session.permissions.list_filtered_grants(
+                        caller_plugin_id="test.caller",
+                        capability_name="fixture.ordinary",
+                        status="active",
+                    ),
+                )
                 self.assertFalse(result.runtime_changes[0].invalidate_all)
                 self.assertFalse(result.runtime_changes[0].changed_keys)
                 self.assertEqual(result.cursor, session.preparation_changes.read().cursor)
                 self.assertTrue(meter.report()["valid"])
                 if self.dialect in ("sqlite", "postgresql"):
-                    self.assertEqual(meter.report()["windows"]["authority"]["product"]["execute"], 1)
+                    self.assertEqual(
+                        meter.report()["windows"]["authority"]["product"]["execute"], 1
+                    )
                 self.assertIsNot(result.request, request)
                 if previous is None:
                     original_read = FactComponents.read
 
                     def missing_head(components, *args, original_read=original_read, **kwargs):
                         rows = original_read(components, *args, **kwargs)
-                        return tuple(dict(row, authority_settings_0_fact_revision=None)
-                            if row["record_role"] == "authority_settings_0_row" else row
-                            for row in rows)
+                        return tuple(
+                            dict(row, authority_settings_0_fact_revision=None)
+                            if row["record_role"] == "authority_settings_0_row"
+                            else row
+                            for row in rows
+                        )
 
-                    with (patch.object(FactComponents, "read", missing_head),
-                          self.assertRaisesRegex(ValueError, "protected revision head")):
+                    with (
+                        patch.object(FactComponents, "read", missing_head),
+                        self.assertRaisesRegex(ValueError, "protected revision head"),
+                    ):
                         acquire_runtime_authority(session, request, dialect=self.dialect)
                 if previous is not None:
                     self.assertGreater(result.scoped_grants[0].event_revision, previous)
@@ -133,14 +171,26 @@ class SelectedModelReadContract:
                 self.change_grant(revoke=True)
             else:
                 self.change_grant()
-        missing = tuple(replace(request.scoped_grants[0], capability_name=f"fixture.absent.{i}")
-                        for i in range(17))
-        with self.storage.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
-            chunked = acquire_runtime_authority(session, replace(request,
-                scoped_grants=missing, include_identity=False), dialect=self.dialect)
+        missing = tuple(
+            replace(request.scoped_grants[0], capability_name=f"fixture.absent.{i}")
+            for i in range(17)
+        )
+        with (
+            self.storage.phase_session(readonly=True) as owner,
+            owner.admitted_read() as (session, _),
+        ):
+            chunked = acquire_runtime_authority(
+                session,
+                replace(request, scoped_grants=missing, include_identity=False),
+                dialect=self.dialect,
+            )
         self.assertEqual(tuple(item.selector for item in chunked.scoped_grants), missing)
-        self.assertTrue(all(item.record is None and item.event_revision is None
-                            for item in chunked.scoped_grants))
+        self.assertTrue(
+            all(
+                item.record is None and item.event_revision is None
+                for item in chunked.scoped_grants
+            )
+        )
         self.assertIsNone(chunked.identity)
 
     def test_runtime_authority_facts_check_every_original_cursor_and_missing_projection(self):
@@ -150,32 +200,52 @@ class SelectedModelReadContract:
 
         self.prepare()
         self.change_grant()
-        request = RuntimeAuthorityRequest(self.publication.history, (self.publication.cursor,),
-            ("test.absent",), (ScopedPermissionGrant(**self.selectors),))
+        request = RuntimeAuthorityRequest(
+            self.publication.history,
+            (self.publication.cursor,),
+            ("test.absent",),
+            (ScopedPermissionGrant(**self.selectors),),
+        )
         with self.storage.session() as writer, writer.transaction():
             if self.dialect in ("sqlite", "postgresql"):
                 writer._connection.execute("DELETE FROM scoped_permission_grants").close()
             else:
                 from importlib import import_module
+
                 import_module(f"branespace.data_layer.{self.dialect}.database.statements").execute(
-                    writer._connection, "DELETE FROM scoped_permission_grants")
-        with (self.storage.phase_session(readonly=True) as owner,
-              owner.admitted_read() as (session, _),
-              self.assertRaises((ValueError, ScopedPermissionGrantReadError))):
+                    writer._connection, "DELETE FROM scoped_permission_grants"
+                )
+        with (
+            self.storage.phase_session(readonly=True) as owner,
+            owner.admitted_read() as (session, _),
+            self.assertRaises((ValueError, ScopedPermissionGrantReadError)),
+        ):
             acquire_runtime_authority(session, request, dialect=self.dialect)
         with self.storage.session() as writer, writer.transaction():
-            writer.events.append(event_type=PLUGIN_DISABLED_EVENT_TYPE, source=PLUGIN_EVENT_SOURCE,
-                actor_id="test-user", payload={"plugin_id": "test.unrelated"})
-        with self.storage.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            writer.events.append(
+                event_type=PLUGIN_DISABLED_EVENT_TYPE,
+                source=PLUGIN_EVENT_SOURCE,
+                actor_id="test-user",
+                payload={"plugin_id": "test.unrelated"},
+            )
+        with (
+            self.storage.phase_session(readonly=True) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             cursor = session.preparation_changes.read().cursor
             current = replace(request, runtime_cursors=(cursor,), scoped_grants=())
-            self.assertEqual(acquire_runtime_authority(session, current, dialect=self.dialect).settings,
-                (("test.absent", None),))
-            for cursors in ((cursor, self.publication.cursor),
-                            (cursor, replace(cursor, event_id=str(uuid4())))):
+            self.assertEqual(
+                acquire_runtime_authority(session, current, dialect=self.dialect).settings,
+                (("test.absent", None),),
+            )
+            for cursors in (
+                (cursor, self.publication.cursor),
+                (cursor, replace(cursor, event_id=str(uuid4()))),
+            ):
                 with self.assertRaises(CoreStorageUnavailable):
-                    acquire_runtime_authority(session, replace(current, runtime_cursors=cursors),
-                        dialect=self.dialect)
+                    acquire_runtime_authority(
+                        session, replace(current, runtime_cursors=cursors), dialect=self.dialect
+                    )
 
     def test_event_commands_share_one_writer_and_reject_a_retired_scope(self):
         self.prepare()
@@ -604,6 +674,7 @@ class SelectedModelReadContract:
 
 class SQLiteSelectedModelReadTests(SelectedModelReadContract, unittest.TestCase):
     dialect = "sqlite"
+
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         initialize_selected_core(self.home)
@@ -653,6 +724,7 @@ class SQLiteSelectedModelReadTests(SelectedModelReadContract, unittest.TestCase)
 
 class PostgreSQLSelectedModelReadTests(SelectedModelReadContract, PostgreSQLRestoreFixture):
     dialect = "postgresql"
+
     def setUp(self):
         super().setUp()
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
@@ -663,12 +735,8 @@ class PostgreSQLSelectedModelReadTests(SelectedModelReadContract, PostgreSQLRest
 
 class _NativeRuntimeAuthorityContract:
     change_grant = SelectedModelReadContract.change_grant
-    test_runtime_authority_facts_preserve_exact_raw_records_and_regrant = (
-        SelectedModelReadContract.test_runtime_authority_facts_preserve_exact_raw_records_and_regrant
-    )
-    test_runtime_authority_facts_check_every_original_cursor_and_missing_projection = (
-        SelectedModelReadContract.test_runtime_authority_facts_check_every_original_cursor_and_missing_projection
-    )
+    test_runtime_authority_facts_preserve_exact_raw_records_and_regrant = SelectedModelReadContract.test_runtime_authority_facts_preserve_exact_raw_records_and_regrant
+    test_runtime_authority_facts_check_every_original_cursor_and_missing_projection = SelectedModelReadContract.test_runtime_authority_facts_check_every_original_cursor_and_missing_projection
 
     def setUp(self):
         super().setUp()
@@ -857,14 +925,20 @@ def assert_shared_authority_read_cleanup(case, provider):
         cursor = session.preparation_changes.read().cursor
     registry = ActiveCapabilityRegistry()
     registry.seal()
-    runtime = PluginRuntimeLoadingResult((), registry, _publication_metadata=(
-        RuntimePublicationMetadata(cursor, home, provider, (), (), (), (), (), (), history)
-    ))
+    runtime = PluginRuntimeLoadingResult(
+        (),
+        registry,
+        _publication_metadata=(
+            RuntimePublicationMetadata(cursor, home, provider, (), (), (), (), (), (), history)
+        ),
+    )
     scope = SimpleNamespace(schema_id="fixture.embedding.authority.v1", digest="sha256:" + "1" * 64)
 
     def embedding():
         return read_exact_embedding_grant(
-            app_home=home, caller_plugin_id="ai.fixture.embedding", scope=scope,
+            app_home=home,
+            caller_plugin_id="ai.fixture.embedding",
+            scope=scope,
             runtime_snapshot=runtime,
         )
 
@@ -874,8 +948,9 @@ def assert_shared_authority_read_cleanup(case, provider):
         return None
 
     def scoped():
-        with runtime_authority_snapshot(home=home, runtime_loading_result=runtime,
-                                        storage_provider=provider):
+        with runtime_authority_snapshot(
+            home=home, runtime_loading_result=runtime, storage_provider=provider
+        ):
             return None
 
     original = type(provider).phase_session
@@ -890,8 +965,11 @@ def assert_shared_authority_read_cleanup(case, provider):
             releases.append(True)
             owner._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
 
-    for read, error in ((embedding, ValueError), (permission, PermissionGrantReadError),
-                        (scoped, ScopedPermissionGrantReadError)):
+    for read, error in (
+        (embedding, ValueError),
+        (permission, PermissionGrantReadError),
+        (scoped, ScopedPermissionGrantReadError),
+    ):
         case.assertIsNone(read())
         with patch.object(type(provider), "phase_session", false_release), case.assertRaises(error):
             read()
@@ -910,11 +988,15 @@ def assert_shared_authority_read_cleanup(case, provider):
         owner.admitted_read() as (session, _),
     ):
         session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
-        case.assertIsNone(read_exact_embedding_grant(
-            app_home=home, caller_plugin_id="ai.fixture.embedding", scope=scope,
-            runtime_snapshot=runtime, _session=session,
-        ))
-
+        case.assertIsNone(
+            read_exact_embedding_grant(
+                app_home=home,
+                caller_plugin_id="ai.fixture.embedding",
+                scope=scope,
+                runtime_snapshot=runtime,
+                _session=session,
+            )
+        )
 
     from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
@@ -931,16 +1013,20 @@ def assert_shared_authority_read_cleanup(case, provider):
     with (
         patch.object(type(provider), "session", unconfirmed_writer),
         case.assertRaises(TransactionOutcomeUnknownError),
-        runtime_authority_transaction(home=home, runtime_loading_result=runtime,
-                                      storage_provider=provider) as (session, _),
+        runtime_authority_transaction(
+            home=home, runtime_loading_result=runtime, storage_provider=provider
+        ) as (session, _),
     ):
         written = session.events.append(
-            event_type="fixture.authority.committed", actor_id=None,
-            source="fixture.authority", payload={},
+            event_type="fixture.authority.committed",
+            actor_id=None,
+            source="fixture.authority",
+            payload={},
         )
     case.assertEqual(writer_releases, [True])
     with provider.session(readonly=True) as session, session.read_snapshot():
         case.assertEqual(session.events.get_event(written.id), written)
-        case.assertEqual(session.events.list_events_by_type(
-            event_types=("fixture.authority.committed",)
-        ), (written,))
+        case.assertEqual(
+            session.events.list_events_by_type(event_types=("fixture.authority.committed",)),
+            (written,),
+        )

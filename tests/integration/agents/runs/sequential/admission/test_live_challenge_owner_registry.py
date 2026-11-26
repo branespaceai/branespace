@@ -120,17 +120,28 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
             timer.watch(SQLiteHistoryStore._heads, kind="count", label="history_heads")
             with timer:
                 identity = live_challenge_owners._durable_active_identity(
-                    key, storage_provider=publication.storage_provider,
+                    key,
+                    storage_provider=publication.storage_provider,
                     expected_history=publication.history,
                 )
             self.assertEqual(identity, ("sequential", challenge.challenge_id))
-            self.assertEqual(sum(row["calls"] for row in timer.snapshot()["calls"]
-                                 if row["boundary"] == "history_heads"), 0)
-            foreign = replace(publication.history,
-                identity=replace(publication.history.identity, store_id=str(uuid4())))
+            self.assertEqual(
+                sum(
+                    row["calls"]
+                    for row in timer.snapshot()["calls"]
+                    if row["boundary"] == "history_heads"
+                ),
+                0,
+            )
+            foreign = replace(
+                publication.history,
+                identity=replace(publication.history.identity, store_id=str(uuid4())),
+            )
             with self.assertRaises(CoreStorageUnavailable):
                 live_challenge_owners._durable_active_identity(
-                    key, storage_provider=publication.storage_provider, expected_history=foreign,
+                    key,
+                    storage_provider=publication.storage_provider,
+                    expected_history=foreign,
                 )
 
     def test_absent_process_owner_needs_no_durable_reconciliation_read(self) -> None:
@@ -142,7 +153,8 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
             ),
         ):
             reconcile_live_computer_challenge_owner(
-                app_home=Path(temporary), authority_scope="app_home:fixture",
+                app_home=Path(temporary),
+                authority_scope="app_home:fixture",
                 physical_resource_lock_id="sha256:" + "a" * 64,
             )
 

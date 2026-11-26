@@ -547,8 +547,11 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
             result = invoke(value)
             try:
                 records = acknowledged_function_tool_lifecycle_records(
-                    model=self._callbacks._model, journal=self._callbacks._executor._journal,
-                    retained=() if self._native is None else tuple(self._native._lifecycle._records),
+                    model=self._callbacks._model,
+                    journal=self._callbacks._executor._journal,
+                    retained=()
+                    if self._native is None
+                    else tuple(self._native._lifecycle._records),
                 )
                 prefix = tuple(record.move for record in records)
                 if any(move.state is not MoveState.COMPLETED for move in prefix):
@@ -570,15 +573,24 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                     self._unified.stage_result(
                         operation=operation, payload=value, result=result, completed_prefix=prefix
                     )
-            elif self._unified is None and operation in {"computer_execution", "image_generation", "web_search"}:
+            elif self._unified is None and operation in {
+                "computer_execution",
+                "image_generation",
+                "web_search",
+            }:
                 move = prefix[-1]
-                if move.run_id != self.run_id or move.move_type != SequentialMoveRole(operation).move_type:
+                if (
+                    move.run_id != self.run_id
+                    or move.move_type != SequentialMoveRole(operation).move_type
+                ):
                     raise ValueError("function_tool_native_result_move_changed")
                 if operation == "computer_execution":
                     # The computer result is private until the delivery window opens.
-                    result.observe_delivery(lambda delivered: self._settled_context.record(
-                        operation, ordinal, move, value["request"], delivered
-                    ))
+                    result.observe_delivery(
+                        lambda delivered: self._settled_context.record(
+                            operation, ordinal, move, value["request"], delivered
+                        )
+                    )
                 else:
                     self._settled_context.record(operation, ordinal, move, value, result)
             with self._lock:
@@ -637,10 +649,13 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                         self._currentness.require_frame_delivery_currentness(pending[2])
                 except Exception as error:
                     refusal = error
-                    if isinstance(error, (TransactionOutcomeUnknownError, TransactionCommittedCleanupError)):
+                    if isinstance(
+                        error, (TransactionOutcomeUnknownError, TransactionCommittedCleanupError)
+                    ):
                         self._outcome_unknown = True
-                    elif (isinstance(error, FunctionToolSessionUnavailable)
-                          and not isinstance(error, _FunctionToolCurrentnessReadUnavailable)):
+                    elif isinstance(error, FunctionToolSessionUnavailable) and not isinstance(
+                        error, _FunctionToolCurrentnessReadUnavailable
+                    ):
                         self._delivery_failure_kind = "binding_or_authority_changed"
                     current = False
             sent = False
@@ -688,7 +703,9 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
         with self._lock:
             self._cancellation_revoked = self._frozen = True
             if self._lifecycle_snapshot is not None:
-                self._lifecycle_snapshot = replace(self._lifecycle_snapshot, cancellation_revoked=True)
+                self._lifecycle_snapshot = replace(
+                    self._lifecycle_snapshot, cancellation_revoked=True
+                )
             self._clear_content()
             if self._native is not None:
                 self._native.revoke_for_cancellation(
@@ -782,7 +799,10 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
             return False
         if terminal.reason_code == "cancellation_requested":
             return True
-        if terminal.state == "outcome_unknown" and self.prior_effect_or_commit_uncertainty_recorded():
+        if (
+            terminal.state == "outcome_unknown"
+            and self.prior_effect_or_commit_uncertainty_recorded()
+        ):
             # A frozen uncertain callback stops terminalization before its writer
             # reads the turn. Only the revocation writer can act on a stored request.
             with suppress(Exception):

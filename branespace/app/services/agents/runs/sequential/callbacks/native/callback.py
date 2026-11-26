@@ -289,7 +289,11 @@ class SequentialNativeToolMoveFacts:
             raise ValueError("Native Move preparation requires its Run storage history.")
         self._storage._require_available("native_move.prepare")
         return FunctionToolNativeStartCommand(
-            history=history, job=job, run=run, prefix=prefix, actor_id=actor_id,
+            history=history,
+            job=job,
+            run=run,
+            prefix=prefix,
+            actor_id=actor_id,
             move_metadata=move_metadata,
             intent_fields=_native_tool_intent_fields(self._identity, self._custody.prepared),
         )
@@ -302,7 +306,12 @@ class SequentialNativeToolMoveFacts:
         return native_tool_move_metadata(self._identity, prepared=self._custody.prepared)
 
     def start_native_move_in_current_transaction(
-        self, *, command, storage_phase, role, callback_ordinal,
+        self,
+        *,
+        command,
+        storage_phase,
+        role,
+        callback_ordinal,
     ):
         """Claim this native Move through its owning phase's fixed command."""
         from branespace.kernel.ports.tools.native_start import FunctionToolNativeStartCommand
@@ -310,26 +319,35 @@ class SequentialNativeToolMoveFacts:
         if self._storage is None or role is not self._identity.role:
             raise ValueError("Native Move claim requires its Run storage owner and exact role.")
         self._storage.require_phase(storage_phase)
-        self._phase_ledger(storage_phase, scope=storage_phase.scope).require_active(storage_phase.scope)
+        self._phase_ledger(storage_phase, scope=storage_phase.scope).require_active(
+            storage_phase.scope
+        )
         if type(command) is not FunctionToolNativeStartCommand:
             raise ValueError("Native Move requires its prepared command.")
         captured = command.detached_for_apply()
         metadata = native_tool_move_metadata(self._identity, prepared=self._custody.prepared)
-        if dict(captured.move_metadata) | {
-            "delegation_revision_at_admission": self._identity.delegation_revision_at_admission,
-        } != metadata:
+        if (
+            dict(captured.move_metadata)
+            | {
+                "delegation_revision_at_admission": self._identity.delegation_revision_at_admission,
+            }
+            != metadata
+        ):
             raise ValueError("Native Move admission changed its prepared inputs.")
         if captured.move_metadata != metadata:
             command = replace(captured, move_metadata=metadata)
         result = self._storage.start_native_move(command, phase=storage_phase)
         self._require_running_move(result.move, role=role, callback_ordinal=callback_ordinal)
         if result.intent.payload != native_tool_intent_payload(
-            self._identity, prepared=self._custody.prepared, move=result.move,
+            self._identity,
+            prepared=self._custody.prepared,
+            move=result.move,
         ):
             raise SequentialMoveOutcomeUnknown("native-tool T1 result is uncertain.")
         self._captured_intent = result.intent
         return result.move, SequentialMoveIntentEvidence(
-            role=role, intent_event_id=result.intent.id,
+            role=role,
+            intent_event_id=result.intent.id,
         )
 
     def _require_intent(
@@ -809,9 +827,12 @@ def native_tool_intent_payload(
     prepared: PreparedSequentialNativeTool,
     move: Move,
 ) -> Mapping[str, Any]:
-    return sequential_native_tool_intent_payload({
-        **_native_tool_intent_fields(identity, prepared), "move_id": move.id,
-    })
+    return sequential_native_tool_intent_payload(
+        {
+            **_native_tool_intent_fields(identity, prepared),
+            "move_id": move.id,
+        }
+    )
 
 
 def _native_tool_intent_fields(identity, prepared):
@@ -837,6 +858,7 @@ def _native_tool_intent_fields(identity, prepared):
         "payload_persisted": False,
         "response_data_persisted": False,
     }
+
 
 def _trace_payload(
     *,

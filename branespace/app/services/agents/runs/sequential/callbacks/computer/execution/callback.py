@@ -331,7 +331,9 @@ class SequentialAgentComputerCallback:
                 SequentialComputerOperationApprovalInvalidationCode.BINDING_CHANGED
             )
             with self._persistence.storage.read("computer_resource.freeze") as phase:
-                quarantine = phase.session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
+                quarantine = (
+                    phase.session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
+                )
             preparation.freeze_into(
                 handoff=resource,
                 durable_quarantined_physical_resource_lock_ids=quarantine,
@@ -672,7 +674,11 @@ class SequentialAgentComputerCallback:
         scope = phase = None
         terminal_approval: SequentialComputerOperationApproval | None = None
         try:
-            with self._persistence.write("computer_delegation_expiry") as (phase, scope, persistence):
+            with self._persistence.write("computer_delegation_expiry") as (
+                phase,
+                scope,
+                persistence,
+            ):
                 terminal_approval = self._invalidate_pending_approval_for_expiry(
                     scope=scope,
                     persistence=persistence,
@@ -705,7 +711,9 @@ class SequentialAgentComputerCallback:
         try:
             with self._persistence.read("computer_delegation_expiry_readback") as persistence:
                 if persistence.delegations.get(current.delegation_id) != replacement:
-                    raise SequentialMoveOutcomeUnknown("sequential computer expiry readback is uncertain.")
+                    raise SequentialMoveOutcomeUnknown(
+                        "sequential computer expiry readback is uncertain."
+                    )
                 if terminal_approval is not None and (
                     persistence.approvals.get_by_id(terminal_approval.approval_id)
                     != terminal_approval

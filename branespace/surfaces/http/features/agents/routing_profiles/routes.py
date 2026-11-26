@@ -203,8 +203,14 @@ async def availability(
 ):
     endpoint, surface = await _surface(request, services)
     revision = await _exact_revision(request)
-    result = await _call(endpoint.availability, **surface, profile_id=profile_id, expected_revision=revision)
-    schema = DestinationToolAvailability if result.get("state") == "destination_tools_changed" else ProfileAvailability
+    result = await _call(
+        endpoint.availability, **surface, profile_id=profile_id, expected_revision=revision
+    )
+    schema = (
+        DestinationToolAvailability
+        if result.get("state") == "destination_tools_changed"
+        else ProfileAvailability
+    )
     return _response(result, schema)
 
 

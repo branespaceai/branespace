@@ -66,7 +66,9 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
             local_home = root / "absent-local-home"
             provider = FalseyProvider(
                 database_path(selected_home),
-                expected_identity=select_core_storage(selected_home).conversation_storage().expected_identity,
+                expected_identity=select_core_storage(selected_home)
+                .conversation_storage()
+                .expected_identity,
             )
             prepared = prepare_capability_provider_invocation(
                 home=local_home,

@@ -67,42 +67,57 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
     def test_review_lists_image_input_from_the_exact_provider_option(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_fixture(
-                Path(tmpdir), capability_name="model.infer",
-                resolver_body=_resolver_body(return_source=(
-                    "return _envelope([{'model_id': query.requested_model_id, 'availability': 'available', "
-                    "'resolved_target': None, 'supports_image_input': True}])"
-                )),
+                Path(tmpdir),
+                capability_name="model.infer",
+                resolver_body=_resolver_body(
+                    return_source=(
+                        "return _envelope([{'model_id': query.requested_model_id, 'availability': 'available', "
+                        "'resolved_target': None, 'supports_image_input': True}])"
+                    )
+                ),
             )
             roots = (fixture.plugin_source_root,)
             endpoint = AppAgentRunCompositionPresetEndpoint(
-                app_home=fixture.app_home, plugin_source_roots=roots,
-                runtime_snapshot=load_plugin_runtime_providers(home=fixture.app_home, plugin_source_roots=roots),
+                app_home=fixture.app_home,
+                plugin_source_roots=roots,
+                runtime_snapshot=load_plugin_runtime_providers(
+                    home=fixture.app_home, plugin_source_roots=roots
+                ),
             )
             client = TestClient(route_app(endpoint=endpoint))
             document = document_body(model_id="gemma4:latest") | {
-                "model_provider_id": PROVIDER_ID, "model_provider_plugin_id": PROVIDER_PLUGIN_ID,
+                "model_provider_id": PROVIDER_ID,
+                "model_provider_plugin_id": PROVIDER_PLUGIN_ID,
             }
-            self.assertEqual(client.post(PATH, headers=AUTHORIZATION, json=document).status_code, 200)
+            self.assertEqual(
+                client.post(PATH, headers=AUTHORIZATION, json=document).status_code, 200
+            )
             agent_binding = SimpleNamespace(
                 agent_provider_plugin_id=document["agent_provider_plugin_id"],
                 model_provider_plugin_id=PROVIDER_PLUGIN_ID,
             )
             availability = "branespace.app.services.agents.composition_presets.availability"
             with (
-                patch(f"{availability}.prepare_agent_run_surface_binding", return_value=agent_binding),
+                patch(
+                    f"{availability}.prepare_agent_run_surface_binding", return_value=agent_binding
+                ),
                 patch(f"{availability}.compaction_configuration_error", return_value=None),
             ):
                 legacy = client.get(PATH, headers=AUTHORIZATION)
                 review = client.get(
-                    PATH, headers=AUTHORIZATION | {"Accept": "application/json; profile=model-input-support"}
+                    PATH,
+                    headers=AUTHORIZATION
+                    | {"Accept": "application/json; profile=model-input-support"},
                 )
             self.assertEqual(review.status_code, 200, review.text)
             self.assertEqual(legacy.status_code, 200, legacy.text)
-            legacy_row, = legacy.json()["presets"]
+            (legacy_row,) = legacy.json()["presets"]
             self.assertEqual(legacy_row["availability"], "available")
             self.assertEqual(legacy_row["model_id"], "gemma4:latest")
             self.assertNotIn("supports_image_input", legacy_row)
-            self.assertEqual(review.json()["presets"], [legacy_row | {"supports_image_input": True}])
+            self.assertEqual(
+                review.json()["presets"], [legacy_row | {"supports_image_input": True}]
+            )
             self.assertEqual(fixture.provider_call_count, 0)
 
     def test_reasoning_preferences_are_independent_revision_checked_and_durable(self):

@@ -56,10 +56,12 @@ class CorePromptReadObservation:
             type(self.history) is not CoreHistoryAdmission
             or type(self.revision) is not CoreStorageRevision
             or self.revision.identity != self.history.identity
-            or type(self.changes_digest) is not str or len(self.changes_digest) != 64
+            or type(self.changes_digest) is not str
+            or len(self.changes_digest) != 64
             or any(value not in "0123456789abcdef" for value in self.changes_digest)
             or self.local_owner is None
-            or type(self.local_generation) is not int or self.local_generation < 0
+            or type(self.local_generation) is not int
+            or self.local_generation < 0
         ):
             raise ValueError("Core prompt read observation is invalid.")
 

@@ -21,10 +21,14 @@ class PresenterReadAdmissionTests(TestCase):
         self.addCleanup(self.presenter.close)
 
     def test_absence_uses_only_preliminary_resolution(self):
-        with patch.object(type(self.fixture.registry), "resolve_active_successor",
-                          wraps=self.fixture.registry.resolve_active_successor) as resolve:
+        with patch.object(
+            type(self.fixture.registry),
+            "resolve_active_successor",
+            wraps=self.fixture.registry.resolve_active_successor,
+        ) as resolve:
             result = self.presenter.get_computer_operation_approval(
-                presenter_session_id=self.fixture.session.presenter_session_id)
+                presenter_session_id=self.fixture.session.presenter_session_id
+            )
         self.assertIs(result.state, State.NONE)
         self.assertEqual([call.kwargs["preliminary"] for call in resolve.call_args_list], [True])
 
@@ -33,11 +37,23 @@ class PresenterReadAdmissionTests(TestCase):
         # An unreadable packet makes accidental disclosure fail independently
         # of the asserted fresh binding admission.
         self.presenter._pending = SimpleNamespace(packet=object())
-        for failure, state in ((None, State.UNAVAILABLE), (RuntimeError("storage unavailable"), State.OUTCOME_UNKNOWN)):
-            with self.subTest(state=state), patch.object(type(self.fixture.registry),
-                    "resolve_active_successor", side_effect=[binding, failure]) as resolve:
+        for failure, state in (
+            (None, State.UNAVAILABLE),
+            (RuntimeError("storage unavailable"), State.OUTCOME_UNKNOWN),
+        ):
+            with (
+                self.subTest(state=state),
+                patch.object(
+                    type(self.fixture.registry),
+                    "resolve_active_successor",
+                    side_effect=[binding, failure],
+                ) as resolve,
+            ):
                 result = self.presenter.get_computer_operation_approval(
-                    presenter_session_id=self.fixture.session.presenter_session_id)
+                    presenter_session_id=self.fixture.session.presenter_session_id
+                )
             self.assertIs(result.state, state)
             self.assertIsNone(result.packet)
-            self.assertEqual([call.kwargs["preliminary"] for call in resolve.call_args_list], [True, False])
+            self.assertEqual(
+                [call.kwargs["preliminary"] for call in resolve.call_args_list], [True, False]
+            )

@@ -82,8 +82,10 @@ def summary_membership_and_growth(case):
 
 def legacy_and_modern_candidates(case, start, publication, selectors):
     """Candidate metadata distinguishes old full units from modern change records."""
+
     class RolledBack(Exception):
         pass
+
     with case.assertRaises(RolledBack), case.provider.session() as session, session.transaction():
         expected, omitted = set(), set()
         for changes, source, candidate in (
@@ -95,24 +97,47 @@ def legacy_and_modern_candidates(case, start, publication, selectors):
             ({}, "foreign.source", True),
         ):
             operation_id = str(uuid4())
-            session.events.append(event_type=start.event_type, actor_id=start.actor_id,
-                source=start.source, payload=dict(start.payload) | {"operation_id": operation_id})
-            payload = {key: value for key, value in publication.payload.items()
-                       if key not in {"record", "has_summary_units"}}
+            session.events.append(
+                event_type=start.event_type,
+                actor_id=start.actor_id,
+                source=start.source,
+                payload=dict(start.payload) | {"operation_id": operation_id},
+            )
+            payload = {
+                key: value
+                for key, value in publication.payload.items()
+                if key not in {"record", "has_summary_units"}
+            }
             payload.update(changes, operation_id=operation_id, generation_id=str(uuid4()))
-            session.events.append(event_type=publication.event_type, actor_id=publication.actor_id,
-                                  source=source, payload=payload)
+            session.events.append(
+                event_type=publication.event_type,
+                actor_id=publication.actor_id,
+                source=source,
+                payload=payload,
+            )
             (expected if candidate else omitted).add(operation_id)
-        found = {event.payload["operation_id"] for event in
-            session.conversations.read_context_operation_candidates(**selectors, prefer_summary_candidates=True)}
+        found = {
+            event.payload["operation_id"]
+            for event in session.conversations.read_context_operation_candidates(
+                **selectors, prefer_summary_candidates=True
+            )
+        }
         case.assertTrue(expected <= found)
         case.assertFalse(omitted & found)
         # A legacy summary is still selected through its unit evidence.
         for operation_id in omitted:
-            session.events.append(event_type=CONTEXT_UNIT_RECORDED, source=publication.source,
-                actor_id=publication.actor_id, payload=dict(operation_id=operation_id, summary_id="old-summary"))
-        found = {event.payload["operation_id"] for event in
-            session.conversations.read_context_operation_candidates(**selectors, prefer_summary_candidates=True)}
+            session.events.append(
+                event_type=CONTEXT_UNIT_RECORDED,
+                source=publication.source,
+                actor_id=publication.actor_id,
+                payload=dict(operation_id=operation_id, summary_id="old-summary"),
+            )
+        found = {
+            event.payload["operation_id"]
+            for event in session.conversations.read_context_operation_candidates(
+                **selectors, prefer_summary_candidates=True
+            )
+        }
         case.assertTrue(omitted <= found)
         raise RolledBack
 
@@ -237,8 +262,12 @@ def duplicate_summary_members(case, journal, unit):
                         session._connection.execute(sql, parameters).close()
                     else:
                         try:
-                            import_module(f"branespace.data_layer.{dialect}.database.statements").execute(
-                                session._connection, sql, parameters,
+                            import_module(
+                                f"branespace.data_layer.{dialect}.database.statements"
+                            ).execute(
+                                session._connection,
+                                sql,
+                                parameters,
                                 **({"clob_parameters": ("body",)} if dialect == "oracle" else {}),
                             )
                         except Exception as error:

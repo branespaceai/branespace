@@ -304,9 +304,8 @@ class OAuthRefreshSourceCurrentnessTests(scenario.OAuthDiscoveryScenario, unitte
         with (
             restore_publication(),
             patch.object(refresh_receipts, "_adopt", after_acknowledgement)
-            if after_commit else patch.object(
-                refresh_attempt._RefreshAttempt, "_transition", before_command
-            ),
+            if after_commit
+            else patch.object(refresh_attempt._RefreshAttempt, "_transition", before_command),
             patch.object(
                 refresh_attempt.OAuthPublicDnsResolver,
                 "resolve",

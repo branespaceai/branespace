@@ -382,7 +382,9 @@ class RelevanceHostProjectionCoordinationStore(Protocol):
         """Read the exact canonical retirement proof in the caller's snapshot."""
         ...
 
-    def automatic_recovery_available(self, record: RelevanceHostProjectionCoordinationRecord) -> bool:
+    def automatic_recovery_available(
+        self, record: RelevanceHostProjectionCoordinationRecord
+    ) -> bool:
         """Read a negative budget hint; a positive answer conveys no authority."""
         ...
 

@@ -62,7 +62,9 @@ class PostgreSQLConnectionOwnerTests(PostgreSQLRestoreFixture):
         try:
             raise RuntimeError("fixture operation needs recovery")
         except RuntimeError:
-            with runtime_connection(self.runtime, readonly=True, cleanup_receipt=receipt) as connection:
+            with runtime_connection(
+                self.runtime, readonly=True, cleanup_receipt=receipt
+            ) as connection:
                 transactions = PostgreSQLUnitOfWork(connection)
                 receipt.retirement = transactions.retire
                 with (

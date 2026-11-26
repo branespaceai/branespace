@@ -71,13 +71,16 @@ class SessionParticipantBoundaryTests(unittest.TestCase):
             session = self.authority_session(dialect, prefix)
             with patch.object(session.transactions, "require_active_for_connection") as native:
                 for participant in session._participants():
-                    attributes = ("_connection",) if dialect == "sqlite" else (
-                        "_connection", "_transactions"
+                    attributes = (
+                        ("_connection",)
+                        if dialect == "sqlite"
+                        else ("_connection", "_transactions")
                     )
                     for attribute in attributes:
                         with (
                             self.subTest(
-                                adapter=dialect, participant=type(participant).__name__,
+                                adapter=dialect,
+                                participant=type(participant).__name__,
                                 attribute=attribute,
                             ),
                             patch.object(participant, attribute, object()),
@@ -146,6 +149,7 @@ class SessionParticipantBoundaryTests(unittest.TestCase):
                 self.subTest(adapter=dialect),
                 self.session(dialect, prefix) as (session, scope, native, admitted),
             ):
+
                 def active():
                     session.transactions.require_active_for_connection(
                         scope, connection=session._connection
@@ -153,7 +157,10 @@ class SessionParticipantBoundaryTests(unittest.TestCase):
                     return True
 
                 phase = StorageObservationPhase(
-                    session=session, scope=scope, observation=None, observe=lambda: 0,
+                    session=session,
+                    scope=scope,
+                    observation=None,
+                    observe=lambda: 0,
                     active=active,
                 )
                 session.transactions._storage_phase = phase
@@ -175,12 +182,16 @@ class SessionParticipantBoundaryTests(unittest.TestCase):
         for dialect, prefix in (*_ADAPTERS, ("sqlite", "SQLite")):
             with self.session(dialect, prefix) as (session, scope, native, admitted):
                 phase = StorageObservationPhase(
-                    session=session, scope=scope, observation=None, observe=lambda: 0,
+                    session=session,
+                    scope=scope,
+                    observation=None,
+                    observe=lambda: 0,
                     active=lambda: True,
                 )
                 session.transactions._storage_phase = phase
                 for target, attribute in (
-                    (phase, "session"), (session.transactions, "_connection"),
+                    (phase, "session"),
+                    (session.transactions, "_connection"),
                     (phase, "scope"),
                 ):
                     with (
@@ -486,17 +497,31 @@ class NativeOrdinaryAdmissionTests(unittest.TestCase):
         from branespace.data_layer.oracle.substrate import statistics
 
         destination = OracleDestination(
-            "127.0.0.1", 1521, "fixture", "FIXTURE", "FIXTURE", lambda: "unused",
+            "127.0.0.1",
+            1521,
+            "fixture",
+            "FIXTURE",
+            "FIXTURE",
+            lambda: "unused",
             local_tcp=True,
         )
-        resource_owner = OracleConnectionOwner(
-            destination, expected_revision=self.revision, expected_history=self.history,
-        ) if owned else None
+        resource_owner = (
+            OracleConnectionOwner(
+                destination,
+                expected_revision=self.revision,
+                expected_history=self.history,
+            )
+            if owned
+            else None
+        )
         if resource_owner is not None:
             self.addCleanup(resource_owner.close)
         repository = statistics.OracleNativeStatsRepository(
-            destination, expected_identity=self.identity, expected_revision=self.revision,
-            expected_history=self.history, connection_owner=resource_owner,
+            destination,
+            expected_identity=self.identity,
+            expected_revision=self.revision,
+            expected_history=self.history,
+            connection_owner=resource_owner,
         )
         owner, acquired = _SnapshotOwner(self.connection), []
 
@@ -512,17 +537,26 @@ class NativeOrdinaryAdmissionTests(unittest.TestCase):
     def test_owned_statistics_acquires_fresh_pins_and_refuses_later_schema_change(self):
         with (
             self.oracle_statistics() as (repository, owner, acquired, statistics),
-            patch.object(statistics, "require_selected_revision", side_effect=AssertionError(
-                "Ordinary statistics replayed the full provider audit"
-            )),
+            patch.object(
+                statistics,
+                "require_selected_revision",
+                side_effect=AssertionError("Ordinary statistics replayed the full provider audit"),
+            ),
         ):
             for _ in range(2):
                 repository._require_identity(self.connection, transactions=owner)
             self.assertEqual((owner.opened, owner.settled), (2, 2))
-            self.assertEqual(acquired, [dict(
-                expected_identity=self.identity, expected_revision=self.revision,
-                expected_history=self.history,
-            )] * 2)
+            self.assertEqual(
+                acquired,
+                [
+                    dict(
+                        expected_identity=self.identity,
+                        expected_revision=self.revision,
+                        expected_history=self.history,
+                    )
+                ]
+                * 2,
+            )
             self.connection.execute("UPDATE core_schema_current SET complete=0")
             self.connection.commit()
             before = self.connection.total_changes
@@ -546,7 +580,8 @@ class NativeOrdinaryAdmissionTests(unittest.TestCase):
             repository._require_identity(self.connection, transactions=owner)
             for attribute, value in variants:
                 with (
-                    self.subTest(pin=attribute), patch.object(repository, attribute, value),
+                    self.subTest(pin=attribute),
+                    patch.object(repository, attribute, value),
                     self.assertRaises(CoreStorageUnavailable),
                 ):
                     repository._require_identity(self.connection, transactions=owner)
@@ -558,9 +593,9 @@ class NativeOrdinaryAdmissionTests(unittest.TestCase):
         with (
             self.oracle_statistics(owned=False) as (repository, owner, acquired, statistics),
             patch.object(
-                statistics, "require_selected_revision", side_effect=CoreStorageUnavailable(
-                    "Full audit unavailable"
-                ),
+                statistics,
+                "require_selected_revision",
+                side_effect=CoreStorageUnavailable("Full audit unavailable"),
             ) as audit,
         ):
             with self.assertRaises(CoreStorageUnavailable):

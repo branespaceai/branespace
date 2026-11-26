@@ -43,7 +43,8 @@ def revalidate_owned_embedding_inputs(*, home, roots, child, previous, parent, m
             type(seal) is not _ProfileScopedModelEmbeddingBindingCurrentness
             or previous._child is not child
             or seal.binding != child.binding
-            or parent is not None and type(parent) is not _EmbeddingParentRead
+            or parent is not None
+            and type(parent) is not _EmbeddingParentRead
             or seal._route._publication is None
             or seal._route._metadata_observation.cursor is None
             or (
@@ -66,9 +67,12 @@ def revalidate_owned_embedding_inputs(*, home, roots, child, previous, parent, m
         ):
             if parent is None:
                 provider, history = embedding_storage_binding(home, runtime)
-                owner = read.enter_context(provider.phase_session(
-                    readonly=True, expected_history=history,
-                ))
+                owner = read.enter_context(
+                    provider.phase_session(
+                        readonly=True,
+                        expected_history=history,
+                    )
+                )
                 session, observed = read.enter_context(owner.admitted_read())
                 if observed != history:
                     raise ValueError("Embedding history changed.")
@@ -169,6 +173,7 @@ class _EmbeddingParentRead:
 
     def bracket_dispatch(self, callback):
         """Keep legacy parent checks around an arbitrary dispatch callback."""
+
         def dispatch():
             if self() is not None:
                 raise ValueError("Embedding parent is unavailable before dispatch.")
@@ -234,9 +239,11 @@ def record_bound_embedding_trace(prepared, result, *, storage_session=None, tran
     provider, history = embedding_storage_binding(result.app_home, prepared.runtime_loading_result)
     with (
         provider.phase_session(wait_for_locks=False, expected_history=history)
-        if storage_session is None else nullcontext() as owner,
-        owner.admitted_transaction() if storage_session is None else
-        nullcontext((storage_session, transaction_scope, history)) as (session, scope, _),
+        if storage_session is None
+        else nullcontext() as owner,
+        owner.admitted_transaction()
+        if storage_session is None
+        else nullcontext((storage_session, transaction_scope, history)) as (session, scope, _),
     ):
         session.require_participants(scope)
         session.require_observed_history(history)

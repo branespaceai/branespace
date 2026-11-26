@@ -561,6 +561,8 @@ class SQLiteSelectedRemoteTurnTests(SelectedRemoteTurnContract, unittest.TestCas
 )
 class PostgreSQLSelectedRemoteTurnTests(SelectedRemoteTurnContract, unittest.TestCase):
     def setUp(self):
-        setup_context_worker(self, test_profile.PostgreSQLProfileTests.setUp, expand_tool_result=False)
+        setup_context_worker(
+            self, test_profile.PostgreSQLProfileTests.setUp, expand_tool_result=False
+        )
 
     reopen = test_profile.PostgreSQLProfileTests.reopen

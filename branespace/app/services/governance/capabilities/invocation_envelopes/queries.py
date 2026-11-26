@@ -121,11 +121,15 @@ def prepare_capability_invocation_envelope(
         storage_provider=storage_provider,
         _permission_observation=_permission_observation,
         _permission_reader=(
-            None if _permission_reader is None else partial(_permission_reader, request_payload=frozen_payload)
+            None
+            if _permission_reader is None
+            else partial(_permission_reader, request_payload=frozen_payload)
         ),
     )
 
-    with runtime_result_handoff(preflight.runtime_loading_result, owned=runtime_loading_result is None):
+    with runtime_result_handoff(
+        preflight.runtime_loading_result, owned=runtime_loading_result is None
+    ):
         if preflight.preflight_state != "ready":
             return result_without_envelope(
                 command_reason=command_decision.reason,

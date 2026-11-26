@@ -100,7 +100,8 @@ def saved_source(selections, approval):
 def saved_source_record(selection, approval):
     if (
         selection is None
-        or selection.payload["selection_id"] != approval.payload["parents"]["registration_selection_id"]
+        or selection.payload["selection_id"]
+        != approval.payload["parents"]["registration_selection_id"]
         or selection.digest != approval.payload["parents"]["registration_selection_digest"]
     ):
         raise OAuthDiscoveryUnavailable

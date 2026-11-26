@@ -17,8 +17,13 @@ def admission(reader, storage, runtime_cursor, *, committed_change=False):
     """Fresh finite admission and runtime-generation proof, with no OAuth payload."""
     components, pins = reader._components, reader._pins
     access = components.access(storage._connection)
-    records = queries.acquire_admitted(components, history=pins[2], cursor=runtime_cursor,
-        parts=(components.mutation_parts(),) if committed_change else (), read=access.read)
+    records = queries.acquire_admitted(
+        components,
+        history=pins[2],
+        cursor=runtime_cursor,
+        parts=(components.mutation_parts(),) if committed_change else (),
+        read=access.read,
+    )
     grouped = queries.split_records(tuple(records))
     expected = {"storage", "committed"} if committed_change else {"storage"}
     if any(values for name, values in grouped.items() if name not in expected):
@@ -37,7 +42,6 @@ def admission(reader, storage, runtime_cursor, *, committed_change=False):
     return observed
 
 
-
 def authorization_proof(reader, storage, observation, clock):
     """Use the exact fixed result's clock, or the ordinary coherent-phase proof."""
     from importlib import import_module
@@ -48,11 +52,23 @@ def authorization_proof(reader, storage, observation, clock):
     if dialect in ("sqlite", "postgresql"):
         native = import_module(f"branespace.data_layer.{dialect}.transactions.fixed_reads")
         if type(storage) is native._ResourceSession:
-            return observe_closed_prompt_reads(storage, dialect=dialect, observation=observation,
-                                              clock=clock, dependency="authorization")
-    if (storage.transactions._scope is None
-            and getattr(storage.transactions, "_read_acquisition", None) is not None
-            and reader._components.mutation_parts is not None):
-        return observe_closed_prompt_reads(storage, dialect=dialect, observation=observation,
-                                          clock=clock, dependency="authorization")
+            return observe_closed_prompt_reads(
+                storage,
+                dialect=dialect,
+                observation=observation,
+                clock=clock,
+                dependency="authorization",
+            )
+    if (
+        storage.transactions._scope is None
+        and getattr(storage.transactions, "_read_acquisition", None) is not None
+        and reader._components.mutation_parts is not None
+    ):
+        return observe_closed_prompt_reads(
+            storage,
+            dialect=dialect,
+            observation=observation,
+            clock=clock,
+            dependency="authorization",
+        )
     return storage.observe_prompt_reads(dependency="authorization")

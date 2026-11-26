@@ -20,20 +20,34 @@ class BraneCommands(Protocol):
         return False
 
     def create_linked_branes_in_current_transaction(
-        self, *, scope: TransactionScope, nodes: tuple[tuple[str, str], ...], relations: tuple[RelationDraft, ...],
-        parent: tuple[str, str], actor_id: str | None,
+        self,
+        *,
+        scope: TransactionScope,
+        nodes: tuple[tuple[str, str], ...],
+        relations: tuple[RelationDraft, ...],
+        parent: tuple[str, str],
+        actor_id: str | None,
     ) -> tuple[tuple[Brane, ...], tuple[Relation, ...]]:
         """Write each new brane, followed by its canonical ordered relation group."""
         ...
 
     def create_brane_in_current_transaction(
-        self, *, scope: TransactionScope, brane_type: str, actor_id: str | None,
+        self,
+        *,
+        scope: TransactionScope,
+        brane_type: str,
+        actor_id: str | None,
     ) -> Brane: ...
 
     def create_relation_in_current_transaction(
-        self, *, scope: TransactionScope, relation_type: str,
-        participants: Sequence[RelationParticipant], actor_id: str | None,
-        weight: float = 1.0, schema_version: int = 1,
+        self,
+        *,
+        scope: TransactionScope,
+        relation_type: str,
+        participants: Sequence[RelationParticipant],
+        actor_id: str | None,
+        weight: float = 1.0,
+        schema_version: int = 1,
     ) -> Relation: ...
 
     def get_brane(self, brane_id: str) -> Brane | None: ...
@@ -41,7 +55,11 @@ class BraneCommands(Protocol):
     def get_branes(self, brane_ids: tuple[str, ...]) -> tuple[Brane | None, ...]: ...
 
     def create_relations_in_current_transaction(
-        self, *, scope: TransactionScope, relations: Sequence[RelationDraft], actor_id: str | None,
+        self,
+        *,
+        scope: TransactionScope,
+        relations: Sequence[RelationDraft],
+        actor_id: str | None,
     ) -> tuple[Relation, ...]:
         """Create at most 100 relations / 1,000 participants in one owned command.
 

@@ -140,7 +140,9 @@ class PersonalWorkerContract:
 
     def load_runtime(self, provider):
         return load_plugin_runtime_providers(
-            home=self.home, plugin_source_roots=self.roots, storage_provider=provider,
+            home=self.home,
+            plugin_source_roots=self.roots,
+            storage_provider=provider,
             expected_history=self.provider.expected_history,
         )
 

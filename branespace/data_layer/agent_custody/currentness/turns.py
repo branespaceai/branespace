@@ -28,9 +28,12 @@ def acquire_turns(session, request):
     turn = function.for_run(job_id=request.job_id, run_id=request.run_id)
     expected = request.expected_turn
     private, _ = acquire_private_turn(
-        session, turn, conversation_id=expected.conversation_id,
+        session,
+        turn,
+        conversation_id=expected.conversation_id,
         accepted_event_sequence=expected.accepted_event_sequence,
-        execution_profile=expected.execution_profile, principal=request.expected_principal,
+        execution_profile=expected.execution_profile,
+        principal=request.expected_principal,
     )
     return turn, private
 
@@ -61,13 +64,21 @@ def acquire_steering_inputs(session, request):
 
 
 def acquire_private_turn(
-    session, turn, *, conversation_id, accepted_event_sequence, execution_profile, principal,
+    session,
+    turn,
+    *,
+    conversation_id,
+    accepted_event_sequence,
+    execution_profile,
+    principal,
 ):
     """Validate one exact private turn using freshly acquired canonical rows."""
     session.require_coherent_read()
     personal = session.personal_turns
-    if (personal._connection is not session._connection
-            or personal._transactions is not session.transactions):
+    if (
+        personal._connection is not session._connection
+        or personal._transactions is not session.transactions
+    ):
         raise TransactionScopeError("Private turn belongs to another native phase.")
     conversation_id = validate_uuid("conversation_id", conversation_id)
     after = accepted_event_sequence - 1
@@ -78,13 +89,21 @@ def acquire_private_turn(
         if ownership is None:
             raise AgentSessionTurnValidationError("Conversation is outside the private scope.")
         candidates = personal._conversation_rows(
-            conversation_id, after_sequence=after, before_sequence=None, limit=1, terminal=False,
+            conversation_id,
+            after_sequence=after,
+            before_sequence=None,
+            limit=1,
+            terminal=False,
         )
         records = []
         for candidate in candidates:
             if turn is not None and candidate["turn_id"] == turn.turn.turn_id:
                 record = personal._validate(
-                    turn.turn, turn.lifecycle, principal, current, ownership=ownership,
+                    turn.turn,
+                    turn.lifecycle,
+                    principal,
+                    current,
+                    ownership=ownership,
                 )
             else:
                 record = personal._read(candidate["turn_id"], principal, current)

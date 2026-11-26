@@ -28,23 +28,36 @@ def candidate_inputs(store, read_candidates, *, dialect):
         current = store._require()
         native = _Native(dialect)
         table = native.table
-        records = _read(store._connection,
+        records = _read(
+            store._connection,
             f"SELECT h.sequence,e.id,w.input_projection_revision FROM {table('worker_wake_state')} w "
             f"LEFT JOIN {table('event_type_heads')} h ON h.event_type='{INPUT_EVENT}' "
             f"LEFT JOIN {table('events')} e ON e.sequence=h.sequence WHERE w.singleton=1",
-            {}, dialect=dialect, bound=1)
+            {},
+            dialect=dialect,
+            bound=1,
+        )
         if len(records) != 1:
             raise PendingInputConflict("Queue change evidence is unavailable.")
         row = records[0]
         sequence, revision = row["sequence"] or 0, row["input_projection_revision"]
-        if (type(sequence) is not int or type(revision) is not int or sequence < 0 or revision < 0
-                or (sequence == 0) != (row["id"] is None)):
+        if (
+            type(sequence) is not int
+            or type(revision) is not int
+            or sequence < 0
+            or revision < 0
+            or (sequence == 0) != (row["id"] is None)
+        ):
             raise PendingInputConflict("Queue change evidence is invalid.")
         observed = (storage_payload_digest(current.to_payload()), sequence, row["id"], revision)
         prior = proof.frontier()
         if prior is not None and prior[0] == observed[0]:
-            if (sequence < prior[1] or revision < prior[3]
-                    or sequence == prior[1] and observed[2] != prior[2]):
+            if (
+                sequence < prior[1]
+                or revision < prior[3]
+                or sequence == prior[1]
+                and observed[2] != prior[2]
+            ):
                 raise PendingInputConflict("Queue change evidence regressed.")
             for identities in _changed(store._connection, prior, native):
                 with closing(read_candidates(input_ids=identities)) as candidates:
@@ -78,16 +91,34 @@ def _changed(connection, prior, native):
     )
     if dialect == "oracle":
         aliases = ("e", "input_projection_changes", "conversation_pending_inputs")
-        indexes = ("events_event_type_idx", "input_projection_change_revision", "input_worker_state_lookup")
-        branches = tuple(branch.replace("SELECT ", f"SELECT /*+ INDEX({alias} {index}) */ ", 1)
-            for branch, alias, index in zip(branches, aliases, indexes, strict=True))
+        indexes = (
+            "events_event_type_idx",
+            "input_projection_change_revision",
+            "input_worker_state_lookup",
+        )
+        branches = tuple(
+            branch.replace("SELECT ", f"SELECT /*+ INDEX({alias} {index}) */ ", 1)
+            for branch, alias, index in zip(branches, aliases, indexes, strict=True)
+        )
     if dialect in {"sqlite", "mysql", "sqlserver"}:
         indexes = ("input_projection_change_revision", "input_worker_state_lookup")
-        branches = (branches[0], *tuple(branch.replace(" WHERE ", (
-            f" INDEXED BY {index} WHERE " if dialect == "sqlite" else
-            f" FORCE INDEX ({index}) WHERE " if dialect == "mysql" else
-            f" WITH (INDEX({index})) WHERE "
-        ), 1) for branch, index in zip(branches[1:], indexes, strict=True)))
+        branches = (
+            branches[0],
+            *tuple(
+                branch.replace(
+                    " WHERE ",
+                    (
+                        f" INDEXED BY {index} WHERE "
+                        if dialect == "sqlite"
+                        else f" FORCE INDEX ({index}) WHERE "
+                        if dialect == "mysql"
+                        else f" WITH (INDEX({index})) WHERE "
+                    ),
+                    1,
+                )
+                for branch, index in zip(branches[1:], indexes, strict=True)
+            ),
+        )
     cursor = None
     while True:
         parameters = {"sequence": prior[1], "revision": prior[3]}
@@ -108,15 +139,19 @@ def _changed(connection, prior, native):
             branch += " ORDER BY " + order
             branch += _limit(dialect)
             pages.append(f"SELECT input_id FROM ({branch}) page_{index}")
-        query = ("WITH candidates AS (" + " UNION ".join(pages)
-                 + ") SELECT input_id FROM candidates "
-                 "ORDER BY CASE WHEN input_id IS NULL THEN 0 ELSE 1 END,input_id" + _limit(dialect))
+        query = (
+            "WITH candidates AS (" + " UNION ".join(pages) + ") SELECT input_id FROM candidates "
+            "ORDER BY CASE WHEN input_id IS NULL THEN 0 ELSE 1 END,input_id" + _limit(dialect)
+        )
         rows = _read(connection, query, parameters, dialect=dialect, bound=100)
         if not rows:
             return
         identities = tuple(validate_uuid("input_id", row["input_id"]) for row in rows)
-        if (len(set(identities)) != len(identities)
-                or cursor is not None and any(identity <= cursor for identity in identities)):
+        if (
+            len(set(identities)) != len(identities)
+            or cursor is not None
+            and any(identity <= cursor for identity in identities)
+        ):
             raise PendingInputConflict("Queue change cursor did not advance.")
         yield identities
         if len(identities) < 100:
@@ -125,5 +160,8 @@ def _changed(connection, prior, native):
 
 
 def _limit(dialect):
-    return " OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY" if dialect == "sqlserver" else (
-        " FETCH FIRST 100 ROWS ONLY" if dialect == "oracle" else " LIMIT 100")
+    return (
+        " OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY"
+        if dialect == "sqlserver"
+        else (" FETCH FIRST 100 ROWS ONLY" if dialect == "oracle" else " LIMIT 100")
+    )

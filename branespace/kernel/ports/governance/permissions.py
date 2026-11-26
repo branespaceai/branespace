@@ -165,9 +165,12 @@ def validate_current_grant_records(unique, result):
         record, revision = pair
         if record is None and revision is None:
             continue
-        if (type(record) is not ScopedPermissionGrantRecord
-                or any(getattr(record, name) != getattr(grant, name) for name in _GRANT_FIELDS)
-                or type(revision) is not int or not 0 < revision < 2**63):
+        if (
+            type(record) is not ScopedPermissionGrantRecord
+            or any(getattr(record, name) != getattr(grant, name) for name in _GRANT_FIELDS)
+            or type(revision) is not int
+            or not 0 < revision < 2**63
+        ):
             raise ScopedPermissionGrantReadError("Scoped grant set has inconsistent evidence.")
 
 

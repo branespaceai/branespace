@@ -46,7 +46,8 @@ def read_submitted_text_blocks(service, *, claimed, generation_id):
     with (
         personal_operation("submitted personal content could not be read."),
         personal_turn_session(
-            service._execution, readonly=True,
+            service._execution,
+            readonly=True,
             private_read=PersonalConversationRead(claimed.conversation_id, claimed.turn_id),
         ) as context,
     ):
@@ -69,7 +70,8 @@ def read_bounded_conversation_history(
     generation_id,
     authority_revalidator,
     actor_id,
-    context_activity_sink=None, _prompt_lifetime=None,
+    context_activity_sink=None,
+    _prompt_lifetime=None,
 ):
     _require_claimed_record(claimed, generation_id=generation_id)
     if not agent_run_execution_profile_uses_conversation_history(claimed.execution_profile):
@@ -78,10 +80,15 @@ def read_bounded_conversation_history(
         )
     with (
         personal_operation("conversation history could not be selected."),
-        personal_turn_session(service._execution, private_read=PersonalConversationRead(
-            claimed.conversation_id, claimed.turn_id,
-            model_preset_id=claimed.selection.preset_id, selection_history=True,
-        )) as context,
+        personal_turn_session(
+            service._execution,
+            private_read=PersonalConversationRead(
+                claimed.conversation_id,
+                claimed.turn_id,
+                model_preset_id=claimed.selection.preset_id,
+                selection_history=True,
+            ),
+        ) as context,
     ):
         require_session(context, claimed.conversation_id, turn_id=claimed.turn_id)
         current = context.turns.get(claimed.turn_id)
@@ -102,15 +109,24 @@ def read_bounded_conversation_history(
         profile = context.session.presets.get(claimed.selection.preset_id)
         compaction = profile is not None and profile.document.compaction_provider_id is not None
         observed = None
-        if compaction and _prompt_lifetime is not None and context.session.admitted_history is not None:
+        if (
+            compaction
+            and _prompt_lifetime is not None
+            and context.session.admitted_history is not None
+        ):
             from branespace.app.services.agents.tools.preparation.observations import (
                 PreparationObservations,
             )
 
-            observed = _prompt_lifetime.enter_context(PreparationObservations(
-                provider=service._execution.provider, history=context.session.admitted_history,
-                require_local=lambda: _require_claimed_record(claimed, generation_id=generation_id),
-            ))
+            observed = _prompt_lifetime.enter_context(
+                PreparationObservations(
+                    provider=service._execution.provider,
+                    history=context.session.admitted_history,
+                    require_local=lambda: _require_claimed_record(
+                        claimed, generation_id=generation_id
+                    ),
+                )
+            )
         source, selected_turns = _materialize_bounded_conversation_history(
             branes=context.session.branes,
             relations=context.session.relations,
@@ -118,10 +134,14 @@ def read_bounded_conversation_history(
             conversation_id=claimed.conversation_id,
             candidates=tuple(candidate(record) for record in records),
             defer_bodies=compaction,
-            read_verified_bodies=history_body_reader(context.session, observed, claimed.conversation_id),
+            read_verified_bodies=history_body_reader(
+                context.session, observed, claimed.conversation_id
+            ),
             read_graph_counts=getattr(context.session, "history_graph_counts", None),
         )
-        effort = profile_effort(context.session.settings_registry, "model-only", claimed.selection.preset_id)
+        effort = profile_effort(
+            context.session.settings_registry, "model-only", claimed.selection.preset_id
+        )
         if compaction:
             from branespace.app.services.models.context.sources import ConversationContextOwner
 

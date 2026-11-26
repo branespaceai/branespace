@@ -27,8 +27,10 @@ class OracleTextParameterTests(unittest.TestCase):
         cursor.__iter__.assert_not_called()
         cursor.reset_mock()
         cursor.fetchmany.side_effect = [[(i,) for i in range(64)], [(64,)], []]
-        self.assertEqual(tuple(iter_rows(connection, "SELECT fixture")),
-                         tuple({"position": i} for i in range(65)))
+        self.assertEqual(
+            tuple(iter_rows(connection, "SELECT fixture")),
+            tuple({"position": i} for i in range(65)),
+        )
         self.assertEqual(cursor.fetchmany.call_count, 3)
         cursor.__exit__.assert_called_once()
 
@@ -135,7 +137,9 @@ class OracleObservedReadTests(unittest.TestCase):
             checkpoint = phase.checkpoint(None)
             phase.require_unchanged(None, checkpoint)
             self.assertEqual(self.witness.call_count, 2)
-        self.assertEqual(self.witness.call_count, 3)  # Immediate snapshot exit consumes the final phase check.
+        self.assertEqual(
+            self.witness.call_count, 3
+        )  # Immediate snapshot exit consumes the final phase check.
 
     def test_changed_native_transaction_is_withheld_at_the_phase_boundary(self):
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
@@ -296,6 +300,7 @@ class OracleConnectionOwnershipTests(unittest.TestCase):
         first = self.clean_call()
         first.rollback = Mock()
         first.cursor = MagicMock()
+
         def native_execute(sql, *_args, **_options):
             if "core_write_serialization" in sql:
                 raise DatabaseError(SimpleNamespace(code=54))
@@ -578,7 +583,10 @@ class OracleConnectionOwnershipTests(unittest.TestCase):
 
         revision, history = object(), object()
         reader = OracleProfilePreparationChangeReader(
-            self.destination, "store", expected_revision=revision, expected_history=history,
+            self.destination,
+            "store",
+            expected_revision=revision,
+            expected_history=history,
             connection_owner=self.owner,
         )
         self.addCleanup(reader.close)
@@ -676,9 +684,15 @@ class OracleConnectionOwnershipTests(unittest.TestCase):
         self.owner = self.adapter.OracleConnectionOwner(self.destination, **pins)
 
         def session(connection, *_args, **_kwargs):
-            return SimpleNamespace(transactions=self.unit(connection),
-                _expected_revision=pins["expected_revision"], _expected_history=pins["expected_history"],
-                **{name: SimpleNamespace() for name in ("local_identity", "scoped_permissions", "settings")})
+            return SimpleNamespace(
+                transactions=self.unit(connection),
+                _expected_revision=pins["expected_revision"],
+                _expected_history=pins["expected_history"],
+                **{
+                    name: SimpleNamespace()
+                    for name in ("local_identity", "scoped_permissions", "settings")
+                },
+            )
 
         @contextmanager
         def snapshot(transactions):
@@ -706,9 +720,17 @@ class OracleConnectionOwnershipTests(unittest.TestCase):
             patch.object(self.owner, "_audit_transport"),
             patch.object(self.owner, "_prepare_owned", return_value=None),
             patch.object(conversations, "OracleConversationSession", side_effect=session),
-            patch.object(conversations, "require_current_session_admission", return_value=pins["expected_history"]),
+            patch.object(
+                conversations,
+                "require_current_session_admission",
+                return_value=pins["expected_history"],
+            ),
             patch.object(configuration, "OraclePluginConfigurationSession", side_effect=session),
-            patch.object(configuration, "require_current_session_admission", return_value=pins["expected_history"]),
+            patch.object(
+                configuration,
+                "require_current_session_admission",
+                return_value=pins["expected_history"],
+            ),
             patch.object(stats, "_require_identity"),
             patch.object(
                 browser_bindings,

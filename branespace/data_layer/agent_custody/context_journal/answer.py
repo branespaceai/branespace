@@ -24,12 +24,21 @@ from branespace.kernel.ports.models.context_journal import TurnAnswerInputs
 def _answer_part(native, turn_id, conversation_id):
     dialect, bind, table = native.dialect, native.bind, native.table("events")
     kinds = f"{bind('answer_dispatch')},{bind('answer_selection')}"
-    turn = (f"SELECT e.id,e.sequence,e.event_type FROM {table} e WHERE e.event_type IN ({kinds}) "
-            f"AND ({native.match('turn_id', value=bind('answer_turn'))}) ORDER BY e.sequence")
-    turn += (" OFFSET 0 ROWS FETCH NEXT 257 ROWS ONLY" if dialect == "sqlserver" else
-             " FETCH FIRST 257 ROWS ONLY" if dialect == "oracle" else " LIMIT 257")
+    turn = (
+        f"SELECT e.id,e.sequence,e.event_type FROM {table} e WHERE e.event_type IN ({kinds}) "
+        f"AND ({native.match('turn_id', value=bind('answer_turn'))}) ORDER BY e.sequence"
+    )
+    turn += (
+        " OFFSET 0 ROWS FETCH NEXT 257 ROWS ONLY"
+        if dialect == "sqlserver"
+        else " FETCH FIRST 257 ROWS ONLY"
+        if dialect == "oracle"
+        else " LIMIT 257"
+    )
     selection = records.window_select(
-        native, bind("answer_selection"), bind("answer_conversation"),
+        native,
+        bind("answer_selection"),
+        bind("answer_conversation"),
         f"(SELECT MAX(sequence) FROM answer_turn WHERE event_type={bind('answer_selection')})",
     )
     # A generation namespace is a sha256 digest. The UUID selector used for
@@ -40,24 +49,42 @@ def _answer_part(native, turn_id, conversation_id):
         f"JOIN {table} e ON e.id=l.id WHERE e.event_type={bind('publication_kind')}"
     )
     window = records.window_select(
-        native, bind("publication_kind"), "(SELECT MAX(namespace_id) FROM answer_publication)",
+        native,
+        bind("publication_kind"),
+        "(SELECT MAX(namespace_id) FROM answer_publication)",
         "(SELECT MAX(sequence) FROM answer_publication)",
     )
-    ancestry, packed = records.generation_window_parts(native, window, bind("start_kind"), bind("publication_kind"))
+    ancestry, packed = records.generation_window_parts(
+        native, window, bind("start_kind"), bind("publication_kind")
+    )
     # The output graph will link these existing branes. Select their actual
     # rows here so its writer does not look up the same sources a second time.
-    targets = (f"SELECT b.* FROM {native.table('branes')} b WHERE b.id IN "
-               f"({bind('answer_turn')},{bind('answer_conversation')}) OR b.id IN "
-               f"(SELECT submitted_message_id FROM {native.table('conversation_agent_turns')} "
-               f"WHERE turn_id={bind('answer_turn')} AND conversation_id={bind('answer_conversation')})")
-    ctes = [f"answer_turn AS ({turn})", f"answer_selection_rows AS ({selection})",
-            f"answer_publication AS ({publication})", f"answer_targets AS ({targets})", *ancestry]
+    targets = (
+        f"SELECT b.* FROM {native.table('branes')} b WHERE b.id IN "
+        f"({bind('answer_turn')},{bind('answer_conversation')}) OR b.id IN "
+        f"(SELECT submitted_message_id FROM {native.table('conversation_agent_turns')} "
+        f"WHERE turn_id={bind('answer_turn')} AND conversation_id={bind('answer_conversation')})"
+    )
+    ctes = [
+        f"answer_turn AS ({turn})",
+        f"answer_selection_rows AS ({selection})",
+        f"answer_publication AS ({publication})",
+        f"answer_targets AS ({targets})",
+        *ancestry,
+    ]
     # Keep the packed canonical start/publication pairs local to their record.
     # Other owners carry only the event key and sequence through the UNION.
-    keys = [f"SELECT '{role}' AS record_role,id AS record_key,sequence AS record_position FROM {source}"
-            for role, source in (("answer_turn", "answer_turn"), ("answer_selection", "answer_selection_rows"),
-                                 ("answer_generation", "record_window"))]
-    keys.append("SELECT 'answer_target' AS record_role,id AS record_key,0 AS record_position FROM answer_targets")
+    keys = [
+        f"SELECT '{role}' AS record_role,id AS record_key,sequence AS record_position FROM {source}"
+        for role, source in (
+            ("answer_turn", "answer_turn"),
+            ("answer_selection", "answer_selection_rows"),
+            ("answer_generation", "record_window"),
+        )
+    ]
+    keys.append(
+        "SELECT 'answer_target' AS record_role,id AS record_key,0 AS record_position FROM answer_targets"
+    )
     joins = [
         f"LEFT JOIN {table} ev ON k.record_role IN ('answer_turn','answer_selection','answer_generation') "
         "AND ev.id=k.record_key",
@@ -66,17 +93,33 @@ def _answer_part(native, turn_id, conversation_id):
     ]
     fields = [f"ev.{name} AS answer_{name}" for name in _EVENT]
     fields.extend(f"atg.{name} AS answer_target_{name}" for name in Brane.__dataclass_fields__)
-    fields.append("CASE WHEN k.record_role='answer_generation' THEN " + packed + " END AS answer_operation_facts")
-    return ctes, keys, fields, joins, dict(
-        answer_conversation=conversation_id, answer_turn=turn_id,
-        answer_selection=AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
-        answer_dispatch=AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,
+    fields.append(
+        "CASE WHEN k.record_role='answer_generation' THEN "
+        + packed
+        + " END AS answer_operation_facts"
+    )
+    return (
+        ctes,
+        keys,
+        fields,
+        joins,
+        dict(
+            answer_conversation=conversation_id,
+            answer_turn=turn_id,
+            answer_selection=AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
+            answer_dispatch=AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,
+        ),
     )
 
 
 class _AnswerRun:
     def __init__(self, session, dialect, parts, bound):
-        self.connection, self.dialect, self.parts, self.bound = session._connection, dialect, parts, bound
+        self.connection, self.dialect, self.parts, self.bound = (
+            session._connection,
+            dialect,
+            parts,
+            bound,
+        )
         self.rows = None
 
     def read(self, tables, select, names, parameters):
@@ -88,7 +131,9 @@ class _AnswerRun:
 
         bound = self.bound + _LIMIT + 1
         part = model_window_part(tables, select, names, parameters)
-        sql, values = statement((*self.parts, part), dialect=self.dialect, maximum_rows=bound, independent_owners=True)
+        sql, values = statement(
+            (*self.parts, part), dialect=self.dialect, maximum_rows=bound, independent_owners=True
+        )
         rows = _read(self.connection, sql, values, dialect=self.dialect, bound=bound + 1)
         if len(rows) > bound:
             return []
@@ -96,17 +141,38 @@ class _AnswerRun:
         return lifecycle
 
 
-def read_turn_answer_inputs(session, conversation_id, turn_id, terminal_id, invocation_id, *, dialect,
-                            dispatch=None, locator=None, history=None):
+def read_turn_answer_inputs(
+    session,
+    conversation_id,
+    turn_id,
+    terminal_id,
+    invocation_id,
+    *,
+    dialect,
+    dispatch=None,
+    locator=None,
+    history=None,
+):
     session.require_coherent_read()
     phase = session.transactions._storage_phase
-    if (type(phase) is not StorageObservationPhase or phase.session is not session or phase.scope is None
-            or not all(type(key) is str for key in (conversation_id, turn_id, terminal_id))
-            or (type(invocation_id) is not str if locator is None else invocation_id is not None or dispatch is None)
-            or _eligible(session, dialect, phase.observation.history, _IMPLEMENTATIONS) is None):
+    if (
+        type(phase) is not StorageObservationPhase
+        or phase.session is not session
+        or phase.scope is None
+        or not all(type(key) is str for key in (conversation_id, turn_id, terminal_id))
+        or (
+            type(invocation_id) is not str
+            if locator is None
+            else invocation_id is not None or dispatch is None
+        )
+        or _eligible(session, dialect, phase.observation.history, _IMPLEMENTATIONS) is None
+    ):
         return NotImplemented
     cut, native = phase.read_checkpoint(phase.scope), _Native(dialect)
-    parts = (*generation_use._parts(native, terminal_id, invocation_id), _answer_part(native, turn_id, conversation_id))
+    parts = (
+        *generation_use._parts(native, terminal_id, invocation_id),
+        _answer_part(native, turn_id, conversation_id),
+    )
     bound = generation_use._BOUND + 257 + 3 + 2 * (CHECKPOINT_INTERVAL + 1)
     if history is not None:
         from .answer_history import history_parts
@@ -126,7 +192,9 @@ def read_turn_answer_inputs(session, conversation_id, turn_id, terminal_id, invo
         parts += (receipt.part(),)
         bound += 1
     if locator is None:
-        sql, parameters = statement(parts, dialect=dialect, maximum_rows=bound, independent_owners=True)
+        sql, parameters = statement(
+            parts, dialect=dialect, maximum_rows=bound, independent_owners=True
+        )
         rows = _read(session._connection, sql, parameters, dialect=dialect, bound=bound + 1)
     else:
         from branespace.data_layer.agent_custody.terminal.validation import (
@@ -135,8 +203,12 @@ def read_turn_answer_inputs(session, conversation_id, turn_id, terminal_id, invo
 
         owner = _AnswerRun(session, dialect, parts, bound)
         run = read_selected_model_evidence(session, locator, dialect, owner)
-        if (run is NotImplemented or owner.rows is None or run.terminal_event is None
-                or run.terminal_event.id != terminal_id):
+        if (
+            run is NotImplemented
+            or owner.rows is None
+            or run.terminal_event is None
+            or run.terminal_event.id != terminal_id
+        ):
             return NotImplemented
         rows = owner.rows
     phase.require_read_unchanged(phase.scope, cut)
@@ -147,16 +219,24 @@ def read_turn_answer_inputs(session, conversation_id, turn_id, terminal_id, invo
 
         if not retain_rows(phase, history, rows):
             return NotImplemented
-        rows = tuple(row for row in rows if row["record_role"] not in ("answer_prior_graph", "answer_prior_turn"))
+        rows = tuple(
+            row
+            for row in rows
+            if row["record_role"] not in ("answer_prior_graph", "answer_prior_turn")
+        )
     dispatch_record = None
     if receipt is not None:
-        dispatch_record = receipt.decode([row for row in rows if row["record_role"] == "idempotency_receipt"])
+        dispatch_record = receipt.decode(
+            [row for row in rows if row["record_role"] == "idempotency_receipt"]
+        )
         rows = tuple(row for row in rows if row["record_role"] != "idempotency_receipt")
     groups = {"answer_turn": [], "answer_selection": [], "answer_generation": []}
     usage, target_types = [], []
     for row in rows:
         if row["record_role"] == "answer_target":
-            brane = Brane(**{name: row["answer_target_" + name] for name in Brane.__dataclass_fields__})
+            brane = Brane(
+                **{name: row["answer_target_" + name] for name in Brane.__dataclass_fields__}
+            )
             if brane.id != row["record_key"] or row["record_position"] != 0:
                 return NotImplemented
             target_types.append((brane.id, brane.brane_type))
@@ -171,22 +251,32 @@ def read_turn_answer_inputs(session, conversation_id, turn_id, terminal_id, invo
             if row["record_role"] == "answer_generation":
                 event["operation_facts"] = row["answer_operation_facts"]
             target.append(event)
-    if (len(usage) > generation_use._BOUND or len(groups["answer_turn"]) > 256
-            or any(len(groups[key]) > CHECKPOINT_INTERVAL + 1 for key in ("answer_selection", "answer_generation"))):
+    if (
+        len(usage) > generation_use._BOUND
+        or len(groups["answer_turn"]) > 256
+        or any(
+            len(groups[key]) > CHECKPOINT_INTERVAL + 1
+            for key in ("answer_selection", "answer_generation")
+        )
+    ):
         return NotImplemented
     facts = generation_use.decode_generation_use(usage, dialect)
     if facts is NotImplemented:
         return NotImplemented
     decode = event_decoder(dialect)
+
     def ordered(key, reverse=True):
         return sorted(groups[key], key=lambda row: row["sequence"], reverse=reverse)
+
     publications = [e for e in facts.lifecycle if e.event_type == CONTEXT_GENERATION_PUBLISHED]
     window = None
     if facts.link is not None and len(publications) == 1 and "record" in publications[0].payload:
         window = records.generation_window(ordered("answer_generation"), decode)
     inputs = TurnAnswerInputs(
         tuple(decode(row) for row in ordered("answer_turn", reverse=False)),
-        tuple(decode(row) for row in ordered("answer_selection")), facts, window,
+        tuple(decode(row) for row in ordered("answer_selection")),
+        facts,
+        window,
     )
     remember_target_types(session, target_types)
     if locator is not None:

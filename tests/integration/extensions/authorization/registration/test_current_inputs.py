@@ -74,8 +74,10 @@ class CurrentSourceInputTests(unittest.TestCase):
             self.fail("A current-input observation attempted admission")
 
         return SQLiteAuthorizationCeremonyStore(
-            self.database, transactions=self.fixture.transactions,
-            require_parents_current=denied, require_presenter_decision=denied,
+            self.database,
+            transactions=self.fixture.transactions,
+            require_parents_current=denied,
+            require_presenter_decision=denied,
             require_coordinator_start=denied,
         )
 
@@ -100,9 +102,9 @@ class CurrentSourceInputTests(unittest.TestCase):
             )
             with self.assertRaises(AuthorizationCeremonyUnavailable):
                 store.get_current_source_inputs(**asdict(self.roots))
-            after = store.get_current_source_inputs(**asdict(replace(
-                self.roots, selection_id=replacement.payload["selection_id"]
-            )))
+            after = store.get_current_source_inputs(
+                **asdict(replace(self.roots, selection_id=replacement.payload["selection_id"]))
+            )
             self.assertEqual(after.selection, replacement)
             raise RuntimeError("fixture rollback")
         self.assertEqual(store.get_current_source_inputs(**asdict(self.roots)), before)
@@ -223,8 +225,9 @@ class CurrentSourceInputTests(unittest.TestCase):
                 return True
 
         for roots in (replace(self.roots, source_id=str(uuid4())), PretendedRoots()):
-            with self.subTest(roots=type(roots).__name__), self.assertRaises(
-                CurrentInputEvidenceUnavailable
+            with (
+                self.subTest(roots=type(roots).__name__),
+                self.assertRaises(CurrentInputEvidenceUnavailable),
             ):
                 self.decoded(decoder, roots=roots)
             self.decoded(decoder)

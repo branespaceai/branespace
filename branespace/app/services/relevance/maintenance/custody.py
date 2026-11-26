@@ -99,10 +99,16 @@ def advance_projection_checkpoint_fixed(
     from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 
     command = ProjectionReceiptSettlement(
-        owner._storage.history, owner._storage._principal, record,
+        owner._storage.history,
+        owner._storage._principal,
+        record,
         None if recovered else prepared.maintenance_authority_scope,
-        operation, receipt.indexed_through_revision, effective_coverage,
-        receipt.digest, recovered, owner._now(),
+        operation,
+        receipt.indexed_through_revision,
+        effective_coverage,
+        receipt.digest,
+        recovered,
+        owner._now(),
     )
     try:
         return owner._storage.execute_command(command)
@@ -113,6 +119,7 @@ def advance_projection_checkpoint_fixed(
         raise RelevanceHostProjectionPermissionUnavailable(
             "relevance maintenance permission is unavailable"
         ) from error
+
 
 class RelevanceHostProjectionJobCustody:
     """Keep generic Job truth and coordination records in the Core database."""
@@ -282,9 +289,15 @@ class RelevanceHostProjectionJobCustody:
         )
 
         try:
-            return self._storage.execute_command(ProjectionJobAcquisition(
-                self._storage.history, self._storage._principal, record, authority_scope, now,
-            ))
+            return self._storage.execute_command(
+                ProjectionJobAcquisition(
+                    self._storage.history,
+                    self._storage._principal,
+                    record,
+                    authority_scope,
+                    now,
+                )
+            )
         except (ProjectionCommandPermissionDenied, ScopedPermissionGrantReadError) as error:
             raise RelevanceHostProjectionPermissionUnavailable(
                 "relevance maintenance permission is unavailable"
@@ -303,9 +316,11 @@ class RelevanceHostProjectionJobCustody:
     ) -> RelevanceHostProjectionCoordinationRecord:
         """Atomically recheck authority, start the Job, and acquire coordination."""
 
-        if (type(self) is RelevanceHostProjectionJobCustody
-                and self._permission_record is _FIXED_PERMISSION_READER
-                and uses_original_projection_writer(self._storage)):
+        if (
+            type(self) is RelevanceHostProjectionJobCustody
+            and self._permission_record is _FIXED_PERMISSION_READER
+            and uses_original_projection_writer(self._storage)
+        ):
             return self._acquire_job_fixed(record=record, authority_scope=authority_scope, now=now)
         if authority_scope is None and record.inflight_operation is None:
             raise RelevanceHostProjectionMaintenanceUnavailable(

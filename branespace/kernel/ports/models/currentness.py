@@ -67,8 +67,11 @@ class ConversationContextRead:
     owner: ConversationContextSelector
 
     def __post_init__(self):
-        if (type(self.history) is not CoreHistoryAdmission or type(self.principal) is not PrincipalScope
-                or type(self.owner) is not ConversationContextSelector):
+        if (
+            type(self.history) is not CoreHistoryAdmission
+            or type(self.principal) is not PrincipalScope
+            or type(self.owner) is not ConversationContextSelector
+        ):
             raise ValueError("Invalid conversation Context read.")
         self.owner.__post_init__()
 

@@ -255,7 +255,10 @@ class PostgreSQLRefreshNamespaceTests(unittest.TestCase):
         ):
             path = connection.execute("SHOW search_path").fetchone()
             manager = PostgreSQLUnitOfWork(connection, namespace_pin=pin)
-            with patch.object(psycopg.Connection, "execute", tracked), manager.transaction() as scope:
+            with (
+                patch.object(psycopg.Connection, "execute", tracked),
+                manager.transaction() as scope,
+            ):
                 admitted = [s for s in statements if s.lstrip().startswith("SELECT")]
                 self.assertEqual(len(admitted), 1)
                 self.assertIn("core_admit_refresh_writer", admitted[0])
@@ -265,16 +268,23 @@ class PostgreSQLRefreshNamespaceTests(unittest.TestCase):
                     scope.native_transaction_id,
                 )
                 gate = "branespace.core-initialization:" + pin.namespace
-                self.assertFalse(other.execute(
-                    "SELECT pg_try_advisory_lock(hashtextextended(%s,0)) AS held", (gate,),
-                ).fetchone()["held"])
+                self.assertFalse(
+                    other.execute(
+                        "SELECT pg_try_advisory_lock(hashtextextended(%s,0)) AS held",
+                        (gate,),
+                    ).fetchone()["held"]
+                )
                 # The ordinary path must contend on the same serialization row.
                 other.execute("SET lock_timeout='50ms'")
-                with self.assertRaises(TransactionAdmissionBusy), PostgreSQLUnitOfWork(
-                    other
-                ).transaction(defer_unstarted=True):
+                with (
+                    self.assertRaises(TransactionAdmissionBusy),
+                    PostgreSQLUnitOfWork(other).transaction(defer_unstarted=True),
+                ):
                     self.fail("independent writer bypassed serialization")
-            self.assertTrue(other.execute(
-                "SELECT pg_try_advisory_lock(hashtextextended(%s,0)) AS held", (gate,),
-            ).fetchone()["held"])
+            self.assertTrue(
+                other.execute(
+                    "SELECT pg_try_advisory_lock(hashtextextended(%s,0)) AS held",
+                    (gate,),
+                ).fetchone()["held"]
+            )
             other.execute("SELECT pg_advisory_unlock_all()")

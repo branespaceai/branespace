@@ -22,8 +22,11 @@ class ConcurrentPublicationTests(TestCase):
             with self.assertRaises(ValueError):
                 case.require_publication(publication)
 
-        with (ThreadPoolExecutor(1) as workers, self.assertRaises(ValueError),
-              observe_runtime_publications((publication,)) as observation):
+        with (
+            ThreadPoolExecutor(1) as workers,
+            self.assertRaises(ValueError),
+            observe_runtime_publications((publication,)) as observation,
+        ):
             case.require_publication(publication, observation)
             workers.submit(revoke).result(timeout=3)
             case.require_publication(publication, observation)

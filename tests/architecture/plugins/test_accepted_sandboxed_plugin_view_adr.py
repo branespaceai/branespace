@@ -33,7 +33,9 @@ class AcceptedSandboxedPluginViewAdrTests(unittest.TestCase):
         self.assertIn("Replacing the open document retires its callbacks", view)
         self.assertIn("Core issues the conversation identity", view)
         self.assertIn("request presentation from its own menu during user activation", view)
-        self.assertIn("dedicated conversation that Core created for its presenter, window and document", agent)
+        self.assertIn(
+            "dedicated conversation that Core created for its presenter, window and document", agent
+        )
         self.assertIn("approved recipients, Profile and exact app release", agent)
         self.assertIn("Only a human action can commit it to the document", agent)
         self.assertIn("Unattached Runs perform no app discovery or polling", agent)

@@ -40,7 +40,9 @@ class CatalogWriteLockingTests(TestCase):
                 database.execute("CREATE TABLE ordering (value TEXT)")
             lock = _ObservedAuthorityLock()
             owner = object.__new__(discovery.RemoteCatalogDiscovery)
-            owner._mounted = SimpleNamespace(loading_result=SimpleNamespace(_publication_metadata=None))
+            owner._mounted = SimpleNamespace(
+                loading_result=SimpleNamespace(_publication_metadata=None)
+            )
             owner._authority = SimpleNamespace(_lock=lock, _require_operation_current=Mock())
             journal = SimpleNamespace(record=SimpleNamespace(payload={"operation_id": "op"}))
             context = SimpleNamespace(

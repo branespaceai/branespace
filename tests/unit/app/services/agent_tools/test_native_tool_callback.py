@@ -179,7 +179,9 @@ class SequentialNativeToolCallbackBridgeTests(unittest.TestCase):
     def setUp(self):
         self.storage = object.__new__(RunStorage)
         self.storage._phase = None
-        read = patch.object(RunStorage, "read", side_effect=AssertionError("Caller borrowed native effect facts"))
+        read = patch.object(
+            RunStorage, "read", side_effect=AssertionError("Caller borrowed native effect facts")
+        )
         read.start()
         self.addCleanup(read.stop)
 
@@ -203,7 +205,8 @@ class SequentialNativeToolCallbackBridgeTests(unittest.TestCase):
             callback = SequentialImageGenerationCallback(
                 identity=_identity(),
                 session=_CurrentSession(),
-                storage=self.storage, ledger_for_phase=lambda phase: object(),
+                storage=self.storage,
+                ledger_for_phase=lambda phase: object(),
                 lifecycle=_EffectLifecycle(),
                 custody=SequentialNativeToolEffectCustody(
                     app_home=ensure_home(root / "provider-home"),
@@ -255,7 +258,8 @@ class SequentialNativeToolCallbackBridgeTests(unittest.TestCase):
             callback = SequentialImageGenerationCallback(
                 identity=_identity(),
                 session=session,
-                storage=self.storage, ledger_for_phase=lambda phase: object(),
+                storage=self.storage,
+                ledger_for_phase=lambda phase: object(),
                 lifecycle=lifecycle,
                 custody=SequentialNativeToolEffectCustody(
                     app_home=Path(temporary),
@@ -283,7 +287,15 @@ class _CurrentSession:
         return 1
 
     def native_tool_effect_currentness(
-        self, *, storage, role, run_id, move_id, callback_ordinal, binding_digest, worker_generation_id,
+        self,
+        *,
+        storage,
+        role,
+        run_id,
+        move_id,
+        callback_ordinal,
+        binding_digest,
+        worker_generation_id,
     ) -> None:
         if storage._phase is not None:
             raise AssertionError("Native currentness must own its acquisition.")

@@ -70,8 +70,13 @@ class SQLiteMemoryPairAuthorityTests(TestCase):
                 )
                 yield result
             visits.append(counter.snapshot()["visits"])
-            history_reads.append(sum(row["calls"] for row in timer.snapshot()["calls"]
-                                     if row["boundary"] == "history_heads"))
+            history_reads.append(
+                sum(
+                    row["calls"]
+                    for row in timer.snapshot()["calls"]
+                    if row["boundary"] == "history_heads"
+                )
+            )
 
         with patch.object(bound_preparation, "runtime_authority_transaction", measured):
             fixture.prepare_owner()
@@ -95,14 +100,19 @@ class SQLiteMemoryPairAuthorityTests(TestCase):
             return grant(**values)
 
         before = fixture.events()
-        with (patch.object(authority, "_grant_prepared_memory_operation_authority", fail_second),
-              self.assertRaises(RuntimeError)):
+        with (
+            patch.object(authority, "_grant_prepared_memory_operation_authority", fail_second),
+            self.assertRaises(RuntimeError),
+        ):
             fixture.prepare_owner()
         self.assertEqual(len(calls), 2)
         self.assertIs(calls[0], calls[1])
-        grants = [event for event in fixture.events()[len(before):]
-                  if event.event_type == SCOPED_PERMISSION_GRANTED_EVENT_TYPE
-                  and event.payload.get("capability_name") in capabilities]
+        grants = [
+            event
+            for event in fixture.events()[len(before) :]
+            if event.event_type == SCOPED_PERMISSION_GRANTED_EVENT_TYPE
+            and event.payload.get("capability_name") in capabilities
+        ]
         self.assertEqual(grants, [])
         self.assertEqual(fixture.source.requests(), [])
         self.assertFalse(fixture.memory_log.exists())
@@ -128,7 +138,9 @@ class SQLiteMemoryPairAuthorityTests(TestCase):
             selected.update(values)
             return grant(**values)
 
-        with patch.object(bound_preparation, "_grant_sequential_memory_profile_pair_authority", capture):
+        with patch.object(
+            bound_preparation, "_grant_sequential_memory_profile_pair_authority", capture
+        ):
             fixture.prepare_owner()
         plans = selected["recall_plan"], selected["observe_plan"]
         participants = tuple(plan.participants[0] for plan in plans)
@@ -144,16 +156,23 @@ class SQLiteMemoryPairAuthorityTests(TestCase):
         self.assertFalse(pair.active())
         report = calls.report()
         self.assertTrue(report["valid"])
-        self.assertEqual(report["windows"].get("confirmed", {}).get("product", {}).get("execute", 0), 0)
+        self.assertEqual(
+            report["windows"].get("confirmed", {}).get("product", {}).get("execute", 0), 0
+        )
         participant = participants[1]
         with selected["storage_provider"].session() as session, session.transaction() as scope:
             result = ScopedPermissionGrantService(
-                grants=session.scoped_permissions, events=session.events, transactions=session,
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session,
             ).revoke_in_current_transaction(
-                scope=scope, caller_plugin_id=participant.binding.caller_plugin_id,
-                capability_name=participant.binding.capability_name, risk_class=RiskClass.HIGH,
+                scope=scope,
+                caller_plugin_id=participant.binding.caller_plugin_id,
+                capability_name=participant.binding.capability_name,
+                risk_class=RiskClass.HIGH,
                 authority_scope_schema_id=participant.authority_scope.schema_id,
-                authority_scope_digest=participant.authority_scope.digest, actor_id=None,
+                authority_scope_digest=participant.authority_scope.digest,
+                actor_id=None,
             )
         self.assertTrue(result.grant_found)
         with authority.current_pair_snapshot(*snapshot) as unavailable:
@@ -177,8 +196,11 @@ class SQLiteMemoryPairAuthorityTests(TestCase):
 
         with (
             patch.object(bound_preparation, "runtime_authority_transaction", uncertain),
-            patch.object(bound_preparation, "_grant_sequential_memory_profile_pair_authority",
-                         retain_identity),
+            patch.object(
+                bound_preparation,
+                "_grant_sequential_memory_profile_pair_authority",
+                retain_identity,
+            ),
             self.assertRaises(RuntimeError),
         ):
             fixture.prepare_owner()

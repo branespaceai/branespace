@@ -85,13 +85,28 @@ class SQLServerRuntimeStore:
         return _materialize_runtime_rows("jobs", records, _job)
 
     def read_jobs_for_agent_invocation(
-        self, *, job_type: str, invocation_id: str, limit: int, offset: int = 0,
+        self,
+        *,
+        job_type: str,
+        invocation_id: str,
+        limit: int,
+        offset: int = 0,
     ):
         from branespace.data_layer.agent_custody.graph_sets.selections import read_agent_jobs
 
-        records = read_agent_jobs(self._connection, job_type=job_type, invocation_id=invocation_id,
-                                  limit=limit, offset=offset, dialect="sqlserver")
-        return NotImplemented if records is NotImplemented else _materialize_runtime_rows("jobs", records, _job)
+        records = read_agent_jobs(
+            self._connection,
+            job_type=job_type,
+            invocation_id=invocation_id,
+            limit=limit,
+            offset=offset,
+            dialect="sqlserver",
+        )
+        return (
+            NotImplemented
+            if records is NotImplemented
+            else _materialize_runtime_rows("jobs", records, _job)
+        )
 
     def read_moves_for_run(
         self, *, run_id: str, limit: int, after_sequence: int = 0
@@ -125,7 +140,8 @@ class SQLServerRuntimeStore:
         payload_json = _encode_payload(payload)
         identity = str(uuid.uuid4())
         return self._write_record(
-            "jobs", _job,
+            "jobs",
+            _job,
             (
                 "INSERT INTO jobs (id, job_type, job_type_key, state, payload_json) VALUES "
                 "(%(id)s, %(job_type)s, %(type_key)s, 'queued', %(payload_json)s)"
@@ -160,7 +176,8 @@ class SQLServerRuntimeStore:
         job_id = require_non_empty("job_id", job_id)
         identity = str(uuid.uuid4())
         return self._write_record(
-            "runs", _run,
+            "runs",
+            _run,
             "INSERT INTO runs (id, job_id, state) SELECT %(id)s,id,'queued' FROM jobs WHERE id=%(job_id)s",
             {"id": identity, "job_id": job_id},
             missing=f"job not found: {job_id}.",
@@ -179,39 +196,68 @@ class SQLServerRuntimeStore:
     def read_inspection_prefix(self, job_id):
         from branespace.data_layer.agent_custody.terminal.inspection import read_inspection_prefix
 
-        return read_inspection_prefix(self, job_id, dialect="sqlserver", originals=_INSPECTION_READERS,
-                                      decoders=(_job, _run, _move))
+        return read_inspection_prefix(
+            self,
+            job_id,
+            dialect="sqlserver",
+            originals=_INSPECTION_READERS,
+            decoders=(_job, _run, _move),
+        )
 
     def single_move_rows(self, job_id: str):
         from branespace.data_layer.agent_custody.currentness.parents import single_move_rows
 
-        return single_move_rows(self, job_id, dialect="sqlserver", original=_SINGLE_MOVE_READERS,
-                                decoders=(_job, _run, _move))
+        return single_move_rows(
+            self,
+            job_id,
+            dialect="sqlserver",
+            original=_SINGLE_MOVE_READERS,
+            decoders=(_job, _run, _move),
+        )
 
-    def read_single_move_evidence(self, job_id, *, events, roots, windows, child_types, relations,
-                                  move_id, _admission=None):
+    def read_single_move_evidence(
+        self, job_id, *, events, roots, windows, child_types, relations, move_id, _admission=None
+    ):
         from branespace.data_layer.agent_custody.currentness.parents import single_move_rows
 
-        return single_move_rows(self, job_id, dialect="sqlserver", original=_SINGLE_MOVE_READERS,
-                                evidence=(events, roots, windows, child_types, relations, move_id),
-                                admission=_admission,
-                                decoders=(_job, _run, _move))
+        return single_move_rows(
+            self,
+            job_id,
+            dialect="sqlserver",
+            original=_SINGLE_MOVE_READERS,
+            evidence=(events, roots, windows, child_types, relations, move_id),
+            admission=_admission,
+            decoders=(_job, _run, _move),
+        )
 
     def get_job_and_run(self, job_id: str, run_id: str):
         from branespace.data_layer.agent_custody.currentness.parents import read_runtime_parents
 
         return read_runtime_parents(
-            self, job_id, run_id, dialect="sqlserver", readers=self._parent_readers,
-            decode_job=_job, decode_run=_run,
+            self,
+            job_id,
+            run_id,
+            dialect="sqlserver",
+            readers=self._parent_readers,
+            decode_job=_job,
+            decode_run=_run,
         )
 
     def get_job_run_moves(self, job_id, run_id, move_ids=(), *, prefix_limit=None):
         from branespace.data_layer.agent_custody.currentness.parents import read_runtime_parents
 
         return read_runtime_parents(
-            self, job_id, run_id, dialect="sqlserver", readers=self._parent_readers,
-            decode_job=_job, decode_run=_run, decode_move=_move,
-            move_ids=move_ids, prefix_limit=prefix_limit, move_readers=_MOVE_RECEIPT_READERS,
+            self,
+            job_id,
+            run_id,
+            dialect="sqlserver",
+            readers=self._parent_readers,
+            decode_job=_job,
+            decode_run=_run,
+            decode_move=_move,
+            move_ids=move_ids,
+            prefix_limit=prefix_limit,
+            move_readers=_MOVE_RECEIPT_READERS,
         )
 
     def list_runs_for_job(self, job_id: str) -> tuple[Run, ...]:
@@ -236,7 +282,8 @@ class SQLServerRuntimeStore:
         # The database write gate remains held through commit, including this
         # allocation, which also checks parent existence without a second read.
         return self._write_record(
-            "moves", _move,
+            "moves",
+            _move,
             (
                 "INSERT INTO moves (id, run_id, sequence, move_type, state, payload_json) "
                 "SELECT %(id)s,r.id,(SELECT COALESCE(MAX(m.sequence),0)+1 FROM moves m WHERE m.run_id=r.id),"
@@ -269,9 +316,12 @@ class SQLServerRuntimeStore:
             )
         )
 
-    def _write_record(self, table, materialize, statement, values, *, missing="runtime projection is unavailable."):
-        record = write_and_read(self._connection, statement, values,
-                                select=f"SELECT * FROM {table} WHERE id=%(id)s")
+    def _write_record(
+        self, table, materialize, statement, values, *, missing="runtime projection is unavailable."
+    ):
+        record = write_and_read(
+            self._connection, statement, values, select=f"SELECT * FROM {table} WHERE id=%(id)s"
+        )
         if record is None:
             raise RuntimeValidationError(missing)
         return materialize(record)
@@ -279,12 +329,11 @@ class SQLServerRuntimeStore:
     def _update_state(self, table, identity, state, materialize):
         self._transactions.require_writable(self._connection)
         return self._write_record(
-            table, materialize,
+            table,
+            materialize,
             f"UPDATE {table} SET state=%(state)s, updated_at={_UTC_NOW} WHERE id=%(id)s",
             {"state": state.value, "id": identity},
         )
-
-
 
 
 def _encode_payload(payload: Mapping[str, Any]) -> str:
@@ -361,14 +410,32 @@ def _move(record) -> Move:
 
 
 _INITIAL_RUNTIME_IMPLEMENTATIONS = SQLServerRuntimeStore, capture_command_implementations(globals())
-_MOVE_RECEIPT_READERS = tuple((name, getattr(SQLServerRuntimeStore, name)) for name in (
-    "get_job_and_run", "get_move", "list_moves_for_run",
-))
-_INSPECTION_READERS = tuple((name, getattr(SQLServerRuntimeStore, name)) for name in (
-    "get_job", "read_runs_for_job", "read_moves_for_run", "count_moves_for_run",
-))
+_MOVE_RECEIPT_READERS = tuple(
+    (name, getattr(SQLServerRuntimeStore, name))
+    for name in (
+        "get_job_and_run",
+        "get_move",
+        "list_moves_for_run",
+    )
+)
+_INSPECTION_READERS = tuple(
+    (name, getattr(SQLServerRuntimeStore, name))
+    for name in (
+        "get_job",
+        "read_runs_for_job",
+        "read_moves_for_run",
+        "count_moves_for_run",
+    )
+)
 _MODEL_EVIDENCE_READER = SQLServerRuntimeStore.read_single_move_evidence
-_SINGLE_MOVE_READERS = tuple((name, getattr(SQLServerRuntimeStore, name)) for name in (
-    "single_move_rows",
-    "get_job", "list_jobs", "list_runs_for_job", "list_moves_for_run", "read_jobs_for_agent_invocation",
-))
+_SINGLE_MOVE_READERS = tuple(
+    (name, getattr(SQLServerRuntimeStore, name))
+    for name in (
+        "single_move_rows",
+        "get_job",
+        "list_jobs",
+        "list_runs_for_job",
+        "list_moves_for_run",
+        "read_jobs_for_agent_invocation",
+    )
+)

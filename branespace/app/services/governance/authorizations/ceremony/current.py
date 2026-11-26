@@ -18,7 +18,9 @@ from .sources import inspect_oauth_discovery_source
 from .writer import discovery_effect_admission, require_discovery_parents
 
 _FIXED_VALIDATORS = (
-    inspect_oauth_discovery_source, discovery_effect_admission, require_discovery_parents,
+    inspect_oauth_discovery_source,
+    discovery_effect_admission,
+    require_discovery_parents,
 )
 
 
@@ -27,12 +29,14 @@ def _fixed_currentness(attempt):
 
     return (
         type(attempt) is _DiscoveryAttempt
-        and (inspect_oauth_discovery_source, discovery_effect_admission,
-             require_discovery_parents) == _FIXED_VALIDATORS
+        and (inspect_oauth_discovery_source, discovery_effect_admission, require_discovery_parents)
+        == _FIXED_VALIDATORS
         and (_read_result, _callback_current, require_callback_window) == _FIXED_READ_VALIDATORS
-        and all(getattr(getattr(attempt, name), "__func__", None) is original
-                and getattr(getattr(attempt, name), "__self__", None) is attempt
-                for name, original in _CURRENTNESS_FACT_METHODS)
+        and all(
+            getattr(getattr(attempt, name), "__func__", None) is original
+            and getattr(getattr(attempt, name), "__self__", None) is attempt
+            for name, original in _CURRENTNESS_FACT_METHODS
+        )
     )
 
 
@@ -74,26 +78,36 @@ def _read_fixed_current(attempt, *, purpose, dispatched=False, document=None, ex
         if selectors is None:
             raise OAuthDiscoveryUnavailable
         with _borrow_observed_runtime_sources(
-            home=attempt._home, plugin_source_roots=attempt._roots,
-            mounted_runtime=attempt._mounted, runtime=attempt._runtime,
+            home=attempt._home,
+            plugin_source_roots=attempt._roots,
+            mounted_runtime=attempt._mounted,
+            runtime=attempt._runtime,
         ) as borrowed:
             with attempt._provider.phase_session(readonly=True) as owner:
                 owner.restrict_to_oauth_source_reads()
                 loaded = owner.read_oauth_source_current(
-                    operation_id=attempt.operation_id, plugin_ids=borrowed.plugin_ids,
-                    runtime_cursor=borrowed.cursor, **selectors,
+                    operation_id=attempt.operation_id,
+                    plugin_ids=borrowed.plugin_ids,
+                    runtime_cursor=borrowed.cursor,
+                    **selectors,
                 )
             current, operation, approval = attempt._current_facts(loaded.current)
             facts = loaded.facts
             inputs = inspect_oauth_discovery_source(
-                storage_session=None, home=attempt._home, plugin_source_roots=attempt._roots,
+                storage_session=None,
+                home=attempt._home,
+                plugin_source_roots=attempt._roots,
                 runtime=attempt._mounted.loading_result_for_host(
                     app_home=attempt._home, source_roots=attempt._roots
                 ),
-                source_id=attempt._source_id, revision=attempt._revision,
-                callback_uri=attempt._callback, connection_id=attempt._connection_id,
-                consumer_class=attempt._consumer_class, _source_inputs=borrowed.source_inputs,
-                _current_inputs=facts.inputs, _activation_facts=facts.activations,
+                source_id=attempt._source_id,
+                revision=attempt._revision,
+                callback_uri=attempt._callback,
+                connection_id=attempt._connection_id,
+                consumer_class=attempt._consumer_class,
+                _source_inputs=borrowed.source_inputs,
+                _current_inputs=facts.inputs,
+                _activation_facts=facts.activations,
                 _observed_history=facts.observation.history,
             )
 
@@ -109,11 +123,15 @@ def _read_fixed_current(attempt, *, purpose, dispatched=False, document=None, ex
                     attempt._invocation, operation, approval, current.lease, None
                 )
                 matches = tuple(
-                    effect for effect in current.effects
-                    if effect.record.payload["effect_id"] == attempt._invocation.payload["effect_id"]
+                    effect
+                    for effect in current.effects
+                    if effect.record.payload["effect_id"]
+                    == attempt._invocation.payload["effect_id"]
                 )
-                if len(matches) != 1 or matches[0] != attempt._effect or (
-                    dispatched and matches[0].state.stage != "dispatched"
+                if (
+                    len(matches) != 1
+                    or matches[0] != attempt._effect
+                    or (dispatched and matches[0].state.stage != "dispatched")
                 ):
                     raise OAuthDiscoveryUnavailable
             else:
@@ -128,7 +146,9 @@ def _read_fixed_current(attempt, *, purpose, dispatched=False, document=None, ex
                 # Supplied callbacks retain independent confirmation. The fixed
                 # host validators consume the one cleaned-up snapshot above.
                 if attempt._source_confirmation is None:
-                    attempt._source_confirmation = attempt._provider.oauth_source_confirmation_reader()
+                    attempt._source_confirmation = (
+                        attempt._provider.oauth_source_confirmation_reader()
+                    )
                     attempt._resources.callback(attempt._source_confirmation.close)
                 confirmed = attempt._source_confirmation.observe_phase(
                     facts.confirmation, cursor=facts.observation.cursor
@@ -171,10 +191,13 @@ def _read_result(attempt, purpose, current, operation, approval, document, expec
     if purpose != "issuer" or attempt._effect.state.stage != "traced":
         raise OAuthDiscoveryUnavailable
     return OAuthIssuerSelectionProof.from_parents(
-        operation=operation, approval=approval,
+        operation=operation,
+        approval=approval,
         registration=attempt._review.options.inputs.registration,
-        candidates=attempt._effect.candidates, server_effect=attempt._effect.record,
-        trace=attempt._effect.trace, document=document,
+        candidates=attempt._effect.candidates,
+        server_effect=attempt._effect.record,
+        trace=attempt._effect.trace,
+        document=document,
         issued_at_epoch_ms=time.time_ns() // 1_000_000,
     )
 
@@ -185,7 +208,8 @@ def _callback_current(attempt, current, operation, approval, expected):
     require_callback_window(attempt)
     if (
         operation.state.stage != "pending_callback"
-        or expected is not None and (operation, approval) != expected
+        or expected is not None
+        and (operation, approval) != expected
         or not any(
             item.record["operation_id"] == attempt.operation_id
             and item.record["bundle_kind"] == "pending"
@@ -203,9 +227,9 @@ def require_callback_window(attempt):
     if (
         attempt._pending is None
         or time.monotonic() >= attempt._pending_monotonic_end
-        or not attempt._pending.payload["issued_at_epoch_ms"] <= time.time_ns() // 1_000_000 < (
-            attempt._pending.payload["deadline_epoch_ms"]
-        )
+        or not attempt._pending.payload["issued_at_epoch_ms"]
+        <= time.time_ns() // 1_000_000
+        < (attempt._pending.payload["deadline_epoch_ms"])
     ):
         raise OAuthDiscoveryUnavailable
 

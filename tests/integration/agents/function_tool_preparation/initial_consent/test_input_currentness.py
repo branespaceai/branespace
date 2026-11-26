@@ -24,23 +24,33 @@ class InitialInputContract:
         fixture = self.fixture
         with fixture.reopen().session() as storage, storage.transaction() as scope:
             storage.structured_content.remove_references(
-                brane_id=fixture.turn.submitted_message_id, scope=scope,
+                brane_id=fixture.turn.submitted_message_id,
+                scope=scope,
             )
             if replacement:
                 stored = storage.structured_content.publish(
-                    brane_id=fixture.turn.submitted_message_id, schema_id=MESSAGE_CONTENT_SCHEMA_ID,
-                    content=b'{"fixture":"different-submission"}', scope=scope,
+                    brane_id=fixture.turn.submitted_message_id,
+                    schema_id=MESSAGE_CONTENT_SCHEMA_ID,
+                    content=b'{"fixture":"different-submission"}',
+                    scope=scope,
                 )
-                self.assertNotEqual(stored.object_id.value, fixture.turn.submitted_content_object_id)
+                self.assertNotEqual(
+                    stored.object_id.value, fixture.turn.submitted_content_object_id
+                )
         with fixture.reopen().session(readonly=True) as reader, reader.read_snapshot():  # noqa: SIM117 - Admission/cleanup errors cannot satisfy the assertion.
             with self.assertRaises(ObjectNotFoundError):
-                MessageContentReader(reader.structured_content, fixture.turn.submitted_message_id).get_bounded(
-                    ObjectId(fixture.turn.submitted_content_object_id), max_bytes=65536,
+                MessageContentReader(
+                    reader.structured_content, fixture.turn.submitted_message_id
+                ).get_bounded(
+                    ObjectId(fixture.turn.submitted_content_object_id),
+                    max_bytes=65536,
                 )
 
     def _assert_refused(self, custody):
         with patch.object(
-            worker_session, "_send_semantic_start", wraps=worker_session._send_semantic_start,
+            worker_session,
+            "_send_semantic_start",
+            wraps=worker_session._send_semantic_start,
         ) as semantic:
             result = coordinator.execute_function_tool_cli_launch(custody)
         semantic.assert_not_called()
@@ -68,11 +78,14 @@ class InitialInputContract:
         with (
             patch.object(coordinator, "_callbacks", initialized),
             patch.object(
-                worker_session, "_send_semantic_start", wraps=worker_session._send_semantic_start,
+                worker_session,
+                "_send_semantic_start",
+                wraps=worker_session._send_semantic_start,
             ) as semantic,
         ):
             result = coordinator.execute_function_tool_cli_launch(
-                custody, live_control_ready=ready,
+                custody,
+                live_control_ready=ready,
             )
         self.assertEqual(order, ["initialized", "hook_returned"])
         return result, semantic
@@ -99,7 +112,9 @@ class InitialInputContract:
             return result
 
         with patch.object(
-            owner, "_consume_approved_challenge_and_initialize_sequential_agent_session", remove_after_confirmation,
+            owner,
+            "_consume_approved_challenge_and_initialize_sequential_agent_session",
+            remove_after_confirmation,
         ):
             custody = self.fixture.consume()
         self.assertEqual(len(confirmed), 1)
@@ -143,8 +158,10 @@ class InitialInputContract:
 
         def cancel():
             result = fixture.sessions.cancel_turn(
-                session_id=fixture.turn.conversation_id, turn_id=fixture.turn.turn_id,
-                command_origin="local.cli", authority_scope=f"app_home:{fixture.home}",
+                session_id=fixture.turn.conversation_id,
+                turn_id=fixture.turn.turn_id,
+                command_origin="local.cli",
+                authority_scope=f"app_home:{fixture.home}",
                 idempotency_key=str(uuid4()),
             )
             self.assertEqual(result.turn.state, AgentSessionTurnState.CANCELLATION_REQUESTED.value)
@@ -171,7 +188,9 @@ class SQLiteInitialInputTests(InitialInputContract, unittest.TestCase):
         self.setup_input(test_launch.SQLiteLaunchTests)
 
 
-@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required")
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
 class PostgreSQLInitialInputTests(InitialInputContract, unittest.TestCase):
     def setUp(self):
         self.setup_input(test_launch.PostgreSQLLaunchTests)
@@ -189,7 +208,9 @@ class OracleInitialInputTests(InitialInputContract, unittest.TestCase):
         self.setup_input(test_launch.OracleLaunchTests)
 
 
-@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_SQLSERVER_FIXTURE"), "disposable SQLServer required")
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_SQLSERVER_FIXTURE"), "disposable SQLServer required"
+)
 class SQLServerInitialInputTests(InitialInputContract, unittest.TestCase):
     def setUp(self):
         self.setup_input(test_launch.SQLServerLaunchTests)

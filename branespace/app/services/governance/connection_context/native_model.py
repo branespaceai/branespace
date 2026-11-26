@@ -45,15 +45,21 @@ class NativeModelRequestCustody:
         self._prepared.require_core_request(payload)
         primary = self._prepared.measurement
         if (
-            not self.consumed or self._fallback_consumed or self.authority_denied
+            not self.consumed
+            or self._fallback_consumed
+            or self.authority_denied
             or self._prepared.image_fallback_digest is None
             or self._prepared.facts.model_revision != model_revision
-            or type(input_tokens) is not int or primary.input_tokens is None
+            or type(input_tokens) is not int
+            or primary.input_tokens is None
             or not 0 <= input_tokens <= primary.input_tokens
         ):
             raise ValueError("native image fallback is unavailable")
         reduced = to_json_compatible(native)
-        if sha256(native_request_bytes(reduced)).hexdigest() != self._prepared.image_fallback_digest:
+        if (
+            sha256(native_request_bytes(reduced)).hexdigest()
+            != self._prepared.image_fallback_digest
+        ):
             raise ValueError("native image fallback changed after preparation")
         self._fallback_consumed = True
         return reduced

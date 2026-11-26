@@ -200,7 +200,11 @@ class OraclePendingInputStore:
         )
         if len(records) > MAX_PENDING_INPUTS:
             raise PendingInputConflict("Managed queue exceeds its active input bound.")
-        return tuple(sorted(records, key=lambda item: (item.input.record.position, item.input.record.input_id)))
+        return tuple(
+            sorted(
+                records, key=lambda item: (item.input.record.position, item.input.record.input_id)
+            )
+        )
 
     def get_capture(self, session_id, input_id, *, scope):
         self._active(scope)

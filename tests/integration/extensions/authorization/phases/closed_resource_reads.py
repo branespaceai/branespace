@@ -39,9 +39,13 @@ def verify_closed_resource_read(case):
         provider, request = publication.storage_provider, request_for(case)
         with (
             provider.oauth_resource_session(expected_history=publication.history) as owner,
-            patch.object(ResourcePhaseReader, "confirm", side_effect=AssertionError(
-                "Closed acquisition must not enter a generic callback confirmation"
-            )),
+            patch.object(
+                ResourcePhaseReader,
+                "confirm",
+                side_effect=AssertionError(
+                    "Closed acquisition must not enter a generic callback confirmation"
+                ),
+            ),
         ):
             first = owner.read_current(request)
             first.require_issued()
@@ -69,11 +73,15 @@ def verify_closed_resource_read(case):
 
             # Exact logical ownership is rejected before borrowing any transport.
             native_phase = (
-                "_resource_read_phase" if hasattr(provider, "_resource_read_phase") else "phase_session"
+                "_resource_read_phase"
+                if hasattr(provider, "_resource_read_phase")
+                else "phase_session"
             )
-            with patch.object(type(provider), native_phase, side_effect=AssertionError(
-                "Invalid logical ownership borrowed a native transport"
-            )):
+            with patch.object(
+                type(provider),
+                native_phase,
+                side_effect=AssertionError("Invalid logical ownership borrowed a native transport"),
+            ):
                 with case.assertRaises(TransactionScopeError):
                     owner.read_current(replace(request, invocation_id=str(uuid4())))
                 with (
@@ -83,10 +91,12 @@ def verify_closed_resource_read(case):
                     executor.submit(owner.read_current, request).result()
 
             revoked = revoke_permission(
-                home=case.home, storage_provider=provider,
+                home=case.home,
+                storage_provider=provider,
                 caller_plugin_id=request.caller_plugin_id,
                 capability_name=request.capability_name,
-                risk_class=case.resource_risk_class, command_origin="local.cli",
+                risk_class=case.resource_risk_class,
+                command_origin="local.cli",
             )
             case.assertEqual(revoked.status, "revoked")
             current = owner.read_current(request)
@@ -184,7 +194,9 @@ def verify_closed_read_cleanup(case):
                 case.assertRaises(AuthorizationCeremonyUnavailable),
             ):
                 reader.confirm(
-                    provider, facts._facts, plugin_ids=request.plugin_ids,
+                    provider,
+                    facts._facts,
+                    plugin_ids=request.plugin_ids,
                     cursor=facts.runtime_cursor,
                 )
             case.assertEqual(confirmation_cleanup, [True])
@@ -213,14 +225,18 @@ def verify_cold_resource_evidence(case):
                     return (*rows, dict(selected[0]))
                 return tuple(
                     row | {"resource_root_selection_id": str(uuid4())}
-                    if row["record_role"] == role else row for row in rows
+                    if row["record_role"] == role
+                    else row
+                    for row in rows
                 )
 
             with (
                 case.subTest(defect=defect),
                 provider.oauth_resource_session(expected_history=publication.history) as owner,
                 patch.object(ProjectionAccess, "read", corrupt),
-                case.assertRaises((AuthorizationCeremonyUnavailable, CurrentInputEvidenceUnavailable)),
+                case.assertRaises(
+                    (AuthorizationCeremonyUnavailable, CurrentInputEvidenceUnavailable)
+                ),
             ):
                 owner.read_current(request)
             case.assertEqual(changed, [defect])
@@ -244,12 +260,15 @@ def verify_closed_permission_evidence(case):
                 if defect == "duplicate_candidate":
                     return (*rows, dict(selected[0]))
                 field, value = (
-                    ("p_caller_plugin_id", None) if defect == "missing_projection"
+                    ("p_caller_plugin_id", None)
+                    if defect == "missing_projection"
                     else ("e_payload_json", "{}")
                 )
                 return tuple(
                     row | {"resource_permission_" + field: value}
-                    if row["record_role"] == "permission_facts" else row for row in rows
+                    if row["record_role"] == "permission_facts"
+                    else row
+                    for row in rows
                 )
 
             with (

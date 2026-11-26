@@ -162,14 +162,15 @@ class OwnedSessionAuthorityContract:
         self.assertTrue(snapshot.revoked)
         self.assertFalse(snapshot.outcome_unknown)
         with self.assertRaises(MemoryCorpusUnavailable):
-            operation.provider_context.with_transaction(lambda _view: self.fail("Revoked context ran"))
-
-
+            operation.provider_context.with_transaction(
+                lambda _view: self.fail("Revoked context ran")
+            )
 
     def test_admitted_read_reuses_raw_corpus_rows_only_inside_exact_callback(self):
         prepared, authority = self.prepare()
         seen = []
         with self.controller(prepared, authority) as operation:
+
             def work(view):
                 store = operation._session.memory_corpus
                 generation, high_water = store._active_generation, store._high_water
@@ -213,9 +214,7 @@ class OwnedSessionAuthorityContract:
         ):
             operation.provider_context.with_transaction(work)
         self.assertEqual(called, [True])
-        self.assertEqual(
-            operation.freeze_and_revoke().sessions[0].outcome, Outcome.OUTCOME_UNKNOWN
-        )
+        self.assertEqual(operation.freeze_and_revoke().sessions[0].outcome, Outcome.OUTCOME_UNKNOWN)
 
     def test_false_read_cleanup_receipt_withholds_result_as_unknown(self):
         prepared, authority = self.prepare()
@@ -239,9 +238,7 @@ class OwnedSessionAuthorityContract:
             self.assertRaises(MemoryCorpusUnavailable),
         ):
             operation.provider_context.with_transaction(work)
-        self.assertEqual(
-            operation.freeze_and_revoke().sessions[0].outcome, Outcome.OUTCOME_UNKNOWN
-        )
+        self.assertEqual(operation.freeze_and_revoke().sessions[0].outcome, Outcome.OUTCOME_UNKNOWN)
 
     def test_read_release_interrupt_is_preserved_and_outcome_stays_unknown(self):
         class ReleaseInterrupt(BaseException):
@@ -270,20 +267,17 @@ class OwnedSessionAuthorityContract:
         ):
             operation.provider_context.with_transaction(work)
         self.assertIs(caught.exception, failure)
-        self.assertEqual(
-            operation.freeze_and_revoke().sessions[0].outcome, Outcome.OUTCOME_UNKNOWN
-        )
+        self.assertEqual(operation.freeze_and_revoke().sessions[0].outcome, Outcome.OUTCOME_UNKNOWN)
 
     def test_transaction_replacement_cannot_release_cached_read_result(self):
         prepared, authority = self.prepare()
         caught = []
         with self.controller(prepared, authority) as operation:
+
             def work(view):
                 result = view.snapshot()
                 try:
-                    operation._session._connection.execute(
-                        "ROLLBACK"
-                    )
+                    operation._session._connection.execute("ROLLBACK")
                 except Exception:
                     caught.append(True)
                 return result
@@ -308,7 +302,9 @@ class OwnedSessionAuthorityContract:
         with (
             self.controller(prepared, authority) as operation,
             patch.object(
-                type(self.mounted), "loading_result", new_callable=PropertyMock,
+                type(self.mounted),
+                "loading_result",
+                new_callable=PropertyMock,
                 side_effect=lambda: replacement if closed else runtime,
             ),
             patch.object(type(self.provider), "phase_session", release),
@@ -326,10 +322,14 @@ class OwnedSessionAuthorityContract:
         with self.controller(prepared, authority) as operation:
             with (
                 patch.object(
-                    type(self.mounted), "loading_result", new_callable=PropertyMock,
+                    type(self.mounted),
+                    "loading_result",
+                    new_callable=PropertyMock,
                     return_value=replace(runtime),
                 ),
-                patch.object(type(self.provider), "phase_session", side_effect=AssertionError) as read,
+                patch.object(
+                    type(self.provider), "phase_session", side_effect=AssertionError
+                ) as read,
                 self.assertRaises(MemoryCorpusUnavailable),
             ):
                 operation.provider_context.with_transaction(lambda view: view.snapshot())

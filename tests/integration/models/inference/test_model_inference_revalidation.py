@@ -51,8 +51,10 @@ class PublishedBoundModelCurrentnessTests(unittest.TestCase):
             child = _reseal_without_storage(fixture)
             self.assertEqual(child, fixture.child)
             self.assertIs(child._runtime_snapshot, fixture.child._runtime_snapshot)
-            self.assertEqual(child._publication._state.cursor,
-                             fixture.child._publication._state.publication.cursor)
+            self.assertEqual(
+                child._publication._state.cursor,
+                fixture.child._publication._state.publication.cursor,
+            )
             self.assertEqual(fixture.provider_call_count, 0)
 
     def test_inert_child_does_not_authorize_a_revoked_or_disabled_provider(self):
@@ -68,7 +70,8 @@ class PublishedBoundModelCurrentnessTests(unittest.TestCase):
                     _revoke(fixture)
                 else:
                     disable_plugin(
-                        home=fixture.app_home, plugin_source_roots=(fixture.source_root,),
+                        home=fixture.app_home,
+                        plugin_source_roots=(fixture.source_root,),
                         plugin_id=fixture.child.provider.provider_plugin_id,
                         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     )
@@ -108,7 +111,9 @@ class PublishedBoundModelCurrentnessTests(unittest.TestCase):
                 disable_plugin(**options)
                 enable_plugin(**options)
 
-            self.assertEqual(_invoke(fixture, checkpoint=changeback).invocation_state, "unavailable")
+            self.assertEqual(
+                _invoke(fixture, checkpoint=changeback).invocation_state, "unavailable"
+            )
             self.assertEqual(fixture.provider_call_count, 2)
             self.assertEqual(participant._state.cursor, original_cursor)
 
@@ -127,7 +132,9 @@ class PublishedBoundModelCurrentnessTests(unittest.TestCase):
             with self.subTest(close=close), _mounted_bound_fixture() as fixture:
                 participant = fixture.child._publication
 
-                def acquire_then_close(session, *, close=close, participant=participant, **selectors):
+                def acquire_then_close(
+                    session, *, close=close, participant=participant, **selectors
+                ):
                     record = original(session, **selectors)
                     if close == "participant":
                         participant._state.close()
@@ -149,12 +156,22 @@ def _reseal_without_storage(fixture):
     original = fixture.child
     provider = original._storage_provider
     with ExitStack() as patches:
-        patches.enter_context(patch.object(type(provider.connection_owner), "_connection",
-            side_effect=AssertionError("Inert model child borrowed a database connection")))
+        patches.enter_context(
+            patch.object(
+                type(provider.connection_owner),
+                "_connection",
+                side_effect=AssertionError("Inert model child borrowed a database connection"),
+            )
+        )
         for name in ("session", "phase_session", "_resource_read_phase"):
             if hasattr(type(provider), name):
-                patches.enter_context(patch.object(type(provider), name,
-                    side_effect=AssertionError("Inert model child acquired storage")))
+                patches.enter_context(
+                    patch.object(
+                        type(provider),
+                        name,
+                        side_effect=AssertionError("Inert model child acquired storage"),
+                    )
+                )
         return _preseal_model_inference_child(
             caller_activation=original.caller_activation,
             provider=original.provider,

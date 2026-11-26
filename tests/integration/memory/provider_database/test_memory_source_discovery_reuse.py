@@ -180,9 +180,12 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
         home = root / ".branespace"
         initialize_selected_core(home)
         selected = self.enterContext(select_core_storage(home))
-        fixture = self.enterContext(MemoryDatabaseFacetFixture(
-            root, storage_provider=selected.conversation_storage(),
-        ))
+        fixture = self.enterContext(
+            MemoryDatabaseFacetFixture(
+                root,
+                storage_provider=selected.conversation_storage(),
+            )
+        )
         provider = fixture.add_provider("selected_evidence")
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
         original = lifecycle_queries.configuration_facts_for_session
@@ -199,15 +202,19 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
                 for index in range(count - 1):
                     fixture.add_provider(f"unrelated_evidence_{index}")
             mounted = fixture.mount()
-            with meter.enabled(), patch.object(lifecycle_queries, "configuration_facts_for_session", acquire):
+            with (
+                meter.enabled(),
+                patch.object(lifecycle_queries, "configuration_facts_for_session", acquire),
+            ):
                 fixture.prepare(mounted, provider)
         report = meter.report()
         self.assertTrue(report["valid"])
         self.assertEqual(len(observed), 2)
         for lifecycle, _ in observed:
             self.assertEqual(tuple(record.plugin_id for record in lifecycle), (provider.plugin_id,))
-        counts = [report["windows"][f"selected_activation_{i}"]["product"]["execute"]
-                  for i in range(2)]
+        counts = [
+            report["windows"][f"selected_activation_{i}"]["product"]["execute"] for i in range(2)
+        ]
         self.assertGreater(counts[0], 0)
         self.assertEqual(counts[0], counts[1])
 

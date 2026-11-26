@@ -322,17 +322,30 @@ class FunctionToolOperationApprovals:
             rendering_in_snapshot = False
             try:
                 with proposal_read(self, binding, delegated) as (phase, resolve):
-                    ordinal = self._history(binding, model_move, model_call, arguments, result_limit_bytes,
-                                            **({} if phase is None else {"phase": phase}))
+                    ordinal = self._history(
+                        binding,
+                        model_move,
+                        model_call,
+                        arguments,
+                        result_limit_bytes,
+                        **({} if phase is None else {"phase": phase}),
+                    )
                     self._approved = None
                     if self._presenter is None or resolve() != self._presenter:
                         raise _PresenterGone
                     started = journal._monotonic_time()
                     now = tool_timestamp(journal._now())
-                    with (preliminary_review_snapshot(self, binding, delegated) if phase is None
-                          else nullcontext(phase)) as evidence:
+                    with (
+                        preliminary_review_snapshot(self, binding, delegated)
+                        if phase is None
+                        else nullcontext(phase)
+                    ) as evidence:
                         if evidence is None:
-                            remembered = None if self._remote is not None else find_remembered_consent(self, binding)
+                            remembered = (
+                                None
+                                if self._remote is not None
+                                else find_remembered_consent(self, binding)
+                            )
                         else:
                             remembered = find_remembered_consent(self, binding, phase=evidence)
                             rendering_in_snapshot = True
@@ -516,6 +529,7 @@ class FunctionToolOperationApprovals:
                 self._approved, self._pending = pending, None
                 return approval
             from .binding_observation import discard_admission_observations
+
             discard_admission_observations(self._admission)
             return pending.review
         finally:
@@ -585,7 +599,8 @@ class FunctionToolOperationApprovals:
             try:
                 if has_web_decision_writer(self, proof):
                     decided = self._presenters._observed_tool_decision(
-                        proof=proof, approval=self._pending.review.approval,
+                        proof=proof,
+                        approval=self._pending.review.approval,
                         host_generation_id=self._admission._binding.payload["host_generation_id"],
                         decision_writer=lambda resolve: web_decision_writer(self, proof, resolve),
                     )
@@ -594,10 +609,13 @@ class FunctionToolOperationApprovals:
                     if type(current) is ToolInvocationResult:
                         return current
                     decided = self._presenters.apply_verified_tool_operation_proof(
-                        proof=proof, approval=current.approval,
+                        proof=proof,
+                        approval=current.approval,
                         host_generation_id=self._admission._binding.payload["host_generation_id"],
                         approval_cas=lambda expected, replacement, timestamp: self._decide_cas(
-                            expected, replacement, timestamp,
+                            expected,
+                            replacement,
+                            timestamp,
                             remember_scope=proof.payload.get("remember_scope", "once"),
                         ),
                     )
@@ -637,14 +655,25 @@ class FunctionToolOperationApprovals:
         return decided
 
     def _decide_cas(
-        self, expected, replacement, timestamp, *, remember_scope="once", remote_decision=None,
+        self,
+        expected,
+        replacement,
+        timestamp,
+        *,
+        remember_scope="once",
+        remote_decision=None,
         cli_decision=None,
     ):
         from .operation_decisions import decide_cas
 
         return decide_cas(
-            self, expected, replacement, timestamp, remember_scope=remember_scope,
-            remote_decision=remote_decision, cli_decision=cli_decision,
+            self,
+            expected,
+            replacement,
+            timestamp,
+            remember_scope=remember_scope,
+            remote_decision=remote_decision,
+            cli_decision=cli_decision,
         )
 
     def _terminate(self, state, diagnostic):
@@ -720,13 +749,17 @@ class FunctionToolOperationApprovals:
     def _check_pending_sources(self, pending, *, phase, scope, sources):
         binding, _, _, _ = self._require_history(pending, phase=phase, scope=scope)
         self._admission.require_current(
-            scope, pending.review.approval, phase=phase,
+            scope,
+            pending.review.approval,
+            phase=phase,
             **({} if sources is None else {"_pending_sources": sources}),
         )
         require_remembered_consent(self, binding, pending.review.approval, phase=phase)
         try:
             rendering = self._render(
-                binding, pending.arguments, pending.review.approval.payload["call_ordinal"],
+                binding,
+                pending.arguments,
+                pending.review.approval.payload["call_ordinal"],
                 phase=phase,
             )
         except RemoteCatalogDiscoveryUnavailable:
@@ -804,8 +837,11 @@ class FunctionToolOperationApprovals:
 
     def _read_approval(self, approval_id, *, phase=None):
         snapshot = self._snapshot
-        if (phase is None and getattr(snapshot, "__self__", None) is self
-                and getattr(snapshot, "__func__", None) is _APPROVAL_SNAPSHOT):
+        if (
+            phase is None
+            and getattr(snapshot, "__self__", None) is self
+            and getattr(snapshot, "__func__", None) is _APPROVAL_SNAPSHOT
+        ):
             record = self._journal._committed_receipt(approval_id, approval=True)
             if record is not NotImplemented:
                 return record
@@ -968,6 +1004,9 @@ def _timestamp(value):
     return value.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-_PENDING_FACTS_DISPATCH = tuple((name, value) for name, value in vars(FunctionToolOperationApprovals).items()
-                               if callable(value) or isinstance(value, (property, staticmethod, classmethod)))
+_PENDING_FACTS_DISPATCH = tuple(
+    (name, value)
+    for name, value in vars(FunctionToolOperationApprovals).items()
+    if callable(value) or isinstance(value, (property, staticmethod, classmethod))
+)
 _APPROVAL_SNAPSHOT = FunctionToolOperationApprovals._snapshot

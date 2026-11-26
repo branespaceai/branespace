@@ -218,22 +218,42 @@ def _storage_module_import(call: ast.Call, parents: dict[ast.AST, ast.AST]) -> b
         if not isinstance(node, ast.Name) or node.id in seen:
             return None
         scope = parents[node]
-        while not isinstance(scope, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+        while not isinstance(
+            scope, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+        ):
             scope = parents[scope]
         entries = tuple(ast.walk(scope))
         if any(
-            isinstance(entry, ast.arg) and entry.arg == node.id
-            or isinstance(entry, (ast.Global, ast.Nonlocal)) and node.id in entry.names
-            or isinstance(entry, ast.alias) and (entry.asname or entry.name.partition('.')[0]) == node.id
-            or isinstance(entry, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef,
-                                  ast.ExceptHandler, ast.MatchAs, ast.MatchStar))
+            isinstance(entry, ast.arg)
+            and entry.arg == node.id
+            or isinstance(entry, (ast.Global, ast.Nonlocal))
+            and node.id in entry.names
+            or isinstance(entry, ast.alias)
+            and (entry.asname or entry.name.partition(".")[0]) == node.id
+            or isinstance(
+                entry,
+                (
+                    ast.FunctionDef,
+                    ast.AsyncFunctionDef,
+                    ast.ClassDef,
+                    ast.ExceptHandler,
+                    ast.MatchAs,
+                    ast.MatchStar,
+                ),
+            )
             and entry.name == node.id
-            or isinstance(entry, ast.MatchMapping) and entry.rest == node.id
+            or isinstance(entry, ast.MatchMapping)
+            and entry.rest == node.id
             for entry in entries
         ):
             return None
-        bindings = [entry for entry in entries if isinstance(entry, ast.Name)
-                    and entry.id == node.id and isinstance(entry.ctx, (ast.Store, ast.Del))]
+        bindings = [
+            entry
+            for entry in entries
+            if isinstance(entry, ast.Name)
+            and entry.id == node.id
+            and isinstance(entry.ctx, (ast.Store, ast.Del))
+        ]
         if len(bindings) != 1 or bindings[0].lineno >= node.lineno:
             return None
         assignment = parents[bindings[0]]

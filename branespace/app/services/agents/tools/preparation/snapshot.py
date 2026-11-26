@@ -612,7 +612,10 @@ class _Matcher(_Encoder):
         prior = self.memo.get(key)
         if prior is not None:
             return prior[0] is value and _same_tree(
-                tree, self.witness_nodes, prior[1], self.witness_nodes,
+                tree,
+                self.witness_nodes,
+                prior[1],
+                self.witness_nodes,
             )
         self.memo[key] = (value, tree)
         self.active.add(key)
@@ -624,9 +627,7 @@ class _Matcher(_Encoder):
     def _matches_value(self, tree, value, depth):
         kind, cls = tree[0], type(value)
         if kind == "scalar":
-            return cls is tree[1] and (
-                value is None or self._scalar(value, cls) == tree
-            )
+            return cls is tree[1] and (value is None or self._scalar(value, cls) == tree)
         if kind == "identity":
             return value is self.leaves[tree[1]][0]
         if kind == "enum":
@@ -665,8 +666,9 @@ class _Matcher(_Encoder):
             return all(
                 self.matches(expected_key, key, depth + 1)
                 and self.matches(expected_value, item, depth + 1)
-                for (expected_key, expected_value), (key, item)
-                in zip(tree[2], value.items(), strict=True)
+                for (expected_key, expected_value), (key, item) in zip(
+                    tree[2], value.items(), strict=True
+                )
             )
         return all(
             self.matches(expected, item, depth + 1)
@@ -682,10 +684,7 @@ def _require_roots(values):
         if index in (4, 5) and value is None:
             continue
         if index in (6, 7):
-            if (
-                type(value) is not tuple
-                or any(type(item) is not cls for item in value)
-            ):
+            if type(value) is not tuple or any(type(item) is not cls for item in value):
                 raise _ProfileMetadataUnavailable()
         elif type(value) is not cls:
             raise _ProfileMetadataUnavailable()
@@ -795,7 +794,9 @@ def capture_profile_metadata(
     except AttributeError, KeyError, TypeError, ValueError, RecursionError:
         raise _ProfileMetadataCacheIneligible() from None
     snapshot = _ProfileMetadataSnapshot(
-        tree, tuple(encoder.leaves), tuple(encoder.table),
+        tree,
+        tuple(encoder.leaves),
+        tuple(encoder.table),
         limits or (encoder.nodes, encoder.bytes, encoder.depth),
     )
     snapshot.require_integrity()

@@ -60,7 +60,12 @@ def validate_candidate(journal, *, scope, expected_operation, candidate, require
     with journal._mutation(scope):
         current = journal.get_current_operation(expected_operation.record.payload["operation_id"])
         validation = _prepare_validation(
-            journal, scope, current, expected_operation, candidate, require_evidence,
+            journal,
+            scope,
+            current,
+            expected_operation,
+            candidate,
+            require_evidence,
             custody=current.custody if current is not None else (),
         )
         journal._append(CANDIDATE_VALIDATED, validation_event(validation))
@@ -68,10 +73,13 @@ def validate_candidate(journal, *, scope, expected_operation, candidate, require
         return next(value for value in result.validations if value.digest == validation.digest)
 
 
-def _prepare_validation(journal, scope, current, operation, candidate, require_evidence, *, custody):
+def _prepare_validation(
+    journal, scope, current, operation, candidate, require_evidence, *, custody
+):
     """Validate intent; the closed command may supply its planned custody state."""
     if (
-        current is None or operation not in current.operations
+        current is None
+        or operation not in current.operations
         or current.lease.operation_id != operation.record.payload["operation_id"]
         or current.lease.unresolved
     ):
@@ -82,13 +90,22 @@ def _prepare_validation(journal, scope, current, operation, candidate, require_e
         OAuthRefreshValidation if operation.state.kind == "refresh" else OAuthCredentialValidation
     )
     validation = validation_type.from_parents(
-        candidate=candidate, observed_at_epoch_ms=time.time_ns() // 1_000_000,
+        candidate=candidate,
+        observed_at_epoch_ms=time.time_ns() // 1_000_000,
         **candidate_parents(
-            operation=operation, approval=approval, effects=current.effects, custody=custody,
-            lifecycle=current.lifecycle, pointer=current.pointer, binding=current.binding,
+            operation=operation,
+            approval=approval,
+            effects=current.effects,
+            custody=custody,
+            lifecycle=current.lifecycle,
+            pointer=current.pointer,
+            binding=current.binding,
         ),
     )
-    if current_projection(journal).run_candidate_evidence(scope, require_evidence, validation) is not None:
+    if (
+        current_projection(journal).run_candidate_evidence(scope, require_evidence, validation)
+        is not None
+    ):
         raise AuthorizationCeremonyConflict
     journal._require_live(scope, operation.record, approval)
     return validation
@@ -131,7 +148,9 @@ def publish_candidate(journal, *, scope, validation, require_evidence, require_r
         return journal.get_current(current.authorization_id)
 
 
-def _prepare_publication(journal, scope, current, validation, require_evidence, require_recovery=None):
+def _prepare_publication(
+    journal, scope, current, validation, require_evidence, require_recovery=None
+):
     """Validate publication intent without inventing any canonical event."""
     if (
         current is None
@@ -175,9 +194,7 @@ def _prepare_publication(journal, scope, current, validation, require_evidence, 
     if (
         time.time_ns() // 1_000_000
         >= validation.payload["candidate_metadata"]["expires_at_epoch_ms"]
-        or current_projection(journal).run_candidate_evidence(
-            scope, require_evidence, validation
-        )
+        or current_projection(journal).run_candidate_evidence(scope, require_evidence, validation)
         is not None
     ):
         raise AuthorizationCeremonyConflict
@@ -197,32 +214,36 @@ def _prepare_publication(journal, scope, current, validation, require_evidence, 
         replacement = previous.state.observe(
             expected=previous.state, successor="superseded_unretired"
         )
-        records += ((
-            CUSTODY_OBSERVED,
-            {
-                **previous.record,
-                "operation_id": operation.record.payload["operation_id"],
-                "lease_generation": current.lease.generation,
-                "revision": replacement.revision,
-                "expected_revision": previous.state.revision,
-                "from_status": previous.state.status,
-                "to_status": replacement.status,
-                "evidence_digest": value_digest(POINTER_SCHEMA_ID, pointer),
-            },
-        ),)
+        records += (
+            (
+                CUSTODY_OBSERVED,
+                {
+                    **previous.record,
+                    "operation_id": operation.record.payload["operation_id"],
+                    "lease_generation": current.lease.generation,
+                    "revision": replacement.revision,
+                    "expected_revision": previous.state.revision,
+                    "from_status": previous.state.status,
+                    "to_status": replacement.status,
+                    "evidence_digest": value_digest(POINTER_SCHEMA_ID, pointer),
+                },
+            ),
+        )
     item = parents["custody"]
     state = item.state.observe(expected=item.state, successor="current")
-    records += ((
-        CUSTODY_OBSERVED,
-        {
-            **item.record,
-            "revision": state.revision,
-            "expected_revision": item.state.revision,
-            "from_status": item.state.status,
-            "to_status": "current",
-            "evidence_digest": validation.digest,
-        },
-    ),)
+    records += (
+        (
+            CUSTODY_OBSERVED,
+            {
+                **item.record,
+                "revision": state.revision,
+                "expected_revision": item.state.revision,
+                "from_status": item.state.status,
+                "to_status": "current",
+                "evidence_digest": validation.digest,
+            },
+        ),
+    )
     return records, operation, approval
 
 

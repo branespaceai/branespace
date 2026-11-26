@@ -770,10 +770,14 @@ class BusinessPluginCoordinatorTests(unittest.TestCase):
             {"ai.branespace.crm.simple", "ai.branespace.erp.simple"},
         )
         retained = profile._host_tool_services
-        with self.assertRaisesRegex(FunctionToolProfileUnavailable, "function_tool_profile_unavailable"):
+        with self.assertRaisesRegex(
+            FunctionToolProfileUnavailable, "function_tool_profile_unavailable"
+        ):
             replace(profile, _host_tool_services=retained[:1]).require_current()
         forged = tuple((key, replace(value, _owner=("foreign",))) for key, value in retained)
-        with self.assertRaisesRegex(FunctionToolProfileUnavailable, "function_tool_profile_unavailable"):
+        with self.assertRaisesRegex(
+            FunctionToolProfileUnavailable, "function_tool_profile_unavailable"
+        ):
             replace(profile, _host_tool_services=forged).require_current()
         source = retained[0][1].services[0][1]._source
         with patch.object(
@@ -790,7 +794,9 @@ class BusinessPluginCoordinatorTests(unittest.TestCase):
                     source.selected, mode=replace(source.selected.mode, id="other")
                 ),
             ),
-            self.assertRaisesRegex(FunctionToolProfileUnavailable, "function_tool_profile_unavailable"),
+            self.assertRaisesRegex(
+                FunctionToolProfileUnavailable, "function_tool_profile_unavailable"
+            ),
         ):
             profile.require_current()
         from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin

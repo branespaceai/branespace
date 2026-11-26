@@ -100,8 +100,9 @@ class SQLiteToolInvocationStore:
             apply_invocation_command,
         )
 
-        return apply_invocation_command(self, command, scope=scope, dialect="sqlite",
-                                        implementations=_READBACK_READERS)
+        return apply_invocation_command(
+            self, command, scope=scope, dialect="sqlite", implementations=_READBACK_READERS
+        )
 
     def get(self, invocation_id: str) -> ToolInvocationRecord | None:
         with (
@@ -123,8 +124,13 @@ class SQLiteToolInvocationStore:
             if self._connection.in_transaction
             else sqlite_read_snapshot(self._connection, transactions=self._transactions),
         ):
-            return read_invocations(self, invocation_ids, dialect="sqlite",
-                                    implementations=_READBACK_READERS, fallback=self.get)
+            return read_invocations(
+                self,
+                invocation_ids,
+                dialect="sqlite",
+                implementations=_READBACK_READERS,
+                fallback=self.get,
+            )
 
     def list_remote_dispatches(
         self, *, after_invocation_id: str = "", limit: int = 100
@@ -169,7 +175,9 @@ class SQLiteToolInvocationStore:
                    ORDER BY json_extract(r.payload_json, '$.invocation_id') LIMIT ?""",
                 (after_invocation_id, limit),
             ).fetchall()
-            records = read_invocation_history(self, rows, dialect="sqlite", implementations=_READBACK_READERS)
+            records = read_invocation_history(
+                self, rows, dialect="sqlite", implementations=_READBACK_READERS
+            )
             if any(
                 record is None
                 or record.dispatch is None
@@ -201,8 +209,9 @@ class SQLiteToolInvocationStore:
                 or any(row["source"] != TOOL_INVOCATION_EVENT_SOURCE for row in rows)
             ):
                 raise ToolInvocationPersistenceError("tool_run_history_invalid")
-            records = read_invocations(self, ids, dialect="sqlite",
-                                       implementations=_READBACK_READERS, fallback=self._read)
+            records = read_invocations(
+                self, ids, dialect="sqlite", implementations=_READBACK_READERS, fallback=self._read
+            )
             if any(
                 record is None or record.reservation.approval.payload["run_id"] != run_id
                 for record in records
@@ -223,15 +232,13 @@ class SQLiteToolInvocationStore:
             return records
 
     def _lineage_sql(self):
-        return (
-            """SELECT id, event_type, payload_json FROM events WHERE source = 'kernel.agent_tools'
+        return """SELECT id, event_type, payload_json FROM events WHERE source = 'kernel.agent_tools'
             AND event_type IN (
             'kernel.agent_tool.invocation.reserved',
             'kernel.agent_tool.invocation.dispatch_started',
             'kernel.agent_tool.invocation.settled'
             ) AND json_extract(payload_json, '$.invocation_id') = ?
             ORDER BY sequence LIMIT 4"""
-        )
 
     def _read(
         self, invocation_id: str, *, check_move_state: bool = True, _acquired=None
@@ -239,9 +246,16 @@ class SQLiteToolInvocationStore:
         require_correlation_id(invocation_id)
         # Fixed predicates let SQLite prove the existing partial lineage index applies.
         lineage_sql = self._lineage_sql()
-        acquired = _acquired if _acquired is not None else read_invocation_rows(
-            self, invocation_id, dialect="sqlite", implementations=_READBACK_READERS,
-            lineage_sql=lineage_sql,
+        acquired = (
+            _acquired
+            if _acquired is not None
+            else read_invocation_rows(
+                self,
+                invocation_id,
+                dialect="sqlite",
+                implementations=_READBACK_READERS,
+                lineage_sql=lineage_sql,
+            )
         )
         if acquired is None:
             rows = self._connection.execute(
@@ -282,7 +296,11 @@ class SQLiteToolInvocationStore:
             else:
                 raise ToolInvocationPersistenceError("tool_invocation_lineage_invalid")
         dependencies = read_invocation_dependencies(
-            self, reservation, dialect="sqlite", implementations=_READBACK_READERS, groups=acquired,
+            self,
+            reservation,
+            dialect="sqlite",
+            implementations=_READBACK_READERS,
+            groups=acquired,
         )
         if dependencies is None:
             brane = self._branes.get_brane(invocation_id)
@@ -331,7 +349,9 @@ class SQLiteToolInvocationStore:
             exact = ToolInvocationReservation(reservation.payload)
             self.require_oauth_fence(exact)
             approved = exact.approval
-            require_unused_reservation(self, exact, dialect="sqlite", implementations=_READBACK_READERS)
+            require_unused_reservation(
+                self, exact, dialect="sqlite", implementations=_READBACK_READERS
+            )
             from branespace.data_layer.agent_custody.tool_invocations.commands import (
                 confirmed_reservation_prefix,
             )
@@ -377,8 +397,12 @@ class SQLiteToolInvocationStore:
                     transitioned_at=exact.payload["issued_at"],
                     reservation=exact,
                 )
-            result = final_invocation_record(self, exact.payload["invocation_id"], dialect="sqlite",
-                                             implementations=_READBACK_READERS)
+            result = final_invocation_record(
+                self,
+                exact.payload["invocation_id"],
+                dialect="sqlite",
+                implementations=_READBACK_READERS,
+            )
             if result is None or result.reservation != exact or result.revision != 1:
                 raise ToolInvocationPersistenceError("tool_reservation_readback_uncertain")
             return result
@@ -392,8 +416,9 @@ class SQLiteToolInvocationStore:
         protected_resource_dispatch: Mapping[str, Any] | None = None,
     ) -> ToolInvocationRecord:
         with self._mutation(scope):
-            current = transition_prefix(self, expected, settling=False, dialect="sqlite",
-                                        implementations=_READBACK_READERS)
+            current = transition_prefix(
+                self, expected, settling=False, dialect="sqlite", implementations=_READBACK_READERS
+            )
             self.require_oauth_fence(current.reservation)
             fact = tool_invocation_dispatch_fact(
                 current.reservation,
@@ -406,8 +431,12 @@ class SQLiteToolInvocationStore:
                 actor_id=current.reservation.approval.actor_id,
                 payload=fact,
             )
-            result = final_invocation_record(self, current.reservation.payload["invocation_id"], dialect="sqlite",
-                                             implementations=_READBACK_READERS)
+            result = final_invocation_record(
+                self,
+                current.reservation.payload["invocation_id"],
+                dialect="sqlite",
+                implementations=_READBACK_READERS,
+            )
             if result is None or result.dispatch != fact:
                 raise ToolInvocationPersistenceError("tool_dispatch_readback_uncertain")
             return result
@@ -504,8 +533,9 @@ class SQLiteToolInvocationStore:
     ) -> ToolInvocationRecord:
         with self._mutation(scope):
             # The app has completed the Move inside this same transaction.
-            current = transition_prefix(self, expected, settling=True, dialect="sqlite",
-                                        implementations=_READBACK_READERS)
+            current = transition_prefix(
+                self, expected, settling=True, dialect="sqlite", implementations=_READBACK_READERS
+            )
             fact = tool_invocation_settlement_fact(
                 current.reservation,
                 observation=observation,
@@ -520,8 +550,12 @@ class SQLiteToolInvocationStore:
                 actor_id=current.reservation.approval.actor_id,
                 payload=fact,
             )
-            result = final_invocation_record(self, current.reservation.payload["invocation_id"], dialect="sqlite",
-                                             implementations=_READBACK_READERS)
+            result = final_invocation_record(
+                self,
+                current.reservation.payload["invocation_id"],
+                dialect="sqlite",
+                implementations=_READBACK_READERS,
+            )
             if result is None or result.settlement != fact:
                 raise ToolInvocationPersistenceError("tool_settlement_readback_uncertain")
             return result
@@ -532,7 +566,8 @@ class SQLiteToolInvocationStore:
         if type(expected) is not ToolInvocationRecord:
             raise ToolInvocationPersistenceError("tool_invocation_record_invalid")
         current = self._read(
-            expected.reservation.payload["invocation_id"], check_move_state=check_move_state,
+            expected.reservation.payload["invocation_id"],
+            check_move_state=check_move_state,
             **({} if _acquired is None else {"_acquired": _acquired}),
         )
         if current is not None and not check_move_state:
@@ -594,8 +629,12 @@ class SQLiteToolInvocationStore:
 
     def _require_budget(self, reservation: ToolInvocationReservation) -> None:
         approval = reservation.approval.payload
-        with pending_history_inputs(self, dialect="sqlite", implementations=_PENDING_HISTORY_READERS,
-                                   reservations_query=_PENDING_RESERVATIONS_QUERY) as inputs:
+        with pending_history_inputs(
+            self,
+            dialect="sqlite",
+            implementations=_PENDING_HISTORY_READERS,
+            reservations_query=_PENDING_RESERVATIONS_QUERY,
+        ) as inputs:
             ordinal = self._available_call_ordinal(
                 job_id=approval["job_id"],
                 run_id=approval["run_id"],
@@ -639,7 +678,9 @@ class SQLiteToolInvocationStore:
             if self._connection.in_transaction
             else sqlite_read_snapshot(self._connection, transactions=self._transactions),
             pending_history_inputs(
-                self, dialect="sqlite", implementations=_PENDING_HISTORY_READERS,
+                self,
+                dialect="sqlite",
+                implementations=_PENDING_HISTORY_READERS,
                 reservations_query=_PENDING_RESERVATIONS_QUERY,
             ) as inputs,
         ):
@@ -685,8 +726,11 @@ class SQLiteToolInvocationStore:
                 is not None
             )
         else:
-            acquired = _history_inputs.acquire(run_id=run_id, job_id=job_id,
-                                               rejection=(source_model_move_id, _PENDING_REJECTION_QUERY))
+            acquired = _history_inputs.acquire(
+                run_id=run_id,
+                job_id=job_id,
+                rejection=(source_model_move_id, _PENDING_REJECTION_QUERY),
+            )
             rejected = _history_inputs.rejected()
         if rejected:
             raise ToolInvocationPersistenceError("tool_proposal_already_rejected")
@@ -700,8 +744,9 @@ class SQLiteToolInvocationStore:
             raise ToolInvocationPersistenceError("tool_run_budget_binding_changed")
         limits = limits.payload
         rows = (
-            acquired if acquired is not None else
-            self._connection.execute(
+            acquired
+            if acquired is not None
+            else self._connection.execute(
                 _PENDING_RESERVATIONS_QUERY,
                 (
                     TOOL_INVOCATION_EVENT_SOURCE,
@@ -713,7 +758,9 @@ class SQLiteToolInvocationStore:
         )
         if len(rows) >= MAX_TOOL_CALLS:
             raise ToolInvocationPersistenceError("tool_call_budget_exhausted")
-        previous = read_invocation_history(self, rows, dialect="sqlite", implementations=_READBACK_READERS)
+        previous = read_invocation_history(
+            self, rows, dialect="sqlite", implementations=_READBACK_READERS
+        )
         for record in previous:
             if (
                 record is None
@@ -732,8 +779,14 @@ class SQLiteToolInvocationStore:
         expected_moves = {record.reservation.payload["move_id"] for record in previous}
         if pending_move_id is not None:
             expected_moves.add(pending_move_id)
-        moves, run, job = read_budget_parents(self, run_id, job_id, _history_inputs, _PENDING_HISTORY_READERS,
-                                              pending_move_id=pending_move_id)
+        moves, run, job = read_budget_parents(
+            self,
+            run_id,
+            job_id,
+            _history_inputs,
+            _PENDING_HISTORY_READERS,
+            pending_move_id=pending_move_id,
+        )
         completed_prefix = moves if pending_move_id is None else moves[:-1]
         if (
             run is None
@@ -838,25 +891,35 @@ def _participants(
 
 
 _READBACK_READERS = graph_reader_implementations(
-    SQLiteToolInvocationStore, SQLiteToolOperationApprovalStore, SQLiteBraneStore,
-    SQLiteBraneStore, SQLiteRelationStore, SQLiteRuntimeStore,
-    SQLiteToolDelegationStore, SQLiteRememberedToolApprovalStore,
-    SQLiteEventStore, SQLiteBraneStore, SQLiteEventStore, SQLiteBraneStore,
+    SQLiteToolInvocationStore,
+    SQLiteToolOperationApprovalStore,
+    SQLiteBraneStore,
+    SQLiteBraneStore,
+    SQLiteRelationStore,
+    SQLiteRuntimeStore,
+    SQLiteToolDelegationStore,
+    SQLiteRememberedToolApprovalStore,
+    SQLiteEventStore,
+    SQLiteBraneStore,
+    SQLiteEventStore,
+    SQLiteBraneStore,
 )
 
 
 _PENDING_REJECTION_QUERY = (
-    'SELECT 1 FROM events WHERE event_type = ?\n'
+    "SELECT 1 FROM events WHERE event_type = ?\n"
     "               AND json_extract(payload_json, '$.source_model_move_id') = ? LIMIT 1"
 )
 _PENDING_RESERVATIONS_QUERY = (
     "SELECT json_extract(payload_json, '$.invocation_id') AS invocation_id FROM events\n"
-    '               WHERE source = ? AND event_type = ? AND json_extract(payload_json, '
+    "               WHERE source = ? AND event_type = ? AND json_extract(payload_json, "
     "'$.run_id') = ?\n"
-    '               ORDER BY sequence LIMIT ?'
+    "               ORDER BY sequence LIMIT ?"
 )
 _PENDING_HISTORY_READERS = capture_history_readers(
-    SQLiteToolInvocationStore, SQLiteRuntimeStore, _READBACK_READERS,
+    SQLiteToolInvocationStore,
+    SQLiteRuntimeStore,
+    _READBACK_READERS,
 )
 
 

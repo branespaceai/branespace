@@ -18,7 +18,9 @@ def _excluded(components, session, history):
     sql = components.limit(
         "SELECT * FROM (SELECT 1 AS present FROM core_history_deletion_exclusions "
         "UNION ALL SELECT 1 AS present FROM events WHERE event_type="
-        + components.bind("excluded_kind") + ") managed_exclusion_presence", 1,
+        + components.bind("excluded_kind")
+        + ") managed_exclusion_presence",
+        1,
     )
     if components.read(session._connection, sql, {"excluded_kind": RESTORED_DELETION_EVENT}):
         raise CoreStorageUnavailable("Permanent exclusion has no admitted history transition.")
@@ -33,8 +35,12 @@ def inspect_metadata(components, session, request, membership):
     if request.kind == "get" and request.conversation_id in excluded:
         return ()
     sql, values = _candidate_query(components, request, scope, excluded)
-    rows = components.read(session._connection, sql, values,
-        clobs=("excluded",) if components.dialect == "oracle" else ())
+    rows = components.read(
+        session._connection,
+        sql,
+        values,
+        clobs=("excluded",) if components.dialect == "oracle" else (),
+    )
     if len(rows) > (1 if request.kind == "get" else request.limit):
         raise CoreStorageUnavailable("Managed metadata candidates are ambiguous.")
     if not rows:
@@ -42,13 +48,25 @@ def inspect_metadata(components, session, request, membership):
     store = session.conversations
     ownerships = tuple(store._ownership_record(row, scope) for row in rows)
     records = tuple(store._session_record(row) for row in rows)
-    wanted = json.dumps([{
-        "resource_id": value.resource_id, "relation_id": value.ownership_relation_id,
-        "event_id": value.source_event_id,
-    } for value in ownerships])
-    proof_rows = components.read(session._connection, _proof_query(components), {
-        "wanted": wanted, "kind": RESOURCE_OWNERSHIP_RELATION_TYPE,
-    }, clobs=("wanted",) if components.dialect == "oracle" else ())
+    wanted = json.dumps(
+        [
+            {
+                "resource_id": value.resource_id,
+                "relation_id": value.ownership_relation_id,
+                "event_id": value.source_event_id,
+            }
+            for value in ownerships
+        ]
+    )
+    proof_rows = components.read(
+        session._connection,
+        _proof_query(components),
+        {
+            "wanted": wanted,
+            "kind": RESOURCE_OWNERSHIP_RELATION_TYPE,
+        },
+        clobs=("wanted",) if components.dialect == "oracle" else (),
+    )
     grouped = {value.resource_id: [] for value in ownerships}
     for row in proof_rows:
         if row["n_id"] not in grouped or len(grouped[row["n_id"]]) >= 8:
@@ -60,17 +78,22 @@ def inspect_metadata(components, session, request, membership):
         session.ownership._require_ownership_records(ownership, evidence)
         first = evidence[0]
         creation = components.event({name: first["c_" + name] for name in event_columns})
-        latest = tuple(components.event({name: first[alias + "_" + name]
-            for name in event_columns}) for alias in ("mt", "ma")
-            if first[alias + "_id"] is not None)
+        latest = tuple(
+            components.event({name: first[alias + "_" + name] for name in event_columns})
+            for alias in ("mt", "ma")
+            if first[alias + "_id"] is not None
+        )
         require_conversation_metadata(record, creation=creation, latest_field_events=latest)
     return records
 
 
 def _candidate_query(components, request, scope, excluded):
     dialect, queries, bind = components.dialect, components.queries, components.bind
-    values = {"principal_id": scope.principal_id, "space_id": scope.private_space_id,
-        "excluded": json.dumps(tuple(excluded))}
+    values = {
+        "principal_id": scope.principal_id,
+        "space_id": scope.private_space_id,
+        "excluded": json.dumps(tuple(excluded)),
+    }
     if dialect == "sqlite":
         sql = queries._PRIVATE_SESSION_SELECT
         ownership = " AND own.principal_id=:principal_id AND own.private_space_id=:space_id"
@@ -83,17 +106,28 @@ def _candidate_query(components, request, scope, excluded):
         values["excluded"] = list(excluded)
         unarchived = queries._CANONICAL_UNARCHIVED
     else:
-        sql, ownership, unarchived = queries.SELECT_PRIVATE_SESSION, queries.OWNERSHIP, queries.CANONICAL_UNARCHIVED
+        sql, ownership, unarchived = (
+            queries.SELECT_PRIVATE_SESSION,
+            queries.OWNERSHIP,
+            queries.CANONICAL_UNARCHIVED,
+        )
     sql += ownership
     if request.kind == "get":
         values["conversation_id"] = request.conversation_id
         return components.limit(sql + " AND b.id=" + bind("conversation_id"), 2), values
     if not request.include_archived:
         sql += unarchived
-    collate = {"sqlite": "BINARY", "postgresql": '"C"', "mysql": "utf8mb4_0900_bin",
-        "oracle": "BINARY", "sqlserver": "Latin1_General_100_BIN2"}[dialect]
+    collate = {
+        "sqlite": "BINARY",
+        "postgresql": '"C"',
+        "mysql": "utf8mb4_0900_bin",
+        "oracle": "BINARY",
+        "sqlserver": "Latin1_General_100_BIN2",
+    }[dialect]
     sql = "SELECT visible.* FROM (" + sql + ") visible ORDER BY "
-    sql += f"visible.updated_at COLLATE {collate} DESC,visible.conversation_id COLLATE {collate} DESC"
+    sql += (
+        f"visible.updated_at COLLATE {collate} DESC,visible.conversation_id COLLATE {collate} DESC"
+    )
     return components.limit(sql, request.limit), values
 
 
@@ -103,18 +137,28 @@ def _proof_query(components):
     if sql.count(native._FACT_SELECT) != 1:
         raise CoreStorageUnavailable("Managed ownership query is unavailable.")
     fields, joins = [], []
-    for alias, kinds in (("mt", "'kernel.conversation.session.renamed'"),
-            ("ma", "'kernel.conversation.session.archived','kernel.conversation.session.restored'")):
+    for alias, kinds in (
+        ("mt", "'kernel.conversation.session.renamed'"),
+        ("ma", "'kernel.conversation.session.archived','kernel.conversation.session.restored'"),
+    ):
         fields.extend(f"{alias}.{name} AS {alias}_{name}" for name in native._FACT_COLUMNS["c"])
         locator = components.limit(
-            "SELECT " + ("*" if components.dialect == "oracle" else "id")
-            + " FROM events WHERE event_type IN (" + kinds + ") AND "
-            + components.json_equal("payload_json", "session_id", "n.id") + " ORDER BY sequence DESC", 1,
+            "SELECT "
+            + ("*" if components.dialect == "oracle" else "id")
+            + " FROM events WHERE event_type IN ("
+            + kinds
+            + ") AND "
+            + components.json_equal("payload_json", "session_id", "n.id")
+            + " ORDER BY sequence DESC",
+            1,
         )
         # Oracle rejects an outer-join column compared with a scalar subquery.
         # Lateral acquisition retains the same exact latest event and <=1 row.
-        joins.append(f" OUTER APPLY ({locator}) {alias} " if components.dialect == "oracle"
-            else f" LEFT JOIN events {alias} ON {alias}.id=({locator}) ")
+        joins.append(
+            f" OUTER APPLY ({locator}) {alias} "
+            if components.dialect == "oracle"
+            else f" LEFT JOIN events {alias} ON {alias}.id=({locator}) "
+        )
     sql = sql.replace(native._FACT_SELECT, native._FACT_SELECT + "," + ",".join(fields), 1)
     head, separator, tail = sql.rpartition("ORDER BY n.id")
     if not separator:

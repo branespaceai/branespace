@@ -111,19 +111,29 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
             resources.callback(owner.close)
             resources.callback(foreign.close)
             predicate = claim.bind_move_session_predicate(
-                currentness=_ExactCurrentness(claim), storage=owner,
+                currentness=_ExactCurrentness(claim),
+                storage=owner,
             )
-            with (foreign.write("fixture.foreign_phase") as phase,
-                  self.assertRaisesRegex(TransactionScopeError, "another owner")):
+            with (
+                foreign.write("fixture.foreign_phase") as phase,
+                self.assertRaisesRegex(TransactionScopeError, "another owner"),
+            ):
                 predicate.require_callback_admission_in_current_transaction(
-                    scope=phase.scope, storage_phase=phase,
-                    role=SequentialMoveRole.MODEL_INFERENCE, callback_ordinal=1,
+                    scope=phase.scope,
+                    storage_phase=phase,
+                    role=SequentialMoveRole.MODEL_INFERENCE,
+                    callback_ordinal=1,
                 )
             with owner.write("fixture.owned_phase") as phase:
-                self.assertEqual(predicate.require_callback_admission_in_current_transaction(
-                    scope=phase.scope, storage_phase=phase,
-                    role=SequentialMoveRole.MODEL_INFERENCE, callback_ordinal=1,
-                ), 1)
+                self.assertEqual(
+                    predicate.require_callback_admission_in_current_transaction(
+                        scope=phase.scope,
+                        storage_phase=phase,
+                        role=SequentialMoveRole.MODEL_INFERENCE,
+                        callback_ordinal=1,
+                    ),
+                    1,
+                )
 
     def test_fixture_claim_uses_callers_provider_until_owner_closes(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -470,7 +480,8 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
                     scope = phase.scope
                     runtime = phase.session.runtime_commands
                     revision = predicate.require_callback_admission_in_current_transaction(
-                        scope=phase.scope, storage_phase=phase,
+                        scope=phase.scope,
+                        storage_phase=phase,
                         role=SequentialMoveRole.MODEL_INFERENCE,
                         callback_ordinal=1,
                     )
@@ -524,7 +535,8 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
                     self.assertRaisesRegex(RuntimeError, "binding or authority"),
                 ):
                     predicate.require_callback_admission_in_current_transaction(
-                        scope=phase.scope, storage_phase=phase,
+                        scope=phase.scope,
+                        storage_phase=phase,
                         role=SequentialMoveRole.MODEL_INFERENCE,
                         callback_ordinal=2,
                     )
@@ -550,7 +562,8 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
                     self.assertRaisesRegex(RuntimeError, "not live"),
                 ):
                     predicate.require_callback_admission_in_current_transaction(
-                        scope=phase.scope, storage_phase=phase,
+                        scope=phase.scope,
+                        storage_phase=phase,
                         role=SequentialMoveRole.MODEL_INFERENCE,
                         callback_ordinal=2,
                     )
@@ -575,7 +588,8 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
                 )
                 with storage.write("fixture.admission") as phase:
                     revision = predicate.require_callback_admission_in_current_transaction(
-                        scope=phase.scope, storage_phase=phase,
+                        scope=phase.scope,
+                        storage_phase=phase,
                         role=SequentialMoveRole.COMPUTER_EXECUTION,
                         callback_ordinal=1,
                     )

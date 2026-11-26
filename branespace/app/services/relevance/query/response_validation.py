@@ -121,7 +121,6 @@ def validate_query_response(
         return RelevanceQueryResponseValidation.AUTHORITY_READINESS_UNAVAILABLE
 
 
-
 class RelevanceQueryValidation:
     """Pure host checks share one fresh phase, never a provider callback."""
 
@@ -135,15 +134,20 @@ class RelevanceQueryValidation:
 
         owner, discovered = self.service, self.discovered
         source = getattr(storage, "source", storage)
-        if (source.history != owner._storage_history
-                or source.principal != owner._storage_principal
-                or type(discovered.grant_revision) is not int):
+        if (
+            source.history != owner._storage_history
+            or source.principal != owner._storage_principal
+            or type(discovered.grant_revision) is not int
+        ):
             return False
         return query_grant_remains_current(
-            request, route, grant=discovered.active_grant,
+            request,
+            route,
+            grant=discovered.active_grant,
             expected_route=discovered.resolution.sealed_route,
-            is_current=lambda grant: query_grant_revision(owner, grant, storage=source)
-                == discovered.grant_revision,
+            is_current=lambda grant: (
+                query_grant_revision(owner, grant, storage=source) == discovered.grant_revision
+            ),
         )
 
     def check(self, request, route, response=None):
@@ -154,8 +158,11 @@ class RelevanceQueryValidation:
             if not self.grant(request, route, storage):
                 return RelevanceQueryResponseValidation.GRANT_UNAVAILABLE
             if not self.service._lane_is_current(
-                self.discovered, route=route, focus=self.focus,
-                host_projection=self.projection, storage=storage,
+                self.discovered,
+                route=route,
+                focus=self.focus,
+                host_projection=self.projection,
+                storage=storage,
             ):
                 return RelevanceQueryResponseValidation.LANE_UNAVAILABLE
             if response is not None:
@@ -164,7 +171,10 @@ class RelevanceQueryValidation:
                     return RelevanceQueryResponseValidation.EXECUTION_BINDING_UNAVAILABLE
                 selected(ProjectionStorageSession(storage.source))
                 if not self.service._core_local_claims_are_current(
-                    self.discovered, request=request, response=response, storage=storage,
+                    self.discovered,
+                    request=request,
+                    response=response,
+                    storage=storage,
                 ):
                     return RelevanceQueryResponseValidation.CLAIMS_UNAVAILABLE
         return RelevanceQueryResponseValidation.CURRENT
@@ -200,10 +210,19 @@ class RelevanceQueryOperationAuthority:
 
 
 def validate_invocation_release(
-    request, response, route, *, deadline_expired, handler_is_current,
-    revalidate_currentness, revalidate_grant, revalidate_response, validation=None,
+    request,
+    response,
+    route,
+    *,
+    deadline_expired,
+    handler_is_current,
+    revalidate_currentness,
+    revalidate_grant,
+    revalidate_response,
+    validation=None,
 ):
     """Release after a closed host phase; retain legacy custom callback fences."""
+
     def succeeds(callback):
         try:
             return callback(request, route) is True
@@ -227,9 +246,11 @@ def validate_invocation_release(
     if checked is RelevanceQueryResponseValidation.GRANT_UNAVAILABLE:
         return "grant_no_longer_current"
     if checked is not RelevanceQueryResponseValidation.CURRENT:
-        return ("response_revalidation_unavailable"
-                if checked is RelevanceQueryResponseValidation.UNAVAILABLE else
-                f"response_{checked.value}")
+        return (
+            "response_revalidation_unavailable"
+            if checked is RelevanceQueryResponseValidation.UNAVAILABLE
+            else f"response_{checked.value}"
+        )
     if not handler_is_current():
         return "route_no_longer_current"
     if validation is None and not succeeds(revalidate_grant):

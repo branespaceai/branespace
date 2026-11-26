@@ -56,22 +56,35 @@ def validate_refresh_candidate(
         proof = observed.custody_evidence(expected, "written", evidence_digest)
         _check_observation(journal, scope, expected, "written", evidence_digest, proof)
         _, custody_payload, written = _prepare_observation(
-            journal, scope, expected, "written", operation.record.payload["operation_id"],
-            evidence_digest, proof,
+            journal,
+            scope,
+            expected,
+            "written",
+            operation.record.payload["operation_id"],
+            evidence_digest,
+            proof,
         )
         # This is a planned domain state, not an invented event or durable fact.
         # The two actual returned events must independently pass normal replay.
         custody = tuple(written if item is expected else item for item in current.custody)
         validation = _prepare_validation(
-            journal, scope, current, operation, metadata,
-            observed.candidate_evidence(metadata, evidence_digest), custody=custody,
+            journal,
+            scope,
+            current,
+            operation,
+            metadata,
+            observed.candidate_evidence(metadata, evidence_digest),
+            custody=custody,
         )
         if type(validation) is not OAuthRefreshValidation:
             raise AuthorizationCeremonyConflict
-        append_candidate(owner, (
-            (CUSTODY_OBSERVED, custody_payload),
-            (CANDIDATE_VALIDATED, validation_event(validation)),
-        ))
+        append_candidate(
+            owner,
+            (
+                (CUSTODY_OBSERVED, custody_payload),
+                (CANDIDATE_VALIDATED, validation_event(validation)),
+            ),
+        )
         result = journal.get_current_operation(operation.record.payload["operation_id"])
         return next(value for value in result.validations if value.digest == validation.digest)
 
@@ -88,7 +101,10 @@ def publish_refresh_candidate(
         raise AuthorizationCeremonyConflict
     with journal._mutation(scope):
         records, prepared, _ = _prepare_publication(
-            journal, scope, current, validation,
+            journal,
+            scope,
+            current,
+            validation,
             observed.candidate_evidence(metadata, evidence_digest),
         )
         if prepared != operation or operation not in current.operations:
@@ -96,10 +112,15 @@ def publish_refresh_candidate(
         pointer = records[0][1]["pointer_record"]
         successor = current.lifecycle.settle(expected=current.lifecycle, outcome="succeeded")
         records += (
-            (OPERATION_SETTLED_EVENT, operation_settled_event(
-                operation, outcome="succeeded", diagnostic_code="completed",
-                evidence_digest=value_digest(POINTER_SCHEMA_ID, pointer),
-            )),
+            (
+                OPERATION_SETTLED_EVENT,
+                operation_settled_event(
+                    operation,
+                    outcome="succeeded",
+                    diagnostic_code="completed",
+                    evidence_digest=value_digest(POINTER_SCHEMA_ID, pointer),
+                ),
+            ),
             (_LIFECYCLE, journal._lifecycle_event(current, operation, successor, "completed")),
         )
         # Normal replay calls the existing _require_published predicate after
@@ -134,13 +155,26 @@ def update_publication_custody(owner, changes):
                 expected.append(column + "=" + owner._bind(name))
         predicates.append("(" + " AND ".join(expected) + ")")
     assignments = ",".join(
-        column + "=CASE WHEN custody_id=" + owner._bind("old0_custody_id")
-        + " THEN " + owner._bind("new0_" + column)
-        + " ELSE " + owner._bind("new1_" + column) + " END"
+        column
+        + "=CASE WHEN custody_id="
+        + owner._bind("old0_custody_id")
+        + " THEN "
+        + owner._bind("new0_" + column)
+        + " ELSE "
+        + owner._bind("new1_" + column)
+        + " END"
         for column in columns
     )
-    if owner._write(
-        "UPDATE " + schema.CUSTODY + " SET " + assignments + " WHERE "
-        + " OR ".join(predicates), parameters,
-    ) != 2:
+    if (
+        owner._write(
+            "UPDATE "
+            + schema.CUSTODY
+            + " SET "
+            + assignments
+            + " WHERE "
+            + " OR ".join(predicates),
+            parameters,
+        )
+        != 2
+    ):
         raise AuthorizationCeremonyConflict

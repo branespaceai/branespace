@@ -884,7 +884,9 @@ class OracleMetadataTests(MetadataContract, unittest.TestCase):
                 self.mutate("archive")
                 return values
 
-            with patch.object(reader.conversations, "_private_values", side_effect=archive_after_scope_read) as scope:
+            with patch.object(
+                reader.conversations, "_private_values", side_effect=archive_after_scope_read
+            ) as scope:
                 records = reader.conversations.list_private_sessions(self.first, limit=1)
             scope.assert_called_once_with(self.first)
             self.assertEqual(records, (self.record,))

@@ -45,10 +45,14 @@ from branespace.kernel.ports.tools.currentness import FunctionToolInvocationCurr
 
 
 def _uses_original_terminal_readers(live):
-    return (uses_original_invocation_currentness(live)
-            and getattr(live._selected.lifecycle, "__func__", None) is _ORIGINAL_TERMINAL_LIFECYCLE
-            and all(getattr(getattr(live, name), "__func__", None) is original
-                    for name, original in _TERMINAL_IMPLEMENTATIONS))
+    return (
+        uses_original_invocation_currentness(live)
+        and getattr(live._selected.lifecycle, "__func__", None) is _ORIGINAL_TERMINAL_LIFECYCLE
+        and all(
+            getattr(getattr(live, name), "__func__", None) is original
+            for name, original in _TERMINAL_IMPLEMENTATIONS
+        )
+    )
 
 
 def read_terminal_parent_rows(rows, *, live, phase):
@@ -67,33 +71,58 @@ class _TerminalParentRows:
         self.session, self.scope = self.phase.session, self.phase.scope
         self.transactions = self.session.transactions
         self.reader = self.session.read_function_tool_invocation_currentness
-        self.turn, self.binding, self.profile = self.live._turn, self.live._binding, self.live._profile
+        self.turn, self.binding, self.profile = (
+            self.live._turn,
+            self.live._binding,
+            self.live._profile,
+        )
         self.parents = self.live._job, self.live._run, self.live._delegation
-        self.execution_profile, self.history = self.selected._execution_profile, self.storage.history
+        self.execution_profile, self.history = (
+            self.selected._execution_profile,
+            self.storage.history,
+        )
         self.closed, self.reading, self.facts = False, False, None
         self.request = FunctionToolInvocationCurrentnessRequest(
-            self.history, self.parents[0].id, self.parents[1].id, self.parents[2].delegation_id,
-            self.turn.turn_id, self.turn.conversation_id, self.turn.accepted_event_sequence,
+            self.history,
+            self.parents[0].id,
+            self.parents[1].id,
+            self.parents[2].delegation_id,
+            self.turn.turn_id,
+            self.turn.conversation_id,
+            self.turn.accepted_event_sequence,
             self.turn.execution_profile,
         )
         self.checkpoint = self.transactions.phase_checkpoint(self.scope)
         self.require(self.live, self.phase)
 
     def require(self, live, phase):
-        if (self.closed or live is not self.live or phase is not self.phase
-                or current_thread() is not live._thread or not live._closed.is_set()
-                or live._selected is not self.selected or live._storage is not self.storage
-                or live._turn is not self.turn or live._binding is not self.binding
-                or live._profile is not self.profile
-                or any(current is not original for current, original in zip(
-                    (live._job, live._run, live._delegation), self.parents, strict=True))
-                or self.selected.storage is not self.storage
-                or self.selected._execution_profile != self.execution_profile
-                or self.selected.history != self.history or self.storage.history != self.history
-                or phase.session is not self.session or phase.scope is not self.scope
-                or self.session.transactions is not self.transactions
-                or self.session.read_function_tool_invocation_currentness != self.reader
-                or not _uses_original_terminal_readers(live)):
+        if (
+            self.closed
+            or live is not self.live
+            or phase is not self.phase
+            or current_thread() is not live._thread
+            or not live._closed.is_set()
+            or live._selected is not self.selected
+            or live._storage is not self.storage
+            or live._turn is not self.turn
+            or live._binding is not self.binding
+            or live._profile is not self.profile
+            or any(
+                current is not original
+                for current, original in zip(
+                    (live._job, live._run, live._delegation), self.parents, strict=True
+                )
+            )
+            or self.selected.storage is not self.storage
+            or self.selected._execution_profile != self.execution_profile
+            or self.selected.history != self.history
+            or self.storage.history != self.history
+            or phase.session is not self.session
+            or phase.scope is not self.scope
+            or self.session.transactions is not self.transactions
+            or self.session.read_function_tool_invocation_currentness != self.reader
+            or not _uses_original_terminal_readers(live)
+        ):
             raise TransactionScopeError("Terminal facts changed their original host owner.")
         self.owner._require_storage()
         self.transactions.require_phase_unchanged(self.scope, self.checkpoint)
@@ -163,8 +192,11 @@ class FunctionToolTerminalFacts:
     def observe_currentness(self):
         """Share private parents only across the fixed, reaped-worker read interval."""
         live = self._currentness
-        if (live._turn is None or live._turn.attachments
-                or not _uses_original_terminal_readers(live)):
+        if (
+            live._turn is None
+            or live._turn.attachments
+            or not _uses_original_terminal_readers(live)
+        ):
             yield None
             return
         rows = _TerminalParentRows(self)
@@ -227,7 +259,9 @@ class FunctionToolTerminalFacts:
         app_dispatches = app_dispatches_for_rejections(
             self._phase.session.events, live._run.id, metadata["execution_profile"], rejections
         )
-        require_proposal_order({move.id: move.sequence for move in moves}, invocations, rejections, app_dispatches)
+        require_proposal_order(
+            {move.id: move.sequence for move in moves}, invocations, rejections, app_dispatches
+        )
         self._require_invocations(invocations, records, moves, rejections)
         self._require_storage()
         return frozenset(move.id for move in actual)

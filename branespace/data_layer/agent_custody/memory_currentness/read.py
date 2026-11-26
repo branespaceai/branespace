@@ -49,11 +49,19 @@ from .parts import (
 
 
 def _require_pair_request(request):
-    if (type(request) is not RuntimeAuthorityRequest or len(request.runtime_cursors) != 1
-            or len(request.settings_plugin_ids) > 64 or request.permission_request is not None
-            or request.include_identity or not request.scoped_grants
-            or any(grant.capability_name not in {"memory.recall", "memory.observe", "model.infer", "model.embed"}
-                   for grant in request.scoped_grants)):
+    if (
+        type(request) is not RuntimeAuthorityRequest
+        or len(request.runtime_cursors) != 1
+        or len(request.settings_plugin_ids) > 64
+        or request.permission_request is not None
+        or request.include_identity
+        or not request.scoped_grants
+        or any(
+            grant.capability_name
+            not in {"memory.recall", "memory.observe", "model.infer", "model.embed"}
+            for grant in request.scoped_grants
+        )
+    ):
         raise ValueError("Memory pair authority requires exact bounded selectors.")
     request = detached(request)
     request.__post_init__()
@@ -66,24 +74,38 @@ def _pair_parts(session, request, components):
     )
 
     stores = (session.preparation_changes, session.scoped_permissions, session.settings)
-    if (not fixed_fact_program(components) or tuple(map(type, stores)) != components.pair_readers
-            or any(store._connection is not session._connection for store in stores)
-            or not command_implementations_current((), participants=stores)):
+    if (
+        not fixed_fact_program(components)
+        or tuple(map(type, stores)) != components.pair_readers
+        or any(store._connection is not session._connection for store in stores)
+        or not command_implementations_current((), participants=stores)
+    ):
         return NotImplemented
     parts = runtime_authority_payload_parts(request, components=components)
     if len(parts) > 15:
         return NotImplemented
-    frontier = preparation_frontier_part(request.runtime_cursors[0], 0, runtime_only=True,
-                                         dialect=components.dialect, namespace="memory_pair_frontier", full_event=True)
+    frontier = preparation_frontier_part(
+        request.runtime_cursors[0],
+        0,
+        runtime_only=True,
+        dialect=components.dialect,
+        namespace="memory_pair_frontier",
+        full_event=True,
+    )
     return (frontier, *parts)
 
 
 def invocation_pair_parts(session, request, *, dialect):
     """Read the pair's direct grants with the invocation parents in this same native snapshot."""
     phase = session.transactions._storage_phase
-    if (request is None or type(phase) is not StorageObservationPhase or phase.session is not session
-            or phase.scope is not None and not fixed_writer_reads_excluded(session)
-            or observed_preparation_cursor(session.preparation_changes) is None):
+    if (
+        request is None
+        or type(phase) is not StorageObservationPhase
+        or phase.session is not session
+        or phase.scope is not None
+        and not fixed_writer_reads_excluded(session)
+        or observed_preparation_cursor(session.preparation_changes) is None
+    ):
         return (), None
     components = getattr(session, "_fact_components", None)
     if components is None:
@@ -97,7 +119,11 @@ def invocation_pair_parts(session, request, *, dialect):
 def separate_invocation_pair(session, request, records, checkpoint, *, components):
     graph, memory = [], []
     for row in records:
-        (memory if row["record_role"].startswith(("authority_", "memory_pair_frontier_")) else graph).append(row)
+        (
+            memory
+            if row["record_role"].startswith(("authority_", "memory_pair_frontier_"))
+            else graph
+        ).append(row)
     if len(memory) > MAX_FACT_ROWS:
         raise TransactionScopeError("Memory pair exceeds its bounded observation.")
     phase = session.transactions._storage_phase
@@ -115,8 +141,12 @@ def read_memory_pair_authority(session, request, *, dialect, scope=None):
     transactions, phase = session.transactions, session.transactions._storage_phase
     if type(phase) is not StorageObservationPhase:
         return NotImplemented
-    if (phase.session is not session or phase.scope is not scope or transactions._scope is not scope
-            or phase.observation.history != request.history):
+    if (
+        phase.session is not session
+        or phase.scope is not scope
+        or transactions._scope is not scope
+        or phase.observation.history != request.history
+    ):
         raise TransactionScopeError("Memory pair facts belong to another storage observation.")
     components = getattr(session, "_fact_components", None) or installed_fact_components(dialect)
     parts = _pair_parts(session, request, components)
@@ -129,15 +159,23 @@ def read_memory_pair_authority(session, request, *, dialect, scope=None):
         return NotImplemented
     previous = getattr(phase, "_invocation_memory_pair", None)
     phase._invocation_memory_pair = None
-    if (previous is not None and (scope is None or fixed_writer_reads_excluded(session))
-            and previous[:2] == (request, phase.read_checkpoint(scope))):
+    if (
+        previous is not None
+        and (scope is None or fixed_writer_reads_excluded(session))
+        and previous[:2] == (request, phase.read_checkpoint(scope))
+    ):
         result = previous[2]
-    elif (phase.scope is None and phase._entry_visit is observation and request.runtime_cursors[0] in
-            (observation.visit_runtime, observation.visit_profile)):
+    elif (
+        phase.scope is None
+        and phase._entry_visit is observation
+        and request.runtime_cursors[0] in (observation.visit_runtime, observation.visit_profile)
+    ):
         result = _runtime_authority_records(session, request, dialect=dialect)
     else:
         sql, values = statement(parts, dialect=dialect, maximum_rows=MAX_FACT_ROWS)
-        result = _decode_pair(request, components.read(session._connection, sql, values), observation, components)
+        result = _decode_pair(
+            request, components.read(session._connection, sql, values), observation, components
+        )
     session._require_read_participants()
     phase.require_unchanged(scope, checkpoint)
     return result if result is NotImplemented else detached(result)
@@ -146,18 +184,36 @@ def read_memory_pair_authority(session, request, *, dialect, scope=None):
 def _decode_pair(request, rows, observation, components):
     from branespace.data_layer.transactions.event_commands import read_stored_event
 
-    cursor, = request.runtime_cursors
-    frontier_rows = tuple(row for row in rows if row["record_role"].startswith("memory_pair_frontier_"))
+    (cursor,) = request.runtime_cursors
+    frontier_rows = tuple(
+        row for row in rows if row["record_role"].startswith("memory_pair_frontier_")
+    )
     if not unchanged_preparation_frontiers(
         ((cursor, True),), frontier_rows, observation, namespace="memory_pair_frontier"
     ):
         return NotImplemented
-    evidence, = frontier_rows
+    (evidence,) = frontier_rows
     prefix = "memory_pair_frontier_0_"
     if evidence[prefix + "sequence"] is not None:
-        read_stored_event({name: evidence[prefix + name] for name in
-                           ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")})
-    records = tuple(row for row in rows if not row["record_role"].startswith(("memory_pair_frontier_", "storage_")))
+        read_stored_event(
+            {
+                name: evidence[prefix + name]
+                for name in (
+                    "sequence",
+                    "id",
+                    "event_type",
+                    "actor_id",
+                    "source",
+                    "payload_json",
+                    "created_at",
+                )
+            }
+        )
+    records = tuple(
+        row
+        for row in rows
+        if not row["record_role"].startswith(("memory_pair_frontier_", "storage_"))
+    )
     return decode_runtime_authority_records(request, records, (observation,), components=components)
 
 
@@ -169,24 +225,41 @@ def acquire_memory_pair_authority(provider, request, *, dialect):
         with closed_fact_session(provider, history, components) as session:
             parts = _pair_parts(session, request, components)
             if parts is not NotImplemented:
-                rows = admitted_records(components, history=history, parts=parts, maximum_rows=MAX_FACT_ROWS,
-                                        read=lambda sql, values: components.read(session._connection, sql, values))
-                observation = components.storage_decode(rows, expected_identity=history.identity,
-                    expected_revision=session._expected_revision, expected_history=history, cursor=None)
+                rows = admitted_records(
+                    components,
+                    history=history,
+                    parts=parts,
+                    maximum_rows=MAX_FACT_ROWS,
+                    read=lambda sql, values: components.read(session._connection, sql, values),
+                )
+                observation = components.storage_decode(
+                    rows,
+                    expected_identity=history.identity,
+                    expected_revision=session._expected_revision,
+                    expected_history=history,
+                    cursor=None,
+                )
                 require_observation(
-                    observation, identity=history.identity, revision=session._expected_revision, history=history
+                    observation,
+                    identity=history.identity,
+                    revision=session._expected_revision,
+                    history=history,
                 )
                 require_physical_schema(session._connection, observation)
                 result = _decode_pair(request, rows, observation, components)
                 if result is not NotImplemented:
                     return detached(result)
-    with (provider.phase_session(readonly=True, expected_history=history) as owner,
-          owner.admitted_read() as (session, _)):
+    with (
+        provider.phase_session(readonly=True, expected_history=history) as owner,
+        owner.admitted_read() as (session, _),
+    ):
         # The pair owns selected dependencies, not the whole plugin namespace.
         # Carry actual changed keys so an unrelated plugin does not revoke it.
         result = read_memory_pair_authority(session, request, dialect=dialect)
         if result is NotImplemented:
-            changes = session.preparation_changes.read(cursor=request.runtime_cursors[0], runtime_only=True)
+            changes = session.preparation_changes.read(
+                cursor=request.runtime_cursors[0], runtime_only=True
+            )
             at_head = replace(request, runtime_cursors=(changes.cursor,))
             result = _runtime_authority_records(session, at_head, dialect=dialect)
             result = replace(result, request=request, runtime_changes=(changes,))
@@ -204,13 +277,21 @@ def acquire_memory_participant_facts(provider, request, *, dialect):
     history = read_history_pin(provider.expected_history, request.history)
     attribute = {"mysql": "resources", "sqlserver": "connections"}.get(dialect, "connection_owner")
     selected = getattr(provider, attribute)
-    components = (installed_fact_components(dialect) if selected is None else
-        selected.fact_retention.components(dialect, lambda: installed_fact_components(dialect)))
+    components = (
+        installed_fact_components(dialect)
+        if selected is None
+        else selected.fact_retention.components(dialect, lambda: installed_fact_components(dialect))
+    )
     with closed_read_phase(provider, expected_history=history) as owner:
         if (
-            type(owner) is not DeferredStorageSession or owner._closed
-            or owner._entered or owner._used or owner._refresh_only or owner._source_only
-            or owner._resource_only or owner._thread != get_ident()
+            type(owner) is not DeferredStorageSession
+            or owner._closed
+            or owner._entered
+            or owner._used
+            or owner._refresh_only
+            or owner._source_only
+            or owner._resource_only
+            or owner._thread != get_ident()
         ):
             raise TransactionScopeError("Memory facts require a fresh native owner.")
         session, proof = owner._session, owner._session._idle_proof
@@ -260,10 +341,17 @@ def read_memory_participant_facts(session, request, *, dialect, scope=None):
     components = getattr(session, "_fact_components", None) or installed_fact_components(dialect)
     if type(components) is not FactComponents or components.dialect != dialect:
         raise TransactionScopeError("Memory facts belong to another native adapter.")
-    fixed = (scope is None and fixed_fact_program(components)
-             and all(globals().get(name) is value for name, value in _READ_PROGRAM))
+    fixed = (
+        scope is None
+        and fixed_fact_program(components)
+        and all(globals().get(name) is value for name, value in _READ_PROGRAM)
+    )
     if scope is None:
-        if type(phase) is not StorageObservationPhase or phase.session is not session or phase.scope is not None:
+        if (
+            type(phase) is not StorageObservationPhase
+            or phase.session is not session
+            or phase.scope is not None
+        ):
             raise TransactionScopeError("Memory facts require an admitted read phase.")
         original = phase._initial
         if fixed:
@@ -272,8 +360,12 @@ def read_memory_participant_facts(session, request, *, dialect, scope=None):
             phase.require_unchanged(None, original)
         session.require_coherent_read()
         observation = phase.observation
-        require_observation(observation, identity=request.history.identity,
-            revision=session._expected_revision, history=request.history)
+        require_observation(
+            observation,
+            identity=request.history.identity,
+            revision=session._expected_revision,
+            history=request.history,
+        )
     else:
         session.require_participants(scope)
         original = transactions.phase_checkpoint(scope)
@@ -285,24 +377,42 @@ def read_memory_participant_facts(session, request, *, dialect, scope=None):
             fixed = False  # The public change-reader fallback retains native callback brackets.
         # Changed namespaces need actual keys, not another session. All reads
         # retain this owner's original snapshot and its mutation witness.
-        changes = tuple(session.preparation_changes.read(cursor=cursor, runtime_only=True, scope=scope)
-                        for cursor in request.authority.runtime_cursors)
-        metadata = (None if request.embedding_metadata_cursor is None else
-                    session.preparation_changes.read(cursor=request.embedding_metadata_cursor, scope=scope))
-        at_head = replace(request, authority=replace(request.authority,
-            runtime_cursors=tuple(change.cursor for change in changes)),
-            embedding_metadata_cursor=None if metadata is None else metadata.cursor)
+        changes = tuple(
+            session.preparation_changes.read(cursor=cursor, runtime_only=True, scope=scope)
+            for cursor in request.authority.runtime_cursors
+        )
+        metadata = (
+            None
+            if request.embedding_metadata_cursor is None
+            else session.preparation_changes.read(
+                cursor=request.embedding_metadata_cursor, scope=scope
+            )
+        )
+        at_head = replace(
+            request,
+            authority=replace(
+                request.authority, runtime_cursors=tuple(change.cursor for change in changes)
+            ),
+            embedding_metadata_cursor=None if metadata is None else metadata.cursor,
+        )
         result = _acquire(session, at_head, components, expected_observation=observation)
         if result.needs_full_read:
             raise TransactionScopeError("Memory facts moved within their original snapshot.")
-        result = replace(result, request=request, metadata_changes=metadata,
-            authority=replace(result.authority, request=request.authority, runtime_changes=changes))
+        result = replace(
+            result,
+            request=request,
+            metadata_changes=metadata,
+            authority=replace(result.authority, request=request.authority, runtime_changes=changes),
+        )
     if session.transactions is not transactions or transactions._storage_phase is not phase:
         raise TransactionScopeError("Memory facts lost their original owner.")
     if scope is None:
         session.require_coherent_read()
-        if (fixed and fixed_fact_program(components)
-                and all(globals().get(name) is value for name, value in _READ_PROGRAM)):
+        if (
+            fixed
+            and fixed_fact_program(components)
+            and all(globals().get(name) is value for name, value in _READ_PROGRAM)
+        ):
             phase.require_read_unchanged(None, original)
         else:
             phase.require_unchanged(None, original)
@@ -313,25 +423,37 @@ def read_memory_participant_facts(session, request, *, dialect, scope=None):
 
 def _acquire(session, request, components, *, expected_observation=None):
     dialect, history = components.dialect, request.history
-    parts = tuple(preparation_frontier_part(cursor, index, runtime_only=runtime_only, dialect=dialect,
-        namespace="memory_frontier")
-        for index, (cursor, runtime_only) in enumerate(frontiers(request)))
+    parts = tuple(
+        preparation_frontier_part(
+            cursor, index, runtime_only=runtime_only, dialect=dialect, namespace="memory_frontier"
+        )
+        for index, (cursor, runtime_only) in enumerate(frontiers(request))
+    )
     module = columns = None
     if request.authority.settings_plugin_ids:
         part, module, columns = activation_part(request, dialect=dialect)
         parts += (part,)
     parts += runtime_authority_payload_parts(request.authority, components=components)
-    rows = admitted_records(components, history=history, parts=parts, maximum_rows=MAX_FACT_ROWS,
-        read=lambda sql, values: components.read(session._connection, sql, values))
+    rows = admitted_records(
+        components,
+        history=history,
+        parts=parts,
+        maximum_rows=MAX_FACT_ROWS,
+        read=lambda sql, values: components.read(session._connection, sql, values),
+    )
     admission = tuple(row for row in rows if row["record_role"].startswith("storage_"))
     records = tuple(row for row in rows if not row["record_role"].startswith("storage_"))
     observation = components.storage_decode(
-        admission, expected_identity=history.identity,
-        expected_revision=session._expected_revision, expected_history=history, cursor=None,
+        admission,
+        expected_identity=history.identity,
+        expected_revision=session._expected_revision,
+        expected_history=history,
+        cursor=None,
     )
     require_physical_schema(session._connection, observation)
-    require_observation(observation, identity=history.identity,
-        revision=session._expected_revision, history=history)
+    require_observation(
+        observation, identity=history.identity, revision=session._expected_revision, history=history
+    )
     if expected_observation is not None and (
         observation.history != expected_observation.history
         or observation.revision != expected_observation.revision
@@ -341,12 +463,19 @@ def _acquire(session, request, components, *, expected_observation=None):
     expected_roles = {f"memory_frontier_{index}_row" for index in range(len(frontiers(request)))}
     if module is not None:
         expected_roles.add("memory_activation")
-    if any(row["record_role"].startswith("memory_") and row["record_role"] not in expected_roles
-           for row in records):
+    if any(
+        row["record_role"].startswith("memory_") and row["record_role"] not in expected_roles
+        for row in records
+    ):
         raise ValueError("Memory facts returned an unrequested owner.")
-    frontier_rows = tuple(row for row in records if row["record_role"].startswith("memory_frontier_"))
+    frontier_rows = tuple(
+        row for row in records if row["record_role"].startswith("memory_frontier_")
+    )
     if not unchanged_preparation_frontiers(
-        frontiers(request), frontier_rows, observation, namespace="memory_frontier",
+        frontiers(request),
+        frontier_rows,
+        observation,
+        namespace="memory_frontier",
     ):
         # This is an optimization miss, never an observed absence or permission
         # result. No frontier or payload from this query can escape in the miss.
@@ -354,16 +483,26 @@ def _acquire(session, request, components, *, expected_observation=None):
     activation_rows = tuple(row for row in records if row["record_role"] == "memory_activation")
     if module is None and activation_rows:
         raise ValueError("Memory facts returned an unrequested activation.")
-    activations = () if module is None else decode_activation(
-        activation_rows, request=request, module=module, columns=columns,
+    activations = (
+        ()
+        if module is None
+        else decode_activation(
+            activation_rows,
+            request=request,
+            module=module,
+            columns=columns,
+        )
     )
     authority = decode_runtime_authority_records(
         request.authority,
         tuple(row for row in records if not row["record_role"].startswith("memory_")),
-        (observation,) * len(request.authority.runtime_cursors), components=components,
+        (observation,) * len(request.authority.runtime_cursors),
+        components=components,
     )
-    metadata = None if request.embedding_metadata_cursor is None else (
-        ProfilePreparationChanges(observation.cursor, frozenset(), False, None)
+    metadata = (
+        None
+        if request.embedding_metadata_cursor is None
+        else (ProfilePreparationChanges(observation.cursor, frozenset(), False, None))
     )
     return MemoryParticipantFacts(request, authority, activations, metadata, False)
 

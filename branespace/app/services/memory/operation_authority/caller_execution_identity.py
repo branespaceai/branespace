@@ -162,7 +162,11 @@ class _MemoryProfileCallerExecutionIdentity:
     def _runtime_publications(self):
         self._revalidate_structure()
         with self.__lock:
-            return self.__outer_prebinding._runtime_publications() if self.__branch == "sequential" else ()
+            return (
+                self.__outer_prebinding._runtime_publications()
+                if self.__branch == "sequential"
+                else ()
+            )
 
     def _revalidate_currentness(self, *, runtime_observation=None) -> None:
         self._revalidate_structure()

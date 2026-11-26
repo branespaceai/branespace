@@ -28,9 +28,12 @@ class CurrentComponents(FactComponents):
         else:
             raise ValueError("Projection acquisition adapter is unavailable.")
         self.operation_parts = (
-            operation.query_parts if dialect == "sqlite" else operation.current_operation_query_parts
+            operation.query_parts
+            if dialect == "sqlite"
+            else operation.current_operation_query_parts
         )
         self.operation_decode = (
-            operation.decode_records if dialect == "sqlite"
+            operation.decode_records
+            if dialect == "sqlite"
             else operation.decode_current_operation_records
         )

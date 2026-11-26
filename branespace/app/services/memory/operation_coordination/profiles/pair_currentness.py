@@ -159,32 +159,41 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
 
         try:
             capsules = self._require_agent_execution_pair_custody(
-                app_home=app_home, source_roots=source_roots, mounted_runtime=mounted_runtime,
+                app_home=app_home,
+                source_roots=source_roots,
+                mounted_runtime=mounted_runtime,
                 recall_phase=recall_phase,
                 observe_phase=observe_phase,
             )
             with self.__observe_pair(
-                capsules, storage_session=storage_session, transaction_scope=transaction_scope,
+                capsules,
+                storage_session=storage_session,
+                transaction_scope=transaction_scope,
                 authority_facts=authority_facts,
             ) as (observed, authority_states, settings):
                 self.__execution_identity._revalidate_pair(
-                    recall_plan=self.__recall_plan, observe_plan=self.__observe_plan,
+                    recall_plan=self.__recall_plan,
+                    observe_plan=self.__observe_plan,
                     runtime_observation=observed,
                 )
                 for capsule in capsules:
                     try:
                         capsule._validate_runtime_currentness(
-                            runtime_observation=observed, storage_session=storage_session,
+                            runtime_observation=observed,
+                            storage_session=storage_session,
                             settings_observation=settings,
                         )
                     except BaseException:
                         capsule._revoke_no_raise()
                         raise
                 current_capsules = self.__phase_custodies(
-                    recall_phase=recall_phase, observe_phase=observe_phase,
+                    recall_phase=recall_phase,
+                    observe_phase=observe_phase,
                 )
-                if any(current is not captured for current, captured in
-                       zip(current_capsules, capsules, strict=True)):
+                if any(
+                    current is not captured
+                    for current, captured in zip(current_capsules, capsules, strict=True)
+                ):
                     raise _unavailable()
                 self.__require_host_structure()
         except Exception:
@@ -205,7 +214,13 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
         return _MemoryOperationAuthorityInspectionState.READY
 
     def _require_agent_execution_pair_custody(
-        self, *, app_home, source_roots, mounted_runtime, recall_phase, observe_phase,
+        self,
+        *,
+        app_home,
+        source_roots,
+        mounted_runtime,
+        recall_phase,
+        observe_phase,
     ):
         """Validate sealed local ownership without observing authority."""
         if (
@@ -267,16 +282,28 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
     def __pair_inputs(self, capsules):
         runtime = self.__mounted_runtime.loading_result
         publication = runtime._publication_metadata
-        if publication is None or publication.history is None or publication.home != self.__app_home:
+        if (
+            publication is None
+            or publication.history is None
+            or publication.home != self.__app_home
+        ):
             raise _unavailable()
-        expectations = tuple(_snapshot_expectations(
-            self.__execution_identity._snapshot_for_plan(plan), plan,
-        ) for plan in (self.__recall_plan, self.__observe_plan))
+        expectations = tuple(
+            _snapshot_expectations(
+                self.__execution_identity._snapshot_for_plan(plan),
+                plan,
+            )
+            for plan in (self.__recall_plan, self.__observe_plan)
+        )
         grants = tuple(dict.fromkeys(grant for lane in expectations for grant, _ in lane))
-        publications = tuple(dict.fromkeys((
-            *self.__execution_identity._runtime_publications(),
-            *(value for capsule in capsules for value in capsule._runtime_publications()),
-        )))
+        publications = tuple(
+            dict.fromkeys(
+                (
+                    *self.__execution_identity._runtime_publications(),
+                    *(value for capsule in capsules for value in capsule._runtime_publications()),
+                )
+            )
+        )
         if not publications or any(value is None for value in publications):
             raise _unavailable()
         return runtime, publication, expectations, grants, publications
@@ -286,16 +313,22 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
         self.__require_host_structure()
         capsules = self.__phase_custodies(recall_phase=recall_phase, observe_phase=observe_phase)
         _, publication, _, grants, publications = self.__pair_inputs(capsules)
-        oldest = min((value._state.cursor for value in publications), key=lambda value: value.sequence)
-        return RuntimeAuthorityRequest(publication.history, (oldest,), self.__settings_plugin_ids(), grants)
+        oldest = min(
+            (value._state.cursor for value in publications), key=lambda value: value.sequence
+        )
+        return RuntimeAuthorityRequest(
+            publication.history, (oldest,), self.__settings_plugin_ids(), grants
+        )
 
     def __settings_plugin_ids(self):
-        return tuple(dict.fromkeys(
-            participant.provider_activation.plugin_id
-            for plan in (self.__recall_plan, self.__observe_plan)
-            for participant in plan.participants
-            if participant.selection.dependency.desired_embedding_settings_revision is not None
-        ))
+        return tuple(
+            dict.fromkeys(
+                participant.provider_activation.plugin_id
+                for plan in (self.__recall_plan, self.__observe_plan)
+                for participant in plan.participants
+                if participant.selection.dependency.desired_embedding_settings_revision is not None
+            )
+        )
 
     @contextmanager
     def __observe_pair(self, capsules, *, storage_session, transaction_scope, authority_facts=None):
@@ -311,24 +344,34 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
             for value in publications:
                 if value._state.publication is not publication:
                     raise _unavailable()
-                value._require_local_identity(runtime_snapshot=runtime, home=self.__app_home,
-                                              plugin_source_roots=self.__source_roots)
+                value._require_local_identity(
+                    runtime_snapshot=runtime,
+                    home=self.__app_home,
+                    plugin_source_roots=self.__source_roots,
+                )
             cursors = tuple(value._state.cursor for value in publications)
             oldest = min(cursors, key=lambda cursor: cursor.sequence)
-            request = RuntimeAuthorityRequest(publication.history, (oldest,), self.__settings_plugin_ids(), grants)
+            request = RuntimeAuthorityRequest(
+                publication.history, (oldest,), self.__settings_plugin_ids(), grants
+            )
             if authority_facts is not None:
-                if (storage_session is not None or transaction_scope is not None
-                        or type(authority_facts) is not RuntimeAuthorityFacts
-                        or type(authority_facts.request) is not RuntimeAuthorityRequest):
+                if (
+                    storage_session is not None
+                    or transaction_scope is not None
+                    or type(authority_facts) is not RuntimeAuthorityFacts
+                    or type(authority_facts.request) is not RuntimeAuthorityRequest
+                ):
                     raise _unavailable()
                 supplied = authority_facts.request
                 supplied.__post_init__()
                 # An earlier shared cursor covers every pair dependency. A
                 # later cursor would omit changes and is never accepted.
-                if (len(supplied.runtime_cursors) != 1
-                        or supplied.runtime_cursors[0].sequence > oldest.sequence
-                        or supplied.runtime_cursors[0].sequence == oldest.sequence
-                        and supplied.runtime_cursors[0] != oldest):
+                if (
+                    len(supplied.runtime_cursors) != 1
+                    or supplied.runtime_cursors[0].sequence > oldest.sequence
+                    or supplied.runtime_cursors[0].sequence == oldest.sequence
+                    and supplied.runtime_cursors[0] != oldest
+                ):
                     raise _unavailable()
                 request = replace(request, runtime_cursors=supplied.runtime_cursors)
                 facts = authority_facts
@@ -341,22 +384,39 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
                 # host metadata reads, never a Memory provider callback.
                 _require_pair_storage(storage_session, transaction_scope, publication.history)
                 facts = _read_pair_in_session(storage_session, transaction_scope, request)
-            if (type(facts) is not RuntimeAuthorityFacts or facts.request != request
-                    or runtime._publication_metadata is not publication
-                    or tuple(value.selector for value in facts.scoped_grants) != grants
-                    or len(facts.runtime_changes) != 1
-                    or tuple(key for key, _ in facts.settings) != request.settings_plugin_ids
-                    or facts.permissions is not None or facts.identity is not None):
+            if (
+                type(facts) is not RuntimeAuthorityFacts
+                or facts.request != request
+                or runtime._publication_metadata is not publication
+                or tuple(value.selector for value in facts.scoped_grants) != grants
+                or len(facts.runtime_changes) != 1
+                or tuple(key for key, _ in facts.settings) != request.settings_plugin_ids
+                or facts.permissions is not None
+                or facts.identity is not None
+            ):
                 raise _unavailable()
             records = {value.selector: value.record for value in facts.scoped_grants}
-            states = tuple(_inspect_memory_plan_records(
-                lane, tuple(records[grant] for grant, _ in lane),
-            ) for lane in expectations)
-            observed = RuntimePublicationObservation(
-                publications, cursors, facts.runtime_changes * len(publications),
+            states = tuple(
+                _inspect_memory_plan_records(
+                    lane,
+                    tuple(records[grant] for grant, _ in lane),
+                )
+                for lane in expectations
             )
-            settings = None if storage_session is not None else _MemoryPairSettingsObservation(
-                home=self.__app_home, roots=self.__source_roots, runtime=runtime, facts=facts,
+            observed = RuntimePublicationObservation(
+                publications,
+                cursors,
+                facts.runtime_changes * len(publications),
+            )
+            settings = (
+                None
+                if storage_session is not None
+                else _MemoryPairSettingsObservation(
+                    home=self.__app_home,
+                    roots=self.__source_roots,
+                    runtime=runtime,
+                    facts=facts,
+                )
             )
             try:
                 yield observed, states, settings
@@ -389,13 +449,26 @@ def _read_pair_in_session(session, scope, request):
         result = session.memory_pair_authority_facts(request, scope=scope)
         if result is not NotImplemented:
             return result
-    changes = session.preparation_changes.read(cursor=request.runtime_cursors[0], runtime_only=True, scope=scope)
-    records = session.scoped_permissions.get_current_set_with_event_revisions(grants=request.scoped_grants)
-    settings = tuple((key, session.settings.get(plugin_id=key)) for key in request.settings_plugin_ids)
-    return RuntimeAuthorityFacts(request, (changes,), settings, tuple(
-        RuntimeScopedGrantFacts(grant, record, revision)
-        for grant, (record, revision) in zip(request.scoped_grants, records, strict=True)
-    ), None, None)
+    changes = session.preparation_changes.read(
+        cursor=request.runtime_cursors[0], runtime_only=True, scope=scope
+    )
+    records = session.scoped_permissions.get_current_set_with_event_revisions(
+        grants=request.scoped_grants
+    )
+    settings = tuple(
+        (key, session.settings.get(plugin_id=key)) for key in request.settings_plugin_ids
+    )
+    return RuntimeAuthorityFacts(
+        request,
+        (changes,),
+        settings,
+        tuple(
+            RuntimeScopedGrantFacts(grant, record, revision)
+            for grant, (record, revision) in zip(request.scoped_grants, records, strict=True)
+        ),
+        None,
+        None,
+    )
 
 
 def _require_pair_storage(session, scope, history):
@@ -429,7 +502,9 @@ def _seal_memory_profile_coordination_pair_currentness(
             execution_identity,
             recall_plan,
             observe_plan,
-        ) = recall._capture_profile_pair_currentness_seal(counterpart=observe, storage_session=storage_session)
+        ) = recall._capture_profile_pair_currentness_seal(
+            counterpart=observe, storage_session=storage_session
+        )
         return _MemoryProfileCoordinationPairCurrentnessSeal(
             _guard=_PAIR_CURRENTNESS_SEAL_GUARD,
             app_home=app_home,

@@ -141,9 +141,14 @@ def grant_model_inference_authority(
                 authority_scope=derived.scope.payload,
             )
             record, prior = ScopedPermissionGrantService(
-                grants=session.scoped_permissions, events=session.events, transactions=session.transactions,
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session.transactions,
             ).grant_with_prior_status_in_current_transaction(
-                scope=scope, request=request, actor_id=actor_id, verify_event_revision=True,
+                scope=scope,
+                request=request,
+                actor_id=actor_id,
+                verify_event_revision=True,
             )
     except TransactionOutcomeUnknownError:
         raise ModelInferenceAuthorityOutcomeUnknown(

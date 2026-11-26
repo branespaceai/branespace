@@ -61,8 +61,12 @@ from branespace.kernel.ports.tools.currentness import (
 
 
 def _observed_prompt_versions(history, revision, changes, local, versions):
-    observed = {key: CorePromptReadObservation(history, revision, sha256(key.encode()).hexdigest(),
-                                               changes, value) for key, value in versions.items()}
+    observed = {
+        key: CorePromptReadObservation(
+            history, revision, sha256(key.encode()).hexdigest(), changes, value
+        )
+        for key, value in versions.items()
+    }
     return observed if changes.prompt_generation == local else {}
 
 
@@ -108,7 +112,8 @@ class FunctionToolFactKey:
 
     def __post_init__(self):
         if type(self.request) not in (
-            FunctionToolCurrentnessRequest, FunctionToolMoveCurrentnessRequest,
+            FunctionToolCurrentnessRequest,
+            FunctionToolMoveCurrentnessRequest,
         ):
             raise ValueError("Selected Run fact key requires exact typed selectors.")
         self.request.__post_init__()
@@ -129,8 +134,10 @@ class FunctionToolFactValue:
         if type(self.clock) is int:
             return (self.clock,)
         if (
-            type(self.clock) is tuple and len(self.clock) in (2, 3)
-            and type(self.clock[0]) is str and self.clock[0]
+            type(self.clock) is tuple
+            and len(self.clock) in (2, 3)
+            and type(self.clock[0]) is str
+            and self.clock[0]
         ):
             return self.clock[1:]
         raise ValueError("Selected Run facts require an exact native committed clock.")
@@ -147,10 +154,7 @@ class PluginSettingsFactKey:
 def _complete_clock_head(clock):
     if type(clock) is int:
         return (clock,)
-    if (
-        type(clock) is tuple and len(clock) in (2, 3)
-        and type(clock[0]) is str and clock[0]
-    ):
+    if type(clock) is tuple and len(clock) in (2, 3) and type(clock[0]) is str and clock[0]:
         return clock[1:]
     raise ValueError("Retained operation facts require an exact native committed clock.")
 
@@ -226,7 +230,8 @@ class RetainedFact:
 def _validate(key, head, value):
     if type(key) is EventFactKey:
         valid = (
-            type(value) is Event and head == (value.sequence,)
+            type(value) is Event
+            and head == (value.sequence,)
             and key.selector == (value.id if type(key.selector) is str else value.sequence)
         )
     elif key == "identity":
@@ -238,20 +243,23 @@ def _validate(key, head, value):
         )
     elif type(key) is FunctionToolFactKey:
         valid = (
-            type(value) is FunctionToolFactValue and head == value.head
+            type(value) is FunctionToolFactValue
+            and head == value.head
             and type(value.facts) is FunctionToolCurrentnessFacts
             and value.facts.request == key.request
             and value.facts.history == key.request.history
             and (
-                value.facts.context is None if key.request.context is None else
-                type(value.facts.context) is ContextCurrentnessFacts
+                value.facts.context is None
+                if key.request.context is None
+                else type(value.facts.context) is ContextCurrentnessFacts
                 and value.facts.context.request == key.request.context
                 and value.facts.context.authority.request == key.request.context.authority
             )
         )
     elif type(key) is ContextFactKey:
         valid = (
-            type(value) is ContextFactValue and head == value.head
+            type(value) is ContextFactValue
+            and head == value.head
             and type(value.facts) is ContextCurrentnessFacts
             and value.facts.request == key.request
             and value.facts.history == key.request.history
@@ -259,7 +267,8 @@ def _validate(key, head, value):
         )
     elif type(key) is ProjectionPlanningFactKey:
         valid = (
-            type(value) is ProjectionPlanningFactValue and head == value.head
+            type(value) is ProjectionPlanningFactValue
+            and head == value.head
             and type(value.facts) is ProjectionPlanningFixedFacts
             and value.facts.request == key.request
             and value.facts.authority.request == key.request.authority
@@ -302,8 +311,16 @@ class SelectedFactRetention:
         from itertools import islice
 
         with self._lock:
-            return tuple(islice((key for owner, key in reversed(self._entries)
-                                 if owner == namespace and type(key) is ScopedPermissionGrant), 4))
+            return tuple(
+                islice(
+                    (
+                        key
+                        for owner, key in reversed(self._entries)
+                        if owner == namespace and type(key) is ScopedPermissionGrant
+                    ),
+                    4,
+                )
+            )
 
     def components(self, dialect, factory):
         """Compile immutable installed adapter coordinates once per selected owner."""
@@ -439,8 +456,16 @@ class FactRetentionScope:
 
     def select_frontier(self, cursor, runtime_only):
         self._require()
-        if all(value is None or type(value) is str and len(value) <= 256 for value in
-               (cursor.store_id, cursor.history_id, cursor.event_id, cursor.event_type, cursor.event_source)):
+        if all(
+            value is None or type(value) is str and len(value) <= 256
+            for value in (
+                cursor.store_id,
+                cursor.history_id,
+                cursor.event_id,
+                cursor.event_type,
+                cursor.event_source,
+            )
+        ):
             self._frontiers[runtime_only] = cursor
 
     def known(self, key):
@@ -576,7 +601,8 @@ def _event_binding(store):
         observation.history != scope.namespace.history
         or observation.revision != scope.namespace.revision
         or getattr(session, "_expected_revision", observation.revision) != observation.revision
-        or getattr(session, "_expected_history", observation.history) not in (None, observation.history)
+        or getattr(session, "_expected_history", observation.history)
+        not in (None, observation.history)
         or (observation.cursor.store_id, observation.cursor.history_id)
         != (scope.namespace.history.identity.store_id, scope.namespace.history.history_id)
     ):
@@ -618,36 +644,49 @@ def retain_event_read(reader):
     A hit performs only local custody checks, never another freshness query.
     """
     if reader.__name__ == "get_event":
+
         @wraps(reader)
         def get_event(store, event_id):
             identity = str.__str__(require_non_empty("event_id", event_id))
             return _read_event_facts(store, (identity,), lambda ids: (reader(store, ids[0]),))[0]
+
         return get_event
     if reader.__name__ == "get_event_at_sequence":
+
         @wraps(reader)
         def get_event_at_sequence(store, sequence):
             if type(sequence) is not int or not 0 < sequence <= _MAX_REVISION:
                 raise EventValidationError("event sequence is invalid.")
             return _read_event_facts(store, (sequence,), lambda ids: (reader(store, ids[0]),))[0]
+
         return get_event_at_sequence
     if reader.__name__ == "get_events":
+
         @wraps(reader)
         def get_events(store, event_ids):
             if type(event_ids) is not tuple:
                 raise ValueError("Event identities must be an exact tuple.")
-            identities = tuple(str.__str__(require_non_empty("event_id", value)) for value in event_ids)
+            identities = tuple(
+                str.__str__(require_non_empty("event_id", value)) for value in event_ids
+            )
             scalar = store.get_event
-            if (getattr(scalar, "__self__", None) is not store
-                    or getattr(scalar, "__func__", None) is not reader.__globals__.get("_SCALAR_EVENT_READ")):
+            if getattr(scalar, "__self__", None) is not store or getattr(
+                scalar, "__func__", None
+            ) is not reader.__globals__.get("_SCALAR_EVENT_READ"):
                 return tuple(scalar(key) for key in identities)
             return _read_event_facts(store, identities, lambda ids: reader(store, ids))
+
         return get_events
     raise ValueError("Retained event reader is not an existing event port.")
 
 
-def retain_session_facts(dialect, *, owner_attribute="connection_owner",
-                         participant_names=("local_identity", "scoped_permissions", "settings"),
-                         readonly=None):
+def retain_session_facts(
+    dialect,
+    *,
+    owner_attribute="connection_owner",
+    participant_names=("local_identity", "scoped_permissions", "settings"),
+    readonly=None,
+):
     """Publish only after the decorated native session and its transport close."""
     from branespace.data_layer.transactions.fact_readers import (
         installed_fact_components,
@@ -659,9 +698,12 @@ def retain_session_facts(dialect, *, owner_attribute="connection_owner",
     if readonly is not None and type(readonly) is not bool:
         raise ValueError("Retained session read policy is invalid.")
 
-    if (type(participant_names) is not tuple or not participant_names
-            or len(set(participant_names)) != len(participant_names)
-            or set(participant_names) - {"local_identity", "scoped_permissions", "settings"}):
+    if (
+        type(participant_names) is not tuple
+        or not participant_names
+        or len(set(participant_names)) != len(participant_names)
+        or set(participant_names) - {"local_identity", "scoped_permissions", "settings"}
+    ):
         raise ValueError("Retained fact participant declaration is invalid.")
 
     def decorate(open_session):
@@ -675,31 +717,48 @@ def retain_session_facts(dialect, *, owner_attribute="connection_owner",
                     owner = getattr(provider, owner_attribute)
                     history = getattr(session, "_fact_history", session._expected_history)
                     # An unpinned deferred phase admits only initial history.
-                    if (history is None and type(yielded) is DeferredStorageSession
-                            and session._expected_revision is not None):
+                    if (
+                        history is None
+                        and type(yielded) is DeferredStorageSession
+                        and session._expected_revision is not None
+                    ):
                         identity = session._expected_revision.identity
                         history = CoreHistoryAdmission(identity, identity.history_id)
-                    if owner is not None and session._expected_revision is not None and history is not None:
+                    if (
+                        owner is not None
+                        and session._expected_revision is not None
+                        and history is not None
+                    ):
                         components = owner.fact_retention.components(
-                            dialect, lambda: installed_fact_components(dialect),
+                            dialect,
+                            lambda: installed_fact_components(dialect),
                         )
                         try:
                             namespace = FactNamespace(
-                                history, session._expected_revision, components.manifest,
+                                history,
+                                session._expected_revision,
+                                components.manifest,
                             )
                         except ValueError as error:
                             raise CoreStorageUnavailable(
                                 "Retained facts differ from the selected storage coordinates."
                             ) from error
                         scope = owner.fact_retention.scope(
-                            namespace, readonly=kwargs.get("readonly", False) if readonly is None else readonly
+                            namespace,
+                            readonly=kwargs.get("readonly", False)
+                            if readonly is None
+                            else readonly,
                         )
                         session._fact_retention_scope = scope
                         session._agent_work_selection = getattr(provider, "_no_work_proof", None)
                         session.transactions._event_fact_session = session
                         session._fact_components = components
                         for name in participant_names:
-                            getattr(session, name)._retained_fact_binding = scope, session, components
+                            getattr(session, name)._retained_fact_binding = (
+                                scope,
+                                session,
+                                components,
+                            )
                     yield yielded
             except BaseException:
                 if scope is not None:
@@ -712,7 +771,9 @@ def retain_session_facts(dialect, *, owner_attribute="connection_owner",
                         scope.close()
                     else:
                         scope.publish()
+
         return retained
+
     return decorate
 
 
@@ -774,19 +835,31 @@ class TransactionObservations:
                 continue
             owner, selector = key
             family = selector[0] if type(selector) is tuple and selector else selector
-            if (owner == "history" and family == "permanent_exclusions"
-                    or owner == "conversations" and family in ("private_session", "queue_heads")
-                    or owner == "ownership" and family == "owned_resource_with_brane"
-                    or owner == "branes" and family == "existing_type"
-                    or private_records and (
-                        owner == "personal_turns" and type(selector) is tuple
-                        and (len(selector) == 6 or family in ("worker_frontier", "history_before"))
-                        or owner == "turns" and family == "active_candidates"
-                        or owner == "personal_inputs" and type(selector) is tuple and len(selector) == 2
-                        and type(selector[1]) is tuple
-                        and (family == "entry_rows" or selector[1][:1] == ("canonical_input_set",))
-                    )
-                    or owner == "routing_attempts" and family == "active_for_conversation"):
+            if (
+                owner == "history"
+                and family == "permanent_exclusions"
+                or owner == "conversations"
+                and family in ("private_session", "queue_heads")
+                or owner == "ownership"
+                and family == "owned_resource_with_brane"
+                or owner == "branes"
+                and family == "existing_type"
+                or private_records
+                and (
+                    owner == "personal_turns"
+                    and type(selector) is tuple
+                    and (len(selector) == 6 or family in ("worker_frontier", "history_before"))
+                    or owner == "turns"
+                    and family == "active_candidates"
+                    or owner == "personal_inputs"
+                    and type(selector) is tuple
+                    and len(selector) == 2
+                    and type(selector[1]) is tuple
+                    and (family == "entry_rows" or selector[1][:1] == ("canonical_input_set",))
+                )
+                or owner == "routing_attempts"
+                and family == "active_for_conversation"
+            ):
                 kept[key] = value
         return (kept, self._bytes) if kept else None
 
@@ -833,7 +906,9 @@ class TransactionObservations:
                 self.invalidate()
                 return read(keys)
             values = dict(zip(missing, acquired, strict=True))
-            result = tuple(values[key] if key in values else detached(self._values[key]) for key in keys)
+            result = tuple(
+                values[key] if key in values else detached(self._values[key]) for key in keys
+            )
             for key, value in values.items():
                 self._retain(key, value)
             return result
@@ -899,11 +974,15 @@ def _content_key(value, remaining):
     if kind in (tuple, list, FrozenJsonArray):
         return kind, tuple(_content_key(item, remaining) for item in value)
     if kind in (dict, MappingProxyType):
-        return kind, tuple((_content_key(key, remaining), _content_key(item, remaining))
-                           for key, item in value.items())
+        return kind, tuple(
+            (_content_key(key, remaining), _content_key(item, remaining))
+            for key, item in value.items()
+        )
     if is_dataclass(value) and not isinstance(value, type):
-        return kind, tuple((field.name, _content_key(getattr(value, field.name), remaining))
-                           for field in fields(value))
+        return kind, tuple(
+            (field.name, _content_key(getattr(value, field.name), remaining))
+            for field in fields(value)
+        )
     raise UnretainedObservation
 
 

@@ -93,8 +93,8 @@ class FunctionToolOperationPresenter:
         # All canonical review facts are dependencies: these validators also
         # inspect provenance and authority outside the selected tool's rows.
         self._wake = ReviewWake(
-            self._condition, changes=getattr(approvals._journal._storage.provider,
-                                            "local_changes", None),
+            self._condition,
+            changes=getattr(approvals._journal._storage.provider, "local_changes", None),
         )
         self._wake.observe_retirement(approvals._presenters, approvals._presenter_id)
         self._snapshot = FunctionToolApprovalSnapshot(0, "idle", None, None)
@@ -221,8 +221,10 @@ class FunctionToolOperationPresenter:
         pending, journal = self._owner._pending, self._owner._journal
         return review_deadline(
             now=journal._now(),
-            expires=(pending.review.approval.payload["deadline"],
-                     self._owner._presenter.expires_at),
+            expires=(
+                pending.review.approval.payload["deadline"],
+                self._owner._presenter.expires_at,
+            ),
             monotonic_remaining=pending.deadline_monotonic - journal._monotonic_time(),
         )
 
@@ -249,7 +251,9 @@ class FunctionToolOperationPresenter:
             while True:
                 observed = self._wake.version()
                 try:
-                    snapshot = self._active_call(lambda: self._read_snapshot(revision), preliminary=True)
+                    snapshot = self._active_call(
+                        lambda: self._read_snapshot(revision), preliminary=True
+                    )
                 except FunctionToolPresenterUnavailable:
                     with self._condition:
                         if not admitted or self._closed_receipt is None:
@@ -365,7 +369,8 @@ class FunctionToolOperationPresenter:
                 job_id=self._owner._admission._job_id,
                 binding=self._owner._presenter,
                 operation=operation,
-                preliminary=preliminary, for_review=for_review,
+                preliminary=preliminary,
+                for_review=for_review,
             )
         except WebShellPresenterUnavailableError:
             raise FunctionToolPresenterUnavailable("tool_presenter_session_unavailable") from None

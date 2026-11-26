@@ -115,8 +115,10 @@ def inspect_oauth_discovery_source(
     try:
         _require_participant(database, transactions, storage_session)
         if storage_session is None and (
-            _source_inputs is None or _current_inputs is None
-            or _activation_facts is None or _observed_history is None
+            _source_inputs is None
+            or _current_inputs is None
+            or _activation_facts is None
+            or _observed_history is None
         ):
             raise OAuthDiscoverySourceUnavailable
         if storage_session is not None and _observed_history is not None:
@@ -144,13 +146,22 @@ def inspect_oauth_discovery_source(
             _current_inputs=_current_inputs,
             _observed_history=_observed_history,
         )
-        selections = None if _current_inputs is not None else storage_session.registration_selection_store(
-            require_choice_current=_inspection_only
+        selections = (
+            None
+            if _current_inputs is not None
+            else storage_session.registration_selection_store(
+                require_choice_current=_inspection_only
+            )
         )
         registration, selection = read_oauth_source_registration(
-            origin=origin, database=database, storage_session=storage_session,
-            roots=plugin_source_roots, callback_uri=callback_uri, observation=observation,
-            _current_inputs=_current_inputs, selections=selections,
+            origin=origin,
+            database=database,
+            storage_session=storage_session,
+            roots=plugin_source_roots,
+            callback_uri=callback_uri,
+            observation=observation,
+            _current_inputs=_current_inputs,
+            selections=selections,
         )
         expected = oauth_selection_parents(origin, registration)
         slot_digest = registration_selection_slot(expected)

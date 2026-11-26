@@ -123,13 +123,19 @@ class SQLiteSequentialRunChallengeStore:
                 "new initial Run challenge is not active at preparation."
             )
 
-        with repository_write(self, scope, history_unchanged=True,
-                              prompt_unchanged=("catalog", "authorization")):
+        with repository_write(
+            self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
+        ):
             return self._prepare_current(scope=scope, exact=exact, now=now, now_value=now_value)
 
     def _prepare_current(self, *, scope, exact, now, now_value):
         result = prepare_unopposed(
-            self, scope, exact, dialect="sqlite", implementations=_PREPARATION_PROGRAM, records=_preparation_records,
+            self,
+            scope,
+            exact,
+            dialect="sqlite",
+            implementations=_PREPARATION_PROGRAM,
+            records=_preparation_records,
         )
         if result is not NotImplemented:
             return result
@@ -275,8 +281,9 @@ class SQLiteSequentialRunChallengeStore:
             raise SequentialRunChallengePersistenceError(
                 "active initial Run challenge cannot expire safely."
             ) from exc
-        with repository_write(self, scope, history_unchanged=True,
-                              prompt_unchanged=("catalog", "authorization")):
+        with repository_write(
+            self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
+        ):
             return self._replace(expected=current, replacement=expired)
 
     def compare_and_set(
@@ -290,8 +297,9 @@ class SQLiteSequentialRunChallengeStore:
         exact_expected = revalidate_challenge(expected)
         exact_replacement = revalidate_challenge(replacement)
         self._require_exact_transition(exact_expected, exact_replacement)
-        with repository_write(self, scope, history_unchanged=True,
-                              prompt_unchanged=("catalog", "authorization")):
+        with repository_write(
+            self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
+        ):
             return self._replace(
                 expected=exact_expected,
                 replacement=exact_replacement,
@@ -623,5 +631,9 @@ def _invalidate_replaced_challenge(
 
 
 _PREPARATION_PROGRAM = preparation_program(
-    globals(), "sqlite", SQLiteSequentialRunChallengeStore, sqlite3.Error, _preparation_records,
+    globals(),
+    "sqlite",
+    SQLiteSequentialRunChallengeStore,
+    sqlite3.Error,
+    _preparation_records,
 )

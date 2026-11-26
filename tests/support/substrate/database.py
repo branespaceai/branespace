@@ -134,8 +134,9 @@ def process_destination(destination):
         del os.environ[name]
 
 
-def _foreign_statement(dialect, kind, destination, store_id, revision, history,
-                       statement, parameters, result):
+def _foreign_statement(
+    dialect, kind, destination, store_id, revision, history, statement, parameters, result
+):
     """Independent test writer; credential values never enter result diagnostics."""
     from importlib import import_module
 
@@ -146,16 +147,20 @@ def _foreign_statement(dialect, kind, destination, store_id, revision, history,
             from branespace.data_layer.sqlserver.transactions.ownership import (
                 SQLServerRuntimeConnections,
             )
+
             resources = SQLServerRuntimeConnections(destination)
             options["connections"] = resources
-        provider = kind(destination, store_id, expected_revision=revision,
-                        expected_history=history, **options)
+        provider = kind(
+            destination, store_id, expected_revision=revision, expected_history=history, **options
+        )
         with provider.session() as session, session.transaction():
             if dialect == "postgresql":
                 session._connection.execute(statement, parameters).close()
             else:
                 import_module(f"branespace.data_layer.{dialect}.database.statements").execute(
-                    session._connection, statement, parameters,
+                    session._connection,
+                    statement,
+                    parameters,
                 )
         result.put(None)
     except BaseException as error:
@@ -174,9 +179,20 @@ def mutate_native_from_process(case, provider, *, dialect, statement, parameters
     process = multiprocessing.get_context("spawn")
     results = process.Queue()
     with process_destination(provider.destination) as destination:
-        child = process.Process(target=_foreign_statement, args=(dialect, type(provider),
-            destination, provider.expected_store_id, provider.expected_revision,
-            provider.expected_history, statement, parameters, results))
+        child = process.Process(
+            target=_foreign_statement,
+            args=(
+                dialect,
+                type(provider),
+                destination,
+                provider.expected_store_id,
+                provider.expected_revision,
+                provider.expected_history,
+                statement,
+                parameters,
+                results,
+            ),
+        )
         child.start()
     try:
         child.join(45)
@@ -211,14 +227,22 @@ def _foreign_source_corruption(dialect, destination, store_id, relation_id, resu
     try:
         if dialect not in _SOURCE_CORRUPTION_DIALECTS:
             raise ValueError("Unsupported raw fixture writer")
-        connect = import_module(f"branespace.data_layer.{dialect}.database.connection").open_connection
-        token = {"oracle": ":relation", "postgresql": "%(relation)s", "sqlserver": "%(relation)s"}[dialect]
+        connect = import_module(
+            f"branespace.data_layer.{dialect}.database.connection"
+        ).open_connection
+        token = {"oracle": ":relation", "postgresql": "%(relation)s", "sqlserver": "%(relation)s"}[
+            dialect
+        ]
         count = "SELECT COUNT(*) AS n FROM relation_participants WHERE relation_id=" + token
         delete = "DELETE FROM relation_participants WHERE relation_id=" + token
         parameters = {"relation": relation_id}
         with connect(destination) as connection:
-            identity = _source_corruption_rows(connection,
-                "SELECT store_id FROM core_storage_identity WHERE singleton=1", None, dialect)
+            identity = _source_corruption_rows(
+                connection,
+                "SELECT store_id FROM core_storage_identity WHERE singleton=1",
+                None,
+                dialect,
+            )
             if identity != ({"store_id": store_id},):
                 raise AssertionError("Raw fixture writer reached another Core store")
             before = _source_corruption_rows(connection, count, parameters, dialect)
@@ -257,16 +281,23 @@ def corrupt_source_participants_from_process(case, provider, *, dialect, destina
     case.assertIs(type(destination), type(provider.destination))
     # Owner/runtime may use different principals and password references. Every
     # other physical coordinate and TLS/custody option must be the same fixture.
-    case.assertTrue(all(getattr(destination, item.name) == getattr(provider.destination, item.name)
-        for item in fields(destination) if item.name not in {"user", "password"}),
-        "Raw corruption destination differs from the selected disposable fixture")
+    case.assertTrue(
+        all(
+            getattr(destination, item.name) == getattr(provider.destination, item.name)
+            for item in fields(destination)
+            if item.name not in {"user", "password"}
+        ),
+        "Raw corruption destination differs from the selected disposable fixture",
+    )
     process = multiprocessing.get_context("spawn")
     results = process.Queue()
     child = None
     try:
         with process_destination(destination) as child_destination:
-            child = process.Process(target=_foreign_source_corruption, args=(dialect,
-                child_destination, provider.expected_store_id, relation_id, results))
+            child = process.Process(
+                target=_foreign_source_corruption,
+                args=(dialect, child_destination, provider.expected_store_id, relation_id, results),
+            )
             child.start()
         child.join(45)
         if child.is_alive():

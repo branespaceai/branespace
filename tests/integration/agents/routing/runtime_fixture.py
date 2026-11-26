@@ -83,9 +83,14 @@ class RuntimeFixture:
             if storage_provider is None
             else ensure_home(self.directory / ".branespace")
         )
-        self._selected_storage = select_core_storage(self.home) if storage_provider is None else None
-        self.storage_provider = (self._selected_storage.conversation_storage()
-                                 if self._selected_storage is not None else storage_provider)
+        self._selected_storage = (
+            select_core_storage(self.home) if storage_provider is None else None
+        )
+        self.storage_provider = (
+            self._selected_storage.conversation_storage()
+            if self._selected_storage is not None
+            else storage_provider
+        )
         self.root = self.directory / "plugins"
         self.root.mkdir()
         self.mounted = None

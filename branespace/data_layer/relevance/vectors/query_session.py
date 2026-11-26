@@ -24,7 +24,8 @@ def exact_projection_query_session(
     """Use one admitted snapshot when the adapter has no mutable ANN objects."""
     if (
         type(generation) is not RelevanceHostProjectionBaseGeneration
-        or type(vector_space) not in (ModelEmbeddingVectorSpace, ModelMultimodalEmbeddingVectorSpace)
+        or type(vector_space)
+        not in (ModelEmbeddingVectorSpace, ModelMultimodalEmbeddingVectorSpace)
         or type(expected_history) is not CoreHistoryAdmission
         or type(authorization_digest) is not str
         or len(authorization_digest) != 71

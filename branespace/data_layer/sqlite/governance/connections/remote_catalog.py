@@ -99,12 +99,10 @@ _catalog_get_memo = _DependencyMemo(
 )
 
 
-_LATEST_RESERVATION = (
-    """SELECT payload_json FROM events WHERE source = ? AND event_type = ?
+_LATEST_RESERVATION = """SELECT payload_json FROM events WHERE source = ? AND event_type = ?
                    AND json_extract(payload_json, '$.record.authority_scope.remote_source_id') = ?
                    AND json_extract(payload_json, '$.record.connection_id') = ?
                    ORDER BY sequence DESC LIMIT 1"""
-)
 
 
 class SQLiteCatalogOperationStore:
@@ -149,8 +147,11 @@ class SQLiteCatalogOperationStore:
                 return tuple(self.get(identity) for identity in operation_ids)
 
             return read_graph_observation(
-                self, operation_ids, lambda: self._get_batch_snapshot(operation_ids),
-                participant="catalog_operations", implementations=_GRAPH_READERS,
+                self,
+                operation_ids,
+                lambda: self._get_batch_snapshot(operation_ids),
+                participant="catalog_operations",
+                implementations=_GRAPH_READERS,
             )
 
     def _get_batch_snapshot(self, identities):
@@ -317,9 +318,11 @@ class SQLiteCatalogOperationStore:
             == {"_connection", "_transactions", "_events", "_branes", "_relations"}
             and all(
                 type(store) is expected
-                and set(vars(store)) == (
+                and set(vars(store))
+                == (
                     {"_connection", "_transactions"}
-                    if expected is SQLiteEventStore else {"_connection"}
+                    if expected is SQLiteEventStore
+                    else {"_connection"}
                 )
                 and (expected is not SQLiteEventStore or store._transactions is None)
                 and store._connection is self._connection
@@ -337,8 +340,11 @@ class SQLiteCatalogOperationStore:
         with self._read_snapshot():
             if (
                 self._memo_eligible()
-                and native_readers_match((self, self._events, self._branes, self._relations),
-                                         _GRAPH_READERS, self._connection)
+                and native_readers_match(
+                    (self, self._events, self._branes, self._relations),
+                    _GRAPH_READERS,
+                    self._connection,
+                )
                 and type(native_sqlite_connection(self._connection)) is sqlite3.Connection
                 and self._connection.row_factory is sqlite3.Row
                 and self._connection.text_factory is str
@@ -423,12 +429,24 @@ class SQLiteCatalogOperationStore:
             return current
 
     def public_saved_binding_facts(
-        self, revision, *, source_id, readiness_revision, scope=None, selected_definitions=None,
+        self,
+        revision,
+        *,
+        source_id,
+        readiness_revision,
+        scope=None,
+        selected_definitions=None,
     ):
         """Complete public metadata in the existing exact read or writer phase."""
         return read_public_saved_binding_facts(
-            self, revision, source_id=source_id, readiness_revision=readiness_revision,
-            scope=scope, selected_definitions=selected_definitions, dialect='sqlite', implementations=_SAVED_READERS,
+            self,
+            revision,
+            source_id=source_id,
+            readiness_revision=readiness_revision,
+            scope=scope,
+            selected_definitions=selected_definitions,
+            dialect="sqlite",
+            implementations=_SAVED_READERS,
         )
 
     def historical_observation_at(self, revision: int) -> CatalogOperation:
@@ -443,8 +461,12 @@ class SQLiteCatalogOperationStore:
                 and self._connection.text_factory is str
             ):
                 result = read_historical_catalog(
-                    self, revision, dialect="sqlite", implementations=_GRAPH_READERS,
-                    event_decoder=event_from_row, memo=_catalog_get_memo,
+                    self,
+                    revision,
+                    dialect="sqlite",
+                    implementations=_GRAPH_READERS,
+                    event_decoder=event_from_row,
+                    memo=_catalog_get_memo,
                 )
                 if result is not NotImplemented:
                     return result
@@ -471,16 +493,25 @@ class SQLiteCatalogOperationStore:
     def latest_for_sources(self, selectors):
         return latest_catalogs(self, selectors, dialect="sqlite", head_query=_LATEST_RESERVATION)
 
-    def saved_observation_with_readiness(self, revision: int, *, readiness_revision=None, selected_definitions=None):
+    def saved_observation_with_readiness(
+        self, revision: int, *, readiness_revision=None, selected_definitions=None
+    ):
         original, revision, readiness, _ = self.saved_observation_with_readiness_and_authorization(
-            revision, readiness_revision=readiness_revision, selected_definitions=selected_definitions
+            revision,
+            readiness_revision=readiness_revision,
+            selected_definitions=selected_definitions,
         )
         return original, revision, readiness
 
-    def saved_observation_lineage(self, revision, *, readiness_revision=None, selected_definitions=None):
+    def saved_observation_lineage(
+        self, revision, *, readiness_revision=None, selected_definitions=None
+    ):
         return self.saved_observation_with_readiness_and_authorization(
-            revision, readiness_revision=readiness_revision, selected_definitions=selected_definitions,
-            _lineage_only=True)[:3]
+            revision,
+            readiness_revision=readiness_revision,
+            selected_definitions=selected_definitions,
+            _lineage_only=True,
+        )[:3]
 
     def require_saved_observation_authorization(self, original):
         with self._read_snapshot():
@@ -496,24 +527,42 @@ class SQLiteCatalogOperationStore:
             acquire_client_selection,
         )
 
-        return acquire_client_selection(self, source_id, connection_id, dialect="sqlite",
-                                        implementations=_SAVED_READERS, include_saved=include_saved)
+        return acquire_client_selection(
+            self,
+            source_id,
+            connection_id,
+            dialect="sqlite",
+            implementations=_SAVED_READERS,
+            include_saved=include_saved,
+        )
 
     def acquire_client_selection_for_grant(self, source_id, connection_id, grant):
         from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
             acquire_client_selection,
         )
 
-        return acquire_client_selection(self, source_id, connection_id, dialect="sqlite",
-                                        implementations=_SAVED_READERS, grant=grant)
+        return acquire_client_selection(
+            self,
+            source_id,
+            connection_id,
+            dialect="sqlite",
+            implementations=_SAVED_READERS,
+            grant=grant,
+        )
 
     def acquire_saved_binding_inputs(self, source_id, connection_id):
         from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
             acquire_client_selection,
         )
 
-        return acquire_client_selection(self, source_id, connection_id, dialect="sqlite",
-                                        implementations=_SAVED_READERS, include_binding=True)
+        return acquire_client_selection(
+            self,
+            source_id,
+            connection_id,
+            dialect="sqlite",
+            implementations=_SAVED_READERS,
+            include_binding=True,
+        )
 
     def select_oauth_source_plugins(self, plugin_ids):
         from branespace.data_layer.authorization_journal.source.provenance import (
@@ -526,7 +575,12 @@ class SQLiteCatalogOperationStore:
         return saved_binding_guard(self, original, dialect="sqlite", implementations=_SAVED_READERS)
 
     def saved_observation_with_readiness_and_authorization(
-        self, revision: int, *, readiness_revision=None, selected_definitions=None, _lineage_only=False
+        self,
+        revision: int,
+        *,
+        readiness_revision=None,
+        selected_definitions=None,
+        _lineage_only=False,
     ):
         """Retain selected lineage and join one equivalent admitted readiness fact.
 
@@ -536,15 +590,28 @@ class SQLiteCatalogOperationStore:
         """
         with self._read_snapshot():
             pair = NotImplemented
-            if (_lineage_only and type(readiness_revision) is int and type(revision) is int
-                    and revision < readiness_revision and self._memo_eligible()
-                    and type(native_sqlite_connection(self._connection)) is sqlite3.Connection
-                    and self._connection.row_factory is sqlite3.Row and self._connection.text_factory is str):
+            if (
+                _lineage_only
+                and type(readiness_revision) is int
+                and type(revision) is int
+                and revision < readiness_revision
+                and self._memo_eligible()
+                and type(native_sqlite_connection(self._connection)) is sqlite3.Connection
+                and self._connection.row_factory is sqlite3.Row
+                and self._connection.text_factory is str
+            ):
                 pair = read_historical_catalog(
-                    self, revision, dialect="sqlite", implementations=_GRAPH_READERS,
-                    event_decoder=event_from_row, memo=_catalog_get_memo, readiness_revision=readiness_revision,
+                    self,
+                    revision,
+                    dialect="sqlite",
+                    implementations=_GRAPH_READERS,
+                    event_decoder=event_from_row,
+                    memo=_catalog_get_memo,
+                    readiness_revision=readiness_revision,
                 )
-            original = self.historical_observation_at(revision) if pair is NotImplemented else pair[0]
+            original = (
+                self.historical_observation_at(revision) if pair is NotImplemented else pair[0]
+            )
             original_revision, authorization = self._require_loaded_observation_current(
                 original, selected_definitions=selected_definitions, _lineage_only=_lineage_only
             )
@@ -581,8 +648,11 @@ class SQLiteCatalogOperationStore:
             if type(readiness_revision) is not int or readiness_revision < revision:
                 raise ValueError
             readiness = (
-                pair[1] if pair is not NotImplemented else
-                original if readiness_revision == revision else self.historical_observation_at(readiness_revision)
+                pair[1]
+                if pair is not NotImplemented
+                else original
+                if readiness_revision == revision
+                else self.historical_observation_at(readiness_revision)
             )
             # Original currentness already validates this recipient and every
             # later mismatch in this read snapshot. An exact equivalent witness
@@ -594,7 +664,9 @@ class SQLiteCatalogOperationStore:
                 or readiness.record.payload["connection_revision"] != value["connection_revision"]
                 or readiness.record.grant != original.record.grant
                 or not catalog_selection_matches(
-                    readiness, selected_definitions, original_catalog_digest=original.terminal_fact["catalog_digest"]
+                    readiness,
+                    selected_definitions,
+                    original_catalog_digest=original.terminal_fact["catalog_digest"],
                 )
             ):
                 raise CatalogPersistenceUnavailable("catalog_observation_changed")
@@ -614,7 +686,11 @@ class SQLiteCatalogOperationStore:
             return self._require_loaded_observation_current(expected)
 
     def _require_loaded_observation_current(
-        self, expected: CatalogOperation, *, selected_definitions=None, _lineage_only=False,
+        self,
+        expected: CatalogOperation,
+        *,
+        selected_definitions=None,
+        _lineage_only=False,
     ):
         """Check currentness after canonical loading in this same snapshot.
 
@@ -628,15 +704,24 @@ class SQLiteCatalogOperationStore:
         with self._read_snapshot():
             if type(expected) is not CatalogOperation or expected.state != "observed":
                 raise ValueError
-            authorization = None if _lineage_only else self._require_recipient(expected.record, observation=True)
-            ctes, query, parameters = _currentness_parts(expected, selected_definitions=selected_definitions)
+            authorization = (
+                None
+                if _lineage_only
+                else self._require_recipient(expected.record, observation=True)
+            )
+            ctes, query, parameters = _currentness_parts(
+                expected, selected_definitions=selected_definitions
+            )
             currentness = self._connection.execute(
-                "WITH " + ctes + " " + query, parameters,
+                "WITH " + ctes + " " + query,
+                parameters,
             ).fetchone()
             if currentness is None:
                 raise ValueError
             if currentness["conflict_payload_json"] is not None:
-                fact = parse_bounded_json(currentness["conflict_payload_json"], maximum_bytes=32_768)
+                fact = parse_bounded_json(
+                    currentness["conflict_payload_json"], maximum_bytes=32_768
+                )
                 # Validate the conflicting canonical lineage and projections
                 # before interpreting it. Corruption also blocks admission.
                 current = self.get(fact["operation_id"])
@@ -677,13 +762,17 @@ class SQLiteCatalogOperationStore:
             if self.get(identity) is not None:
                 raise CatalogCompareAndSetLost("catalog_operation_identity_reused")
             self._require_current(record)
-            published = publish_reservation(self, scope, record, fact, dialect="sqlite", implementations=_SAVED_READERS)
+            published = publish_reservation(
+                self, scope, record, fact, dialect="sqlite", implementations=_SAVED_READERS
+            )
             if published is not NotImplemented:
                 return published
             event = self._append(CATALOG_EVENTS[0], fact)
             with catalog_projection_write(self, self._branes, _PROJECTION_WRITERS):
                 self._branes.create_brane(
-                    brane_id=identity, brane_type=CATALOG_OPERATION_SCHEMA_ID, source_event_id=event.id
+                    brane_id=identity,
+                    brane_type=CATALOG_OPERATION_SCHEMA_ID,
+                    source_event_id=event.id,
                 )
             self._write_relation(record, event, self._participants(record, event))
             return self._readback(replay_catalog_event(None, event.event_type, fact))
@@ -791,7 +880,9 @@ class SQLiteCatalogOperationStore:
     def _require_current(self, record):
         value, authority = record.payload, record.payload["authority_scope"]
         authorization = self._require_recipient(record)
-        facts = current_catalog_authority(self, record, dialect="sqlite", implementations=_SAVED_READERS)
+        facts = current_catalog_authority(
+            self, record, dialect="sqlite", implementations=_SAVED_READERS
+        )
         if facts is NotImplemented:
             connection, connection_revision = SQLiteConnectionStore(
                 self._connection
@@ -956,7 +1047,9 @@ class SQLiteCatalogOperationStore:
                         discard_after_unconfirmed_rollback,
                     )
 
-                    discard_after_unconfirmed_rollback(self._connection, transactions=self._transactions)
+                    discard_after_unconfirmed_rollback(
+                        self._connection, transactions=self._transactions
+                    )
                     raise CatalogPersistenceUnavailable(
                         "catalog_operation_rollback_uncertain"
                     ) from None
@@ -964,12 +1057,19 @@ class SQLiteCatalogOperationStore:
 
 
 _GRAPH_READERS = graph_reader_implementations(
-    SQLiteCatalogOperationStore, SQLiteEventStore, SQLiteBraneStore, SQLiteRelationStore,
+    SQLiteCatalogOperationStore,
+    SQLiteEventStore,
+    SQLiteBraneStore,
+    SQLiteRelationStore,
 )
 
 _PROJECTION_WRITERS = catalog_projection_writers(_GRAPH_READERS)
 
 _SAVED_READERS = saved_binding_implementations(
-    SQLiteCatalogOperationStore, SQLiteRemoteClientSelectionStore, SQLiteConnectionStore,
-    SQLiteEventStore, SQLiteBraneStore, SQLiteRelationStore,
+    SQLiteCatalogOperationStore,
+    SQLiteRemoteClientSelectionStore,
+    SQLiteConnectionStore,
+    SQLiteEventStore,
+    SQLiteBraneStore,
+    SQLiteRelationStore,
 )

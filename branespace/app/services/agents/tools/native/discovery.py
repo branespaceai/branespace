@@ -204,8 +204,11 @@ def discover_native_tool_options(
                         provider.provider_plugin_id,
                         item.model_id,
                         "supported",
-                        scoped_authority_scope_digest(native_tool_check_scope(before, item.model_id))
-                        if saved_model is not None else None,
+                        scoped_authority_scope_digest(
+                            native_tool_check_scope(before, item.model_id)
+                        )
+                        if saved_model is not None
+                        else None,
                     )
                     for item in options
                     if item.availability == "available"
@@ -325,13 +328,21 @@ def discover_native_tool_options(
         session.history.require_current(history)
     for route, before in saved_routes:
         current = native_tool_check_route(
-            storage_provider=storage_provider, app_home=app_home,
-            plugin_source_roots=source_roots, resolved=route,
+            storage_provider=storage_provider,
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            resolved=route,
         )
-        if current != before or _require_mounted_runtime_current(
-            home=app_home, plugin_source_roots=source_roots,
-            mounted_runtime=mounted_runtime, selected_plugin_ids=(route.provider.provider_plugin_id,),
-        ) is not runtime:
+        if (
+            current != before
+            or _require_mounted_runtime_current(
+                home=app_home,
+                plugin_source_roots=source_roots,
+                mounted_runtime=mounted_runtime,
+                selected_plugin_ids=(route.provider.provider_plugin_id,),
+            )
+            is not runtime
+        ):
             raise ValueError("saved native tool route changed")
     # This is only a transient presentation cursor. It grants no discovery,
     # compatibility or invocation authority and retains no provider response.

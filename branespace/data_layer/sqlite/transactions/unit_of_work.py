@@ -59,7 +59,9 @@ class _SQLiteTransactionScope(TransactionScope):
         self._active = True
         self._outcome = "active"
         self._initial_changes = (
-            connection.total_changes if type(native_sqlite_connection(connection)) is sqlite3.Connection else None
+            connection.total_changes
+            if type(native_sqlite_connection(connection)) is sqlite3.Connection
+            else None
         )
         self._initial_schema = None
 
@@ -118,7 +120,8 @@ class SQLiteUnitOfWork(AtomicCommands):
         self._phase_guard_thread = get_ident()
         writer_settings = (
             self._connection._take_writer_settings()
-            if type(self._connection) is _SQLiteRuntimeLease else None
+            if type(self._connection) is _SQLiteRuntimeLease
+            else None
         )
 
         def authorize(*arguments):
@@ -165,9 +168,13 @@ class SQLiteUnitOfWork(AtomicCommands):
         return True
 
     def _set_writer_timeout(self, milliseconds):
-        if (not self._phase_guard_active or self._phase_guard_thread != get_ident()
-                or self._writer_settings is None or type(milliseconds) is not int
-                or not 0 <= milliseconds <= self._writer_settings[1]):
+        if (
+            not self._phase_guard_active
+            or self._phase_guard_thread != get_ident()
+            or self._writer_settings is None
+            or type(milliseconds) is not int
+            or not 0 <= milliseconds <= self._writer_settings[1]
+        ):
             raise TransactionScopeError("Writer settings lost their original owner.")
         self._connection.require_runtime_profile()
         if milliseconds == self._writer_timeout:
@@ -178,8 +185,10 @@ class SQLiteUnitOfWork(AtomicCommands):
         try:
             self._connection.execute(f"PRAGMA busy_timeout = {milliseconds}").close()
             self._connection.require_runtime_profile()
-            if (self._writer_timeout_permit is not None
-                    or self._writer_setting_changes != before + 1):
+            if (
+                self._writer_timeout_permit is not None
+                or self._writer_setting_changes != before + 1
+            ):
                 raise TransactionScopeError("Writer timeout change was not observed.")
             self._writer_timeout = milliseconds
         finally:
@@ -196,11 +205,17 @@ class SQLiteUnitOfWork(AtomicCommands):
         """Expire logical custody before the unchanged transport can be reused."""
         try:
             clean = (
-                not self._uncertain and not self._connection.in_transaction
-                and self._scope is None and self._read_token is None and self._storage_phase is None
-                and (self._writer_settings is None or self._writer_timeout == self._writer_settings[1])
+                not self._uncertain
+                and not self._connection.in_transaction
+                and self._scope is None
+                and self._read_token is None
+                and self._storage_phase is None
+                and (
+                    self._writer_settings is None
+                    or self._writer_timeout == self._writer_settings[1]
+                )
             )
-        except (sqlite3.Error, TransactionScopeError):
+        except sqlite3.Error, TransactionScopeError:
             clean = False
         self._retired = True
         self._close_phase_guard()
@@ -210,7 +225,9 @@ class SQLiteUnitOfWork(AtomicCommands):
     def _execute_owned_transaction(self, statement):
         """Authorize one exact native boundary on an uncached owned transport."""
         actions = {
-            "BEGIN": "BEGIN", "BEGIN IMMEDIATE": "BEGIN", "COMMIT": "COMMIT",
+            "BEGIN": "BEGIN",
+            "BEGIN IMMEDIATE": "BEGIN",
+            "COMMIT": "COMMIT",
             "ROLLBACK": "ROLLBACK",
         }
         if statement not in actions:
@@ -218,8 +235,10 @@ class SQLiteUnitOfWork(AtomicCommands):
         if self._phase_guard is None:
             return self._connection.execute(statement)
         if (
-            self._uncertain or not self._phase_guard_active
-            or self._phase_guard_thread != get_ident() or self._transaction_permit is not None
+            self._uncertain
+            or not self._phase_guard_active
+            or self._phase_guard_thread != get_ident()
+            or self._transaction_permit is not None
         ):
             raise TransactionScopeError("The owner transaction boundary is unavailable.")
         self._transaction_permit = actions[statement]
@@ -246,12 +265,16 @@ class SQLiteUnitOfWork(AtomicCommands):
             if type(self._connection) is _SQLiteRuntimeLease:
                 self._connection.require_runtime_profile()
             if (
-                not self._phase_guard_active or self._phase_guard_thread != get_ident()
+                not self._phase_guard_active
+                or self._phase_guard_thread != get_ident()
                 or self._phase_transaction is None
             ):
                 return None
             return self._connection.total_changes, (
-                self._phase_guard, self._phase_denials, self._phase_transaction, self._savepoint_rollbacks
+                self._phase_guard,
+                self._phase_denials,
+                self._phase_transaction,
+                self._savepoint_rollbacks,
             )
         return (
             self._connection.total_changes,
@@ -285,7 +308,10 @@ class SQLiteUnitOfWork(AtomicCommands):
         if not self._connection.in_transaction:
             raise TransactionScopeError("Snapshot observations require an active transaction.")
         self.observations.clear()
-        if type(native_sqlite_connection(self._connection)) is sqlite3.Connection and self._phase_guard is not None:
+        if (
+            type(native_sqlite_connection(self._connection)) is sqlite3.Connection
+            and self._phase_guard is not None
+        ):
             witness = self.mutation_witness()
             if witness is None:
                 raise TransactionScopeError("The participant has no trustworthy write witness.")
@@ -318,12 +344,16 @@ class SQLiteUnitOfWork(AtomicCommands):
         with ExitStack() as writer:
             try:
                 try:
-                    admission = writer.enter_context(self._writer_queue(defer_unstarted=defer_unstarted))
+                    admission = writer.enter_context(
+                        self._writer_queue(defer_unstarted=defer_unstarted)
+                    )
                     if admission is not None:
                         admission.begin_timeout()
                     self._execute_owned_transaction("BEGIN IMMEDIATE")
                 except sqlite3.OperationalError as error:
-                    if initial_changes is not None and unchanged_contention(native, error, initial_changes):
+                    if initial_changes is not None and unchanged_contention(
+                        native, error, initial_changes
+                    ):
                         self._unstarted_refusal = error
                     raise
                 yield from self._transaction(admission)
@@ -349,9 +379,13 @@ class SQLiteUnitOfWork(AtomicCommands):
             filename, timeout = self._writer_settings
             if self._writer_timeout != timeout:
                 raise TransactionScopeError("Writer timeout did not settle.")
-            return _queued_fixed_writer(self._connection, filename=filename, timeout_ms=timeout,
-                                        set_timeout=self._set_writer_timeout,
-                                        defer_unstarted=defer_unstarted)
+            return _queued_fixed_writer(
+                self._connection,
+                filename=filename,
+                timeout_ms=timeout,
+                set_timeout=self._set_writer_timeout,
+                defer_unstarted=defer_unstarted,
+            )
         return queued_writer(self._connection, defer_unstarted=defer_unstarted)
 
     def _transaction(self, admission: _WriterAdmission | None) -> Iterator[TransactionScope]:
@@ -378,7 +412,7 @@ class SQLiteUnitOfWork(AtomicCommands):
                 ) from None
             try:
                 active = self._connection.in_transaction
-            except (sqlite3.Error, TransactionScopeError):
+            except sqlite3.Error, TransactionScopeError:
                 scope._finish("unknown")
                 raise TransactionRollbackOutcomeUnknownError(
                     "SQLite participant is unavailable; rollback could not be confirmed."
@@ -405,7 +439,7 @@ class SQLiteUnitOfWork(AtomicCommands):
                 )
             try:
                 active = self._connection.in_transaction
-            except (sqlite3.Error, TransactionScopeError):
+            except sqlite3.Error, TransactionScopeError:
                 scope._finish("unknown")
                 raise TransactionRollbackOutcomeUnknownError(
                     "SQLite participant was discarded before its outcome was confirmed."
@@ -421,7 +455,7 @@ class SQLiteUnitOfWork(AtomicCommands):
             except BaseException as exc:
                 try:
                     active = self._connection.in_transaction
-                except (sqlite3.Error, TransactionScopeError):
+                except sqlite3.Error, TransactionScopeError:
                     scope._finish("unknown")
                     raise TransactionCommitOutcomeUnknownError(
                         "SQLite COMMIT participant became unavailable."
@@ -442,7 +476,7 @@ class SQLiteUnitOfWork(AtomicCommands):
                 ) from exc
             try:
                 active = self._connection.in_transaction
-            except (sqlite3.Error, TransactionScopeError):
+            except sqlite3.Error, TransactionScopeError:
                 scope._finish("unknown")
                 raise TransactionCommitOutcomeUnknownError(
                     "SQLite COMMIT participant became unavailable."
@@ -501,7 +535,9 @@ class SQLiteUnitOfWork(AtomicCommands):
     def pristine_writer(self, scope: TransactionScope) -> bool:
         """Prove no DML since admission, including writes rolled back to a savepoint."""
         self.require_active(scope)
-        return type(native_sqlite_connection(self._connection)) is sqlite3.Connection and self.mutation_witness() == (
+        return type(
+            native_sqlite_connection(self._connection)
+        ) is sqlite3.Connection and self.mutation_witness() == (
             scope._initial_changes,
             scope._initial_schema,
         )
@@ -588,7 +624,9 @@ def discard_after_unconfirmed_rollback(connection, *, transactions=None):
     # override cannot restore SQL access. No ordinary path resets this guard.
     with suppress(BaseException):
         if isinstance(native_sqlite_connection(connection), sqlite3.Connection):
-            sqlite3.Connection.set_authorizer(native_sqlite_connection(connection), _deny_discarded_statement)
+            sqlite3.Connection.set_authorizer(
+                native_sqlite_connection(connection), _deny_discarded_statement
+            )
         else:
             connection.set_authorizer(_deny_discarded_statement)
     # Preserve the unconfirmed rollback error even if disposal also fails.

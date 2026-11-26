@@ -32,12 +32,18 @@ def read_corpus_revision_watermarks(
         raise EventReadError(EVENT_READ_FAILED_REASON) from exc
 
 
-def corpus_revision_watermarks(connection, *, event_types, feedback_event_type, projection_job_type) -> tuple[int, int]:
+def corpus_revision_watermarks(
+    connection, *, event_types, feedback_event_type, projection_job_type
+) -> tuple[int, int]:
     from branespace.data_layer.agent_custody.inputs.corpus_revision import read_watermarks
 
     try:
-        return read_watermarks(connection, dialect="sqlite",
-            event_types=event_types, feedback_event_type=feedback_event_type,
-            projection_job_type=projection_job_type)
+        return read_watermarks(
+            connection,
+            dialect="sqlite",
+            event_types=event_types,
+            feedback_event_type=feedback_event_type,
+            projection_job_type=projection_job_type,
+        )
     except sqlite3.Error as exc:
         raise EventReadError(EVENT_READ_FAILED_REASON) from exc

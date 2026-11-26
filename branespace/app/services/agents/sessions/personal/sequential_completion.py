@@ -72,15 +72,20 @@ class SequentialTurnSession:
 def sequential_turn_session(provider, *, claimed, expected_history=None, readonly=False):
     committed = False
     try:
-        acquisition = (provider.session(readonly=True) if readonly
-                       else provider.phase_session(expected_history=expected_history))
+        acquisition = (
+            provider.session(readonly=True)
+            if readonly
+            else provider.phase_session(expected_history=expected_history)
+        )
         with acquisition as owner:
             if not readonly:
                 from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
 
                 select = getattr(type(owner), "select_private_conversation", None)
                 if select is not None:
-                    select(owner, PersonalConversationRead(claimed.conversation_id, claimed.turn_id))
+                    select(
+                        owner, PersonalConversationRead(claimed.conversation_id, claimed.turn_id)
+                    )
             boundary = owner.read_snapshot() if readonly else owner.admitted_transaction()
             with boundary as entered:
                 session, scope = (owner, entered) if readonly else entered[:2]
@@ -106,7 +111,9 @@ def sequential_turn_session(provider, *, claimed, expected_history=None, readonl
                     raise AgentSessionUnavailable("Selected sequential settlement is unavailable.")
                 principal = require_personal_scope(session)
                 if (
-                    private_session_for_turn(session.conversations, claimed.conversation_id, principal, claimed.turn_id)
+                    private_session_for_turn(
+                        session.conversations, claimed.conversation_id, principal, claimed.turn_id
+                    )
                     is None
                 ):
                     raise AgentSessionNotFound("agent session was not found.")
@@ -123,7 +130,11 @@ def sequential_turn_session(provider, *, claimed, expected_history=None, readonl
                     # Settlement keeps the accepted attempt's custody. Route
                     # revocation prevents new work, not late terminal evidence.
                     require_private_turn_in_session(session, current)
-                with atomic_write_command(session.transactions, scope) if not readonly else nullcontext():
+                with (
+                    atomic_write_command(session.transactions, scope)
+                    if not readonly
+                    else nullcontext()
+                ):
                     yield SequentialTurnSession(
                         session,
                         scope,
@@ -139,7 +150,7 @@ def sequential_turn_session(provider, *, claimed, expected_history=None, readonl
             cleanup = getattr(session, "_fact_cleanup_receipt", None)
             if cleanup is None or cleanup.confirmed is not True:
                 raise TransactionCommittedCleanupError("Sequential turn cleanup is unconfirmed.")
-    except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
+    except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
         raise
     except BaseException as exc:
         if committed:
@@ -243,24 +254,48 @@ def publish_sequential_output_in_current_transaction(
             "sequential Agent Run artifact output could not be stored."
         ) from exc
     completion = partial(
-        completion_event_fields, current=current, actor_id=actor_id, invocation_id=invocation_id,
-        job_id=job_id, run_id=run_id, move_id=move_id,
+        completion_event_fields,
+        current=current,
+        actor_id=actor_id,
+        invocation_id=invocation_id,
+        job_id=job_id,
+        run_id=run_id,
+        move_id=move_id,
     )
     if not artifact_drafts:
         selected = publish_completed_turn_message(
-            turns=turns, registry=registry, content_store=context.session.structured_content,
-            events=events, scope=scope, current=current, content=stored_output,
-            fields_for_message=completion, timestamp=timestamp, reason="Core completed the durable sequential turn.",
-            job_id=job_id, run_id=run_id, move_id=move_id,
+            turns=turns,
+            registry=registry,
+            content_store=context.session.structured_content,
+            events=events,
+            scope=scope,
+            current=current,
+            content=stored_output,
+            fields_for_message=completion,
+            timestamp=timestamp,
+            reason="Core completed the durable sequential turn.",
+            job_id=job_id,
+            run_id=run_id,
+            move_id=move_id,
             construction_provenance=construction_provenance,
         )
         if selected is not NotImplemented:
             return selected
     output, output_artifacts = record_completed_message_graph(
-        registry=registry, scope=scope, conversation_id=claimed.conversation_id,
-        turn_id=claimed.turn_id, content=stored_output, content_store=context.session.structured_content,
-        job_id=job_id, run_id=run_id, move_id=move_id, actor_id=actor_id, drafts=artifact_drafts,
-        stored_objects=stored_artifacts, ownership=ownership, principal_scope=principal_scope,
+        registry=registry,
+        scope=scope,
+        conversation_id=claimed.conversation_id,
+        turn_id=claimed.turn_id,
+        content=stored_output,
+        content_store=context.session.structured_content,
+        job_id=job_id,
+        run_id=run_id,
+        move_id=move_id,
+        actor_id=actor_id,
+        drafts=artifact_drafts,
+        stored_objects=stored_artifacts,
+        ownership=ownership,
+        principal_scope=principal_scope,
     )
     if construction_provenance is not None:
         from branespace.kernel.domain.tools.agent.authority.response_construction import (
@@ -280,8 +315,15 @@ def publish_sequential_output_in_current_transaction(
     fields = completion(output.message_id, output.content_object_id, output_artifacts)
     write = getattr(type(turns), "append_transition", None)
     if write is not None and scope is not None:
-        selected = write(turns, scope=scope, events=events, previous=current, fields=fields,
-                         timestamp=timestamp, reason="Core completed the durable sequential turn.")
+        selected = write(
+            turns,
+            scope=scope,
+            events=events,
+            previous=current,
+            fields=fields,
+            timestamp=timestamp,
+            reason="Core completed the durable sequential turn.",
+        )
         if selected is not NotImplemented:
             return selected
     event = events.append_in_current_transaction(scope=scope, **fields)

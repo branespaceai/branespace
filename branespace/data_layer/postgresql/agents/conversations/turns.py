@@ -363,13 +363,15 @@ class PostgreSQLAgentSessionTurnStore:
             raise AgentSessionTurnValidationError(
                 "turn transition event is not newer than current state."
             )
-        parameters = to_json_compatible([
-            *[getattr(current, name) for name in _MUTABLE],
-            previous.turn_id,
-            revision,
-            previous.state.value,
-            previous.latest_event_id,
-        ])
+        parameters = to_json_compatible(
+            [
+                *[getattr(current, name) for name in _MUTABLE],
+                previous.turn_id,
+                revision,
+                previous.state.value,
+                previous.latest_event_id,
+            ]
+        )
         with repository_write(self, scope) if scope is not None else nullcontext():
             cursor = self._connection.execute(
                 "UPDATE conversation_agent_turns SET "
@@ -391,19 +393,30 @@ class PostgreSQLAgentSessionTurnStore:
                     "SELECT turn_id FROM conversation_agent_turns WHERE turn_id = %s", (turn_id,)
                 ).fetchone()
                 if row is not None:
-                    raise AgentSessionTurnValidationError("Turn has no unique canonical acceptance.")
+                    raise AgentSessionTurnValidationError(
+                        "Turn has no unique canonical acceptance."
+                    )
                 return None
             conversation_id = json.loads(accepted["payload_json"]).get("conversation_id")
-            record, _ = self._canonical_latest(accepted, conversation_id, history, unique_turn=turn_id)
+            record, _ = self._canonical_latest(
+                accepted, conversation_id, history, unique_turn=turn_id
+            )
             return record
 
     def _projection(self, turn_id):
         from branespace.data_layer.agent_custody.turns.records import read_projection
 
-        return read_projection(self._connection, validate_uuid("turn_id", turn_id), dialect="postgresql",
-            decode_with_attachments=self._record, original=(
+        return read_projection(
+            self._connection,
+            validate_uuid("turn_id", turn_id),
+            dialect="postgresql",
+            decode_with_attachments=self._record,
+            original=(
                 getattr(self._record, "__func__", None) is _PROJECTION_RECORD
-                and require_attachment_facts is _ATTACHMENT_VALIDATOR and read_attachments is _ATTACHMENT_READER))
+                and require_attachment_facts is _ATTACHMENT_VALIDATOR
+                and read_attachments is _ATTACHMENT_READER
+            ),
+        )
 
     def active_for_conversation(self, conversation_id):
         conversation_id = validate_uuid("conversation_id", conversation_id)
@@ -423,7 +436,9 @@ class PostgreSQLAgentSessionTurnStore:
     def _active_records(self, conversation_id, history, *, exclude_turn_id=None):
         from branespace.data_layer.agent_custody.turns.candidates import active_candidate_ids
 
-        identities = active_candidate_ids(self, conversation_id, history, self._active_candidate_ids)
+        identities = active_candidate_ids(
+            self, conversation_id, history, self._active_candidate_ids
+        )
         records = []
         for identity in identities:
             # insert_queued owns this exact newly appended acceptance, which
@@ -526,7 +541,9 @@ class PostgreSQLAgentSessionTurnStore:
             if row is None or latest is None:
                 raise ValueError
             record = self._record(row)
-            history_id = self._accepted_history(record, accepted, history, last_sequence=latest["sequence"])
+            history_id = self._accepted_history(
+                record, accepted, history, last_sequence=latest["sequence"]
+            )
             if row["history_id"] != history_id:
                 raise ValueError
             current = json.loads(latest["payload_json"])
@@ -647,7 +664,9 @@ class PostgreSQLAgentSessionTurnStore:
                 if record.command_origin == "managed.http":
                     raise ValueError
                 history_id = history.identity.history_id
-            self._history.require_fact_history(history_id, accepted["sequence"], last_sequence=last_sequence)
+            self._history.require_fact_history(
+                history_id, accepted["sequence"], last_sequence=last_sequence
+            )
             return history_id
         except KeyError, TypeError, ValueError:
             raise AgentSessionTurnValidationError(

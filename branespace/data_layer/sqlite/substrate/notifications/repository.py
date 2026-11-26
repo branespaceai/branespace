@@ -82,7 +82,9 @@ class SQLiteNotificationRepository:
 
     def _ready(self, notification_id=None):
         try:
-            return projection_readiness(self._connection, dialect="sqlite", notification_id=notification_id)
+            return projection_readiness(
+                self._connection, dialect="sqlite", notification_id=notification_id
+            )
         except sqlite3.Error as exc:
             raise NotificationsUnavailable("notification projection is unavailable") from exc
 
@@ -168,8 +170,17 @@ class SQLiteNotificationRepository:
             for name, original in _PUBLICATION_METHODS
         ):
             return NotImplemented
-        return publish_new(self, draft, scope=scope, events=events, branes=branes, relations=relations,
-                           transactions=transactions, commands=commands, dialect="sqlite")
+        return publish_new(
+            self,
+            draft,
+            scope=scope,
+            events=events,
+            branes=branes,
+            relations=relations,
+            transactions=transactions,
+            commands=commands,
+            dialect="sqlite",
+        )
 
     def put(self, notification: Notification, *, event: Event) -> None:
         if not self._connection.in_transaction:
@@ -323,5 +334,6 @@ _PUBLICATION_METHODS = tuple(
 
 
 SQLiteNotificationRepository._publication_readers = tuple(
-    (name, getattr(SQLiteNotificationRepository, name)) for name in ("_ready", "require_ready", "get", "_read_snapshot")
+    (name, getattr(SQLiteNotificationRepository, name))
+    for name in ("_ready", "require_ready", "get", "_read_snapshot")
 )

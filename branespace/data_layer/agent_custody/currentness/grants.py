@@ -15,9 +15,12 @@ def acquire_grants(session, selectors, *, dialect):
     session.require_coherent_read()
     result = []
     for offset in range(0, len(selectors), _GRANTS_PER_STATEMENT):
-        selected = selectors[offset:offset + _GRANTS_PER_STATEMENT]
-        query, parameters = statement(grant_query_parts(selected, dialect=dialect),
-                                      dialect=dialect, maximum_rows=len(selected))
+        selected = selectors[offset : offset + _GRANTS_PER_STATEMENT]
+        query, parameters = statement(
+            grant_query_parts(selected, dialect=dialect),
+            dialect=dialect,
+            maximum_rows=len(selected),
+        )
         rows = _read(session._connection, query, parameters, dialect=dialect, bound=len(selected))
         result.extend(decode_grant_records(selected, rows, dialect=dialect))
     return tuple(result)
@@ -26,7 +29,8 @@ def acquire_grants(session, selectors, *, dialect):
 def _native(dialect):
     return import_module(
         "branespace.data_layer.sqlite.governance.permissions.scoped_store"
-        if dialect == "sqlite" else f"branespace.data_layer.{dialect}.governance.permissions.scoped"
+        if dialect == "sqlite"
+        else f"branespace.data_layer.{dialect}.governance.permissions.scoped"
     )
 
 
@@ -39,15 +43,22 @@ def grant_query_parts(selectors, *, dialect):
     for index, selector in enumerate(selectors):
         prefix = f"currentness_grant_{index}_"
         ctes, keys, fields, joins, parameters = module.current_grant_query_parts(selector)
-        keys = [key.replace(
-            "SELECT 'operation_grant','1',NULL",
-            "SELECT 'operation_grant' AS record_role,'1' AS record_key,NULL AS record_position",
-        ) for key in keys]
-        parts.append((
-            *([value.replace("operation_", prefix) for value in group]
-              for group in (ctes, keys, fields, joins)),
-            {key.replace("operation_", prefix): value for key, value in parameters.items()},
-        ))
+        keys = [
+            key.replace(
+                "SELECT 'operation_grant','1',NULL",
+                "SELECT 'operation_grant' AS record_role,'1' AS record_key,NULL AS record_position",
+            )
+            for key in keys
+        ]
+        parts.append(
+            (
+                *(
+                    [value.replace("operation_", prefix) for value in group]
+                    for group in (ctes, keys, fields, joins)
+                ),
+                {key.replace("operation_", prefix): value for key, value in parameters.items()},
+            )
+        )
     return tuple(parts)
 
 
@@ -62,10 +73,18 @@ def decode_grant_records(selectors, rows, *, dialect):
     for index, selector in enumerate(selectors):
         prefix = f"currentness_grant_{index}_"
         source = by_role[prefix + "grant"]
-        row = {"record_role": "operation_grant", "record_key": source["record_key"],
-               "record_position": source["record_position"]}
-        row.update({key.replace(prefix, "operation_", 1): value
-                    for key, value in source.items() if key.startswith(prefix)})
+        row = {
+            "record_role": "operation_grant",
+            "record_key": source["record_key"],
+            "record_position": source["record_position"],
+        }
+        row.update(
+            {
+                key.replace(prefix, "operation_", 1): value
+                for key, value in source.items()
+                if key.startswith(prefix)
+            }
+        )
         record, revision = module.decode_current_grant_records((row,), selector)
         result.append(FunctionToolGrantFacts(selector, record, revision))
     return tuple(result)

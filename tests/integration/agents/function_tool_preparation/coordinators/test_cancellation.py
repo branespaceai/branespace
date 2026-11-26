@@ -160,7 +160,9 @@ class FunctionToolCancellationTests(unittest.TestCase):
             return reply(body, {"isError": True, "content": []})
 
         with patch.object(
-            FunctionToolWorkerHostSession, "revoke_callbacks_for_cancellation", autospec=True,
+            FunctionToolWorkerHostSession,
+            "revoke_callbacks_for_cancellation",
+            autospec=True,
             side_effect=FunctionToolWorkerHostSession.revoke_callbacks_for_cancellation,
         ) as revoke:
             terminal, seen = self.f.execute(
@@ -205,7 +207,9 @@ class FunctionToolCancellationTests(unittest.TestCase):
         self.assertEqual(len(seen), 1)
         self.assertEqual(len(self.f.f.owner.harness.requests()), 1)
         inspection = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(self.home), home=self.home, job_id=self.turn.job_id,
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            job_id=self.turn.job_id,
         )
         self.assertEqual(inspection["record"]["run_state"], "running")
         self.assertEqual(inspection["record"]["delegation_state"], "active")

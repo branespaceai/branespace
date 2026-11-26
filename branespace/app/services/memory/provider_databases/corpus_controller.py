@@ -108,7 +108,10 @@ class _SelectedMemoryTransactionController:
                 and type(self._session_authority) is _MemoryProviderSessionAuthority
             ):
                 result = self._session_authority.require_selected_provider(self._provider)
-            elif session is not None and type(self._session_authority) is _MemoryProviderSessionAuthority:
+            elif (
+                session is not None
+                and type(self._session_authority) is _MemoryProviderSessionAuthority
+            ):
                 result = self._session_authority(session, scope)
             else:
                 result = (
@@ -142,14 +145,18 @@ class _SelectedMemoryTransactionController:
     def _has_admitted_read(self):
         from .commands import _MemoryProviderSessionAuthority
 
-        return (self._mode is Mode.READ
-                and type(self._session_authority) is _MemoryProviderSessionAuthority)
+        return (
+            self._mode is Mode.READ
+            and type(self._session_authority) is _MemoryProviderSessionAuthority
+        )
 
     def _has_owned_writer(self):
         from .commands import _MemoryProviderSessionAuthority
 
-        return (self._mode is Mode.WRITE
-                and type(self._session_authority) is _MemoryProviderSessionAuthority)
+        return (
+            self._mode is Mode.WRITE
+            and type(self._session_authority) is _MemoryProviderSessionAuthority
+        )
 
     @contextmanager
     def _transaction(self, read_completion):
@@ -162,7 +169,9 @@ class _SelectedMemoryTransactionController:
                 read_completion.body_completed = True
             return
         if self._has_owned_writer():
-            self._session_manager = self._session_authority.session_owner(self._provider, readonly=False)
+            self._session_manager = self._session_authority.session_owner(
+                self._provider, readonly=False
+            )
             owner = self._session_manager.__enter__()
             with owner.transaction() as (session, scope):
                 self._session = session

@@ -95,26 +95,37 @@ class SQLiteCallbackDeliveryTests(unittest.TestCase):
         @contextmanager
         def window(host, *, operation, operation_ordinal):
             if operation not in {"seal_base", "seal_transient"}:
-                with deliver(host, operation=operation, operation_ordinal=operation_ordinal) as current:
+                with deliver(
+                    host, operation=operation, operation_ordinal=operation_ordinal
+                ) as current:
                     yield current
                 return
-            with (meter.measure("seal.acknowledgement"),
-                  deliver(host, operation=operation, operation_ordinal=operation_ordinal) as current):
+            with (
+                meter.measure("seal.acknowledgement"),
+                deliver(host, operation=operation, operation_ordinal=operation_ordinal) as current,
+            ):
                 delivered.append((operation, current))
                 yield current
 
         with (
             meter.enabled(),
-            patch.object(FunctionToolWorkerHostSession, "seal_base_blocks",
-                         lambda host, **values: seal(seal_base, host, **values)),
-            patch.object(FunctionToolWorkerHostSession, "seal_transient_blocks",
-                         lambda host, **values: seal(seal_transient, host, **values)),
+            patch.object(
+                FunctionToolWorkerHostSession,
+                "seal_base_blocks",
+                lambda host, **values: seal(seal_base, host, **values),
+            ),
+            patch.object(
+                FunctionToolWorkerHostSession,
+                "seal_transient_blocks",
+                lambda host, **values: seal(seal_transient, host, **values),
+            ),
             patch.object(FunctionToolWorkerHostSession, "callback_delivery_window", window),
         ):
             result = self.f.launch()
         self.assertEqual(result.state, "succeeded", result.reason_code)
-        self.assertEqual(delivered, [("seal_base", True), ("seal_transient", True),
-                                     ("seal_transient", True)])
+        self.assertEqual(
+            delivered, [("seal_base", True), ("seal_transient", True), ("seal_transient", True)]
+        )
         self.assertEqual(meter.calls, [])
         self.assertEqual(len(self.f.source.requests()), 1)
 
@@ -140,7 +151,8 @@ class SQLiteCallbackDeliveryTests(unittest.TestCase):
         from branespace.app.services.agents.runs.function_tools.execution import host_session
 
         with patch.object(
-            host_session, "function_tool_lifecycle_readback",
+            host_session,
+            "function_tool_lifecycle_readback",
             side_effect=AssertionError("Staging must use the acknowledged prefix."),
         ):
             result = self.f.launch()
@@ -177,13 +189,16 @@ class SQLiteCallbackDeliveryTests(unittest.TestCase):
                 authority = model._bound.admission.context_egress_scope
                 with host._currentness._storage.provider.session() as writer:
                     revoked = ScopedPermissionGrantService(
-                        grants=writer.scoped_permissions, events=writer.events,
+                        grants=writer.scoped_permissions,
+                        events=writer.events,
                         transactions=writer,
                     ).revoke(
                         caller_plugin_id=model._bound.identity.agent_provider_plugin_id,
-                        capability_name="model.infer", risk_class=RiskClass.HIGH,
+                        capability_name="model.infer",
+                        risk_class=RiskClass.HIGH,
                         authority_scope_schema_id=authority.schema_id,
-                        authority_scope_digest=authority.digest, actor_id="local.node.operator",
+                        authority_scope_digest=authority.digest,
+                        actor_id="local.node.operator",
                     )
                 self.assertTrue(revoked.grant_found)
             with deliver(host, operation=operation, operation_ordinal=operation_ordinal) as current:
@@ -227,7 +242,8 @@ class SQLiteCallbackDeliveryTests(unittest.TestCase):
 
         self._assert_delivery_failure(
             TransactionCommitOutcomeUnknownError("fixture lost acknowledgement"),
-            "outcome_unknown", RunState.RUNNING,
+            "outcome_unknown",
+            RunState.RUNNING,
         )
 
     def test_unconfirmed_delivery_cleanup_stops_without_replay(self):
@@ -235,7 +251,8 @@ class SQLiteCallbackDeliveryTests(unittest.TestCase):
 
         self._assert_delivery_failure(
             TransactionCommittedCleanupError("fixture unconfirmed cleanup"),
-            "outcome_unknown", RunState.RUNNING,
+            "outcome_unknown",
+            RunState.RUNNING,
         )
 
     def _assert_delivery_failure(self, error, expected_result, expected_run):
@@ -350,8 +367,11 @@ class SelectedHostFixture(SelectedWorkerFixture):
         )
         self.host.mark_worker_execution_started()
         try:
-            return self.worker.execute(semantic_input=semantic, host_callbacks=self.host,
-                                       before_disclosure=self.admit_disclosure)
+            return self.worker.execute(
+                semantic_input=semantic,
+                host_callbacks=self.host,
+                before_disclosure=self.admit_disclosure,
+            )
         finally:
             self.worker.terminate()
             self.host.freeze_callbacks()
@@ -400,16 +420,24 @@ class SelectedHostContract(SelectedHostFixture):
         )
 
         self.arrange_host()
-        observed = self.enterContext(PreparationObservations(
-            provider=self.provider, history=self.history, require_local=lambda: None,
-        ))
+        observed = self.enterContext(
+            PreparationObservations(
+                provider=self.provider,
+                history=self.history,
+                require_local=lambda: None,
+            )
+        )
         self.admission._prompt_observations = self.admission._history_observations = observed
-        keys = {domain: ("initial_disclosure_fixture", domain)
-                for domain in ("history", "catalog", "authorization")}
+        keys = {
+            domain: ("initial_disclosure_fixture", domain)
+            for domain in ("history", "catalog", "authorization")
+        }
         with self.storage.observe_prompt(observed):
             with self.storage.read("fixture_disclosure_inputs") as phase:
                 for domain, key in keys.items():
-                    observed.read_in_session(phase.session, key, lambda: "validated", dependency=domain)
+                    observed.read_in_session(
+                        phase.session, key, lambda: "validated", dependency=domain
+                    )
             retained = set(observed._prompt_answers)
             if self.requires_prompt_reuse:
                 self.assertEqual(retained, set(keys.values()))
@@ -495,8 +523,10 @@ class SelectedHostContract(SelectedHostFixture):
                 lost.append(operation)
                 raise TransactionCommitOutcomeUnknownError("synthetic lost acknowledgement")
 
-        with (patch.object(RunStorage, "write", uncertain),
-              self.assertRaises(AgentRunSequentialWorkerUnavailableError)):
+        with (
+            patch.object(RunStorage, "write", uncertain),
+            self.assertRaises(AgentRunSequentialWorkerUnavailableError),
+        ):
             self.execute_host()
         self.assertEqual(lost, ["model_move_settle"])
         self.assertIs(self.durable_moves()[0].state, MoveState.COMPLETED)
@@ -525,8 +555,10 @@ class SelectedHostContract(SelectedHostFixture):
         self.execute_host()
         other = RunStorage(self.provider, self.history)
         self.addCleanup(other.close)
-        with (patch.object(self.journal, "_storage", other),
-              self.assertRaises(SequentialMoveOutcomeUnknown)):
+        with (
+            patch.object(self.journal, "_storage", other),
+            self.assertRaises(SequentialMoveOutcomeUnknown),
+        ):
             self.host.freeze()
         self.assertIsNone(self.host._lifecycle_snapshot)
 
@@ -549,12 +581,13 @@ class SelectedHostContract(SelectedHostFixture):
                     replaced.append(run_id)
                     return moves
 
-                with (patch.object(session, "tool_approvals", session.tool_approvals),
-                      patch.object(session.runtime, "list_moves_for_run", replace_after_read)):
+                with (
+                    patch.object(session, "tool_approvals", session.tool_approvals),
+                    patch.object(session.runtime, "list_moves_for_run", replace_after_read),
+                ):
                     yield phase
 
-        with (patch.object(RunStorage, "read", changing),
-              self.assertRaises(TransactionScopeError)):
+        with patch.object(RunStorage, "read", changing), self.assertRaises(TransactionScopeError):
             read_function_tool_lifecycle_records(model=self.moves, journal=self.journal)
         self.assertEqual(replaced, [self.claim.run.id])
         self.assertIsNone(self.host._lifecycle_snapshot)
@@ -584,8 +617,10 @@ class SelectedHostContract(SelectedHostFixture):
                 raise RuntimeError("synthetic lost tool acknowledgement")
             return record
 
-        with (patch.object(self.journal, "_read_record", lose),
-              self.assertRaises(AgentRunSequentialWorkerUnavailableError)):
+        with (
+            patch.object(self.journal, "_read_record", lose),
+            self.assertRaises(AgentRunSequentialWorkerUnavailableError),
+        ):
             self.execute_responses([self.tool_proposal(), FINAL])
         self.assertEqual(len(lost), 1)
         moves = self.durable_moves()

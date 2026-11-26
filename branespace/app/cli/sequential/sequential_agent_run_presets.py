@@ -102,7 +102,6 @@ def run_list(args: argparse.Namespace, *, storage_provider=None) -> int:
     return 0
 
 
-
 def run_show(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = get_sequential_agent_run_composition_preset(
@@ -114,7 +113,6 @@ def run_show(args: argparse.Namespace, *, storage_provider=None) -> int:
         return _error(exc)
     _print_preset(result)
     return 0
-
 
 
 def run_delete(args: argparse.Namespace, *, storage_provider=None) -> int:
@@ -131,7 +129,6 @@ def run_delete(args: argparse.Namespace, *, storage_provider=None) -> int:
         return _error(exc)
     _print_mutation(result)
     return 0
-
 
 
 def run_set_default(args: argparse.Namespace, *, storage_provider=None) -> int:
@@ -151,7 +148,6 @@ def run_set_default(args: argparse.Namespace, *, storage_provider=None) -> int:
     return 0
 
 
-
 def run_clear_default(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = clear_default_sequential_agent_run_composition_preset(
@@ -167,7 +163,6 @@ def run_clear_default(args: argparse.Namespace, *, storage_provider=None) -> int
     print(f"changed: {'yes' if result.changed else 'no'}")
     _print_default(result.default)
     return 0
-
 
 
 def _print_mutation(result) -> None:

@@ -88,7 +88,9 @@ class RemoteClientSelectionTests(unittest.TestCase):
     def test_native_snapshot_joins_history_and_parents_without_per_event_reads(self):
         saved = self.save().selection
         with closing(connect_existing_database(database_path(self.f.home))) as database:
-            store = SQLiteRemoteClientSelectionStore(database, transactions=SQLiteUnitOfWork(database))
+            store = SQLiteRemoteClientSelectionStore(
+                database, transactions=SQLiteUnitOfWork(database)
+            )
             for expected in (saved, None):
                 if expected is None:
                     self.clear()

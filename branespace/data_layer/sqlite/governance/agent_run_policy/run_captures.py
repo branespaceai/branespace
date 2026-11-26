@@ -13,5 +13,8 @@ def read_captured_agent_run_policy(connection, *, run_id, require_capture=False,
     """Read canonical roots together without consulting the current policy."""
     with nullcontext() if connection.in_transaction else sqlite_read_snapshot(connection):
         return read_captured_policy(
-            connection, run_id=run_id, require_capture=require_capture, dialect="sqlite",
+            connection,
+            run_id=run_id,
+            require_capture=require_capture,
+            dialect="sqlite",
         )

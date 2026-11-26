@@ -65,20 +65,34 @@ def candidate_inputs(connection, *, session_id=None, active=True, work_only=Fals
     # Select all memberships first, then load complete histories only for those
     # identities. A later foreign-session fact must still reach the validator.
     selected = ":session_id IS NULL" if session_id is None else _indexed_match("session_id")
-    hint = ("/*+ INDEX(events events_event_type_idx) */ " if session_id is None else
-            "/*+ INDEX(events events_correlation_session_id) */ ")
+    hint = (
+        "/*+ INDEX(events events_event_type_idx) */ "
+        if session_id is None
+        else "/*+ INDEX(events events_correlation_session_id) */ "
+    )
     parameters = {"kind": INPUT_EVENT, "session_id": session_id}
     candidates = (
-        "WITH candidates AS (SELECT " + hint + identity_key("input_id")
-        + " AS input_id FROM events WHERE event_type=:kind AND " + selected
+        "WITH candidates AS (SELECT "
+        + hint
+        + identity_key("input_id")
+        + " AS input_id FROM events WHERE event_type=:kind AND "
+        + selected
         + " UNION SELECT input_id FROM conversation_pending_inputs WHERE "
-        + (":session_id IS NULL" if session_id is None else "session_id=:session_id") + ")"
+        + (":session_id IS NULL" if session_id is None else "session_id=:session_id")
+        + ")"
     )
     if input_ids is not None:
-        parameters = {"kind": INPUT_EVENT, **{f"input_{i}": identity
-            for i, identity in enumerate(input_ids)}}
-        candidates = "WITH candidates AS (" + " UNION ALL ".join(
-            f"SELECT :input_{i} AS input_id FROM dual" for i in range(len(input_ids))) + ") "
+        parameters = {
+            "kind": INPUT_EVENT,
+            **{f"input_{i}": identity for i, identity in enumerate(input_ids)},
+        }
+        candidates = (
+            "WITH candidates AS ("
+            + " UNION ALL ".join(
+                f"SELECT :input_{i} AS input_id FROM dual" for i in range(len(input_ids))
+            )
+            + ") "
+        )
     query = (
         candidates
         + _history_keys("input_id")
@@ -90,15 +104,16 @@ def candidate_inputs(connection, *, session_id=None, active=True, work_only=Fals
         + " LEFT JOIN conversation_pending_inputs p ON p.input_id=c.input_id "
         "ORDER BY c.input_id NULLS FIRST,e.sequence"
     )
-    with closing(
-        iter_rows(connection, query, parameters)
-    ) as stream:
+    with closing(iter_rows(connection, query, parameters)) as stream:
         for identity, grouped in groupby(stream, key=lambda record: record["candidate_id"]):
             first = next(grouped)
             if (
                 active
-                and (first["projected_state"] in {"completed", "removed"}
-                     or work_only and first["projected_state"] == "held")
+                and (
+                    first["projected_state"] in {"completed", "removed"}
+                    or work_only
+                    and first["projected_state"] == "held"
+                )
                 and first["source"] == INPUT_SOURCE
                 and first["actor_id"] == "local.node.operator"
             ):

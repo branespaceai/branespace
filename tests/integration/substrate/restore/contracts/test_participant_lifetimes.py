@@ -43,8 +43,10 @@ class ParticipantLifetimeContract:
 
         provider = self.provider()
         fixture = SimpleNamespace(
-            provider=provider, reopen=lambda: provider,
-            assertEqual=self.assertEqual, addCleanup=self.addCleanup,
+            provider=provider,
+            reopen=lambda: provider,
+            assertEqual=self.assertEqual,
+            addCleanup=self.addCleanup,
         )
         SelectedJournalFixture.arrange_runtime(fixture)
         with provider.session() as session:
@@ -56,12 +58,15 @@ class ParticipantLifetimeContract:
         identity = current.reservation.payload["invocation_id"]
         with storage.write("fixture.oauth.reject") as phase:
             rejection = phase.session.tool_invocations.invalidate_oauth_recipient(
-                scope=phase.scope, expected=current,
+                scope=phase.scope,
+                expected=current,
                 require_evidence=lambda observed: self.assertEqual(observed, current),
             )
         with storage.write("fixture.oauth.close") as phase:
             closure = phase.session.tool_invocations.close_credential_custody(
-                scope=phase.scope, expected=current, closure_method="owner_reconciled",
+                scope=phase.scope,
+                expected=current,
+                closure_method="owner_reconciled",
                 require_evidence=lambda observed: self.assertEqual(observed, current),
             )
         with storage.read("fixture.oauth.receipts") as phase:
@@ -80,26 +85,40 @@ class ParticipantLifetimeContract:
             ("close_credential_custody", {"closure_method": "owner_reconciled"}),
         ):
             with self.subTest(command=method):
-                with self.assertRaises(TransactionScopeError), storage.write("fixture.oauth.bad_proof") as phase:
+                with (
+                    self.assertRaises(TransactionScopeError),
+                    storage.write("fixture.oauth.bad_proof") as phase,
+                ):
+
                     def mutate(observed):
                         self.assertEqual(observed, current)
                         self.append(phase)
 
                     getattr(phase.session.tool_invocations, method)(
-                        scope=phase.scope, expected=current, require_evidence=mutate, **arguments,
+                        scope=phase.scope,
+                        expected=current,
+                        require_evidence=mutate,
+                        **arguments,
                     )
                 with storage.read("fixture.oauth.after") as phase:
                     self.assertEqual(phase.session.events.head_sequence(), before)
-                    self.assertEqual(phase.session.tool_invocations.get(
-                        current.reservation.payload["invocation_id"]), current)
+                    self.assertEqual(
+                        phase.session.tool_invocations.get(
+                            current.reservation.payload["invocation_id"]
+                        ),
+                        current,
+                    )
 
     def test_admitted_read_owns_one_snapshot_and_next_read_sees_committed_changes(self):
         from branespace.data_layer.transactions.fact_readers import read_committed_revision
 
         storage = self.run_storage()
-        with (storage.provider.session() as writer,
-              storage.provider.phase_session(
-                  readonly=True, expected_history=storage.history) as owner):
+        with (
+            storage.provider.session() as writer,
+            storage.provider.phase_session(
+                readonly=True, expected_history=storage.history
+            ) as owner,
+        ):
             if self.dialect == "sqlite":
                 self.connection.execute("PRAGMA journal_mode=WAL")
             owner._confirmation_factory = lambda: self.fail("second admission acquisition")
@@ -129,8 +148,10 @@ class ParticipantLifetimeContract:
         from branespace.data_layer.transactions.fact_readers import read_committed_revision
 
         storage = self.run_storage()
-        with (storage.read("participant.clock_owner") as entered,
-              storage.provider.session(readonly=True) as foreign):
+        with (
+            storage.read("participant.clock_owner") as entered,
+            storage.provider.session(readonly=True) as foreign,
+        ):
             session = entered.session
             self.assertIsNotNone(read_committed_revision(session, dialect=self.dialect))
             original = session.transactions
@@ -151,9 +172,12 @@ class ParticipantLifetimeContract:
 
     def test_explicit_read_completion_observes_changes_after_snapshot_cleanup(self):
         storage = self.run_storage()
-        with (storage.provider.session() as writer,
-              storage.provider.phase_session(
-                  readonly=True, expected_history=storage.history) as owner):
+        with (
+            storage.provider.session() as writer,
+            storage.provider.phase_session(
+                readonly=True, expected_history=storage.history
+            ) as owner,
+        ):
             if self.dialect == "sqlite":
                 self.connection.execute("PRAGMA journal_mode=WAL")
             for changed in (False, True):
@@ -173,9 +197,12 @@ class ParticipantLifetimeContract:
     def test_admitted_read_rejects_changed_pins_before_entry_and_release(self):
         storage = self.run_storage()
         for before_entry in (True, False):
-            with self.subTest(before_entry=before_entry), storage.provider.phase_session(
-                readonly=True, expected_history=storage.history
-            ) as owner:
+            with (
+                self.subTest(before_entry=before_entry),
+                storage.provider.phase_session(
+                    readonly=True, expected_history=storage.history
+                ) as owner,
+            ):
                 released = []
                 with self.assertRaises(CoreStorageUnavailable):
                     if before_entry:
@@ -196,8 +223,11 @@ class ParticipantLifetimeContract:
                 phase.require()
                 for name in ("_expected_history", "_expected_revision", "_expected_identity"):
                     with self.subTest(operation=acquire.__name__, pin=name):
-                        with (patch.object(phase.session, name, object(), create=True),
-                              meter.enabled(), meter.measure("changed_pin")):
+                        with (
+                            patch.object(phase.session, name, object(), create=True),
+                            meter.enabled(),
+                            meter.measure("changed_pin"),
+                        ):
                             with self.assertRaises(TransactionScopeError):
                                 phase.require()
                             with self.assertRaises(TransactionScopeError):
@@ -211,8 +241,9 @@ class ParticipantLifetimeContract:
 
         storage = self.run_storage()
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-        with fixed_currentness_acquisition(storage.provider, history=storage.history,
-            dialect=self.dialect) as (session, _, _):
+        with fixed_currentness_acquisition(
+            storage.provider, history=storage.history, dialect=self.dialect
+        ) as (session, _, _):
             phase = session.transactions._storage_phase
             with meter.enabled(), meter.measure("nested_validation"):
                 for _ in range(20):
@@ -241,8 +272,9 @@ class ParticipantLifetimeContract:
 
         with (
             patch.object(fact_readers, "closed_read_phase", observed),
-            fixed_currentness_acquisition(provider, history=storage.history,
-                dialect=self.dialect) as (session, history, _clock),
+            fixed_currentness_acquisition(
+                provider, history=storage.history, dialect=self.dialect
+            ) as (session, history, _clock),
         ):
             self.assertEqual(history, storage.history)
             self.assertGreater(session.events.head_sequence(), 0)
@@ -261,13 +293,21 @@ class ParticipantLifetimeContract:
         storage = self.run_storage()
         provider = storage.provider
         if provider.expected_revision is None:
-            provider = replace(provider, expected_revision=CoreStorageRevision(
-                storage.history.identity, 1, "c" * 64, storage.history.identity.bootstrap_digest,
-            ))
+            provider = replace(
+                provider,
+                expected_revision=CoreStorageRevision(
+                    storage.history.identity,
+                    1,
+                    "c" * 64,
+                    storage.history.identity.bootstrap_digest,
+                ),
+            )
         if self.dialect == "mysql":
             from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
 
-            resources = MySQLRuntimeConnections(self.runtime, expected_revision=provider.expected_revision)
+            resources = MySQLRuntimeConnections(
+                self.runtime, expected_revision=provider.expected_revision
+            )
             self.addCleanup(resources.close)
             provider = replace(provider, resources=resources)
         original, owners, cuts = fact_readers.closed_read_phase, [], []
@@ -287,10 +327,13 @@ class ParticipantLifetimeContract:
             cuts.append(observation.cursor)
             return None
 
-        with (provider.session() as writer,
-              patch.object(fact_readers, "closed_read_phase", observed),
-              retained_currentness_acquisition(provider, history=storage.history,
-                  dialect=self.dialect, reuse=miss) as (session, history, clock, retained)):
+        with (
+            provider.session() as writer,
+            patch.object(fact_readers, "closed_read_phase", observed),
+            retained_currentness_acquisition(
+                provider, history=storage.history, dialect=self.dialect, reuse=miss
+            ) as (session, history, clock, retained),
+        ):
             self.assertIsNone(retained)
             self.assertEqual(history, storage.history)
             self.assertIsNotNone(clock)
@@ -298,8 +341,12 @@ class ParticipantLifetimeContract:
             self.assertEqual(session.events.head_sequence(), cuts[0].sequence)
             # A cache miss and its payload keep the same snapshot on every engine.
             with writer.transaction():
-                later = writer.events.append(event_type="fixture.currentness.cut",
-                    source="fixture.test", actor_id=None, payload={})
+                later = writer.events.append(
+                    event_type="fixture.currentness.cut",
+                    source="fixture.test",
+                    actor_id=None,
+                    payload={},
+                )
             self.assertEqual(session.events.head_sequence(), cuts[0].sequence)
             self.assertIsNone(session.events.get_event(later.id))
         self.assertEqual(len(owners), 1)
@@ -314,8 +361,9 @@ class ParticipantLifetimeContract:
         storage = self.run_storage()
         released = []
         with self.assertRaises(TransactionScopeError):
-            with fixed_currentness_acquisition(storage.provider, history=storage.history,
-                dialect=self.dialect) as (session, _, _):
+            with fixed_currentness_acquisition(
+                storage.provider, history=storage.history, dialect=self.dialect
+            ) as (session, _, _):
                 phase = session.transactions._storage_phase
                 session._expected_history = None
             released.append(True)
@@ -331,18 +379,25 @@ class ParticipantLifetimeContract:
         return storage
 
     def append(self, phase, *, owned=False):
-        append = (phase.session.events.append_in_current_transaction if owned
-                  else phase.session.events.append)
+        append = (
+            phase.session.events.append_in_current_transaction
+            if owned
+            else phase.session.events.append
+        )
         return append(
             **({"scope": phase.scope} if owned else {}),
-            event_type="test.participant.lifetime", actor_id=None,
-            source="test.participant", payload={},
+            event_type="test.participant.lifetime",
+            actor_id=None,
+            source="test.participant",
+            payload={},
         )
 
     def test_run_writer_never_opens_a_preliminary_general_session(self):
         storage = self.run_storage()
         with (
-            patch.object(type(storage.provider), "session", side_effect=AssertionError("preflight")),
+            patch.object(
+                type(storage.provider), "session", side_effect=AssertionError("preflight")
+            ),
             storage.write("writer.one_transaction") as phase,
         ):
             self.assertIs(phase.session.transactions._storage_phase.scope, phase.scope)
@@ -370,13 +425,18 @@ class ParticipantLifetimeContract:
 
                 with (
                     patch.object(type(owner), "admitted_transaction", admission),
-                    patch.object(type(owner), "transaction",
-                                 side_effect=AssertionError("duplicate generic acquisition")),
+                    patch.object(
+                        type(owner),
+                        "transaction",
+                        side_effect=AssertionError("duplicate generic acquisition"),
+                    ),
                 ):
                     yield owner
 
-        with (patch.object(type(storage.provider), "phase_session", observed),
-              storage.write("writer.one_admission") as phase):
+        with (
+            patch.object(type(storage.provider), "phase_session", observed),
+            storage.write("writer.one_admission") as phase,
+        ):
             self.assertEqual(boundaries, [("enter", phase.scope)])
             event = self.append(phase, owned=True)
             phase.require()
@@ -404,8 +464,10 @@ class ParticipantLifetimeContract:
         with self.assertRaises(CoreStorageUnavailable), storage.write("writer.history") as phase:
             event = phase.session.events.append_in_current_transaction(
                 scope=phase.scope,
-                event_type=CORE_HISTORY_TRANSITION_EVENT, actor_id="local.node.operator",
-                source=CORE_STORE_EVENT_SOURCE, payload={},
+                event_type=CORE_HISTORY_TRANSITION_EVENT,
+                actor_id="local.node.operator",
+                source=CORE_STORE_EVENT_SOURCE,
+                payload={},
             )
             # Local custody stays valid. The native owner's final admission
             # must observe the invalid canonical transition and abort the write.
@@ -439,9 +501,11 @@ class ParticipantLifetimeContract:
                 yield owner
             owner._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
 
-        with (patch.object(type(storage.provider), "phase_session", unconfirmed),
-              self.assertRaises(TransactionCommittedCleanupError),
-              storage.write("writer.cleanup") as phase):
+        with (
+            patch.object(type(storage.provider), "phase_session", unconfirmed),
+            self.assertRaises(TransactionCommittedCleanupError),
+            storage.write("writer.cleanup") as phase,
+        ):
             event = self.append(phase, owned=True)
         with self.assertRaises(TransactionOutcomeUnknownError):
             phase.require_rolled_back()
@@ -491,10 +555,15 @@ class ParticipantLifetimeContract:
     def test_bare_transaction_helpers_retain_full_admission(self):
         provider = self.provider()
         with provider.session() as session:
-            with self.assertRaises(CoreStorageUnavailable), session.transactions.transaction() as scope:
+            with (
+                self.assertRaises(CoreStorageUnavailable),
+                session.transactions.transaction() as scope,
+            ):
                 event = session.events.append(
-                    event_type=CORE_HISTORY_TRANSITION_EVENT, actor_id="local.node.operator",
-                    source=CORE_STORE_EVENT_SOURCE, payload={},
+                    event_type=CORE_HISTORY_TRANSITION_EVENT,
+                    actor_id="local.node.operator",
+                    source=CORE_STORE_EVENT_SOURCE,
+                    payload={},
                 )
                 session.require_active(scope)
                 self.fail("bare transaction helper omitted storage admission")
@@ -508,14 +577,20 @@ class ParticipantLifetimeContract:
             with owner.transaction() as (session, scope):
                 with self.assertRaises(TransactionScopeError):
                     session.require_active(object())
-                with (patch.object(session.events, "_connection", object()),
-                      self.assertRaises(TransactionScopeError)):
+                with (
+                    patch.object(session.events, "_connection", object()),
+                    self.assertRaises(TransactionScopeError),
+                ):
                     session.require_active(scope)
-                with (patch.object(session, "_expected_history", None),
-                      self.assertRaises(CoreStorageUnavailable)):
+                with (
+                    patch.object(session, "_expected_history", None),
+                    self.assertRaises(CoreStorageUnavailable),
+                ):
                     session.require_active(scope)
-                with (ThreadPoolExecutor(max_workers=1) as executor,
-                      self.assertRaises(TransactionScopeError)):
+                with (
+                    ThreadPoolExecutor(max_workers=1) as executor,
+                    self.assertRaises(TransactionScopeError),
+                ):
                     executor.submit(session.require_active, scope).result(timeout=2)
                 session.require_active(scope)
             self.assertIsNone(session._participant_admission)
@@ -527,8 +602,10 @@ class ParticipantLifetimeContract:
         with storage.write("participant.custody") as phase:
             session, scope = phase.session, phase.scope
             for participant in (session.events, session.transactions):
-                with (patch.object(participant, "_connection", object()),
-                      self.assertRaises(TransactionScopeError)):
+                with (
+                    patch.object(participant, "_connection", object()),
+                    self.assertRaises(TransactionScopeError),
+                ):
                     phase.require()
             with self.assertRaises(TransactionScopeError):
                 session.require_participant_lifetime(object())
@@ -544,9 +621,14 @@ class ParticipantLifetimeContract:
     def test_live_phase_rejects_rebinding_history_and_rolls_back(self):
         storage = self.run_storage()
         identity = replace(storage.history.identity, history_id=str(uuid4()))
-        foreign_history = replace(storage.history, identity=identity, history_id=identity.history_id)
+        foreign_history = replace(
+            storage.history, identity=identity, history_id=identity.history_id
+        )
         reached = []
-        with self.assertRaises(TransactionScopeError), storage.write("participant.history") as phase:
+        with (
+            self.assertRaises(TransactionScopeError),
+            storage.write("participant.history") as phase,
+        ):
             event = self.append(phase, owned=True)
             phase.session._expected_history = foreign_history
             # Comparing the captured owner pin grants no new storage authority.
@@ -559,7 +641,10 @@ class ParticipantLifetimeContract:
 
     def test_callback_mutation_witness_still_rejects_writes_and_rolls_back(self):
         storage = self.run_storage()
-        with self.assertRaises(TransactionScopeError), storage.write("participant.callback") as phase:
+        with (
+            self.assertRaises(TransactionScopeError),
+            storage.write("participant.callback") as phase,
+        ):
             transactions = phase.session.transactions
             checkpoint = transactions.phase_checkpoint(phase.scope)
             event = self.append(phase)
@@ -581,19 +666,29 @@ class ParticipantLifetimeContract:
                 self.assertIsNotNone(session.transactions._phase_guard)
                 self.assertTrue(session.transactions._phase_guard_active)
             meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-            with (patch.object(phase, native_method, wraps=getattr(phase, native_method)) as native,
-                  meter.enabled(), meter.measure("fixed_getters")):
+            with (
+                patch.object(phase, native_method, wraps=getattr(phase, native_method)) as native,
+                meter.enabled(),
+                meter.measure("fixed_getters"),
+            ):
                 for _ in range(20):
-                    self.assertEqual(phase._read_records.read("fixture.head", session.events.head_sequence), head)
+                    self.assertEqual(
+                        phase._read_records.read("fixture.head", session.events.head_sequence), head
+                    )
                     checkpoint = phase.read_checkpoint(scope)
                     phase.require_read_unchanged(scope, checkpoint)
                 native.assert_not_called()
             if self.dialect == "sqlite":
                 # The first head read is SQL; all remaining stamps and hits are local.
-                self.assertEqual(meter.report()["windows"]["fixed_getters"]["product"]["execute"], 1)
+                self.assertEqual(
+                    meter.report()["windows"]["fixed_getters"]["product"]["execute"], 1
+                )
             event = self.append(entered, owned=True)
             self.assertNotEqual(phase.clock_segment(), before)
-            self.assertEqual(phase._read_records.read("fixture.head", session.events.head_sequence), event.sequence)
+            self.assertEqual(
+                phase._read_records.read("fixture.head", session.events.head_sequence),
+                event.sequence,
+            )
         with self.assertRaises(TransactionScopeError):
             phase.clock_segment()
         with storage.read("participant.next_visit") as entered:
@@ -604,9 +699,15 @@ class ParticipantLifetimeContract:
         storage = self.run_storage()
         with storage.read("participant.head") as entered:
             before = entered.session.events.head_sequence()
-        with self.assertRaises(TransactionScopeError), storage.write("participant.callback_read") as entered:
+        with (
+            self.assertRaises(TransactionScopeError),
+            storage.write("participant.callback_read") as entered,
+        ):
             phase, scope = entered.session.transactions._storage_phase, entered.scope
-            self.assertEqual(phase._read_records.read("fixture.head", entered.session.events.head_sequence), before)
+            self.assertEqual(
+                phase._read_records.read("fixture.head", entered.session.events.head_sequence),
+                before,
+            )
             original = phase.checkpoint(scope)
             event = self.append(entered)
             # The external participant has not returned through its checkpoint.
@@ -662,23 +763,42 @@ except BaseException:
         # Generated disposable credentials travel only through a private pipe;
         # they are never arguments, logged output, or retained fixture artifacts.
         destination = self.runtime
-        credentials = dict(host=destination.host, port=destination.port,
-            service_name=destination.service_name, user=destination.user,
-            namespace=destination.namespace, local_tcp=True, password=destination.password())
-        with storage.provider.phase_session(readonly=True, expected_history=storage.history) as owner:
+        credentials = dict(
+            host=destination.host,
+            port=destination.port,
+            service_name=destination.service_name,
+            user=destination.user,
+            namespace=destination.namespace,
+            local_tcp=True,
+            password=destination.password(),
+        )
+        with storage.provider.phase_session(
+            readonly=True, expected_history=storage.history
+        ) as owner:
             with owner.admitted_read_with_completion() as (session, _, completion):
                 phase = session.transactions._storage_phase
                 before = phase._read_records.read("fixture.head", session.events.head_sequence)
                 checkpoint = phase.checkpoint(None)
-                child = subprocess.run([sys.executable, "-c", code], input=json.dumps(credentials),
-                    capture_output=True, text=True, timeout=30)
+                child = subprocess.run(
+                    [sys.executable, "-c", code],
+                    input=json.dumps(credentials),
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
                 self.assertEqual(child.returncode, 0, "isolated canonical writer failed")
                 event = json.loads(child.stdout)
                 self.assertGreater(event["sequence"], before)
-                phase.require_unchanged(None, checkpoint)  # Local identity is not foreign-write proof.
-                self.assertEqual(phase._read_records.read("fixture.head", session.events.head_sequence), before)
+                phase.require_unchanged(
+                    None, checkpoint
+                )  # Local identity is not foreign-write proof.
+                self.assertEqual(
+                    phase._read_records.read("fixture.head", session.events.head_sequence), before
+                )
                 self.assertIsNone(session.events.get_event(event["id"]))
-            self.assertFalse(completion.unchanged())  # Independent currentness refuses stale release proof.
+            self.assertFalse(
+                completion.unchanged()
+            )  # Independent currentness refuses stale release proof.
             with owner.admitted_read() as (session, _):
                 self.assertEqual(session.events.head_sequence(), event["sequence"])
                 self.assertIsNotNone(session.events.get_event(event["id"]))
@@ -693,8 +813,9 @@ class SQLServerParticipantLifetimeTests(ParticipantLifetimeContract, SQLServerRe
         provider = self.provider()
         for abort in (False, True):
             with self.subTest(abort=abort), provider.session() as session:
-                with patch.object(unit_of_work, "in_transaction",
-                                  wraps=unit_of_work.in_transaction) as status:
+                with patch.object(
+                    unit_of_work, "in_transaction", wraps=unit_of_work.in_transaction
+                ) as status:
                     try:
                         with session.transaction() as scope:
                             event = self.append(SimpleNamespace(session=session))
@@ -731,12 +852,15 @@ class SQLServerParticipantLifetimeTests(ParticipantLifetimeContract, SQLServerRe
                 checked.clear()
                 commands.clear()
                 snapshot = (
-                    session.transactions.observed_read_snapshot if observed else session.read_snapshot
+                    session.transactions.observed_read_snapshot
+                    if observed
+                    else session.read_snapshot
                 )
                 with (
                     self.subTest(observed=observed),
                     patch.object(unit_of_work, "in_transaction", status),
-                    patch.object(fixed_reads, "_control", submitted), snapshot(),
+                    patch.object(fixed_reads, "_control", submitted),
+                    snapshot(),
                 ):
                     session.history.current()
                 self.assertEqual(checked, [])
@@ -752,8 +876,9 @@ class SQLServerParticipantLifetimeTests(ParticipantLifetimeContract, SQLServerRe
             session.history.current()
         original = provider.connections._structural_profile
         self.assertIsNotNone(original)
-        with patch.object(unit_of_work, "change_tracking_eligible",
-                          wraps=unit_of_work.change_tracking_eligible) as audit:
+        with patch.object(
+            unit_of_work, "change_tracking_eligible", wraps=unit_of_work.change_tracking_eligible
+        ) as audit:
             for _ in range(3):
                 with provider.session(readonly=True) as session, session.read_snapshot():
                     session.history.current()
@@ -802,7 +927,9 @@ class SQLServerParticipantLifetimeTests(ParticipantLifetimeContract, SQLServerRe
             return result
 
         with (
-            self.assertRaises(TransactionOutcomeUnknownError if at_end else ConversationStorageError),
+            self.assertRaises(
+                TransactionOutcomeUnknownError if at_end else ConversationStorageError
+            ),
             provider.session(readonly=True) as session,
             patch.object(fixed_reads, "_control", lose_reply),
         ):
@@ -827,17 +954,22 @@ class SQLServerParticipantLifetimeTests(ParticipantLifetimeContract, SQLServerRe
         def foreign_begin(connection, statement):
             if connection is session.transactions._connection and "BEGIN TRANSACTION" in statement:
                 control(connection, "BEGIN TRANSACTION")
-                before = row(connection, "SELECT CURRENT_TRANSACTION_ID() AS id,@@TRANCOUNT AS depth")
+                before = row(
+                    connection, "SELECT CURRENT_TRANSACTION_ID() AS id,@@TRANCOUNT AS depth"
+                )
                 try:
                     return control(connection, statement)
                 except Error:
-                    after = row(connection, "SELECT CURRENT_TRANSACTION_ID() AS id,@@TRANCOUNT AS depth")
+                    after = row(
+                        connection, "SELECT CURRENT_TRANSACTION_ID() AS id,@@TRANCOUNT AS depth"
+                    )
                     observed.append((before, after))
                     raise
             return control(connection, statement)
 
         with (
-            self.assertRaises(ConversationStorageError), provider.session(readonly=True) as session,
+            self.assertRaises(ConversationStorageError),
+            provider.session(readonly=True) as session,
             patch.object(fixed_reads, "_control", foreign_begin),
             session.transactions.observed_read_snapshot(),
         ):
@@ -866,8 +998,10 @@ class SQLServerParticipantLifetimeTests(ParticipantLifetimeContract, SQLServerRe
             return result
 
         with (
-            self.assertRaises(TransactionOutcomeUnknownError), provider.session() as session,
-            patch.object(unit_of_work, "execute", lost_completion), session.transaction() as scope,
+            self.assertRaises(TransactionOutcomeUnknownError),
+            provider.session() as session,
+            patch.object(unit_of_work, "execute", lost_completion),
+            session.transaction() as scope,
         ):
             event = self.append(SimpleNamespace(session=session))
             if abort:
@@ -893,8 +1027,9 @@ class SQLServerParticipantLifetimeTests(ParticipantLifetimeContract, SQLServerRe
             with meter.enabled(), meter.measure("after_native_activity"):
                 for _ in range(20):
                     transactions._require_read_snapshot()
-            self.assertEqual(meter.report()["windows"]["after_native_activity"]
-                             ["product"]["execute"], 1)
+            self.assertEqual(
+                meter.report()["windows"]["after_native_activity"]["product"]["execute"], 1
+            )
 
     def test_raw_read_transaction_replacement_is_still_rejected(self):
         provider = self.provider()
@@ -919,11 +1054,15 @@ class SQLServerParticipantLifetimeTests(ParticipantLifetimeContract, SQLServerRe
         storage = self.run_storage()
         released = []
         with self.assertRaises(TransactionScopeError):
-            with fixed_currentness_acquisition(storage.provider, history=storage.history,
-                dialect=self.dialect) as (session, _, _):
+            with fixed_currentness_acquisition(
+                storage.provider, history=storage.history, dialect=self.dialect
+            ) as (session, _, _):
                 execute(session._connection, "SAVE TRANSACTION fixed_read_probe")
-                execute(session._connection, "UPDATE oauth_resource_use_global "
-                        "SET last_sequence=last_sequence WHERE singleton=1")
+                execute(
+                    session._connection,
+                    "UPDATE oauth_resource_use_global "
+                    "SET last_sequence=last_sequence WHERE singleton=1",
+                )
                 execute(session._connection, "ROLLBACK TRANSACTION fixed_read_probe")
             released.append(True)
         self.assertEqual(released, [])
@@ -961,14 +1100,23 @@ class SQLServerParticipantLifetimeTests(ParticipantLifetimeContract, SQLServerRe
 
         provider = self.provider()
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-        with (self.assertRaises(TransactionOutcomeUnknownError),
-              provider.session() as session, session.transaction()):
+        with (
+            self.assertRaises(TransactionOutcomeUnknownError),
+            provider.session() as session,
+            session.transaction(),
+        ):
             event = self.append(SimpleNamespace(session=session))
             with self.assertRaises(Error):
-                row(session._connection, ("SELECT 1 AS value; " if late else "")
-                    + "SET XACT_ABORT ON; SELECT CONVERT(int,'invalid') AS value")
-            with (meter.enabled(), meter.measure("rejected_write"),
-                  self.assertRaises(TransactionScopeError)):
+                row(
+                    session._connection,
+                    ("SELECT 1 AS value; " if late else "")
+                    + "SET XACT_ABORT ON; SELECT CONVERT(int,'invalid') AS value",
+                )
+            with (
+                meter.enabled(),
+                meter.measure("rejected_write"),
+                self.assertRaises(TransactionScopeError),
+            ):
                 self.append(SimpleNamespace(session=session))
             raise TransactionScopeError("native failure was caught by the caller")
         self.assertTrue(meter.report()["valid"])
@@ -979,8 +1127,11 @@ class SQLServerParticipantLifetimeTests(ParticipantLifetimeContract, SQLServerRe
     def test_raw_transaction_replacement_is_rejected_before_more_work(self):
         provider = self.provider()
         rejected = False
-        with (self.assertRaises(TransactionOutcomeUnknownError),
-              provider.session() as session, session.transaction() as scope):
+        with (
+            self.assertRaises(TransactionOutcomeUnknownError),
+            provider.session() as session,
+            session.transaction() as scope,
+        ):
             event = self.append(SimpleNamespace(session=session))
             with session._connection.cursor() as cursor:
                 cursor.execute("ROLLBACK TRANSACTION")

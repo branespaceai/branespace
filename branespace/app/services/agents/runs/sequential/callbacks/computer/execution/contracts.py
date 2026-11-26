@@ -194,7 +194,9 @@ class SequentialComputerOperationPreparation(Protocol):
     def contract_id(self) -> str: ...
 
     def freeze_into(
-        self, *, handoff: ComputerResourceOperationHandoff,
+        self,
+        *,
+        handoff: ComputerResourceOperationHandoff,
         durable_quarantined_physical_resource_lock_ids: tuple[str, ...],
     ) -> None: ...
 
@@ -238,7 +240,10 @@ class SequentialComputerFactsLedger(Protocol):
     def get_event(self, event_id: str) -> Event | None: ...
 
     def list_events_by_type(
-        self, *, event_types: tuple[str, ...], move_id: str | None = None,
+        self,
+        *,
+        event_types: tuple[str, ...],
+        move_id: str | None = None,
         operation_id: str | None = None,
     ) -> tuple[Event, ...]: ...
 
@@ -299,7 +304,10 @@ class SequentialComputerCallbackPersistence:
             raise TypeError("Computer persistence requires its Run storage owner.")
 
     def for_phase(
-        self, storage_phase: RunStoragePhase, *, scope=None,
+        self,
+        storage_phase: RunStoragePhase,
+        *,
+        scope=None,
     ) -> SequentialComputerPhaseParticipants:
         from .ledger import SequentialComputerFactLedgerAdapter
 

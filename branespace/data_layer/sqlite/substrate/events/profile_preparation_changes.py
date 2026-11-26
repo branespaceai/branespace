@@ -86,9 +86,15 @@ class SQLiteProfilePreparationSessionReader:
                 scope is not None or observation is not None and observation.cursor != cursor
             ):
                 observation, changes = read_current_preparation_frontier(
-                    self._connection, dialect="sqlite", cursor=cursor, runtime_only=runtime_only, reader=self,
-                    expected_identity=self._expected_identity, expected_revision=self._expected_revision,
-                    expected_history=self._expected_history, observation=observation,
+                    self._connection,
+                    dialect="sqlite",
+                    cursor=cursor,
+                    runtime_only=runtime_only,
+                    reader=self,
+                    expected_identity=self._expected_identity,
+                    expected_revision=self._expected_revision,
+                    expected_history=self._expected_history,
+                    observation=observation,
                 )
                 if changes is not None:
                     return changes
@@ -102,7 +108,9 @@ class SQLiteProfilePreparationSessionReader:
                 self._expected_history,
                 observation=observation,
                 cursor_head=lambda sequence: read_observed_record(
-                    self, participant="preparation_changes", key=("cursor_head", sequence),
+                    self,
+                    participant="preparation_changes",
+                    key=("cursor_head", sequence),
                     read=lambda: _cursor_head(self._connection, sequence),
                 ),
             )
@@ -181,7 +189,9 @@ class SQLiteProfilePreparationChangeReader:
             yield connection
 
     def read(self, *, cursor=None, max_events=512, runtime_only=False):
-        return self._read_with_current_head(cursor=cursor, max_events=max_events, runtime_only=runtime_only)
+        return self._read_with_current_head(
+            cursor=cursor, max_events=max_events, runtime_only=runtime_only
+        )
 
     def _read_with_current_head(self, *, cursor=None, max_events=512, runtime_only=False):
         """Observe admission and relevant changes together before reusing metadata."""
@@ -191,29 +201,44 @@ class SQLiteProfilePreparationChangeReader:
                     raise ValueError
                 path, identity = _read_parameters(self._path, cursor, max_events, runtime_only)
                 replaced = self._identity is not None and self._identity != (path, identity)
-                if (cursor is None and not replaced and self._connection_owner is not None
-                        and type(self) is SQLiteProfilePreparationChangeReader
-                        and getattr(self.observe_current, "__func__", None) is _ORIGINAL_OBSERVE_CURRENT):
+                if (
+                    cursor is None
+                    and not replaced
+                    and self._connection_owner is not None
+                    and type(self) is SQLiteProfilePreparationChangeReader
+                    and getattr(self.observe_current, "__func__", None) is _ORIGINAL_OBSERVE_CURRENT
+                ):
                     # The initial observation has no suffix. This independent native
                     # reader already acquires and validates the complete current head.
                     head = self.observe_current().cursor
                     return ProfilePreparationChanges(head, frozenset(), True, "initial_snapshot")
                 if cursor is not None and not replaced and self._connection_owner is not None:
-                    if (type(self) is SQLiteProfilePreparationChangeReader
-                            and getattr(self.observe_current, "__func__", None) is _ORIGINAL_OBSERVE_CURRENT
-                            and type(cursor.sequence) is int and 0 <= cursor.sequence < 2**63):
+                    if (
+                        type(self) is SQLiteProfilePreparationChangeReader
+                        and getattr(self.observe_current, "__func__", None)
+                        is _ORIGINAL_OBSERVE_CURRENT
+                        and type(cursor.sequence) is int
+                        and 0 <= cursor.sequence < 2**63
+                    ):
                         from branespace.data_layer.sqlite.transactions.fixed_reads import (
                             observe_preparation_current,
                         )
 
-                        changes = observe_preparation_current(self, cursor=cursor, frontier_runtime_only=runtime_only)
+                        changes = observe_preparation_current(
+                            self, cursor=cursor, frontier_runtime_only=runtime_only
+                        )
                         if changes is not None:
                             return changes
                     else:
                         observation = self.observe_current()
-                        if (type(cursor.sequence) is int and 0 <= cursor.sequence < 2**63
-                                and observation.cursor == cursor):
-                            return ProfilePreparationChanges(observation.cursor, frozenset(), False, None)
+                        if (
+                            type(cursor.sequence) is int
+                            and 0 <= cursor.sequence < 2**63
+                            and observation.cursor == cursor
+                        ):
+                            return ProfilePreparationChanges(
+                                observation.cursor, frozenset(), False, None
+                            )
                 return self._read_changes(
                     cursor=cursor, max_events=max_events, runtime_only=runtime_only
                 )
@@ -257,7 +282,10 @@ class SQLiteProfilePreparationChangeReader:
 
     def observe_current(self, *, cursor=None):
         """Fresh committed admission/runtime fence for a trusted observation phase."""
-        if type(self) is SQLiteProfilePreparationChangeReader and self._connection_owner is not None:
+        if (
+            type(self) is SQLiteProfilePreparationChangeReader
+            and self._connection_owner is not None
+        ):
             from branespace.data_layer.sqlite.transactions.fixed_reads import (
                 observe_preparation_current,
             )
@@ -528,5 +556,6 @@ def _cursor_head(connection, sequence):
 _ORIGINAL_OBSERVE_CURRENT = SQLiteProfilePreparationChangeReader.observe_current
 
 _OAUTH_SOURCE_CONFIRMATION_DISPATCH = (
-    SQLiteProfilePreparationChangeReader, tuple(vars(SQLiteProfilePreparationChangeReader).items()),
+    SQLiteProfilePreparationChangeReader,
+    tuple(vars(SQLiteProfilePreparationChangeReader).items()),
 )

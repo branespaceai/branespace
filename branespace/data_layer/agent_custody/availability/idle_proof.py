@@ -120,8 +120,11 @@ class NoWorkLease:
 
     def conversation_is_empty(self, key):
         with self._owner._lock:
-            return (not self._failed and self._observed is self._owner._slot
-                    and self._observed.empty_conversation == key)
+            return (
+                not self._failed
+                and self._observed is self._owner._slot
+                and self._observed.empty_conversation == key
+            )
 
     def stage_empty_conversation(self, key, *, pristine_scope):
         if self.can_stage:
@@ -133,14 +136,24 @@ class NoWorkLease:
         # A newer session or a failed owner retires this observation. It cannot
         # be rebased onto the replacement slot.
         with self._owner._lock:
-            return (self._observed.frontier if self._observed is not None
-                    and self._owner._slot is self._observed and not self._failed else None)
+            return (
+                self._observed.frontier
+                if self._observed is not None
+                and self._owner._slot is self._observed
+                and not self._failed
+                else None
+            )
 
     def stage_frontier(self, value, *, transactions=None, scope=None):
         if self.can_stage:
             self._pending_frontier = value
-        elif (scope is not None and transactions is not None and not self._readonly
-                and not self._failed and transactions.pristine_writer(scope)):
+        elif (
+            scope is not None
+            and transactions is not None
+            and not self._readonly
+            and not self._failed
+            and transactions.pristine_writer(scope)
+        ):
             # The audit saw only previously committed work. Later writes in this
             # transaction belong to the next delta. Publish after commit and clean close.
             self._writer_frontier = scope, value
@@ -188,7 +201,8 @@ class NoWorkLease:
             global_selection = self._settled is not None or frontier is not None
             if global_selection or conversation is not None:
                 self._owner._publish(
-                    self._observed, self._settled if global_selection else self._observed.witness,
+                    self._observed,
+                    self._settled if global_selection else self._observed.witness,
                     frontier if global_selection else self._observed.frontier,
                     conversation or self._observed.empty_conversation,
                 )

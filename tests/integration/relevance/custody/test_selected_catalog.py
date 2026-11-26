@@ -233,14 +233,20 @@ class SelectedCatalogContract:
     def test_runtime_catalog_uses_published_declarations_but_observes_disable(self):
         self.prepare()
         original = self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID)
-        with patch.object(catalog, "discover_source_plugins",
-                          side_effect=AssertionError("Runtime query rescanned source files")):
+        with patch.object(
+            catalog,
+            "discover_source_plugins",
+            side_effect=AssertionError("Runtime query rescanned source files"),
+        ):
             self.assertEqual(self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID), original)
             disable_plugin(**self.arguments)
             self.assertIsNone(self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID))
-            self.assertFalse(self.owner._route_scope_is_current(
-                original, route=original.resolution.sealed_route,
-            ))
+            self.assertFalse(
+                self.owner._route_scope_is_current(
+                    original,
+                    route=original.resolution.sealed_route,
+                )
+            )
 
     def test_source_inspection_does_not_resolve_unrelated_routes(self):
         from dataclasses import replace
@@ -251,13 +257,17 @@ class SelectedCatalogContract:
         route = self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID)
         unrelated = replace(route.source, source_plugin_id="example.unrelated")
         with (
-            patch.object(catalog, "relevance_sources_from_activated",
-                         return_value=(route.source, unrelated)),
-            patch.object(self.owner, "_discover_source_route",
-                         wraps=self.owner._discover_source_route) as resolve,
+            patch.object(
+                catalog, "relevance_sources_from_activated", return_value=(route.source, unrelated)
+            ),
+            patch.object(
+                self.owner, "_discover_source_route", wraps=self.owner._discover_source_route
+            ) as resolve,
         ):
             self.assertEqual(self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID), route)
-            self.assertTrue(self.owner._route_scope_is_current(route, route=route.resolution.sealed_route))
+            self.assertTrue(
+                self.owner._route_scope_is_current(route, route=route.resolution.sealed_route)
+            )
             self.assertIsNone(self.owner.inspect_source("example.absent"))
         self.assertEqual([call.args[0] for call in resolve.call_args_list], [route.source] * 2)
 

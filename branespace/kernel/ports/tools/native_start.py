@@ -51,20 +51,28 @@ class FunctionToolNativeStartCommand:
     def __post_init__(self):
         self._validate()
         for field in fields(self):
-            object.__setattr__(self, field.name,
-                _copy_start_value(getattr(self, field.name), constructing=True))
+            object.__setattr__(
+                self, field.name, _copy_start_value(getattr(self, field.name), constructing=True)
+            )
 
     def _validate(self):
         if (
             type(self.history) is not CoreHistoryAdmission
-            or type(self.job) is not Job or type(self.run) is not Run
-            or type(self.prefix) is not tuple or any(type(move) is not Move for move in self.prefix)
-            or type(self.actor_id) is not str or not self.actor_id
-            or self.job.state is not JobState.RUNNING or self.run.state is not RunState.RUNNING
+            or type(self.job) is not Job
+            or type(self.run) is not Run
+            or type(self.prefix) is not tuple
+            or any(type(move) is not Move for move in self.prefix)
+            or type(self.actor_id) is not str
+            or not self.actor_id
+            or self.job.state is not JobState.RUNNING
+            or self.run.state is not RunState.RUNNING
             or self.run.job_id != self.job.id
-            or any(move.run_id != self.run.id or move.sequence != ordinal
-                   or move.state is not MoveState.COMPLETED
-                   for ordinal, move in enumerate(self.prefix, 1))
+            or any(
+                move.run_id != self.run.id
+                or move.sequence != ordinal
+                or move.state is not MoveState.COMPLETED
+                for ordinal, move in enumerate(self.prefix, 1)
+            )
         ):
             raise ValueError("function_tool_native_start_facts_invalid")
         metadata = AgentRunSequentialMoveMetadata(self.move_metadata).payload
@@ -74,9 +82,18 @@ class FunctionToolNativeStartCommand:
         if (
             (intent["job_id"], intent["run_id"]) != (self.job.id, self.run.id)
             or intent["agent_provider_plugin_id"] != self.actor_id
-            or any(intent[key] != metadata[key] for key in
-                   ("move_role", "binding_digest", "role_binding_digest", "execution_profile",
-                    "invocation_id", "agent_provider_id", "agent_provider_plugin_id"))
+            or any(
+                intent[key] != metadata[key]
+                for key in (
+                    "move_role",
+                    "binding_digest",
+                    "role_binding_digest",
+                    "execution_profile",
+                    "invocation_id",
+                    "agent_provider_id",
+                    "agent_provider_plugin_id",
+                )
+            )
         ):
             raise ValueError("function_tool_native_start_payload_mismatch")
 

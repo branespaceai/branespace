@@ -60,7 +60,10 @@ class _MemoryParticipantObservation:
                 or facts.authority.settings[0][0] != plugin_id
             ):
                 raise _plan_unavailable()
-            if owner.participant.selection.dependency.desired_embedding_settings_revision is not None:
+            if (
+                owner.participant.selection.dependency.desired_embedding_settings_revision
+                is not None
+            ):
                 self._artifact = _resolve_activated_plugin_settings_schema_from_facts(
                     plugin_source_roots=owner.roots,
                     plugin_id=plugin_id,
@@ -124,8 +127,10 @@ class _MemoryParticipantObservation:
         owner, facts = self._owner, self._facts
         binding = owner.original.binding
         if (
-            resolve_home(home) != owner.home or tuple(roots) != owner.roots
-            or runtime is not owner.runtime or mounted_runtime.loading_result is not runtime
+            resolve_home(home) != owner.home
+            or tuple(roots) != owner.roots
+            or runtime is not owner.runtime
+            or mounted_runtime.loading_result is not runtime
             or (provider.provider_id, provider.provider_plugin_id, provider.capability_name)
             != (binding.provider_id, binding.provider_plugin_id, binding.capability_name)
             or self._request.authority.settings_plugin_ids != (provider.provider_plugin_id,)
@@ -137,7 +142,8 @@ class _MemoryParticipantObservation:
         return (
             tuple(item.lifecycle for item in facts.activation_facts),
             activation_statuses_from_events(
-                item.activation_event for item in facts.activation_facts
+                item.activation_event
+                for item in facts.activation_facts
                 if item.activation_event is not None
             ),
             self._discovery,
@@ -218,8 +224,18 @@ def publish_completed_participant_read():
             observation.close()
 
 
-def _inspect_facts(owner, request, authority, facts, publications, discovery, *,
-                   validate=None, publish=True, after_cleanup=None):
+def _inspect_facts(
+    owner,
+    request,
+    authority,
+    facts,
+    publications,
+    discovery,
+    *,
+    validate=None,
+    publish=True,
+    after_cleanup=None,
+):
     if type(facts) is not MemoryParticipantFacts or facts.request != request:
         raise _plan_unavailable()
     facts.__post_init__()
@@ -245,8 +261,9 @@ def _inspect_facts(owner, request, authority, facts, publications, discovery, *,
             observation.close()
 
 
-def inspect_session_participant_facts(owner, session, publications, discovery, *,
-                                      validate=None, scope=None, after_cleanup=None):
+def inspect_session_participant_facts(
+    owner, session, publications, discovery, *, validate=None, scope=None, after_cleanup=None
+):
     """Consume fixed raw inputs inside the existing guarded callback read.
 
     The caller owns the original publication locks and admitted lease. A read
@@ -260,8 +277,17 @@ def inspect_session_participant_facts(owner, session, publications, discovery, *
         return FULL_READ_REQUIRED
     request, authority = selected
     facts = session.memory_participant_facts(request, scope=scope)
-    return _inspect_facts(owner, request, authority, facts, publications, discovery,
-                          validate=validate, publish=False, after_cleanup=after_cleanup)
+    return _inspect_facts(
+        owner,
+        request,
+        authority,
+        facts,
+        publications,
+        discovery,
+        validate=validate,
+        publish=False,
+        after_cleanup=after_cleanup,
+    )
 
 
 def inspect_participant_facts(owner, *, validate=None):
@@ -284,8 +310,9 @@ def inspect_participant_facts(owner, *, validate=None):
                 return FULL_READ_REQUIRED
             request, authority = selected
             facts = owner._storage.storage_provider.memory_participant_facts(request)
-            return _inspect_facts(owner, request, authority, facts, publications, discovery,
-                                  validate=validate)
+            return _inspect_facts(
+                owner, request, authority, facts, publications, discovery, validate=validate
+            )
     finally:
         owner._active = False
 
@@ -313,8 +340,12 @@ def inspect_database_facet(owner, *, mounted_runtime, prepared=None):
 
     from .participant_read import _MemoryParticipantRead
 
-    if (type(owner) is not _MemoryParticipantRead or owner._active
-            or get_ident() != owner._thread or mounted_runtime.loading_result is not owner.runtime):
+    if (
+        type(owner) is not _MemoryParticipantRead
+        or owner._active
+        or get_ident() != owner._thread
+        or mounted_runtime.loading_result is not owner.runtime
+    ):
         raise _plan_unavailable()
     owner._active = True
     try:
@@ -332,31 +363,43 @@ def inspect_database_facet(owner, *, mounted_runtime, prepared=None):
             # Facet validation consumes this plugin's activation even when the
             # participant has no settings dependency. The existing selector
             # supplies that raw activation; it creates no settings requirement.
-            request = replace(request, authority=replace(request.authority,
-                settings_plugin_ids=(owner.original.binding.provider_plugin_id,)))
+            request = replace(
+                request,
+                authority=replace(
+                    request.authority,
+                    settings_plugin_ids=(owner.original.binding.provider_plugin_id,),
+                ),
+            )
             facts = owner._storage.storage_provider.memory_participant_facts(request)
             if type(facts) is not MemoryParticipantFacts or facts.request != request:
                 raise _plan_unavailable()
             facts.__post_init__()
             if facts.needs_full_read:
                 return FULL_READ_REQUIRED
-            observation = _MemoryParticipantObservation(owner, request, facts, publications, discovery)
+            observation = _MemoryParticipantObservation(
+                owner, request, facts, publications, discovery
+            )
             try:
-                if (_consume_participant(owner, authority, facts, observation)
-                        is not _MemoryOperationAuthorityInspectionState.READY):
+                if (
+                    _consume_participant(owner, authority, facts, observation)
+                    is not _MemoryOperationAuthorityInspectionState.READY
+                ):
                     raise _plan_unavailable()
                 if prepared is None:
                     binding = owner.original.binding
                     prepared = _prepare_memory_provider_database(
-                        home=owner.home, plugin_source_roots=owner.roots,
-                        mounted_runtime=mounted_runtime, provider_id=binding.provider_id,
+                        home=owner.home,
+                        plugin_source_roots=owner.roots,
+                        mounted_runtime=mounted_runtime,
+                        provider_id=binding.provider_id,
                         capability_name=binding.capability_name,
                         operation_binding_digest=binding.digest,
                         _activation_observation=observation,
                     )
                 else:
                     _revalidate_prepared_memory_provider_database(
-                        prepared, _activation_observation=observation,
+                        prepared,
+                        _activation_observation=observation,
                     )
                 if mounted_runtime.loading_result is not owner.runtime:
                     raise _plan_unavailable()

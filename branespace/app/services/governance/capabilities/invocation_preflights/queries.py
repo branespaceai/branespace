@@ -208,7 +208,9 @@ def inspect_capability_invocation_preflight(
         _permission_observation=_permission_observation,
         _permission_reader=_permission_reader,
     )
-    with runtime_result_handoff(admission.runtime_loading_result, owned=runtime_loading_result is None):
+    with runtime_result_handoff(
+        admission.runtime_loading_result, owned=runtime_loading_result is None
+    ):
         return result_from_admission(
             command_name=command_decision.command_name,
             command_origin=command_decision.origin,

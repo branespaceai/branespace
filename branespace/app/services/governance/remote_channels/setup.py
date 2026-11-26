@@ -185,12 +185,15 @@ class _ChannelGrantReview:
                 raise RemoteChannelUnavailable("channel_grant_review_unavailable")
         config = self.route.configuration
         with observe_runtime_publications(
-            (self.calls.participant,), storage_session=storage_session,
+            (self.calls.participant,),
+            storage_session=storage_session,
             transaction_scope=transaction_scope,
         ) as observed:
             self.calls.participant._require_current(
-                runtime_snapshot=self.calls.runtime, home=self.home,
-                plugin_source_roots=self.calls.roots, runtime_observation=observed,
+                runtime_snapshot=self.calls.runtime,
+                home=self.home,
+                plugin_source_roots=self.calls.roots,
+                runtime_observation=observed,
             )
         provider = _channel_provider(
             self.calls.runtime,
@@ -200,7 +203,8 @@ class _ChannelGrantReview:
         )
         with (
             nullcontext((_authority_from_session(storage_session), storage_session))
-            if storage_session is not None else _channel_records(self.calls._storage_provider)
+            if storage_session is not None
+            else _channel_records(self.calls._storage_provider)
         ) as (authority, _):
             if (
                 authority.route(config.route_id) != self.route

@@ -24,13 +24,26 @@ class CurrentQueryPlanningTests(unittest.TestCase):
         for dialect in ("sqlite", "postgresql", "mysql", "oracle", "sqlserver"):
             _compiled_statement.cache_clear()
             bind = ":value" if dialect in {"sqlite", "oracle"} else "%(value)s"
+
             def parts(value, bind=bind):
-                return ((["selected AS (SELECT " + bind + " AS value)"],
-                         ["SELECT 'selected' AS record_role,'1' AS record_key,0 AS record_position FROM selected"],
-                         ["s.value AS selected_value"],
-                         ["LEFT JOIN selected s ON k.record_role='selected'"], {"value": value}),)
-            first, first_values = statement(parts("first private value"), dialect=dialect, maximum_rows=2)
-            second, second_values = statement(parts("another private value"), dialect=dialect, maximum_rows=2)
+                return (
+                    (
+                        ["selected AS (SELECT " + bind + " AS value)"],
+                        [
+                            "SELECT 'selected' AS record_role,'1' AS record_key,0 AS record_position FROM selected"
+                        ],
+                        ["s.value AS selected_value"],
+                        ["LEFT JOIN selected s ON k.record_role='selected'"],
+                        {"value": value},
+                    ),
+                )
+
+            first, first_values = statement(
+                parts("first private value"), dialect=dialect, maximum_rows=2
+            )
+            second, second_values = statement(
+                parts("another private value"), dialect=dialect, maximum_rows=2
+            )
             self.assertIs(first, second)
             self.assertEqual(_compiled_statement.cache_info().hits, 1)
             self.assertEqual(first_values["value"], "first private value")
@@ -169,22 +182,35 @@ class CurrentQueryPlanningTests(unittest.TestCase):
             db.row_factory = sqlite3.Row
             for table, columns in schema.COLUMNS.items():
                 db.execute(f"CREATE TABLE {table}(" + ",".join(columns) + ")")
-            db.execute("CREATE TABLE events(id,event_type,payload_json,oauth_ceremony_subject_id,"
-                       "oauth_ceremony_authorization_id)")
+            db.execute(
+                "CREATE TABLE events(id,event_type,payload_json,oauth_ceremony_subject_id,"
+                "oauth_ceremony_authorization_id)"
+            )
             db.execute("CREATE TABLE head(authorization_id,current_custody_id,last_event_id)")
             db.execute("CREATE TABLE owned_custody(custody_id)")
             db.execute("CREATE TABLE operations(prior_custody_id)")
             db.execute("INSERT INTO head VALUES (?,NULL,?)", (auth, event_id))
-            db.execute(f"INSERT INTO {schema.CUSTODY}(custody_id,authorization_id) VALUES (?,?)",
-                       (custody_id, auth))
-            db.execute("INSERT INTO events VALUES (?,?,?, ?,?)",
-                       (event_id, CUSTODY_OBSERVED, "{}", custody_id, auth))
+            db.execute(
+                f"INSERT INTO {schema.CUSTODY}(custody_id,authorization_id) VALUES (?,?)",
+                (custody_id, auth),
+            )
+            db.execute(
+                "INSERT INTO events VALUES (?,?,?, ?,?)",
+                (event_id, CUSTODY_OBSERVED, "{}", custody_id, auth),
+            )
 
             def selected():
-                direct = {row[0] for row in db.execute("WITH " + custody_keys +
-                                                      " SELECT custody_id FROM custody_keys")}
-                staged = {row["record_key"] for row in db.execute(statement, parameters)
-                          if row["record_role"] == "p4"}
+                direct = {
+                    row[0]
+                    for row in db.execute(
+                        "WITH " + custody_keys + " SELECT custody_id FROM custody_keys"
+                    )
+                }
+                staged = {
+                    row["record_key"]
+                    for row in db.execute(statement, parameters)
+                    if row["record_role"] == "p4"
+                }
                 self.assertEqual(direct, staged)
                 return direct
 
@@ -213,8 +239,13 @@ class CurrentQueryPlanningTests(unittest.TestCase):
         part = self.parts("sqlite", authorization_id=auth)
         head = {"p0_" + field: None for field in schema.COLUMNS[schema.HEAD]}
         head.update(record_role="p0", record_key=auth, p0_authorization_id=auth)
-        marker = dict(record_role="state", record_key="1", marker_singleton=1,
-                      marker_version=1, marker_complete=1)
+        marker = dict(
+            record_role="state",
+            record_key="1",
+            marker_singleton=1,
+            marker_version=1,
+            marker_complete=1,
+        )
         for count in (33, 34):
             with self.subTest(count=count):
                 calls = []
@@ -238,8 +269,7 @@ class CurrentQueryPlanningTests(unittest.TestCase):
 
                 error = RuntimeError if count == 33 else AuthorizationCeremonyUnavailable
                 with self.assertRaises(error):
-                    acquire_current(part, read=read, bind=lambda name: ":" + name,
-                                    dialect="sqlite")
+                    acquire_current(part, read=read, bind=lambda name: ":" + name, dialect="sqlite")
                 self.assertEqual(len(calls), 3 if count == 33 else 2)
 
 
@@ -270,7 +300,9 @@ class SelectorRootParityTests(
 
         previous, vault = self.initial()
         for _ in range(3):
-            with self.network((dict(access_token="actor.witness.fixture", token_type="Bearer", expires_in=3600),)):
+            with self.network(
+                (dict(access_token="actor.witness.fixture", token_type="Bearer", expires_in=3600),)
+            ):
                 previous = self.refresh(previous, vault)
         state, _ = self._state()
         db = self._database()
@@ -284,7 +316,9 @@ class SelectorRootParityTests(
                 rows = tuple(dict(row) for row in db.execute(sql, parameters).fetchmany(maximum))
                 calls.append(rows)
                 if fault == "missing actor witness":
-                    rows = tuple(r for r in rows if r.get("event_event_type") != OPERATION_RESERVED_EVENT)
+                    rows = tuple(
+                        r for r in rows if r.get("event_event_type") != OPERATION_RESERVED_EVENT
+                    )
                 if len(calls) > 1:
                     if fault == "failed read":
                         raise RuntimeError("fixture acquisition failed")
@@ -294,11 +328,19 @@ class SelectorRootParityTests(
 
             part = current_query_parts(**selected, bind=lambda name: ":" + name)
             records = acquire_actor_witnesses(
-                part, read=read, event=event_from_row, bind=lambda name: ":" + name, dialect="sqlite",
+                part,
+                read=read,
+                event=event_from_row,
+                bind=lambda name: ":" + name,
+                dialect="sqlite",
             )
             self.assertEqual(len(calls), 2)
-            return decode_current_records(records, event=event_from_row,
-                authorization_id=selected.get("authorization_id"), parameters=part[4])
+            return decode_current_records(
+                records,
+                event=event_from_row,
+                authorization_id=selected.get("authorization_id"),
+                parameters=part[4],
+            )
 
         selectors = (
             {"authorization_id": previous.authorization_id},
@@ -312,8 +354,11 @@ class SelectorRootParityTests(
                 for role in actual[2]:
                     self.assertCountEqual(actual[2][role], expected[2][role])
         for fault in ("missing actor witness", "changed witness", "failed read"):
-            with self.subTest(fault=fault), self.assertRaises(
-                RuntimeError if fault == "failed read" else AuthorizationCeremonyUnavailable
+            with (
+                self.subTest(fault=fault),
+                self.assertRaises(
+                    RuntimeError if fault == "failed read" else AuthorizationCeremonyUnavailable
+                ),
             ):
                 separate(selectors[0], fault)
         self.assertEqual(db.total_changes, before)
@@ -347,17 +392,23 @@ class SelectorRootParityTests(
         # SQL spelling; all rows and the final canonical validation are real.
         with (
             patch.object(current, "current_query_parts", return_value=part),
-            patch.object(actor_witnesses, "acquire_actor_witnesses",
-                         side_effect=lambda part, **options: acquire(
-                             part, **(options | {"dialect": "sqlite"}))),
+            patch.object(
+                actor_witnesses,
+                "acquire_actor_witnesses",
+                side_effect=lambda part, **options: acquire(
+                    part, **(options | {"dialect": "sqlite"})
+                ),
+            ),
         ):
-            first = current.load(**selected, read=read, event=event,
-                                 bind=lambda name: ":" + name, dialect="oracle")
+            first = current.load(
+                **selected, read=read, event=event, bind=lambda name: ":" + name, dialect="oracle"
+            )
             self.assertTrue(decoded)
             self.assertEqual(set(decoded.values()), {1})
             decoded.clear()
-            second = current.load(**selected, read=read, event=event,
-                                  bind=lambda name: ":" + name, dialect="oracle")
+            second = current.load(
+                **selected, read=read, event=event, bind=lambda name: ":" + name, dialect="oracle"
+            )
             self.assertEqual(second, first)
             self.assertTrue(decoded)  # A later acquisition validates its own facts.
             self.assertEqual(set(decoded.values()), {1})
@@ -365,13 +416,19 @@ class SelectorRootParityTests(
             def contradictory_read(sql, parameters, maximum):
                 return tuple(
                     dict(row, event_source="fixture.contradiction")
-                    if row["record_role"] == "tail" else row
+                    if row["record_role"] == "tail"
+                    else row
                     for row in read(sql, parameters, maximum)
                 )
 
             with self.assertRaises(AuthorizationCeremonyUnavailable):
-                current.load(**selected, read=contradictory_read, event=event,
-                             bind=lambda name: ":" + name, dialect="oracle")
+                current.load(
+                    **selected,
+                    read=contradictory_read,
+                    event=event,
+                    bind=lambda name: ":" + name,
+                    dialect="oracle",
+                )
 
     def _legacy_load(self, db, **selectors):
         """Execute the former target-union plan independently on the same facts."""

@@ -226,7 +226,8 @@ class PostgreSQLModelLineageTests(ModelLineageContract, unittest.TestCase):
                 # Eligibility proof on a tiny fixture; not a production planner benchmark.
                 connection.execute("SET LOCAL enable_seqscan=off")
                 ((query, arguments),) = [
-                    row for row in observed
+                    row
+                    for row in observed
                     if row[0].startswith("SELECT * FROM events WHERE event_type = ANY")
                 ]
                 rows = connection.execute("EXPLAIN (FORMAT JSON) " + query, arguments).fetchall()

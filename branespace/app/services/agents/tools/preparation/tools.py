@@ -357,8 +357,14 @@ def resolve_remote_tool_client(
         capture_validated_metadata,
         matches_validated_metadata,
     )
-    key = (owner.plugin_id, owner.activated_manifest_digest, owner.runtime_artifact_revision,
-           connection_type_id, capture_validated_metadata(facet))
+
+    key = (
+        owner.plugin_id,
+        owner.activated_manifest_digest,
+        owner.runtime_artifact_revision,
+        connection_type_id,
+        capture_validated_metadata(facet),
+    )
     saved = None if _binding_metadata is None else _binding_metadata.get(key)
     if saved is not None:
         if not matches_validated_metadata(saved[1], saved[0]):
@@ -366,7 +372,8 @@ def resolve_remote_tool_client(
         binding = _copy_validated_metadata(saved[0])
     else:
         binding = AgentToolRemoteClientBinding.from_client(
-            facet, provider_plugin_id=owner.plugin_id,
+            facet,
+            provider_plugin_id=owner.plugin_id,
             activated_manifest_digest=owner.activated_manifest_digest,
             runtime_artifact_revision=owner.runtime_artifact_revision,
             connection_type_id=connection_type_id,
@@ -374,21 +381,32 @@ def resolve_remote_tool_client(
         if _binding_metadata is not None:
             if len(_binding_metadata) >= 64:
                 _binding_metadata.clear()
-            _binding_metadata[key] = _copy_validated_metadata(binding), capture_validated_metadata(binding)
+            _binding_metadata[key] = (
+                _copy_validated_metadata(binding),
+                capture_validated_metadata(binding),
+            )
     return ResolvedRemoteToolClient(facet, owner, binding, *handlers)
 
 
 def selected_typed_release_issue(bindings, activated_releases):
     """Compare selected local tools with an already observed runtime, without discovery."""
-    selected = [row.payload for row in bindings if row.payload["source_class"] == "typed_capability"]
+    selected = [
+        row.payload for row in bindings if row.payload["source_class"] == "typed_capability"
+    ]
     if not selected:
         return None
-    releases = {row.plugin_id: (row.manifest_digest, row.runtime_artifact_revision)
-                for row in activated_releases}
+    releases = {
+        row.plugin_id: (row.manifest_digest, row.runtime_artifact_revision)
+        for row in activated_releases
+    }
     for tool in selected:
         for plugin, manifest, artifact in (
             ("provider_plugin_id", "activated_manifest_digest", "runtime_artifact_revision"),
-            ("contract_steward_plugin_id", "steward_activated_manifest_digest", "steward_runtime_artifact_revision"),
+            (
+                "contract_steward_plugin_id",
+                "steward_activated_manifest_digest",
+                "steward_runtime_artifact_revision",
+            ),
         ):
             current = releases.get(tool[plugin])
             if current is None:
@@ -720,5 +738,8 @@ def resolve_model_tool_contract_compatibility(
     return owner, facet
 
 
-_PROJECTION_DISPATCH = tuple((name, value) for name, value in vars(ResolvedTypedToolProjection).items()
-                            if isinstance(value, (FunctionType, staticmethod, classmethod, property)))
+_PROJECTION_DISPATCH = tuple(
+    (name, value)
+    for name, value in vars(ResolvedTypedToolProjection).items()
+    if isinstance(value, (FunctionType, staticmethod, classmethod, property))
+)

@@ -19,11 +19,23 @@ class FixedReadEntryTests(unittest.TestCase):
         from branespace.data_layer.transactions.fact_readers import _FixedReadEntry
 
         connection = object()
-        transactions = SimpleNamespace(_connection=connection, _read_token=None, _storage_phase=None,
-                                       _scope=None, _uncertain=False)
-        session = SimpleNamespace(transactions=transactions, _connection=connection,
-            _expected_history=None, _expected_revision=None, _require_read_participants=lambda: None)
-        owner = SimpleNamespace(_session=session, _closed=False, _entered=True, _used=True, _thread=get_ident())
+        transactions = SimpleNamespace(
+            _connection=connection,
+            _read_token=None,
+            _storage_phase=None,
+            _scope=None,
+            _uncertain=False,
+        )
+        session = SimpleNamespace(
+            transactions=transactions,
+            _connection=connection,
+            _expected_history=None,
+            _expected_revision=None,
+            _require_read_participants=lambda: None,
+        )
+        owner = SimpleNamespace(
+            _session=session, _closed=False, _entered=True, _used=True, _thread=get_ident()
+        )
         components, initial = object(), ("native", 1)
         witness = Mock(return_value=initial)
         return owner, _FixedReadEntry(transactions, components, witness, initial)
@@ -34,7 +46,9 @@ class FixedReadEntryTests(unittest.TestCase):
         for callback in (None, object()):
             with self.subTest(callback=callback is not None):
                 owner, entry = self.fixture()
-                witness, initial = entry.for_phase(owner._session.transactions, entry.components, callback=callback)
+                witness, initial = entry.for_phase(
+                    owner._session.transactions, entry.components, callback=callback
+                )
                 with _currentness_fact_phase(owner, None, witness=witness, initial=initial):
                     self.assertEqual(witness.call_count, 0 if callback is None else 1)
                 self.assertEqual(witness.call_count, 1 if callback is None else 2)
@@ -51,8 +65,14 @@ class FixedReadEntryTests(unittest.TestCase):
                 for manager, components in ((object(), entry.components), (transactions, object())):
                     with self.assertRaises(TransactionScopeError):
                         entry.for_phase(manager, components, callback=None)
-                with self.assertRaises(TransactionScopeError), _currentness_fact_phase(
-                    owner, None, witness=entry.witness, initial=entry.initial,
+                with (
+                    self.assertRaises(TransactionScopeError),
+                    _currentness_fact_phase(
+                        owner,
+                        None,
+                        witness=entry.witness,
+                        initial=entry.initial,
+                    ),
                 ):
                     if changed == "native":
                         entry.witness.return_value = ("another transaction", 1)
@@ -71,7 +91,12 @@ class PhysicalStructureLifetimeTests(unittest.TestCase):
         from branespace.data_layer.transactions.observations import _PromptWriteInterval
 
         interval = object.__new__(_PromptWriteInterval)
-        interval.depth, interval.safe, interval.entry_pending, interval.last = 0, True, False, ("transaction", 7)
+        interval.depth, interval.safe, interval.entry_pending, interval.last = (
+            0,
+            True,
+            False,
+            ("transaction", 7),
+        )
         interval.preserved, interval.fragments = frozenset({"history"}), []
         interval._witness = Mock(return_value=("transaction", 8))
         interval.enter({"history"}, _checked=("transaction", 7))
@@ -87,7 +112,12 @@ class PhysicalStructureLifetimeTests(unittest.TestCase):
         from branespace.data_layer.transactions.observations import _PromptWriteInterval
 
         interval = object.__new__(_PromptWriteInterval)
-        interval.depth, interval.safe, interval.entry_pending, interval.last = 0, True, False, ("transaction", 7)
+        interval.depth, interval.safe, interval.entry_pending, interval.last = (
+            0,
+            True,
+            False,
+            ("transaction", 7),
+        )
         interval.preserved, interval.fragments = frozenset({"history"}), []
         interval._witness = Mock(return_value=("transaction", 8))
         interval.enter({"history"})
@@ -119,7 +149,10 @@ class PhysicalStructureLifetimeTests(unittest.TestCase):
         source = Transports()
         self.addCleanup(source.owner.close)
         source.on_open = source.owner.changes.invalidate_structure
-        with self.assertRaises(CoreStorageUnavailable), source.owner.lease("runtime", readonly=True):
+        with (
+            self.assertRaises(CoreStorageUnavailable),
+            source.owner.lease("runtime", readonly=True),
+        ):
             self.fail("Stale opening must not publish a lease")
         self.assertEqual(len(source.handles), 1)
         self.assertTrue(source.handles[0].closed)
@@ -128,8 +161,9 @@ class PhysicalStructureLifetimeTests(unittest.TestCase):
         owner = object.__new__(SQLiteConnectionOwner)
         owner._pins, owner.changes = (None, object(), None), LocalStorageChanges()
         native = object()
-        connection = SimpleNamespace(_require_live=lambda: None,
-                                     _lease=SimpleNamespace(connection=native, discard=Mock()))
+        connection = SimpleNamespace(
+            _require_live=lambda: None, _lease=SimpleNamespace(connection=native, discard=Mock())
+        )
         owner._physical_revisions = {id(native): (native, 0, 7)}
         owner.require_structure_revision(connection, 7)
         connection._lease.discard.assert_not_called()
@@ -144,11 +178,15 @@ class PhysicalStructureLifetimeTests(unittest.TestCase):
                 owner = object.__new__(SQLiteConnectionOwner)
                 owner._pins, owner.changes = (None, object(), None), LocalStorageChanges()
                 native = object()
-                owner._physical_revisions = {id(native): (object() if wrong_physical else native, 0, 7)}
+                owner._physical_revisions = {
+                    id(native): (object() if wrong_physical else native, 0, 7)
+                }
                 if not wrong_physical:
                     owner.changes.invalidate_structure()
-                connection = SimpleNamespace(_require_live=lambda: None,
-                                             _lease=SimpleNamespace(connection=native, discard=Mock()))
+                connection = SimpleNamespace(
+                    _require_live=lambda: None,
+                    _lease=SimpleNamespace(connection=native, discard=Mock()),
+                )
                 with self.assertRaises(TransactionScopeError):
                     owner.require_structure_revision(connection, 7)
                 connection._lease.discard.assert_called_once()
@@ -197,20 +235,33 @@ class SealedPromptWriterExitTests(unittest.TestCase):
         from branespace.data_layer.transactions.phase import _ClosedWriterExit
 
         class Cursor:
-            description = tuple(SimpleNamespace(name=name) for name in (
-                "record_role", "record_key", "record_position", "committed_change_namespace",
-                "committed_change_revision", "committed_change_commit_scn",
-            ))
+            description = tuple(
+                SimpleNamespace(name=name)
+                for name in (
+                    "record_role",
+                    "record_key",
+                    "record_position",
+                    "committed_change_namespace",
+                    "committed_change_revision",
+                    "committed_change_commit_scn",
+                )
+            )
+
             def __enter__(self):
                 return self
+
             def __exit__(self, *error):
                 pass
+
             def execute(self, *args, **kwargs):
                 pass
+
             def fetchall(self):
                 return [("committed_change", "1", None, "OWNER", 8, 100)]
 
-        connection = SimpleNamespace(autocommit=False, transaction_in_progress=True, cursor=Mock(side_effect=Cursor))
+        connection = SimpleNamespace(
+            autocommit=False, transaction_in_progress=True, cursor=Mock(side_effect=Cursor)
+        )
         manager = OracleUnitOfWork(connection)
         scope = manager._scope = _OracleScope(manager)
         scope.native_transaction_id, manager._admission_step = "transaction", 7
@@ -221,8 +272,15 @@ class SealedPromptWriterExitTests(unittest.TestCase):
         interval.session, interval.transactions, interval.scope = session, manager, scope
         interval.dialect, interval.depth, interval.safe = "oracle", 0, True
         interval.preserved, interval.fragments = frozenset({"catalog", "authorization"}), []
-        interval.components, interval.last, interval.before = FactComponents("oracle"), tuple(native), ("OWNER", 7)
-        interval._counter_value, interval._counter_segment = ("OWNER", 8, 100) if cached else None, None
+        interval.components, interval.last, interval.before = (
+            FactComponents("oracle"),
+            tuple(native),
+            ("OWNER", 7),
+        )
+        interval._counter_value, interval._counter_segment = (
+            ("OWNER", 8, 100) if cached else None,
+            None,
+        )
         manager._prompt_write_interval = interval
         if sealed:
             issuer = _ClosedWriterExit(manager, scope)
@@ -260,7 +318,15 @@ class SealedPromptWriterExitTests(unittest.TestCase):
             settle_prompt_write_interval,
         )
 
-        for changed in ("connection", "manager", "thread", "rollback", "uncertain", "copied", "used"):
+        for changed in (
+            "connection",
+            "manager",
+            "thread",
+            "rollback",
+            "uncertain",
+            "copied",
+            "used",
+        ):
             with self.subTest(changed=changed):
                 interval, _ = self.fixture()
                 if changed == "connection":
@@ -285,7 +351,9 @@ class SealedPromptWriterExitTests(unittest.TestCase):
         for changed in ("write", "commit", "savepoint_rollback"):
             with self.subTest(changed=changed):
                 interval, native = self.fixture()
-                native[0 if changed == "commit" else 1] = "replacement" if changed == "commit" else 8
+                native[0 if changed == "commit" else 1] = (
+                    "replacement" if changed == "commit" else 8
+                )
                 with self.assertRaises(TransactionScopeError):
                     interval.finish()
                 self.assertEqual(interval.session._connection.cursor.call_count, 0)
@@ -301,6 +369,7 @@ class SealedPromptWriterExitTests(unittest.TestCase):
             with self.subTest(mutation=mutation):
                 interval, native = self.fixture()
                 original = interval.finish
+
                 def callback(*, original=original, native=native, mutation=mutation):
                     if mutation == "before":
                         native[1] += 1
@@ -308,6 +377,7 @@ class SealedPromptWriterExitTests(unittest.TestCase):
                     if mutation == "after":
                         native[1] += 1
                     return result
+
                 with patch.object(interval, "finish", callback):
                     if mutation == "none":
                         settle_prompt_write_interval(interval)
@@ -327,11 +397,15 @@ class SealedPromptWriterExitTests(unittest.TestCase):
             with self.subTest(mutation=mutation):
                 interval, native = self.fixture()
                 original = interval.components.read
+
                 def read(*args, original=original, native=native, mutation=mutation):
                     result = original(*args)
                     if mutation != "none":
-                        native[0 if mutation == "commit" else 1] = "replacement" if mutation == "commit" else 8
+                        native[0 if mutation == "commit" else 1] = (
+                            "replacement" if mutation == "commit" else 8
+                        )
                     return result
+
                 with patch.object(interval.components, "read", read):
                     if mutation == "none":
                         settle_prompt_write_interval(interval)
@@ -351,11 +425,17 @@ class SealedPromptWriterExitTests(unittest.TestCase):
         for cached in (False, True):
             with self.subTest(cached=cached):
                 interval, native = self.fixture(cached=cached)
+
                 def mutate(*args, native=native):
                     native[1] += 1
                     return args[0]
-                with (patch.object(observations, "_prompt_clock", side_effect=mutate) as clock_helper,
-                      patch.object(interval.transactions, "require_active", side_effect=mutate) as owner_helper):
+
+                with (
+                    patch.object(observations, "_prompt_clock", side_effect=mutate) as clock_helper,
+                    patch.object(
+                        interval.transactions, "require_active", side_effect=mutate
+                    ) as owner_helper,
+                ):
                     result = settle_prompt_write_interval(interval)
                 self.assertEqual(result, (("OWNER", 7), ("OWNER", 8), interval.preserved))
                 self.assertEqual(native, ["transaction", 7])
@@ -376,10 +456,14 @@ class OtherPromptWriterExitTests(unittest.TestCase):
                 interval = object.__new__(_PromptWriteInterval)
                 interval.dialect, interval.depth, interval.safe = dialect, 0, True
                 interval.scope = SimpleNamespace(_closed_writer_exit=object())
-                interval.transactions = SimpleNamespace(_connection=SimpleNamespace(autocommit=False))
+                interval.transactions = SimpleNamespace(
+                    _connection=SimpleNamespace(autocommit=False)
+                )
                 interval.before, interval._counter_value = ("fixture", 1), ("fixture", 2)
                 interval.preserved, interval.last = frozenset({"history"}), ("native", 1)
                 interval._witness = Mock(return_value=interval.last)
-                self.assertEqual(settle_prompt_write_interval(interval),
-                                 (("fixture", 1), ("fixture", 2), frozenset({"history"})))
+                self.assertEqual(
+                    settle_prompt_write_interval(interval),
+                    (("fixture", 1), ("fixture", 2), frozenset({"history"})),
+                )
                 interval._witness.assert_called_once_with()

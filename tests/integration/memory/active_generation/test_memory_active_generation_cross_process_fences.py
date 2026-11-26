@@ -270,22 +270,34 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
 
         def locked(handle, flags, reserved, low, high, pointer):
             overlap = ctypes.cast(pointer, ctypes.POINTER(native._Overlapped)).contents
-            calls.append((handle, flags, reserved, low, high,
-                          overlap.offset, overlap.offset_high, overlap.event))
+            calls.append(
+                (
+                    handle,
+                    flags,
+                    reserved,
+                    low,
+                    high,
+                    overlap.offset,
+                    overlap.offset_high,
+                    overlap.event,
+                )
+            )
             return 1
 
         owner._lock_file = locked
         self.assertTrue(owner.try_lock(exclusive=False))
         self.assertTrue(owner.try_lock(exclusive=True))
-        self.assertEqual(calls, [(123, 1, 0, 256, 0, 0, 0, None),
-                                 (123, 3, 0, 256, 0, 0, 0, None)])
+        self.assertEqual(calls, [(123, 1, 0, 256, 0, 0, 0, None), (123, 3, 0, 256, 0, 0, 0, None)])
         self.assertEqual(ctypes.sizeof(native._Overlapped), 32)
         self.assertEqual(native._Overlapped.offset.offset, 16)
         self.assertEqual(native._Overlapped.event.offset, 24)
         owner._lock_file = lambda *args: 0
         with patch.object(ctypes, "get_last_error", create=True, return_value=33):
             self.assertFalse(owner.try_lock(exclusive=True))
-        with patch.object(ctypes, "get_last_error", create=True, return_value=5), self.assertRaises(OSError):
+        with (
+            patch.object(ctypes, "get_last_error", create=True, return_value=5),
+            self.assertRaises(OSError),
+        ):
             owner.try_lock(exclusive=True)
 
     def test_concurrent_first_users_release_empty_readers_before_initializing(self):
@@ -316,7 +328,10 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
             else:
                 results.put(None)
 
-        with patch.object(fences, "_read_identity", read), patch.object(fences, "_LOCK_TIMEOUT_MS", 1000):
+        with (
+            patch.object(fences, "_read_identity", read),
+            patch.object(fences, "_LOCK_TIMEOUT_MS", 1000),
+        ):
             threads = [threading.Thread(target=acquire) for _ in range(2)]
             for thread in threads:
                 thread.start()
@@ -338,9 +353,10 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
                 changed.append(True)
             return original(handle, **values)
 
-        with patch.object(fences, "_lock_file", lock), self.assertRaises(
-            MemoryActiveGenerationFenceUnavailable
-        ) as raised:
+        with (
+            patch.object(fences, "_lock_file", lock),
+            self.assertRaises(MemoryActiveGenerationFenceUnavailable) as raised,
+        ):
             acquire_memory_active_generation_shared_scope_fence(**values)
         self._assert_unavailable(raised.exception)
         self.assertEqual(changed, [True])
@@ -592,8 +608,10 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Native Windows file custody")
     def test_windows_custody_denies_replacement_and_rejects_unsafe_existing_files(self):
         custody = _acquire_fence(
-            mode="shared_scope", app_home=str(self.home),
-            provider_plugin_id=_PLUGIN_ID, memory_scope_id=_SCOPE_ID,
+            mode="shared_scope",
+            app_home=str(self.home),
+            provider_plugin_id=_PLUGIN_ID,
+            memory_scope_id=_SCOPE_ID,
         )
         self.addCleanup(custody.release)
         path = next(path for path in self._coordination_files() if path.name.startswith("scope-"))
@@ -608,8 +626,10 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
         path.write_bytes(contents)  # The token-default ACL is not the private profile.
         with self.assertRaises(MemoryActiveGenerationFenceUnavailable):
             _acquire_fence(
-                mode="shared_scope", app_home=str(self.home),
-                provider_plugin_id=_PLUGIN_ID, memory_scope_id=_SCOPE_ID,
+                mode="shared_scope",
+                app_home=str(self.home),
+                provider_plugin_id=_PLUGIN_ID,
+                memory_scope_id=_SCOPE_ID,
             )
         self.assertEqual(path.read_bytes(), contents)
 
@@ -618,16 +638,20 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
         (self.home / "runs").mkdir()  # Intentionally no protected private DACL.
         with self.assertRaises(MemoryActiveGenerationFenceUnavailable):
             _acquire_fence(
-                mode="shared_scope", app_home=str(self.home),
-                provider_plugin_id=_PLUGIN_ID, memory_scope_id=_SCOPE_ID,
+                mode="shared_scope",
+                app_home=str(self.home),
+                provider_plugin_id=_PLUGIN_ID,
+                memory_scope_id=_SCOPE_ID,
             )
         self.assertEqual(self._coordination_files(), ())
 
     @unittest.skipUnless(os.name == "nt", "Native Windows file custody")
     def test_windows_custody_rejects_hardlinks_and_named_streams(self):
         custody = _acquire_fence(
-            mode="shared_scope", app_home=str(self.home),
-            provider_plugin_id=_PLUGIN_ID, memory_scope_id=_SCOPE_ID,
+            mode="shared_scope",
+            app_home=str(self.home),
+            provider_plugin_id=_PLUGIN_ID,
+            memory_scope_id=_SCOPE_ID,
         )
         custody.release()
         path = next(path for path in self._coordination_files() if path.name.startswith("scope-"))
@@ -635,16 +659,20 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
         os.link(path, alias)
         with self.assertRaises(MemoryActiveGenerationFenceUnavailable):
             _acquire_fence(
-                mode="shared_scope", app_home=str(self.home),
-                provider_plugin_id=_PLUGIN_ID, memory_scope_id=_SCOPE_ID,
+                mode="shared_scope",
+                app_home=str(self.home),
+                provider_plugin_id=_PLUGIN_ID,
+                memory_scope_id=_SCOPE_ID,
             )
         alias.unlink()
         with open(str(path) + ":unexpected", "wb") as stream:
             stream.write(b"untracked")
         with self.assertRaises(MemoryActiveGenerationFenceUnavailable):
             _acquire_fence(
-                mode="shared_scope", app_home=str(self.home),
-                provider_plugin_id=_PLUGIN_ID, memory_scope_id=_SCOPE_ID,
+                mode="shared_scope",
+                app_home=str(self.home),
+                provider_plugin_id=_PLUGIN_ID,
+                memory_scope_id=_SCOPE_ID,
             )
 
     @unittest.skipUnless(

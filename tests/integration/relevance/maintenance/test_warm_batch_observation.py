@@ -18,8 +18,13 @@ class WarmBatchObservationTests(unittest.TestCase):
         case, service = self.fixture()
         before = inspect_indexes(service)
         counter = StorageVisitCounter()
-        with counter.capture(), patch.object(
-            case.resolver, "_invoke_planner", side_effect=AssertionError("warm provider callback")
+        with (
+            counter.capture(),
+            patch.object(
+                case.resolver,
+                "_invoke_planner",
+                side_effect=AssertionError("warm provider callback"),
+            ),
         ):
             self.assertEqual(inspect_indexes(service), before)
         self.assertEqual(counter.snapshot()["visits"], 1, counter.snapshot())
@@ -28,9 +33,12 @@ class WarmBatchObservationTests(unittest.TestCase):
             ScopedPermissionGrantService(
                 grants=writer.scoped_permissions, events=writer.events, transactions=writer
             ).revoke(
-                caller_plugin_id=grant.caller_plugin_id, capability_name=grant.capability_name,
-                risk_class=grant.risk_class, authority_scope_schema_id=grant.authority_scope_schema_id,
-                authority_scope_digest=grant.authority_scope_digest, actor_id="fixture.operator",
+                caller_plugin_id=grant.caller_plugin_id,
+                capability_name=grant.capability_name,
+                risk_class=grant.risk_class,
+                authority_scope_schema_id=grant.authority_scope_schema_id,
+                authority_scope_digest=grant.authority_scope_digest,
+                actor_id="fixture.operator",
             )
         counter = StorageVisitCounter()
         with counter.capture():
@@ -53,7 +61,9 @@ class WarmBatchObservationTests(unittest.TestCase):
 
     def prepared_text(self, *, texts=()):
         case, service = self.fixture(texts=texts)
-        route = self.authorization.source_coordinate.maintenance_route_digest(self.authorization.sealed_route)
+        route = self.authorization.source_coordinate.maintenance_route_digest(
+            self.authorization.sealed_route
+        )
         with service._read_storage() as storage:
             record = storage.projections.get_build_for_route(route)
         prepared = service._planner.prepare_for_record(
@@ -72,10 +82,17 @@ class WarmBatchObservationTests(unittest.TestCase):
         )
         original = SQLiteMessageRelevanceSource.get_many
         with (
-            patch.object(SQLiteMessageRelevanceSource, "get_many", autospec=True, side_effect=original) as sets,
-            patch.object(SQLiteMessageRelevanceSource, "get", side_effect=AssertionError("singleton source")),
-            patch.object(RelevanceSourceStorage, "require_message_material_authority",
-                         side_effect=AssertionError("per-message authority")),
+            patch.object(
+                SQLiteMessageRelevanceSource, "get_many", autospec=True, side_effect=original
+            ) as sets,
+            patch.object(
+                SQLiteMessageRelevanceSource, "get", side_effect=AssertionError("singleton source")
+            ),
+            patch.object(
+                RelevanceSourceStorage,
+                "require_message_material_authority",
+                side_effect=AssertionError("per-message authority"),
+            ),
         ):
             batch = service._build_batch(record=record, prepared=prepared)
         self.assertEqual(len(batch.items), 8)
@@ -125,7 +142,10 @@ class WarmBatchObservationTests(unittest.TestCase):
         with service._read_storage() as storage:
             changes = materialization._read_batch_changes(service, record, prepared, storage)
         self.assertEqual(len(changes), 66)
-        original, scalar = SQLiteStructuredContentStore.read_batch, SQLiteStructuredContentStore.read
+        original, scalar = (
+            SQLiteStructuredContentStore.read_batch,
+            SQLiteStructuredContentStore.read,
+        )
         clean = service._build_batch(record=record, prepared=prepared)
         self.assertEqual(len(clean.items), 64)
         self.assertEqual(clean.through_revision, changes[63].corpus_revision)
@@ -134,8 +154,13 @@ class WarmBatchObservationTests(unittest.TestCase):
 
             def fail_batch(store, requests, *, max_bytes, selected=selected):
                 for result in original(store, requests, max_bytes=max_bytes):
-                    yield (StructuredContentReadResult(result.request, StructuredContentReadState.INVALID)
-                           if result.request.brane_id == selected else result)
+                    yield (
+                        StructuredContentReadResult(
+                            result.request, StructuredContentReadState.INVALID
+                        )
+                        if result.request.brane_id == selected
+                        else result
+                    )
 
             def fail_scalar(store, *, brane_id, selected=selected, **values):
                 if brane_id == selected:
@@ -143,14 +168,24 @@ class WarmBatchObservationTests(unittest.TestCase):
                 return scalar(store, brane_id=brane_id, **values)
 
             for batched in (True, False):
-                with self.subTest(position=position, batched=batched), patch.object(
-                    SQLiteStructuredContentStore, "read_batch", fail_batch if batched else None,
-                ), patch.object(SQLiteStructuredContentStore, "read", scalar if batched else fail_scalar):
+                with (
+                    self.subTest(position=position, batched=batched),
+                    patch.object(
+                        SQLiteStructuredContentStore,
+                        "read_batch",
+                        fail_batch if batched else None,
+                    ),
+                    patch.object(
+                        SQLiteStructuredContentStore, "read", scalar if batched else fail_scalar
+                    ),
+                ):
                     if position == 64:
                         with self.assertRaises(ObjectStoreIntegrityError):
                             service._build_batch(record=record, prepared=prepared)
                     else:
-                        self.assertEqual(service._build_batch(record=record, prepared=prepared), clean)
+                        self.assertEqual(
+                            service._build_batch(record=record, prepared=prepared), clean
+                        )
         self.assertFalse(case.call_log.exists())
 
     def test_text_batch_rejects_missing_misaligned_or_changed_source_before_content(self):
@@ -164,6 +199,7 @@ class WarmBatchObservationTests(unittest.TestCase):
         case, service, record, prepared = self.prepared_text(texts=("Second selected message",))
         original = SQLiteMessageRelevanceSource.get_many
         for mode in ("missing", "misaligned", "changed_content"):
+
             def malformed(store, identities, *, mode=mode):
                 values = original(store, identities)
                 self.assertEqual(len(values), 2)
@@ -176,10 +212,17 @@ class WarmBatchObservationTests(unittest.TestCase):
             with (
                 self.subTest(mode=mode),
                 patch.object(SQLiteMessageRelevanceSource, "get_many", malformed),
-                patch.object(materialization.MessageContentReader, "get_bounded",
-                             side_effect=AssertionError("unvalidated body read")),
-                self.assertRaises((CoreStorageUnavailable,
-                                   materialization.RelevanceHostProjectionMaintenanceUnavailable)),
+                patch.object(
+                    materialization.MessageContentReader,
+                    "get_bounded",
+                    side_effect=AssertionError("unvalidated body read"),
+                ),
+                self.assertRaises(
+                    (
+                        CoreStorageUnavailable,
+                        materialization.RelevanceHostProjectionMaintenanceUnavailable,
+                    )
+                ),
             ):
                 service._build_batch(record=record, prepared=prepared)
         self.assertFalse(case.call_log.exists())
@@ -194,8 +237,9 @@ class WarmBatchObservationTests(unittest.TestCase):
             self.assertTrue(materialization._text_message_sources(storage.source, changes))
         for action in ("archive", "restore"):
             workers.SelectedSourcesContract.mutate(case, case.focus, action)
-            with service._read_storage() as storage, self.assertRaises(
-                materialization.RelevanceHostProjectionMaintenanceUnavailable
+            with (
+                service._read_storage() as storage,
+                self.assertRaises(materialization.RelevanceHostProjectionMaintenanceUnavailable),
             ):
                 materialization._text_message_sources(storage.source, changes)
         with service._read_storage() as storage:
@@ -207,16 +251,22 @@ class WarmBatchObservationTests(unittest.TestCase):
         # A canonical exclusion without a valid admitted transition is not an
         # empty exclusion set, even when message metadata remains unchanged.
         with case.storage.session() as session, session.transaction():
-            session.events.append(event_type=RESTORED_DELETION_EVENT, source="kernel.storage",
-                                  actor_id="local.node.operator", payload={})
+            session.events.append(
+                event_type=RESTORED_DELETION_EVENT,
+                source="kernel.storage",
+                actor_id="local.node.operator",
+                payload={},
+            )
         with service._read_storage() as storage, self.assertRaises(CoreStorageUnavailable):
             materialization._text_message_sources(storage.source, current)
         self.assertFalse(case.call_log.exists())
 
     def test_text_source_batch_keeps_per_message_content_size_bound(self):
         case, service, record, prepared = self.prepared_text(texts=("x" * 32_769,))
-        with self.assertRaisesRegex(materialization.RelevanceHostProjectionMaintenanceUnavailable,
-                                    "message exceeds embedding bounds"):
+        with self.assertRaisesRegex(
+            materialization.RelevanceHostProjectionMaintenanceUnavailable,
+            "message exceeds embedding bounds",
+        ):
             service._build_batch(record=record, prepared=prepared)
         self.assertFalse(case.call_log.exists())
 
@@ -349,7 +399,6 @@ class WarmBatchObservationTests(unittest.TestCase):
         case.setUp()
         require_record_batch_release_proof(case, revoke=True)
 
-
     def test_record_batch_rejects_missing_or_misaligned_ownership_before_materialization(self):
         from tests.integration.relevance.runtime.test_selected_record_retrieval import (
             SQLiteSelectedRecordRetrievalTests,
@@ -369,35 +418,59 @@ class WarmBatchObservationTests(unittest.TestCase):
                 original_read = materialization._read_batch_changes
                 attempted = []
 
-                def read(owner, record, prepared, storage, *, _read=original_read,
-                         _mode=mode, _attempted=attempted):
+                def read(
+                    owner,
+                    record,
+                    prepared,
+                    storage,
+                    *,
+                    _read=original_read,
+                    _mode=mode,
+                    _attempted=attempted,
+                ):
                     store_type = type(storage.source.session.ownership)
                     original_many = store_type.get_owned_many
 
                     def malformed(store, identities, principal):
                         actual = original_many(store, identities, principal)
                         _attempted.append((tuple(identities), actual))
-                        return () if _mode == "empty" else actual[:1] if _mode == "short" else actual[::-1]
+                        return (
+                            ()
+                            if _mode == "empty"
+                            else actual[:1]
+                            if _mode == "short"
+                            else actual[::-1]
+                        )
 
                     with patch.object(store_type, "get_owned_many", malformed):
                         return _read(owner, record, prepared, storage)
 
                 with (
                     patch.object(materialization, "_read_batch_changes", read),
-                    patch.object(materialization, "materialize_relevance_host_projection_batch",
-                                 wraps=materialization.materialize_relevance_host_projection_batch) as build,
+                    patch.object(
+                        materialization,
+                        "materialize_relevance_host_projection_batch",
+                        wraps=materialization.materialize_relevance_host_projection_batch,
+                    ) as build,
                     patch.object(worker_protocol, "_invoke_presealed_model_embedding") as dispatch,
                 ):
                     result = service.run_once()
                 self.assertTrue(attempted)
-                self.assertTrue(all(len(rows) == 2 and set(ids) == {
-                    first["record_id"], second["record_id"],
-                } for ids, rows in attempted))
+                self.assertTrue(
+                    all(
+                        len(rows) == 2
+                        and set(ids)
+                        == {
+                            first["record_id"],
+                            second["record_id"],
+                        }
+                        for ids, rows in attempted
+                    )
+                )
                 build.assert_not_called()
                 dispatch.assert_not_called()
                 self.assertNotEqual(str(result.state), "applied", result)
                 self.assertFalse(case.call_log.exists())
-
 
 
 def require_record_batch_release_proof(case, *, revoke=False):

@@ -25,8 +25,18 @@ def requested_reasoning_effort(context, settings):
 
 
 def send_with_image_fallback(
-    context, core_payload, native, *, alternative, image_supported, rejection, send,
-    measure, revalidate, timeout, model_revision=None,
+    context,
+    core_payload,
+    native,
+    *,
+    alternative,
+    image_supported,
+    rejection,
+    send,
+    measure,
+    revalidate,
+    timeout,
+    model_revision=None,
 ):
     """Allow one image-free alternative after a definitive model modality refusal.
 

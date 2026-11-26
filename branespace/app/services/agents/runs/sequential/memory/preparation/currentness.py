@@ -377,7 +377,9 @@ class SequentialADR121MemoryPairCurrentness:
             setattr(self, bound_name, True)
             setattr(self, wrapper_name, wrapper)
 
-    def _claim_lane(self, lane: str, wrapper: object, prepared_owner: object, *, runtime_observation=None) -> None:
+    def _claim_lane(
+        self, lane: str, wrapper: object, prepared_owner: object, *, runtime_observation=None
+    ) -> None:
         with self._lock:
             self._require_lane(lane, wrapper, prepared_owner, expected="ready")
             try:
@@ -479,8 +481,10 @@ _PAIR_AUTHORITY_SELECTORS = SequentialADR121MemoryPairCurrentness._capture_pair_
 
 def invocation_memory_selectors(memory):
     """Only a known selector reader can contribute to another owner's query."""
-    if (type(memory) is SequentialADR121MemoryPairCurrentness
-            and type(memory)._capture_pair_authority_request is _PAIR_AUTHORITY_SELECTORS):
+    if (
+        type(memory) is SequentialADR121MemoryPairCurrentness
+        and type(memory)._capture_pair_authority_request is _PAIR_AUTHORITY_SELECTORS
+    ):
         return memory._capture_pair_authority_request()
     return None
 
@@ -530,11 +534,16 @@ def mint_sequential_adr121_memory_pair_currentness(
             run_id=run_id,
             host_generation_id=host_generation_id,
         )
-        if pair_seal._inspect_agent_execution_pair_currentness(
-            app_home=resolve_home(app_home), source_roots=roots, mounted_runtime=mounted_runtime,
-            recall_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
-            observe_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
-        ) is not _MemoryOperationAuthorityInspectionState.READY:
+        if (
+            pair_seal._inspect_agent_execution_pair_currentness(
+                app_home=resolve_home(app_home),
+                source_roots=roots,
+                mounted_runtime=mounted_runtime,
+                recall_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
+                observe_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
+            )
+            is not _MemoryOperationAuthorityInspectionState.READY
+        ):
             raise ValueError
         return currentness
     except Exception:
@@ -595,7 +604,9 @@ def _mint_sequential_adr121_memory_pair_currentness_from_presealed_pair(
             host_generation_id=host_generation_id,
         )
         pair_seal._require_agent_execution_pair_custody(
-            app_home=home, source_roots=roots, mounted_runtime=mounted_runtime,
+            app_home=home,
+            source_roots=roots,
+            mounted_runtime=mounted_runtime,
             recall_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
             observe_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
         )

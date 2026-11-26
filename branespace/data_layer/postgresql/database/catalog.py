@@ -146,7 +146,7 @@ def _read_catalog(connection, *, verify_record_fields):
     views = connection.execute(
         "SELECT c.relname AS name,pg_get_viewdef(c.oid,false) AS definition "
         "FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
-        'WHERE n.nspname=%s AND c.relkind=\'v\' ORDER BY c.relname COLLATE "C"',
+        "WHERE n.nspname=%s AND c.relkind='v' ORDER BY c.relname COLLATE \"C\"",
         (namespace,),
     ).fetchall()
     # Reject object classes outside this schema's closed SQL profile, including

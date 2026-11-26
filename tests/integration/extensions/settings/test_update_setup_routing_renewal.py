@@ -180,7 +180,8 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
         saved = self.leaf.document.function_tool_bindings.bindings[0].payload
         releases = tuple(
             replace(release, runtime_artifact_revision="sha256:" + "e" * 64)
-            if release.plugin_id == saved["provider_plugin_id"] else release
+            if release.plugin_id == saved["provider_plugin_id"]
+            else release
             for release in runtime.activated_manifest_digests
         )
         self.binding.runtime = replace(runtime, activated_manifest_digests=releases)
@@ -188,20 +189,25 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
         self.assertEqual(state, "destination_tools_changed")
         self.assertEqual(affected.display_name, self.leaf.document.display_name)
         self.assertEqual(affected.repair_plugin_id, saved["provider_plugin_id"])
-        surface = {name: self.web.request[name] for name in ("authority_scope", "shell_origin", "presenter_session_id")}
+        surface = {
+            name: self.web.request[name]
+            for name in ("authority_scope", "shell_origin", "presenter_session_id")
+        }
         review = self.owner.inspect(
             profile_id=self.router.profile_id, expected_revision=self.router.revision, **surface
         )
-        destination, = review.destinations
+        (destination,) = review.destinations
         self.assertEqual(destination.reason, "routing_destination_tools_changed")
         self.assertEqual(destination.resolved.record, self.leaf)
-        self.assertEqual(self.row(self.web.review())["reason_code"], "routing_destination_tools_changed")
+        self.assertEqual(
+            self.row(self.web.review())["reason_code"], "routing_destination_tools_changed"
+        )
         self.binding.runtime = runtime
         self.assertEqual(routing_profile_availability(self.profiles, self.router), "available")
 
     def upgrade_selected_plugin(self, *, remove_projection):
         web, harness = self.web, self.web.runtime
-        binding, = self.leaf.document.function_tool_bindings.bindings
+        (binding,) = self.leaf.document.function_tool_bindings.bindings
         plugin_id = binding.payload["provider_plugin_id"]
         web.context["updated_plugin_ids"] = [plugin_id]
         for key in (web.owner(), self.key):
@@ -219,12 +225,21 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
             module = source / "runtime.py"
             lines = module.read_text().splitlines(keepends=True)
             declaration = f"'projection_id': '{binding.payload['projection_id']}'"
-            removed, = [line for line in lines if "declare_agent_tool_projection" in line and declaration in line]
+            (removed,) = [
+                line
+                for line in lines
+                if "declare_agent_tool_projection" in line and declaration in line
+            ]
             module.write_text("".join(line for line in lines if line != removed))
-        install_enable_activate_plugin(harness.home, plugin_id, harness.root, require_activated=True)
+        install_enable_activate_plugin(
+            harness.home, plugin_id, harness.root, require_activated=True
+        )
         harness.mounted = mount_plugin_runtime(
-            home=harness.home, source_roots=(harness.root,),
-            loading_result=load_plugin_runtime_providers(home=harness.home, plugin_source_roots=(harness.root,)),
+            home=harness.home,
+            source_roots=(harness.root,),
+            loading_result=load_plugin_runtime_providers(
+                home=harness.home, plugin_source_roots=(harness.root,)
+            ),
         )
         web.open_shell()
         web.context["updated_plugin_ids"] = [plugin_id]
@@ -239,9 +254,11 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
         review = web.review()
         self.assertFalse(review["setup_complete"])
         self.assertEqual(self.row(review)["reason_code"], "routing_destination_tools_changed")
-        agent, = [row for row in review["entries"] if row["owner_key"] == web.owner()]
+        (agent,) = [row for row in review["entries"] if row["owner_key"] == web.owner()]
         self.assertEqual(agent["reason_code"], "profile_binding_changed")
-        self.assertEqual(routing_profile_availability(self.profiles, self.router), "destination_tools_changed")
+        self.assertEqual(
+            routing_profile_availability(self.profiles, self.router), "destination_tools_changed"
+        )
 
         def read(path, **params):
             response = web.client.get(path, params=params, headers=web.headers)
@@ -250,12 +267,18 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
 
         path = f"{PATH}/{self.leaf.preset_id}"
         saved = read(path)
-        original, = saved["function_tool_bindings"]
-        selected_model = {key: saved[key] for key in ("execution_profile", "model_provider_id", "model_id")}
-        params = dict(**selected_model, preset_id=saved["preset_id"], preset_revision=saved["revision"])
+        (original,) = saved["function_tool_bindings"]
+        selected_model = {
+            key: saved[key] for key in ("execution_profile", "model_provider_id", "model_id")
+        }
+        params = dict(
+            **selected_model, preset_id=saved["preset_id"], preset_revision=saved["revision"]
+        )
         preview = read(OPTIONS, purpose="preview", **params)
         page = read(OPTIONS, purpose="selection", **params)
-        options = [row for row in page["options"] if row["selection_key"] == original["selection_key"]]
+        options = [
+            row for row in page["options"] if row["selection_key"] == original["selection_key"]
+        ]
         self.assertEqual(
             [row["review_digest"] for row in page["options"]],
             [row["review_digest"] for row in preview["options"]],
@@ -265,19 +288,25 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
         if remove_projection:
             self.assertEqual(options, [])
         else:
-            current, = options
+            (current,) = options
             self.assertNotEqual(current["tool_scope_digest"], original["tool_scope_digest"])
         composition = read(
             "/api/v1/agent-run-sequential-function-tool-composition-options",
             execution_profile=saved["execution_profile"],
         )
-        computer, = [
-            row for row in composition["computer_options"]
+        (computer,) = [
+            row
+            for row in composition["computer_options"]
             if row["computer_selection_id"] == saved["computer_selection_id"]
         ]
-        command = {key: value for key, value in saved.items() if key in FunctionToolPresetCreateRequest.model_fields}
+        command = {
+            key: value
+            for key, value in saved.items()
+            if key in FunctionToolPresetCreateRequest.model_fields
+        }
         command.update(
-            expected_revision=saved["revision"], computer_resource_reference=computer["resource_reference"],
+            expected_revision=saved["revision"],
+            computer_resource_reference=computer["resource_reference"],
             tool_options_snapshot_id=page["tool_options_snapshot_id"],
             tool_binding_ids=[row["binding_id"] for row in options],
         )
@@ -296,7 +325,7 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
         # Renewing the router first severs its last old-plugin dependency too.
         for key in (self.key, web.owner()):
             current = web.review()
-            entry, = [item for item in current["entries"] if item["owner_key"] == key]
+            (entry,) = [item for item in current["entries"] if item["owner_key"] == key]
             self.assertEqual(entry["state"], "eligible")
             response = web.authorize(current, key)
             self.assertEqual(response.status_code, 200, response.text)

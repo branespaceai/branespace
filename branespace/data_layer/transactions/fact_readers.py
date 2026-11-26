@@ -30,9 +30,13 @@ MAX_FACT_ROWS = 4096
 _DIALECTS = ("sqlite", "postgresql", "mysql", "oracle", "sqlserver")
 _ORACLE_LOB_SELECTORS = (
     "usage_requested",
-    "operation_source_authority_id", "operation_source_corpus_id", "operation_source_plugin_id",
-    "planning_promoted_source_authority_id", "planning_promoted_source_corpus_id",
-    "planning_promoted_source_plugin_id", "planning_promoted_provider_id",
+    "operation_source_authority_id",
+    "operation_source_corpus_id",
+    "operation_source_plugin_id",
+    "planning_promoted_source_authority_id",
+    "planning_promoted_source_corpus_id",
+    "planning_promoted_source_plugin_id",
+    "planning_promoted_provider_id",
     "planning_promoted_provider_plugin_id",
     *("operation_grant_" + name for name in GRANT_KEYS),
     *("retention_grant_" + name for name in GRANT_KEYS),
@@ -46,6 +50,7 @@ class FactRowsExceeded(ValueError):
 @dataclass(frozen=True, slots=True)
 class _FixedReadEntry:
     """One native entry already checked by a private callback-free read owner."""
+
     transactions: object
     components: object
     witness: object
@@ -132,8 +137,13 @@ class FactComponents:
         self.head_parts = heads.fact_revision_query_parts
         # Native grant extraction is resolved only for an ordinary grant read.
         self.grants = grants
-        prefix = {"sqlite": "SQLite", "postgresql": "PostgreSQL", "mysql": "MySQL",
-                  "oracle": "Oracle", "sqlserver": "SQLServer"}[dialect]
+        prefix = {
+            "sqlite": "SQLite",
+            "postgresql": "PostgreSQL",
+            "mysql": "MySQL",
+            "oracle": "Oracle",
+            "sqlserver": "SQLServer",
+        }[dialect]
         self.pair_readers = (
             getattr(changes, prefix + "ProfilePreparationSessionReader"),
             getattr(grants, prefix + "ScopedPermissionGrantStore"),
@@ -142,18 +152,36 @@ class FactComponents:
         self.preparation_read = self.pair_readers[0].read
         self.statements = statements
         self.clock = clock_components(dialect)
-        self._clock_program = (self.clock, self.read.__func__,
-            None if statements is None else statements.rows, statement, cursor_records)
+        self._clock_program = (
+            self.clock,
+            self.read.__func__,
+            None if statements is None else statements.rows,
+            statement,
+            cursor_records,
+        )
         from branespace.data_layer.authorization_journal.resource import permissions
         from branespace.data_layer.transactions import admission, query_parts
         from branespace.data_layer.transactions.canonical_commands import (
             capture_command_implementations,
         )
 
-        self._reader_bindings = ImplementationBindings(binding for module in (
-            history, identity, heads, grants, plugins, settings, changes, query_parts, admission, permissions,
-            *((statements,) if statements else ()),
-        ) for binding in capture_command_implementations(vars(module)))
+        self._reader_bindings = ImplementationBindings(
+            binding
+            for module in (
+                history,
+                identity,
+                heads,
+                grants,
+                plugins,
+                settings,
+                changes,
+                query_parts,
+                admission,
+                permissions,
+                *((statements,) if statements else ()),
+            )
+            for binding in capture_command_implementations(vars(module))
+        )
         self._reader_fields = tuple(vars(self).items())
 
     def read(self, connection, sql, parameters):
@@ -161,9 +189,13 @@ class FactComponents:
             options = {}
             if self.dialect == "oracle":
                 options["clob_parameters"] = tuple(
-                    name for name in parameters
-                    if (name in _ORACLE_LOB_SELECTORS or name.startswith("authority_grant_")
-                        and any(name.endswith("_grant_" + key) for key in GRANT_KEYS))
+                    name
+                    for name in parameters
+                    if (
+                        name in _ORACLE_LOB_SELECTORS
+                        or name.startswith("authority_grant_")
+                        and any(name.endswith("_grant_" + key) for key in GRANT_KEYS)
+                    )
                     if isinstance(parameters.get(name), str)
                     and len(parameters[name].encode("utf-8")) > 4000
                 )
@@ -195,13 +227,17 @@ def fixed_fact_program(components):
         command_implementations_current,
     )
 
-    return (type(components) is FactComponents
-            and all(vars(FactComponents).get(name) is value for name, value in _FACT_COMPONENT_PROGRAM)
-            and getattr(components.read, "__self__", None) is components
-            and getattr(components.read, "__func__", None) is components._clock_program[1]
-            and all(getattr(components, name, None) is value for name, value in components._reader_fields)
-            and all(globals().get(name) is value for name, value in _FACT_READER_PROGRAM)
-            and command_implementations_current(components._reader_bindings))
+    return (
+        type(components) is FactComponents
+        and all(vars(FactComponents).get(name) is value for name, value in _FACT_COMPONENT_PROGRAM)
+        and getattr(components.read, "__self__", None) is components
+        and getattr(components.read, "__func__", None) is components._clock_program[1]
+        and all(
+            getattr(components, name, None) is value for name, value in components._reader_fields
+        )
+        and all(globals().get(name) is value for name, value in _FACT_READER_PROGRAM)
+        and command_implementations_current(components._reader_bindings)
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,7 +257,8 @@ def clock_components(dialect):
     location = "transactions" if dialect in ("sqlite", "postgresql") else "database"
     native = import_module(f"branespace.data_layer.{dialect}.{location}.change_tracking")
     return ClockComponents(
-        native.revision_query_parts, native.decode_revision,
+        native.revision_query_parts,
+        native.decode_revision,
         getattr(native, "revision_witness", None),
         getattr(native, "require_revision_witness", None),
         getattr(native, "change_tracking_eligible", None),
@@ -259,8 +296,9 @@ def _require_clock_witness(session, components, witness):
         components.clock.require_witness(session._connection, session.transactions, witness)
 
 
-def closed_payload_rows(session, components, history, parts, *, previous_clock, maximum_rows, cursor=None,
-                        retain=True):
+def closed_payload_rows(
+    session, components, history, parts, *, previous_clock, maximum_rows, cursor=None, retain=True
+):
     """Observe either the retained clock or its replacement rows in the same native SELECT."""
     from branespace.data_layer.transactions.admission import require_observation
     from branespace.data_layer.transactions.query_parts import conditional_clock_parts
@@ -270,10 +308,17 @@ def closed_payload_rows(session, components, history, parts, *, previous_clock, 
     if (retaining and not eligible) or (previous_clock is not None and not retaining):
         return NotImplemented
     if retaining:
-        parts = conditional_clock_parts(components.clock.parts(), parts, previous_clock, dialect=components.dialect)
+        parts = conditional_clock_parts(
+            components.clock.parts(), parts, previous_clock, dialect=components.dialect
+        )
     rows = admitted_records(
-        components, history=history, parts=parts, cursor=cursor, maximum_rows=maximum_rows,
-        independent_owners=True, read=lambda sql, values: components.read(session._connection, sql, values),
+        components,
+        history=history,
+        parts=parts,
+        cursor=cursor,
+        maximum_rows=maximum_rows,
+        independent_owners=True,
+        read=lambda sql, values: components.read(session._connection, sql, values),
     )
     _require_clock_witness(session, components, witness)
     storage, committed, payload = [], [], []
@@ -286,7 +331,12 @@ def closed_payload_rows(session, components, history, parts, *, previous_clock, 
         else:
             payload.append(row)
     revision = session._expected_revision
-    pins = dict(expected_identity=history.identity, expected_revision=revision, expected_history=history, cursor=cursor)
+    pins = dict(
+        expected_identity=history.identity,
+        expected_revision=revision,
+        expected_history=history,
+        cursor=cursor,
+    )
     if components.dialect != "sqlite":
         pins["expected_store_id"] = session._expected_store_id
     observation = components.storage_decode(storage, **pins)
@@ -304,15 +354,22 @@ def _current_clock(session, components, *, eligible):
 
     history, revision = session._expected_history, session._expected_revision
     connection, clock = session._connection, components.clock
-    records = admitted_records(components,
-        read=lambda sql, values: components.read(connection, sql, values), history=history,
-        parts=(clock.parts(),) if eligible else (), maximum_rows=MAX_FACT_ROWS)
+    records = admitted_records(
+        components,
+        read=lambda sql, values: components.read(connection, sql, values),
+        history=history,
+        parts=(clock.parts(),) if eligible else (),
+        maximum_rows=MAX_FACT_ROWS,
+    )
     admission, committed = [], []
     for record in records:
         (committed if record["record_role"] == "committed_change" else admission).append(record)
     observation = components.storage_decode(
-        tuple(admission), expected_identity=history.identity,
-        expected_revision=revision, expected_history=history, cursor=None,
+        tuple(admission),
+        expected_identity=history.identity,
+        expected_revision=revision,
+        expected_history=history,
+        cursor=None,
     )
     require_observation(observation, identity=history.identity, revision=revision, history=history)
     verify_structure = getattr(session.transactions, "_require_structure_revision", None)
@@ -333,14 +390,20 @@ def probe_currentness(provider, request, *, dialect):
     attribute = {"mysql": "resources", "sqlserver": "connections"}.get(dialect, "connection_owner")
     selected = getattr(provider, attribute)
     components = (
-        installed_fact_components(dialect) if selected is None else
-        selected.fact_retention.components(dialect, lambda: installed_fact_components(dialect))
+        installed_fact_components(dialect)
+        if selected is None
+        else selected.fact_retention.components(dialect, lambda: installed_fact_components(dialect))
     )
     with closed_read_phase(provider, expected_history=history) as owner:
         if (
-            type(owner) is not DeferredStorageSession or owner._closed
-            or owner._entered or owner._used or owner._refresh_only or owner._source_only
-            or owner._resource_only or owner._thread != get_ident()
+            type(owner) is not DeferredStorageSession
+            or owner._closed
+            or owner._entered
+            or owner._used
+            or owner._refresh_only
+            or owner._source_only
+            or owner._resource_only
+            or owner._thread != get_ident()
         ):
             raise TransactionScopeError("Current facts require a fresh native owner.")
         session, proof = owner._session, owner._session._idle_proof
@@ -383,7 +446,8 @@ def read_committed_revision(session, *, dialect):
         raise TransactionScopeError("Retained facts require a readonly native phase.")
     phase = session.transactions._storage_phase
     if phase is not None and (
-        type(phase) is not StorageObservationPhase or phase.session is not session
+        type(phase) is not StorageObservationPhase
+        or phase.session is not session
         or phase.scope is not None
     ):
         raise TransactionScopeError("Committed clock belongs to another read phase.")
@@ -392,24 +456,43 @@ def read_committed_revision(session, *, dialect):
         components = installed_fact_components(dialect)
     if components.dialect != dialect:
         raise TransactionScopeError("Committed clock belongs to another adapter.")
-    fixed = (phase is not None and type(components) is FactComponents
+    fixed = (
+        phase is not None
+        and type(components) is FactComponents
         and getattr(components.read, "__self__", None) is components
         and components.clock == clock_components(dialect)
-        and components._clock_program == (components.clock, getattr(components.read, "__func__", None),
-            None if components.statements is None else components.statements.rows, statement, cursor_records))
+        and components._clock_program
+        == (
+            components.clock,
+            getattr(components.read, "__func__", None),
+            None if components.statements is None else components.statements.rows,
+            statement,
+            cursor_records,
+        )
+    )
     lease = getattr(session._connection, "_lease", None)
-    changes = (getattr(session.transactions, "_local_changes", None) if lease is None else lease._owner.changes)
+    changes = (
+        getattr(session.transactions, "_local_changes", None)
+        if lease is None
+        else lease._owner.changes
+    )
     structure = None if changes is None else changes.structure_generation
     # An unchanged callback checkpoint does not change this immutable snapshot.
     # Keep its native witness, exact reader program and structure in the key;
     # callback guards still run and reject a changed owner before reuse.
-    key = None if not fixed else (phase.read_checkpoint(None), components,
-                                  components.clock, components.read, structure)
+    key = (
+        None
+        if not fixed
+        else (phase.read_checkpoint(None), components, components.clock, components.read, structure)
+    )
     retained = None if phase is None else getattr(phase, "_committed_clock", None)
     if fixed and retained is not None and retained[0] == key:
         return retained[1]
-    original = ((phase.read_checkpoint(None) if fixed else phase.checkpoint(None))
-                if phase is not None else session.transactions._observation_witness())
+    original = (
+        (phase.read_checkpoint(None) if fixed else phase.checkpoint(None))
+        if phase is not None
+        else session.transactions._observation_witness()
+    )
     if original is None:
         return None
     if fixed:
@@ -425,6 +508,7 @@ def read_committed_revision(session, *, dialect):
         eligible = components.clock.eligible(session._connection)
     if not eligible:
         return None
+
     def acquire():
         sql, parameters = statement((components.clock.parts(),), dialect=dialect, maximum_rows=1)
         return components.clock.decode(components.read(session._connection, sql, parameters))
@@ -476,9 +560,13 @@ def scoped_grant_components(store, dialect):
     phase = store._transactions._storage_phase
     grants = phase.session.scoped_permissions
     components = installed_fact_components(dialect)
-    if (type(grants) is components.pair_readers[1] and grants._connection is store._connection
-            and grants._transactions is store._transactions and fixed_fact_program(components)
-            and command_implementations_current((), participants=(grants,))):
+    if (
+        type(grants) is components.pair_readers[1]
+        and grants._connection is store._connection
+        and grants._transactions is store._transactions
+        and fixed_fact_program(components)
+        and command_implementations_current((), participants=(grants,))
+    ):
         return components
     return None
 
@@ -490,9 +578,17 @@ def scoped_grant_parts(selectors, components):
         raw = components.grants.current_grant_query_parts(selector)
         # Some original grant owners use positional SELECT aliases. The composed
         # owner plans require these fixed semantic names explicitly.
-        raw = (raw[0], [key.replace("SELECT 'operation_grant','1',NULL",
-            "SELECT 'operation_grant' AS record_role,'1' AS record_key,NULL AS record_position")
-            for key in raw[1]], *raw[2:])
+        raw = (
+            raw[0],
+            [
+                key.replace(
+                    "SELECT 'operation_grant','1',NULL",
+                    "SELECT 'operation_grant' AS record_role,'1' AS record_key,NULL AS record_position",
+                )
+                for key in raw[1]
+            ],
+            *raw[2:],
+        )
         parts.append(_authority_rename(raw, "operation_", f"authority_grant_{index}_"))
     return tuple(parts)
 
@@ -504,11 +600,19 @@ def decode_scoped_grants(selectors, grouped, components):
     for index, selector in enumerate(selectors):
         prefix = f"authority_grant_{index}_"
         rows = grouped.pop(prefix + "grant", [])
-        canonical = [{key.replace(prefix, "operation_", 1): value for key, value in row.items()
-                      if key.startswith(prefix) or key.startswith("record_")} for row in rows]
+        canonical = [
+            {
+                key.replace(prefix, "operation_", 1): value
+                for key, value in row.items()
+                if key.startswith(prefix) or key.startswith("record_")
+            }
+            for row in rows
+        ]
         for row in canonical:
             row["record_role"] = "operation_grant"
-        record, revision = components.grants.decode_current_grant_records(tuple(canonical), selector)
+        record, revision = components.grants.decode_current_grant_records(
+            tuple(canonical), selector
+        )
         grants.append(RuntimeScopedGrantFacts(selector, record, revision))
     return tuple(grants)
 
@@ -530,23 +634,43 @@ def runtime_authority_payload_parts(request, *, components):
         parts.append(_authority_settings_parts(plugin_id, index, dialect=dialect))
     if request.permission_request is not None:
         selected = request.permission_request
-        bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else (
-            lambda name: "%(" + name + ")s"
+        bind = (
+            (lambda name: ":" + name)
+            if dialect in ("sqlite", "oracle")
+            else (lambda name: "%(" + name + ")s")
         )
-        parts.append(permissions.query_parts(selected.caller_plugin_id, selected.capability_name,
-            bind=bind, dialect=dialect))
+        parts.append(
+            permissions.query_parts(
+                selected.caller_plugin_id, selected.capability_name, bind=bind, dialect=dialect
+            )
+        )
     if dialect == "postgresql":
         # A payload-only chunk can start with several NULL scalar positions
         # before an ordinary-grant ordinal. PostgreSQL otherwise resolves the
         # early UNION to text, then refuses its later bigint participant.
-        parts = [(part[0], [key.replace("NULL AS record_position",
-            "CAST(NULL AS bigint) AS record_position") for key in part[1]], *part[2:])
-            for part in parts]
+        parts = [
+            (
+                part[0],
+                [
+                    key.replace(
+                        "NULL AS record_position", "CAST(NULL AS bigint) AS record_position"
+                    )
+                    for key in part[1]
+                ],
+                *part[2:],
+            )
+            for part in parts
+        ]
     return tuple(parts)
 
 
 def decode_runtime_authority_records(
-    request, records, observations, *, components, permission_store=None,
+    request,
+    records,
+    observations,
+    *,
+    components,
+    permission_store=None,
 ):
     """Decode raw rows plus already checked admission evidence; no native calls.
 
@@ -564,10 +688,9 @@ def decode_runtime_authority_records(
     if type(request) is not RuntimeAuthorityRequest:
         raise ValueError("Runtime authority requires exact selectors.")
     request.__post_init__()
-    if (
-        len(observations) != len(request.runtime_cursors)
-        or any(type(value) is not CurrentStorageObservation or value.history != request.history
-               for value in observations)
+    if len(observations) != len(request.runtime_cursors) or any(
+        type(value) is not CurrentStorageObservation or value.history != request.history
+        for value in observations
     ):
         raise TransactionScopeError("Runtime authority has incomplete admission evidence.")
     dialect = components.dialect
@@ -577,24 +700,49 @@ def decode_runtime_authority_records(
     for row in records:
         grouped.setdefault(row["record_role"], []).append(row)
     grants = decode_scoped_grants(request.scoped_grants, grouped, components)
-    settings = tuple((plugin_id, _authority_settings_decode(
-        grouped.pop(f"authority_settings_{index}_row", []), plugin_id, index, dialect=dialect,
-    )) for index, plugin_id in enumerate(request.settings_plugin_ids))
+    settings = tuple(
+        (
+            plugin_id,
+            _authority_settings_decode(
+                grouped.pop(f"authority_settings_{index}_row", []),
+                plugin_id,
+                index,
+                dialect=dialect,
+            ),
+        )
+        for index, plugin_id in enumerate(request.settings_plugin_ids)
+    )
     identity = None
     if request.include_identity:
-        rows = [row for role in tuple(grouped) if role.startswith("identity_")
-                for row in grouped.pop(role)]
+        rows = [
+            row
+            for role in tuple(grouped)
+            if role.startswith("identity_")
+            for row in grouped.pop(role)
+        ]
         identity = components.identity_decode(tuple(rows))
     ordinary = None
     if request.permission_request is not None:
-        ordinary = permissions.decode_records(grouped.pop("permission_facts", []), permission_store,
-            request.permission_request.caller_plugin_id, request.permission_request.capability_name,
-            dialect=dialect)
+        ordinary = permissions.decode_records(
+            grouped.pop("permission_facts", []),
+            permission_store,
+            request.permission_request.caller_plugin_id,
+            request.permission_request.capability_name,
+            dialect=dialect,
+        )
     if grouped:
         raise ValueError("Runtime authority returned unexpected facts.")
-    return RuntimeAuthorityFacts(request, tuple(
-        ProfilePreparationChanges(value.cursor, frozenset(), False, None) for value in observations
-    ), settings, tuple(grants), ordinary, identity)
+    return RuntimeAuthorityFacts(
+        request,
+        tuple(
+            ProfilePreparationChanges(value.cursor, frozenset(), False, None)
+            for value in observations
+        ),
+        settings,
+        tuple(grants),
+        ordinary,
+        identity,
+    )
 
 
 def require_runtime_frontiers(additional, evidence, observation):
@@ -602,13 +750,27 @@ def require_runtime_frontiers(additional, evidence, observation):
     from branespace.data_layer.transactions.query_parts import unchanged_preparation_frontiers
     from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
-    if not unchanged_preparation_frontiers(additional, evidence, observation, namespace="authority_cursor"):
+    if not unchanged_preparation_frontiers(
+        additional, evidence, observation, namespace="authority_cursor"
+    ):
         raise CoreStorageUnavailable("Current storage admission is unavailable or changed.")
     for row in evidence:
         prefix = row["record_role"].removesuffix("row")
         if row[prefix + "sequence"] is not None:
-            read_stored_event({name: row[prefix + name] for name in
-                ("sequence", "id", "event_type", "source", "actor_id", "payload_json", "created_at")})
+            read_stored_event(
+                {
+                    name: row[prefix + name]
+                    for name in (
+                        "sequence",
+                        "id",
+                        "event_type",
+                        "source",
+                        "actor_id",
+                        "payload_json",
+                        "created_at",
+                    )
+                }
+            )
 
 
 def runtime_authority_inputs(session, request, components, parts, *, independent_owners=False):
@@ -619,6 +781,7 @@ def runtime_authority_inputs(session, request, components, parts, *, independent
     dialect = components.dialect
     cursors = tuple(dict.fromkeys(request.runtime_cursors))
     payloads = list(parts)
+
     def read(sql, values):
         return components.read(session._connection, sql, values)
 
@@ -629,7 +792,8 @@ def runtime_authority_inputs(session, request, components, parts, *, independent
 
     observation = (
         observed_preparation_cursor(session.preparation_changes)
-        if type(session.transactions._storage_phase) is StorageObservationPhase else None
+        if type(session.transactions._storage_phase) is StorageObservationPhase
+        else None
     )
     if observation is not None and (
         observation.history != request.history or observation.revision != session._expected_revision
@@ -639,34 +803,69 @@ def runtime_authority_inputs(session, request, components, parts, *, independent
     # The publication entry decoded its pinned event and checked the full
     # runtime suffix in this snapshot. Keep the other (possibly older) pins.
     phase = session.transactions._storage_phase
-    if observation is not None and type(phase) is StorageObservationPhase and phase._entry_visit is observation:
+    if (
+        observation is not None
+        and type(phase) is StorageObservationPhase
+        and phase._entry_visit is observation
+    ):
         entry = getattr(phase, "_runtime_cursor", None)
         if observation.visit_runtime is not None or observation.visit_profile is not None:
-            cursors = tuple(cursor for cursor in cursors
-                           if cursor not in (observation.visit_runtime, observation.visit_profile))
-        if (entry is not None and phase.scope is None and entry[0] is session.preparation_changes
-                and entry[1] is observation):
+            cursors = tuple(
+                cursor
+                for cursor in cursors
+                if cursor not in (observation.visit_runtime, observation.visit_profile)
+            )
+        if (
+            entry is not None
+            and phase.scope is None
+            and entry[0] is session.preparation_changes
+            and entry[1] is observation
+        ):
             cursors = tuple(cursor for cursor in cursors if cursor != entry[2])
     first = 0 if observation is not None else 1
     for offset in range(first, max(first + 1, len(cursors)), 8):
-        additional = tuple((cursor, True) for cursor in cursors[offset:offset + 8])
-        frontiers = tuple(preparation_frontier_part(cursor, i, runtime_only=True,
-            dialect=dialect, namespace="authority_cursor", full_event=True)
-            for i, (cursor, _) in enumerate(additional))
+        additional = tuple((cursor, True) for cursor in cursors[offset : offset + 8])
+        frontiers = tuple(
+            preparation_frontier_part(
+                cursor,
+                i,
+                runtime_only=True,
+                dialect=dialect,
+                namespace="authority_cursor",
+                full_event=True,
+            )
+            for i, (cursor, _) in enumerate(additional)
+        )
         count = min(16 - len(frontiers), len(payloads))
         batch = (*frontiers, *payloads[:count])
         del payloads[:count]
         if not batch and observation is not None:
             continue
         if observation is None:
-            rows = admitted_records(components, read=read, history=request.history, cursor=cursors[0],
-                                    parts=batch, maximum_rows=MAX_FACT_ROWS, independent_owners=independent_owners)
-            observation = components.storage_decode(rows, expected_identity=request.history.identity,
-                expected_revision=session._expected_revision, expected_history=request.history, cursor=cursors[0])
+            rows = admitted_records(
+                components,
+                read=read,
+                history=request.history,
+                cursor=cursors[0],
+                parts=batch,
+                maximum_rows=MAX_FACT_ROWS,
+                independent_owners=independent_owners,
+            )
+            observation = components.storage_decode(
+                rows,
+                expected_identity=request.history.identity,
+                expected_revision=session._expected_revision,
+                expected_history=request.history,
+                cursor=cursors[0],
+            )
             require_physical_schema(session._connection, observation)
         else:
-            sql, values = statement(batch, dialect=dialect, maximum_rows=MAX_FACT_ROWS,
-                                    independent_owners=independent_owners)
+            sql, values = statement(
+                batch,
+                dialect=dialect,
+                maximum_rows=MAX_FACT_ROWS,
+                independent_owners=independent_owners,
+            )
             rows = read(sql, values)
         evidence = []
         for row in rows:
@@ -678,8 +877,12 @@ def runtime_authority_inputs(session, request, components, parts, *, independent
         if additional:
             require_runtime_frontiers(additional, evidence, observation)
     for offset in range(0, len(payloads), 16):
-        sql, values = statement(payloads[offset:offset + 16], dialect=dialect, maximum_rows=MAX_FACT_ROWS,
-                                independent_owners=independent_owners)
+        sql, values = statement(
+            payloads[offset : offset + 16],
+            dialect=dialect,
+            maximum_rows=MAX_FACT_ROWS,
+            independent_owners=independent_owners,
+        )
         records.extend(read(sql, values))
     return records, (observation,) * len(request.runtime_cursors)
 
@@ -711,33 +914,52 @@ def _runtime_authority_records(session, request, *, dialect, scope=None):
         parts = runtime_authority_payload_parts(selected, components=components)
         records, observations = runtime_authority_inputs(session, selected, components, parts)
         return decode_runtime_authority_records(
-            selected, records, observations, components=components, permission_store=session.permissions,
+            selected,
+            records,
+            observations,
+            components=components,
+            permission_store=session.permissions,
         )
 
     phase = getattr(session.transactions, "_storage_phase", None)
-    if (scope is None and type(phase) is StorageObservationPhase and phase.scope is None and phase.session is session
-            and request.scoped_grants and type(session.scoped_permissions) is components.pair_readers[1]
-            and fixed_fact_program(components)):
+    if (
+        scope is None
+        and type(phase) is StorageObservationPhase
+        and phase.scope is None
+        and phase.session is session
+        and request.scoped_grants
+        and type(session.scoped_permissions) is components.pair_readers[1]
+        and fixed_fact_program(components)
+    ):
         # Admission, Context and model owners may ask for overlapping sets on
         # this one snapshot. Each still checks its own policy after acquisition.
         result = None
+
         def acquire_missing(selectors):
             nonlocal result
             result = acquire(replace(request, scoped_grants=selectors))
             return tuple((fact.record, fact.event_revision) for fact in result.scoped_grants)
 
-        pairs = read_observed_set(session.scoped_permissions, participant="scoped_permissions",
-                                  keys=request.scoped_grants, read=acquire_missing)
+        pairs = read_observed_set(
+            session.scoped_permissions,
+            participant="scoped_permissions",
+            keys=request.scoped_grants,
+            read=acquire_missing,
+        )
         if result is None:
             result = acquire(replace(request, scoped_grants=()))
-        result = replace(result, request=request, scoped_grants=tuple(
-            RuntimeScopedGrantFacts(selector, record, revision)
-            for selector, (record, revision) in zip(request.scoped_grants, pairs, strict=True)))
+        result = replace(
+            result,
+            request=request,
+            scoped_grants=tuple(
+                RuntimeScopedGrantFacts(selector, record, revision)
+                for selector, (record, revision) in zip(request.scoped_grants, pairs, strict=True)
+            ),
+        )
     else:
         result = acquire(request)
     session._require_read_participants()
     return result
-
 
 
 def acquire_permission_admission(provider, request, *, dialect):
@@ -750,8 +972,11 @@ def acquire_permission_admission(provider, request, *, dialect):
     """
     from branespace.kernel.ports.governance.authority_storage import RuntimeAuthorityRequest
 
-    if (type(request) is not RuntimeAuthorityRequest or request.permission_request is None
-            or request.scoped_grants):
+    if (
+        type(request) is not RuntimeAuthorityRequest
+        or request.permission_request is None
+        or request.scoped_grants
+    ):
         raise ValueError("Permission admission requires exact bounded selectors.")
     return _closed_grant_admission(provider, request, dialect=dialect)
 
@@ -793,32 +1018,56 @@ def host_preparation_frontiers(provider, history, frontiers, *, dialect):
 
     history = read_history_pin(provider.expected_history, history)
     components = closed_components(provider, dialect)
-    if (type(frontiers) is not tuple or not 1 <= len(frontiers) <= 8
-            or any(type(item) is not tuple or len(item) != 2 or type(item[0]) is not ProfilePreparationChangeCursor
-                   or type(item[1]) is not bool for item in frontiers) or not fixed_fact_program(components)):
+    if (
+        type(frontiers) is not tuple
+        or not 1 <= len(frontiers) <= 8
+        or any(
+            type(item) is not tuple
+            or len(item) != 2
+            or type(item[0]) is not ProfilePreparationChangeCursor
+            or type(item[1]) is not bool
+            for item in frontiers
+        )
+        or not fixed_fact_program(components)
+    ):
         return NotImplemented
     with closed_fact_session(provider, history, components) as session:
         reader = session.preparation_changes
-        if (type(reader) is not components.pair_readers[0] or reader._connection is not session._connection
-                or reader._transactions is not session.transactions
-                or getattr(reader.read, "__func__", None) is not components.preparation_read):
+        if (
+            type(reader) is not components.pair_readers[0]
+            or reader._connection is not session._connection
+            or reader._transactions is not session.transactions
+            or getattr(reader.read, "__func__", None) is not components.preparation_read
+        ):
             return NotImplemented
         lease = getattr(session._connection, "_lease", None)
-        changes = getattr(session.transactions, "_local_changes", None) if lease is None else lease._owner.changes
+        changes = (
+            getattr(session.transactions, "_local_changes", None)
+            if lease is None
+            else lease._owner.changes
+        )
         generation = None if changes is None else changes.prompt_generation
-        parts = tuple(preparation_frontier_part(cursor, index, runtime_only=runtime_only, dialect=dialect,
-                                                namespace="host_runtime")
-                      for index, (cursor, runtime_only) in enumerate(frontiers))
-        acquired = closed_payload_rows(session, components, history, parts,
-                                       previous_clock=None, maximum_rows=MAX_FACT_ROWS)
+        parts = tuple(
+            preparation_frontier_part(
+                cursor, index, runtime_only=runtime_only, dialect=dialect, namespace="host_runtime"
+            )
+            for index, (cursor, runtime_only) in enumerate(frontiers)
+        )
+        acquired = closed_payload_rows(
+            session, components, history, parts, previous_clock=None, maximum_rows=MAX_FACT_ROWS
+        )
         if acquired is NotImplemented:
             return NotImplemented
         observation, clock, rows = acquired
-        if not unchanged_preparation_frontiers(frontiers, tuple(rows), observation, namespace="host_runtime"):
+        if not unchanged_preparation_frontiers(
+            frontiers, tuple(rows), observation, namespace="host_runtime"
+        ):
             return NotImplemented
         proof = None
         if clock is not None and generation is not None and changes.prompt_generation == generation:
-            proof = prompt_database_observation(observation.history, observation.revision, clock, changes, generation)
+            proof = prompt_database_observation(
+                observation.history, observation.revision, clock, changes, generation
+            )
         result = ProfilePreparationChanges(observation.cursor, frozenset(), False, None)
     return result, proof
 
@@ -836,7 +1085,10 @@ def _closed_grant_admission(provider, request, *, dialect, context=None, graph_a
     if request.scoped_grants and not fixed_fact_program(components):
         return NotImplemented
     with closed_fact_session(provider, history, components) as session:
-        if request.scoped_grants and type(session.scoped_permissions) is not components.pair_readers[1]:
+        if (
+            request.scoped_grants
+            and type(session.scoped_permissions) is not components.pair_readers[1]
+        ):
             return NotImplemented
         if context is None:
             return _runtime_authority_records(session, request, dialect=dialect)
@@ -854,8 +1106,12 @@ def decode_heads(records, *, identity=False, grant=None):
     groups = {}
     for row in records:
         role = row["record_role"]
-        if (role not in expected or role in groups or row["record_key"] != "1"
-                or row["record_position"] is not None):
+        if (
+            role not in expected
+            or role in groups
+            or row["record_key"] != "1"
+            or row["record_position"] is not None
+        ):
             raise ValueError("Retained fact heads are missing or ambiguous.")
         groups[role] = row
     if set(groups) != expected:
@@ -877,8 +1133,10 @@ def decode_heads(records, *, identity=False, grant=None):
             if any(value is not None for value in stored):
                 raise ValueError("Retained grant head is incomplete.")
         else:
-            wanted = tuple(grant.risk_class.value if name == "risk_class" else getattr(grant, name)
-                           for name in GRANT_KEYS)
+            wanted = tuple(
+                grant.risk_class.value if name == "risk_class" else getattr(grant, name)
+                for name in GRANT_KEYS
+            )
             if stored != wanted:
                 raise ValueError("Retained grant head belongs to another exact selector.")
             grant_head = revision(row["retention_grant_revision"]), invalid
@@ -915,7 +1173,8 @@ def _bound(store):
         return None
     scope, session, components = binding
     if store._connection is not session._connection or not any(
-        getattr(session, name, None) is store for name in ("local_identity", "scoped_permissions", "settings")
+        getattr(session, name, None) is store
+        for name in ("local_identity", "scoped_permissions", "settings")
     ):
         raise TransactionScopeError("Retained fact participant belongs to another session.")
     session._require_read_participants()
@@ -935,7 +1194,9 @@ def retained_snapshot_active(session):
     scope = transactions._scope
     checked = getattr(session, "_checked_admission", None)
     return scope is not None and (
-        isinstance(checked, tuple) and checked and checked[0] is scope
+        isinstance(checked, tuple)
+        and checked
+        and checked[0] is scope
         or getattr(session, "_fact_admitted_scope", None) is scope
     )
 
@@ -960,8 +1221,12 @@ def read_retained_identity(store, *, read):
 
     phase = getattr(store._transactions, "_storage_phase", None)
     if type(phase) is StorageObservationPhase:
-        return read_observed_record(store, participant="local_identity", key=("retained_identity",),
-                                    read=lambda: _acquire_retained_identity(store, binding))
+        return read_observed_record(
+            store,
+            participant="local_identity",
+            key=("retained_identity",),
+            read=lambda: _acquire_retained_identity(store, binding),
+        )
     return _acquire_retained_identity(store, binding)
 
 
@@ -974,10 +1239,14 @@ def _acquire_retained_identity(store, binding):
         heads = observed_visit_heads(store, "local_identity")
         if heads is not None and heads[0] is not None and known.head == (heads[0],):
             return known.value
-    sql, parameters = statement((
-        components.head_parts(identity=True),
-        components.identity_parts(known_revision=-1 if known is None else known.head[0]),
-    ), dialect=components.dialect, maximum_rows=MAX_FACT_ROWS)
+    sql, parameters = statement(
+        (
+            components.head_parts(identity=True),
+            components.identity_parts(known_revision=-1 if known is None else known.head[0]),
+        ),
+        dialect=components.dialect,
+        maximum_rows=MAX_FACT_ROWS,
+    )
     rows = components.read(store._connection, sql, parameters)
     heads = [row for row in rows if row["record_role"].startswith("retention_")]
     payload = [row for row in rows if not row["record_role"].startswith("retention_")]
@@ -1028,8 +1297,12 @@ def read_retained_grant(store, grant, *, read):
     if phase is not None and (type(phase) is StorageObservationPhase or phase.scope is None):
         if type(phase) is not StorageObservationPhase or phase.session is not session:
             raise TransactionScopeError("Scoped grant observation belongs to another phase.")
-        return read_observed_record(store, participant="scoped_permissions", key=grant,
-                                    read=lambda: _acquire_retained_grant(store, grant, binding))
+        return read_observed_record(
+            store,
+            participant="scoped_permissions",
+            key=grant,
+            read=lambda: _acquire_retained_grant(store, grant, binding),
+        )
     return _acquire_retained_grant(store, grant, binding)
 
 
@@ -1046,16 +1319,23 @@ def _acquire_retained_grant(store, grant, binding):
     if grant in current:
         return current[grant]
     known = scope.known(grant)
-    sql, parameters = statement((
-        components.head_parts(grant=grant),
-        components.grants.current_grant_query_parts(
-            grant, known_head=(-1, -1) if known is None else known.head),
-    ), dialect=components.dialect, maximum_rows=MAX_FACT_ROWS)
+    sql, parameters = statement(
+        (
+            components.head_parts(grant=grant),
+            components.grants.current_grant_query_parts(
+                grant, known_head=(-1, -1) if known is None else known.head
+            ),
+        ),
+        dialect=components.dialect,
+        maximum_rows=MAX_FACT_ROWS,
+    )
     rows = components.read(store._connection, sql, parameters)
     heads = [row for row in rows if row["record_role"].startswith("retention_")]
     payload = [row for row in rows if not row["record_role"].startswith("retention_")]
     _, head = decode_heads(heads, grant=grant)
-    return grant_value(scope, grant, head, known, payload, components.grants.decode_current_grant_records)
+    return grant_value(
+        scope, grant, head, known, payload, components.grants.decode_current_grant_records
+    )
 
 
 def read_retained_settings(store, plugin_id, *, read_head, read):
@@ -1116,5 +1396,9 @@ def read_retained_settings(store, plugin_id, *, read_head, read):
     return value
 
 
-_FACT_READER_PROGRAM = tuple((name, value) for name, value in tuple(globals().items()) if callable(value))
-_FACT_COMPONENT_PROGRAM = tuple((name, value) for name, value in vars(FactComponents).items() if callable(value))
+_FACT_READER_PROGRAM = tuple(
+    (name, value) for name, value in tuple(globals().items()) if callable(value)
+)
+_FACT_COMPONENT_PROGRAM = tuple(
+    (name, value) for name, value in vars(FactComponents).items() if callable(value)
+)

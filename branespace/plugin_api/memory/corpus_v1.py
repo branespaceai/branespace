@@ -54,7 +54,10 @@ class MemoryCorpusTransaction(Protocol):
     ) -> MemoryObservationReceipt: ...
 
     def retain_new(
-        self, *, generation: MemoryCorpusGeneration, items: tuple[MemoryRetainedItem, ...],
+        self,
+        *,
+        generation: MemoryCorpusGeneration,
+        items: tuple[MemoryRetainedItem, ...],
         equivalent_wordings: tuple[tuple[str, ...], ...],
     ) -> MemoryObservationReceipt: ...
 

@@ -78,7 +78,8 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
             connection_owner=connections,
         ),
         statistics=PostgreSQLNativeStatsRepository(
-            runtime, stats_reader=provider,
+            runtime,
+            stats_reader=provider,
             expected_identity=revision.identity,
             expected_revision=revision,
             expected_history=context.history,

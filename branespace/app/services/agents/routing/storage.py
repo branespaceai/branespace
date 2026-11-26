@@ -62,8 +62,9 @@ def routing_session(execution, *, readonly=False):
         yield PrivateRoutingAttempts(context), context
 
 
-def selected_route(context, *, attempt_id, session_id, selection, family, content_id, key,
-                   conversation=None):
+def selected_route(
+    context, *, attempt_id, session_id, selection, family, content_id, key, conversation=None
+):
     """Bind the current private routing decision before receipt replay/admission."""
     if conversation is None:
         conversation = require_session(context, session_id)
@@ -130,11 +131,16 @@ def _queued_parent(context, route, *, parent_key=None):
     if parent_key is not None:
         identity = routed_parent_id(route, parent_key, "pending-input-")
         record = None if identity is None else store.get(identity)
-        if record is None or record.session_id != route.session_id or record.state not in ACTIVE_INPUT_STATES:
+        if (
+            record is None
+            or record.session_id != route.session_id
+            or record.state not in ACTIVE_INPUT_STATES
+        ):
             return None, None
     else:
         matches = tuple(
-            record for record in store.list(route.session_id)
+            record
+            for record in store.list(route.session_id)
             if routing_digest("pending-input-" + record.input_id) == route.request_key_digest
         )
         if not matches:

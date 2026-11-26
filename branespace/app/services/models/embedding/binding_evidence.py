@@ -282,10 +282,18 @@ class _PreparedModelEmbeddingDefinition:
         values = (static.package, static.caller_reference, static.provider_reference)
         records = {record.manifest.id: record for record in static.source_records}
         sources = tuple(records[plugin_id] for plugin_id, *_ in static.source_identities)
-        source_witness, value_witness = capture_validated_metadata(sources), capture_validated_metadata(values)
-        return cls(static.source_identities, values, source_witness, value_witness,
-                   PreparedMetadataWitness(source_witness, sources, matcher=matches_validated_metadata),
-                   PreparedMetadataWitness(value_witness, values, matcher=matches_validated_metadata))
+        source_witness, value_witness = (
+            capture_validated_metadata(sources),
+            capture_validated_metadata(values),
+        )
+        return cls(
+            static.source_identities,
+            values,
+            source_witness,
+            value_witness,
+            PreparedMetadataWitness(source_witness, sources, matcher=matches_validated_metadata),
+            PreparedMetadataWitness(value_witness, values, matcher=matches_validated_metadata),
+        )
 
     def resolve_observed(self, records, plugin_ids, observation):
         if observation is None:
@@ -297,7 +305,8 @@ class _PreparedModelEmbeddingDefinition:
         if type(observation) is not RuntimePublicationObservation:
             raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
         return observation.checked_metadata(
-            self, tuple(records[plugin_id] for plugin_id in plugin_ids),
+            self,
+            tuple(records[plugin_id] for plugin_id in plugin_ids),
             lambda: self.resolve(records, plugin_ids),
         )
 
@@ -306,12 +315,18 @@ class _PreparedModelEmbeddingDefinition:
         # input declarations and retained results must still match that graph.
         try:
             for witness, value, prepared in (
-                (self.source_witness, tuple(records[plugin_id] for plugin_id in plugin_ids), self._source_match),
+                (
+                    self.source_witness,
+                    tuple(records[plugin_id] for plugin_id in plugin_ids),
+                    self._source_match,
+                ),
                 (self.value_witness, self.values, self._value_match),
             ):
-                matches = (prepared.matches(witness, value, matcher=matches_validated_metadata)
-                           if type(prepared) is PreparedMetadataWitness
-                           else matches_validated_metadata(witness, value))
+                matches = (
+                    prepared.matches(witness, value, matcher=matches_validated_metadata)
+                    if type(prepared) is PreparedMetadataWitness
+                    else matches_validated_metadata(witness, value)
+                )
                 if not matches:
                     raise ValueError
             return (*self.values, self.source_identities)
@@ -336,8 +351,10 @@ def _resolve_model_embedding_static_evidence(
         type(runtime_snapshot) is not PluginRuntimeLoadingResult
         or type(profile_scoped) is not bool
         or (_source_records is not None and type(_source_records) is not tuple)
-        or (_prepared_definition is not None
-            and type(_prepared_definition) is not _PreparedModelEmbeddingDefinition)
+        or (
+            _prepared_definition is not None
+            and type(_prepared_definition) is not _PreparedModelEmbeddingDefinition
+        )
     ):
         raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
     if profile_scoped:
@@ -527,19 +544,24 @@ def _resolve_model_embedding_static_evidence(
     )
     source_records = tuple(source_records_by_id.values())
     definition = (
-        _prepared_definition.resolve_observed(source_records_by_id, plugin_ids, _metadata_observation)
+        _prepared_definition.resolve_observed(
+            source_records_by_id, plugin_ids, _metadata_observation
+        )
         if type(_prepared_definition) is _PreparedModelEmbeddingDefinition
         else None
     )
     source_digests = (
         {plugin_id: digest for plugin_id, _, _, digest in definition[3]}
-        if definition is not None else {
+        if definition is not None
+        else {
             plugin_id: manifest_contract_digest(source_records_by_id[plugin_id].manifest)
             for plugin_id in (caller_plugin_id, provider_plugin_id)
         }
     )
-    if (source_digests[caller_plugin_id] != caller_activation.manifest_digest
-            or source_digests[provider_plugin_id] != provider_activation.manifest_digest):
+    if (
+        source_digests[caller_plugin_id] != caller_activation.manifest_digest
+        or source_digests[provider_plugin_id] != provider_activation.manifest_digest
+    ):
         raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
     if definition is None:
         catalog = declared_contract_catalog(source_records)

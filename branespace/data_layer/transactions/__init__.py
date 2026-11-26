@@ -17,8 +17,10 @@ class ImplementationBindings(tuple):
             _, names, values = groups.setdefault(id(namespace), (namespace, [], []))
             names.append(name)
             values.append(expected)
-        original._groups = tuple((namespace, itemgetter(*names), tuple(values))
-                                 for namespace, names, values in groups.values())
+        original._groups = tuple(
+            (namespace, itemgetter(*names), tuple(values))
+            for namespace, names, values in groups.values()
+        )
         return original
 
     def current(self):

@@ -45,29 +45,40 @@ class OracleCreationLookupTests(OracleFixture, unittest.TestCase):
 
         super().setUpClass()
         with (
-            oracledb.connect(user=cls.owner.user, password=cls.owner.password(), **cls.native) as db,
+            oracledb.connect(
+                user=cls.owner.user, password=cls.owner.password(), **cls.native
+            ) as db,
             db.cursor() as cursor,
         ):
-            cursor.execute("CREATE TABLE events (sequence NUMBER PRIMARY KEY, "
-                "event_type VARCHAR2(128), payload_json CLOB CHECK (payload_json IS JSON))")
+            cursor.execute(
+                "CREATE TABLE events (sequence NUMBER PRIMARY KEY, "
+                "event_type VARCHAR2(128), payload_json CLOB CHECK (payload_json IS JSON))"
+            )
             cursor.execute("CREATE TABLE relations (id VARCHAR2(36) PRIMARY KEY)")
-            cursor.execute("CREATE TABLE relation_participants (relation_id VARCHAR2(36), "
-                           "target_type VARCHAR2(32),target_id VARCHAR2(36))")
-            cls.migrations = tuple(item for item in load_migrations()
-                if item.name.endswith(("turn_creation_lookup", "catalog_operation_lookup")))
+            cursor.execute(
+                "CREATE TABLE relation_participants (relation_id VARCHAR2(36), "
+                "target_type VARCHAR2(32),target_id VARCHAR2(36))"
+            )
+            cls.migrations = tuple(
+                item
+                for item in load_migrations()
+                if item.name.endswith(("turn_creation_lookup", "catalog_operation_lookup"))
+            )
             for migration in cls.migrations:
                 cursor.execute(migration.source)
 
     def setUp(self):
-        self.db = self.enterContext(oracledb.connect(
-            user=self.owner.user, password=self.owner.password(), **self.native))
+        self.db = self.enterContext(
+            oracledb.connect(user=self.owner.user, password=self.owner.password(), **self.native)
+        )
         self.cursor = self.enterContext(self.db.cursor())
         self.cursor.execute("DELETE FROM events")
 
     def insert(self, rows):
-        self.cursor.executemany("INSERT INTO events VALUES (:1,:2,:3)", [
-            (index, kind, payload) for index, (kind, payload) in enumerate(rows, 1)
-        ])
+        self.cursor.executemany(
+            "INSERT INTO events VALUES (:1,:2,:3)",
+            [(index, kind, payload) for index, (kind, payload) in enumerate(rows, 1)],
+        )
         self.db.commit()
 
     def test_catalog_locator_keeps_exact_malformed_and_oversized_candidates(self):
@@ -79,36 +90,74 @@ class OracleCreationLookupTests(OracleFixture, unittest.TestCase):
         from branespace.kernel.domain.tools.remote.operations import CATALOG_EVENTS
 
         target, other = str(uuid4()), str(uuid4())
-        payloads = [json.dumps({"operation_id": value}) for value in
-                    (target, other, None, 1, True, [target], {"nested": target},
-                     target + " ", "?", "x" * 600, "é" * 300)]
-        payloads += [json.dumps({"operation_id": target})[:-1] + ',"nested":{"x":1,"x":2}}',
-                     '{"operation_id":"' + target + '","operation_id":"' + other + '"}',
-                     '{"operation_id":"' + other + '","operation_id":"' + target + '"}']
+        payloads = [
+            json.dumps({"operation_id": value})
+            for value in (
+                target,
+                other,
+                None,
+                1,
+                True,
+                [target],
+                {"nested": target},
+                target + " ",
+                "?",
+                "x" * 600,
+                "é" * 300,
+            )
+        ]
+        payloads += [
+            json.dumps({"operation_id": target})[:-1] + ',"nested":{"x":1,"x":2}}',
+            '{"operation_id":"' + target + '","operation_id":"' + other + '"}',
+            '{"operation_id":"' + other + '","operation_id":"' + target + '"}',
+        ]
         self.insert([(kind, payload) for kind in CATALOG_EVENTS for payload in payloads])
         for kind in CATALOG_EVENTS:
             for value in (target, other, "?", "x" * 600, "é" * 300):
                 args = dict(kind=kind, identity=value)
                 base = "SELECT sequence FROM events WHERE event_type=:kind AND "
-                self.cursor.execute(base + identity_match("operation_id", "identity") + " ORDER BY sequence", args)
+                self.cursor.execute(
+                    base + identity_match("operation_id", "identity") + " ORDER BY sequence", args
+                )
                 original = self.cursor.fetchall()
-                self.cursor.execute(base + catalog_operation_match("identity") + " ORDER BY sequence", args)
+                self.cursor.execute(
+                    base + catalog_operation_match("identity") + " ORDER BY sequence", args
+                )
                 self.assertEqual(self.cursor.fetchall(), original)
                 self.assertTrue(original)
-        self.assertTrue(any(" ".join(CATALOG_OPERATION_LOOKUP.split()) in " ".join(item.source.split())
-                            for item in self.migrations))
+        self.assertTrue(
+            any(
+                " ".join(CATALOG_OPERATION_LOOKUP.split()) in " ".join(item.source.split())
+                for item in self.migrations
+            )
+        )
 
     def test_catalog_lineage_uses_its_index(self):
         from branespace.data_layer.oracle.database.event_queries import catalog_operation_match
 
         target = str(uuid4())
-        self.insert([("kernel.agent_tool.catalog.observed", json.dumps({
-            "operation_id": target if i == 2000 else str(uuid4()), "record": "x" * 512,
-        })) for i in range(2001)])
+        self.insert(
+            [
+                (
+                    "kernel.agent_tool.catalog.observed",
+                    json.dumps(
+                        {
+                            "operation_id": target if i == 2000 else str(uuid4()),
+                            "record": "x" * 512,
+                        }
+                    ),
+                )
+                for i in range(2001)
+            ]
+        )
         self.cursor.callproc("DBMS_STATS.GATHER_TABLE_STATS", [self.owner.user, "EVENTS"])
-        query = ("SELECT sequence FROM events WHERE event_type='kernel.agent_tool.catalog.observed' AND "
-                 + catalog_operation_match("identity"))
-        self.cursor.execute("EXPLAIN PLAN SET STATEMENT_ID='catalog' FOR " + query, {"identity": target})
+        query = (
+            "SELECT sequence FROM events WHERE event_type='kernel.agent_tool.catalog.observed' AND "
+            + catalog_operation_match("identity")
+        )
+        self.cursor.execute(
+            "EXPLAIN PLAN SET STATEMENT_ID='catalog' FOR " + query, {"identity": target}
+        )
         self.cursor.execute("SELECT object_name FROM plan_table WHERE statement_id='catalog'")
         self.assertIn(("EVENTS_CATALOG_OPERATION_IDENTITY",), self.cursor.fetchall())
         self.cursor.execute(query, {"identity": target})
@@ -118,26 +167,43 @@ class OracleCreationLookupTests(OracleFixture, unittest.TestCase):
         from branespace.data_layer.agent_custody.graph_sets.catalogs import _catalog_query
 
         direct, adjacent, foreign, absent = (str(uuid4()) for _ in range(4))
-        self.cursor.executemany("INSERT INTO relations VALUES (:1)",
-                                [(value,) for value in (direct, adjacent, foreign)])
-        self.cursor.executemany("INSERT INTO relation_participants VALUES (:1,:2,:3)", [
-            (direct, "brane", direct), (adjacent, "brane", direct),
-            (adjacent, "brane", direct), (foreign, "event", direct),
-        ])
+        self.cursor.executemany(
+            "INSERT INTO relations VALUES (:1)", [(value,) for value in (direct, adjacent, foreign)]
+        )
+        self.cursor.executemany(
+            "INSERT INTO relation_participants VALUES (:1,:2,:3)",
+            [
+                (direct, "brane", direct),
+                (adjacent, "brane", direct),
+                (adjacent, "brane", direct),
+                (foreign, "event", direct),
+            ],
+        )
         for identities in ((direct,), (direct, direct, absent), (adjacent,), (absent,)):
             with self.subTest(identities=identities):
-                header = "WITH cg_requested(operation_id) AS (" + " UNION ALL ".join(
-                    f"SELECT :cg_id{i} FROM dual" for i in range(len(identities))) + ") "
+                header = (
+                    "WITH cg_requested(operation_id) AS ("
+                    + " UNION ALL ".join(
+                        f"SELECT :cg_id{i} FROM dual" for i in range(len(identities))
+                    )
+                    + ") "
+                )
                 parameters = {f"cg_id{i}": value for i, value in enumerate(identities)}
-                original = ("SELECT * FROM relations WHERE id IN (SELECT operation_id FROM cg_requested) "
+                original = (
+                    "SELECT * FROM relations WHERE id IN (SELECT operation_id FROM cg_requested) "
                     "OR id IN (SELECT relation_id FROM relation_participants WHERE target_type='brane' "
-                    "AND target_id IN (SELECT operation_id FROM cg_requested))")
+                    "AND target_id IN (SELECT operation_id FROM cg_requested))"
+                )
                 self.cursor.execute(header + original, parameters)
                 expected = sorted(self.cursor.fetchall())
-                self.cursor.execute(header + _catalog_query(identities, "oracle")[3]["relation"], parameters)
+                self.cursor.execute(
+                    header + _catalog_query(identities, "oracle")[3]["relation"], parameters
+                )
                 self.assertEqual(sorted(self.cursor.fetchall()), expected)
-                self.assertEqual(len(expected), 0 if identities == (absent,) else
-                                 1 if identities == (adjacent,) else 2)
+                self.assertEqual(
+                    len(expected),
+                    0 if identities == (absent,) else 1 if identities == (adjacent,) else 2,
+                )
 
     def test_creation_locators_preserve_typed_duplicate_and_oversized_facts(self):
         from branespace.data_layer.oracle.database.event_queries import (
@@ -150,13 +216,44 @@ class OracleCreationLookupTests(OracleFixture, unittest.TestCase):
         rows = []
         for field in CREATION_LOOKUPS:
             kind = "kernel." + field.removesuffix("_id") + ".created"
-            payloads = [json.dumps({field: value}) for value in (
-                target, target, other, None, 123, True, [target], {"nested": target},
-                target + "suffix", "", "?", "x" * 600, "é" * 300,
-            )]
-            payloads += ["{}",
-                '{"' + field + '":' + json.dumps(target) + ',"' + field + '":' + json.dumps(other) + '}',
-                '{"' + field + '":' + json.dumps(other) + ',"' + field + '":' + json.dumps(target) + '}',
+            payloads = [
+                json.dumps({field: value})
+                for value in (
+                    target,
+                    target,
+                    other,
+                    None,
+                    123,
+                    True,
+                    [target],
+                    {"nested": target},
+                    target + "suffix",
+                    "",
+                    "?",
+                    "x" * 600,
+                    "é" * 300,
+                )
+            ]
+            payloads += [
+                "{}",
+                '{"'
+                + field
+                + '":'
+                + json.dumps(target)
+                + ',"'
+                + field
+                + '":'
+                + json.dumps(other)
+                + "}",
+                '{"'
+                + field
+                + '":'
+                + json.dumps(other)
+                + ',"'
+                + field
+                + '":'
+                + json.dumps(target)
+                + "}",
                 json.dumps({field: target})[:-1] + ',"nested":{"x":1,"x":2}}',
             ]
             rows.extend((kind, payload) for payload in payloads)
@@ -167,13 +264,22 @@ class OracleCreationLookupTests(OracleFixture, unittest.TestCase):
                 with self.subTest(field=field, value_length=len(value)):
                     base = "SELECT sequence FROM events WHERE event_type=:kind AND "
                     args = dict(kind=kind, identity=value)
-                    self.cursor.execute(base + identity_match(field, "identity") + " ORDER BY sequence", args)
+                    self.cursor.execute(
+                        base + identity_match(field, "identity") + " ORDER BY sequence", args
+                    )
                     original = self.cursor.fetchall()
-                    self.cursor.execute(base + creation_identity_match(field, "identity") + " ORDER BY sequence", args)
+                    self.cursor.execute(
+                        base + creation_identity_match(field, "identity") + " ORDER BY sequence",
+                        args,
+                    )
                     self.assertEqual(self.cursor.fetchall(), original)
                     self.assertTrue(original)
-            self.assertTrue(any(" ".join(expression.split()) in " ".join(item.source.split())
-                                for item in self.migrations))
+            self.assertTrue(
+                any(
+                    " ".join(expression.split()) in " ".join(item.source.split())
+                    for item in self.migrations
+                )
+            )
 
     def test_selected_creations_use_indexes_without_scanning_unrelated_creations(self):
         from time import perf_counter
@@ -185,11 +291,16 @@ class OracleCreationLookupTests(OracleFixture, unittest.TestCase):
         )
 
         target = str(uuid4())
-        self.insert([
-            ("kernel." + field.removesuffix("_id") + ".created",
-             json.dumps({field: target if i == 2000 else str(uuid4()), "record": "x" * 512}))
-            for field in CREATION_LOOKUPS for i in range(2001)
-        ])
+        self.insert(
+            [
+                (
+                    "kernel." + field.removesuffix("_id") + ".created",
+                    json.dumps({field: target if i == 2000 else str(uuid4()), "record": "x" * 512}),
+                )
+                for field in CREATION_LOOKUPS
+                for i in range(2001)
+            ]
+        )
         self.cursor.callproc("DBMS_STATS.GATHER_TABLE_STATS", [self.owner.user, "EVENTS"])
         samples = {}
         for field in CREATION_LOOKUPS:
@@ -197,12 +308,19 @@ class OracleCreationLookupTests(OracleFixture, unittest.TestCase):
             base = "SELECT sequence FROM events WHERE event_type=:kind AND "
             args = dict(kind=kind, identity=target)
             indexed = base + creation_identity_match(field, "identity")
-            self.cursor.execute("EXPLAIN PLAN SET STATEMENT_ID='" + field + "' FOR " + indexed, args)
-            self.cursor.execute("SELECT object_name FROM plan_table WHERE statement_id=:identity", dict(identity=field))
+            self.cursor.execute(
+                "EXPLAIN PLAN SET STATEMENT_ID='" + field + "' FOR " + indexed, args
+            )
+            self.cursor.execute(
+                "SELECT object_name FROM plan_table WHERE statement_id=:identity",
+                dict(identity=field),
+            )
             expected_index = "EVENTS_" + field.removesuffix("_id").upper() + "_CREATION_IDENTITY"
             self.assertIn((expected_index,), self.cursor.fetchall())
-            for name, predicate in (("original", identity_match(field, "identity")),
-                                    ("indexed", creation_identity_match(field, "identity"))):
+            for name, predicate in (
+                ("original", identity_match(field, "identity")),
+                ("indexed", creation_identity_match(field, "identity")),
+            ):
                 times = []
                 for _ in range(3):
                     started = perf_counter()
@@ -223,26 +341,33 @@ class OracleExecutionLookupTests(OracleFixture, unittest.TestCase):
 
         super().setUpClass()
         with (
-            oracledb.connect(user=cls.owner.user, password=cls.owner.password(), **cls.native) as db,
+            oracledb.connect(
+                user=cls.owner.user, password=cls.owner.password(), **cls.native
+            ) as db,
             db.cursor() as cursor,
         ):
-            cursor.execute("CREATE TABLE events (sequence NUMBER PRIMARY KEY, "
-                "event_type VARCHAR2(128), payload_json CLOB CHECK (payload_json IS JSON))")
-            cls.migrations = tuple(item for item in load_migrations()
-                if item.name.endswith("run_event_lookup"))
+            cursor.execute(
+                "CREATE TABLE events (sequence NUMBER PRIMARY KEY, "
+                "event_type VARCHAR2(128), payload_json CLOB CHECK (payload_json IS JSON))"
+            )
+            cls.migrations = tuple(
+                item for item in load_migrations() if item.name.endswith("run_event_lookup")
+            )
             for migration in cls.migrations:
                 cursor.execute(migration.source)
 
     def setUp(self):
-        self.db = self.enterContext(oracledb.connect(
-            user=self.owner.user, password=self.owner.password(), **self.native))
+        self.db = self.enterContext(
+            oracledb.connect(user=self.owner.user, password=self.owner.password(), **self.native)
+        )
         self.cursor = self.enterContext(self.db.cursor())
         self.cursor.execute("DELETE FROM events")
 
     def insert(self, payloads):
-        self.cursor.executemany("INSERT INTO events VALUES (:1,'test.event',:2)", [
-            (index, payload) for index, payload in enumerate(payloads, 1)
-        ])
+        self.cursor.executemany(
+            "INSERT INTO events VALUES (:1,'test.event',:2)",
+            [(index, payload) for index, payload in enumerate(payloads, 1)],
+        )
         self.db.commit()
 
     def test_execution_candidates_preserve_duplicates_types_lengths_and_order(self):
@@ -253,33 +378,76 @@ class OracleExecutionLookupTests(OracleFixture, unittest.TestCase):
         from branespace.data_layer.oracle.substrate.events import _correlation
 
         target, other = str(uuid4()), str(uuid4())
-        values = (target, target, other, None, 123, True, [target], {"nested": target},
-                  target + "suffix", "", "?", "x" * 600, "é" * 300, "é" + target)
+        values = (
+            target,
+            target,
+            other,
+            None,
+            123,
+            True,
+            [target],
+            {"nested": target},
+            target + "suffix",
+            "",
+            "?",
+            "x" * 600,
+            "é" * 300,
+            "é" + target,
+        )
         payloads = ["{}", json.dumps({"job_id": target, "run_id": target})]
         for field in EXECUTION_LOOKUPS:
             payloads.extend(json.dumps({field: value}) for value in values)
-            payloads.extend((
-                '{"' + field + '":' + json.dumps(target) + ',"' + field + '":' + json.dumps(other) + '}',
-                '{"' + field + '":' + json.dumps(other) + ',"' + field + '":' + json.dumps(target) + '}',
-                json.dumps({field: target})[:-1] + ',"nested":{"x":1,"x":2}}',
-            ))
+            payloads.extend(
+                (
+                    '{"'
+                    + field
+                    + '":'
+                    + json.dumps(target)
+                    + ',"'
+                    + field
+                    + '":'
+                    + json.dumps(other)
+                    + "}",
+                    '{"'
+                    + field
+                    + '":'
+                    + json.dumps(other)
+                    + ',"'
+                    + field
+                    + '":'
+                    + json.dumps(target)
+                    + "}",
+                    json.dumps({field: target})[:-1] + ',"nested":{"x":1,"x":2}}',
+                )
+            )
         self.insert(payloads)
         for value in (target, other, "?", "x" * 600, "é" * 300, "é" + target):
             for fields in (("job_id",), ("run_id",), ("job_id", "run_id")):
                 with self.subTest(fields=fields, value_length=len(value)):
                     args = dict.fromkeys(fields, value)
-                    original = " OR ".join("(" + identity_match(field, field) + ")" for field in fields)
-                    indexed = " OR ".join("(" + _correlation(field, value) + ")" for field in fields)
+                    original = " OR ".join(
+                        "(" + identity_match(field, field) + ")" for field in fields
+                    )
+                    indexed = " OR ".join(
+                        "(" + _correlation(field, value) + ")" for field in fields
+                    )
                     base = "SELECT sequence FROM events WHERE "
-                    for tail in (" ORDER BY sequence", " ORDER BY sequence FETCH FIRST 1 ROWS ONLY"):
+                    for tail in (
+                        " ORDER BY sequence",
+                        " ORDER BY sequence FETCH FIRST 1 ROWS ONLY",
+                    ):
                         self.cursor.execute(base + original + tail, args)
                         expected = self.cursor.fetchall()
                         self.cursor.execute(base + indexed + tail, args)
                         self.assertEqual(self.cursor.fetchall(), expected)
                         self.assertTrue(expected)
         for expression in EXECUTION_LOOKUPS.values():
-            self.assertTrue(any(" ".join(expression.split()) in " ".join(item.source.split())
-                                for item in self.migrations))
+            self.assertTrue(
+                any(
+                    " ".join(expression.split()) in " ".join(item.source.split())
+                    for item in self.migrations
+                )
+            )
 
     def test_model_steering_run_lookup_keeps_conflicting_and_malformed_turn_evidence(self):
         from branespace.data_layer.agent_custody.turns.run_binding import input_run_turn_query
@@ -295,14 +463,18 @@ class OracleExecutionLookupTests(OracleFixture, unittest.TestCase):
             (turn_event, json.dumps({"run_id": [run], "turn_id": foreign})),
             ("unrelated.event", json.dumps({"run_id": run, "turn_id": foreign})),
         ]
-        self.cursor.executemany("INSERT INTO events VALUES (:1,:2,:3)", [
-            (index, kind, value) for index, (kind, value) in enumerate(events, 1)
-        ])
+        self.cursor.executemany(
+            "INSERT INTO events VALUES (:1,:2,:3)",
+            [(index, kind, value) for index, (kind, value) in enumerate(events, 1)],
+        )
         query = input_run_turn_query("oracle")
         self.assertIn(execution_identity_match("run_id", "input_run"), query)
         self.cursor.execute(
             "WITH conversation_agent_turns AS (SELECT :projected AS turn_id, :input_run AS run_id FROM dual) "
-            + query, dict(input_run=run, projected=projected, input_turn_pattern="kernel.conversation.turn.%"),
+            + query,
+            dict(
+                input_run=run, projected=projected, input_turn_pattern="kernel.conversation.turn.%"
+            ),
         )
         self.assertEqual({row[0] for row in self.cursor}, {projected, historical, ambiguous, None})
 
@@ -313,27 +485,43 @@ class OracleExecutionLookupTests(OracleFixture, unittest.TestCase):
         from branespace.data_layer.oracle.substrate.events import _correlation
 
         target = str(uuid4())
-        self.insert([
-            json.dumps({field: str(uuid4()), "record": "x" * 1024})
-            for field in ("job_id", "run_id", "unrelated") for _ in range(2000)
-        ] + [json.dumps({"job_id": target, "run_id": target}),
-             json.dumps({"run_id": target}), json.dumps({"job_id": target})])
+        self.insert(
+            [
+                json.dumps({field: str(uuid4()), "record": "x" * 1024})
+                for field in ("job_id", "run_id", "unrelated")
+                for _ in range(2000)
+            ]
+            + [
+                json.dumps({"job_id": target, "run_id": target}),
+                json.dumps({"run_id": target}),
+                json.dumps({"job_id": target}),
+            ]
+        )
         self.cursor.callproc("DBMS_STATS.GATHER_TABLE_STATS", [self.owner.user, "EVENTS"])
         args = dict(job_id=target, run_id=target)
         queries = {
-            name: "SELECT sequence FROM events WHERE (" + match("job_id") + ") OR ("
-                  + match("run_id") + ") ORDER BY sequence"
-            for name, match in (("original", lambda field: identity_match(field, field)),
-                                ("indexed", lambda field: _correlation(field, target)))
+            name: "SELECT sequence FROM events WHERE ("
+            + match("job_id")
+            + ") OR ("
+            + match("run_id")
+            + ") ORDER BY sequence"
+            for name, match in (
+                ("original", lambda field: identity_match(field, field)),
+                ("indexed", lambda field: _correlation(field, target)),
+            )
         }
-        self.cursor.execute("EXPLAIN PLAN SET STATEMENT_ID='execution_lookup' FOR " + queries["indexed"], args)
-        self.cursor.execute("SELECT object_name FROM plan_table WHERE statement_id='execution_lookup'")
+        self.cursor.execute(
+            "EXPLAIN PLAN SET STATEMENT_ID='execution_lookup' FOR " + queries["indexed"], args
+        )
+        self.cursor.execute(
+            "SELECT object_name FROM plan_table WHERE statement_id='execution_lookup'"
+        )
         plan = self.cursor.fetchall()
         self.assertIn(("EVENTS_JOB_IDENTITY",), plan)
         self.assertIn(("EVENTS_RUN_IDENTITY",), plan)
         samples = {name: [] for name in queries}
         for cycle in range(5):
-            for name in (tuple(queries) if cycle % 2 == 0 else tuple(reversed(queries))):
+            for name in tuple(queries) if cycle % 2 == 0 else tuple(reversed(queries)):
                 started = perf_counter()
                 self.cursor.execute(queries[name], args)
                 self.assertEqual(self.cursor.fetchall(), [(6001,), (6002,), (6003,)])
@@ -412,36 +600,49 @@ class OracleSubstrateTests(OracleFixture, unittest.TestCase):
     def test_bounded_participant_batches_preserve_rows_and_fragment_rollback(self):
         from branespace.data_layer.oracle.database import statements
 
-        participants = tuple(RelationParticipant("member", "event", str(uuid4()), index + 1)
-                             for index in range(101))
+        participants = tuple(
+            RelationParticipant("member", "event", str(uuid4()), index + 1) for index in range(101)
+        )
         with self.session() as session, session.transactions.transaction():
             event = self.append(session)
             with patch.object(statements, "execute", wraps=statements.execute) as submitted:
                 relation = session.relations.create_relation(
-                    relation_id=str(uuid4()), relation_type="fixture.batched",
-                    source_event_id=event.id, participants=participants, weight=.25, schema_version=2,
+                    relation_id=str(uuid4()),
+                    relation_type="fixture.batched",
+                    source_event_id=event.id,
+                    participants=participants,
+                    weight=0.25,
+                    schema_version=2,
                 )
-            batches = [call for call in submitted.call_args_list
-                       if call.args[1].startswith("INSERT INTO relation_participants ")]
+            batches = [
+                call
+                for call in submitted.call_args_list
+                if call.args[1].startswith("INSERT INTO relation_participants ")
+            ]
             self.assertEqual(len(batches), 2)
             self.assertEqual(session.relations.get_relation(relation.id), relation)
             failed_id = str(uuid4())
-            invalid = participants[:100] + (RelationParticipant("missing", "brane", str(uuid4()), 101),)
+            invalid = participants[:100] + (
+                RelationParticipant("missing", "brane", str(uuid4()), 101),
+            )
             with self.assertRaises(oracledb.Error):
                 session.relations.create_relation(
-                    relation_id=failed_id, relation_type="fixture.batched.failure",
-                    source_event_id=event.id, participants=invalid,
+                    relation_id=failed_id,
+                    relation_type="fixture.batched.failure",
+                    source_event_id=event.id,
+                    participants=invalid,
                 )
             self.assertIsNone(session.relations.get_relation(failed_id))
             with session.connection.cursor() as cursor:
-                cursor.execute("SELECT COUNT(*) FROM relation_participants WHERE relation_id=:id",
-                               id=failed_id)
+                cursor.execute(
+                    "SELECT COUNT(*) FROM relation_participants WHERE relation_id=:id", id=failed_id
+                )
                 self.assertEqual(cursor.fetchone()[0], 0)
             after = self.append(session)
         with self.session() as reader, reader.transactions.read_snapshot():
             self.assertEqual(reader.relations.get_relation(relation.id), relation)
             self.assertEqual(relation.participants, participants)
-            self.assertEqual((relation.weight, relation.schema_version), (.25, 2))
+            self.assertEqual((relation.weight, relation.schema_version), (0.25, 2))
             self.assertEqual(reader.events.get_event(after.id), after)
             self.assertIsNone(reader.relations.get_relation(failed_id))
 
@@ -512,9 +713,12 @@ class OracleSubstrateTests(OracleFixture, unittest.TestCase):
                 self.assertIsNone(reader.commands.get(**key))
                 with writer.transactions.transaction():
                     receipt = writer.commands.reserve(
-                        **key, request_digest="sha256:" + "1" * 64,
-                        selected_provider_id=None, invocation_id=None,
-                        now="2026-10-01T00:00:00Z", expires_at="2026-10-02T00:00:00Z",
+                        **key,
+                        request_digest="sha256:" + "1" * 64,
+                        selected_provider_id=None,
+                        invocation_id=None,
+                        now="2026-10-01T00:00:00Z",
+                        expires_at="2026-10-02T00:00:00Z",
                     )
                 self.assertIsNone(reader.commands.get(**key))
             with reader.transactions.read_snapshot():
@@ -532,10 +736,16 @@ class OracleSubstrateTests(OracleFixture, unittest.TestCase):
             owner.connection.cursor() as cursor,
             session_lock(owner.connection, self.owner.namespace, "initialization") as custody,
         ):
-            cursor.execute("CREATE TABLE fixture_deferred_other (id NUMBER) SEGMENT CREATION DEFERRED")
+            cursor.execute(
+                "CREATE TABLE fixture_deferred_other (id NUMBER) SEGMENT CREATION DEFERRED"
+            )
             try:
-                allocated = dict(cursor.execute("SELECT table_name,segment_created FROM user_tables"))
-                self.assertEqual({name for name in _SUBSTRATE_TABLES if allocated.get(name) != "YES"}, set())
+                allocated = dict(
+                    cursor.execute("SELECT table_name,segment_created FROM user_tables")
+                )
+                self.assertEqual(
+                    {name for name in _SUBSTRATE_TABLES if allocated.get(name) != "YES"}, set()
+                )
                 inspect_extents = (
                     "SELECT segment_name,extents FROM user_segments "
                     "WHERE segment_name IN ('EVENTS','BRANES','RELATIONS','RELATION_PARTICIPANTS',"
@@ -543,15 +753,25 @@ class OracleSubstrateTests(OracleFixture, unittest.TestCase):
                     "ORDER BY segment_name"
                 )
                 existing = cursor.execute(inspect_extents).fetchall()
-                self.assertEqual([name for name, _ in existing], [
-                    "BRANES", "CONVERSATION_PENDING_INPUTS", "CONVERSATION_ROUTING_ATTEMPTS",
-                    "EVENTS", "RELATIONS", "RELATION_PARTICIPANTS",
-                ])
+                self.assertEqual(
+                    [name for name, _ in existing],
+                    [
+                        "BRANES",
+                        "CONVERSATION_PENDING_INPUTS",
+                        "CONVERSATION_ROUTING_ATTEMPTS",
+                        "EVENTS",
+                        "RELATIONS",
+                        "RELATION_PARTICIPANTS",
+                    ],
+                )
                 _materialize_core_segments(owner.connection, require_custody=custody.require_held)
                 self.assertEqual(cursor.execute(inspect_extents).fetchall(), existing)
-                self.assertEqual(cursor.execute(
-                    "SELECT segment_created FROM user_tables WHERE table_name='FIXTURE_DEFERRED_OTHER'"
-                ).fetchone(), ("NO",))
+                self.assertEqual(
+                    cursor.execute(
+                        "SELECT segment_created FROM user_tables WHERE table_name='FIXTURE_DEFERRED_OTHER'"
+                    ).fetchone(),
+                    ("NO",),
+                )
             finally:
                 cursor.execute("DROP TABLE fixture_deferred_other PURGE")
 

@@ -53,11 +53,17 @@ class _EmbeddingDefinitionObservation:
                 route.caller_plugin_id,
                 route._static.provider_descriptor.provider_plugin_id,
             }
-            if self.invalid or changes.invalidate_all or any(
-                (kind in {"plugin", "plugin_runtime"} and value in selected)
-                or (kind in {"connection", "connection_type"}
-                    and route._static.authority_snapshot.connection_type_id is not None)
-                for kind, value in changes.changed_keys
+            if (
+                self.invalid
+                or changes.invalidate_all
+                or any(
+                    (kind in {"plugin", "plugin_runtime"} and value in selected)
+                    or (
+                        kind in {"connection", "connection_type"}
+                        and route._static.authority_snapshot.connection_type_id is not None
+                    )
+                    for kind, value in changes.changed_keys
+                )
             ):
                 raise ValueError("Embedding metadata configuration changed.")
         except Exception:
@@ -149,7 +155,10 @@ class _PublishedEmbeddingCurrentness:
             _PublishedModelCurrentness,
         )
 
-        if type(self.host_revalidate) in (_PublishedModelCurrentness, _MemoryProfileCallbackCurrentness):
+        if type(self.host_revalidate) in (
+            _PublishedModelCurrentness,
+            _MemoryProfileCallbackCurrentness,
+        ):
             if self.host_revalidate.runtime is not self.runtime:
                 raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
             self.host_revalidate.require_in_session(session)
@@ -172,7 +181,10 @@ class _PublishedEmbeddingCurrentness:
             _PublishedModelCurrentness,
         )
 
-        if type(self.host_revalidate) in (_PublishedModelCurrentness, _MemoryProfileCallbackCurrentness):
+        if type(self.host_revalidate) in (
+            _PublishedModelCurrentness,
+            _MemoryProfileCallbackCurrentness,
+        ):
             return
         if self.host_revalidate() is not None:
             raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
@@ -193,19 +205,24 @@ def _route_preparation_read(home, runtime, *, participant=None):
     if publication is None:
         yield None
         return
-    if type(publication) is not RuntimePublicationMetadata or publication.home != resolve_home(home):
+    if type(publication) is not RuntimePublicationMetadata or publication.home != resolve_home(
+        home
+    ):
         raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
     with (
         participant._currentness_read_scope() if participant is not None else nullcontext(),
         permission_read_session(
-            home, publication.storage_provider, expected_history=publication.history,
+            home,
+            publication.storage_provider,
+            expected_history=publication.history,
         ) as session,
     ):
         yield session
     cleanup = getattr(session, "_fact_cleanup_receipt", None)
     if (
         runtime._publication_metadata is not publication
-        or cleanup is not None and cleanup.confirmed is not True
+        or cleanup is not None
+        and cleanup.confirmed is not True
     ):
         raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
 
@@ -213,7 +230,9 @@ def _route_preparation_read(home, runtime, *, participant=None):
 def _require_preparation_owner(route, runtime, roots):
     if route._publication is not None:
         route._publication._require_local_identity(
-            runtime_snapshot=runtime, home=route.app_home, plugin_source_roots=roots,
+            runtime_snapshot=runtime,
+            home=route.app_home,
+            plugin_source_roots=roots,
         )
 
 
@@ -230,15 +249,25 @@ def _unchanged_memory_option_inputs(current):
     from .bindings import _revalidate_profile_scoped_model_embedding_route_currentness
 
     host, route, runtime = current.host_revalidate, current.route, current.runtime
-    if (type(host) is not _MemoryProfileCallbackCurrentness or host.runtime is not runtime
-            or route._static.authority_snapshot.connection_type_id is not None):
+    if (
+        type(host) is not _MemoryProfileCallbackCurrentness
+        or host.runtime is not runtime
+        or route._static.authority_snapshot.connection_type_id is not None
+    ):
         return False
     metadata = route._metadata_observation
     participants = tuple(dict.fromkeys((route._publication, *host.publications())))
     publication = runtime._publication_metadata
-    if (metadata.invalid or metadata.cursor is None or publication is None
-            or any(type(p) is not _PublishedRuntimeParticipant or p._state.publication is not publication
-                   for p in participants) or not has_native_phase_reader(publication.storage_provider)):
+    if (
+        metadata.invalid
+        or metadata.cursor is None
+        or publication is None
+        or any(
+            type(p) is not _PublishedRuntimeParticipant or p._state.publication is not publication
+            for p in participants
+        )
+        or not has_native_phase_reader(publication.storage_provider)
+    ):
         return False
     provider = publication.storage_provider
     acquire = getattr(type(provider), "host_preparation_frontiers", None)
@@ -248,19 +277,27 @@ def _unchanged_memory_option_inputs(current):
         for state in sorted({p._state for p in participants}, key=id):
             locks.enter_context(state.lock)
         for p in participants:
-            p._require_local_identity(runtime_snapshot=runtime, home=p._home, plugin_source_roots=p._roots)
+            p._require_local_identity(
+                runtime_snapshot=runtime, home=p._home, plugin_source_roots=p._roots
+            )
         cursors = tuple(p._state.cursor for p in participants)
-        frontiers = tuple(dict.fromkeys((*((cursor, True) for cursor in cursors), (metadata.cursor, False))))
+        frontiers = tuple(
+            dict.fromkeys((*((cursor, True) for cursor in cursors), (metadata.cursor, False)))
+        )
         result = acquire(provider, publication.history, frontiers)
         if result is NotImplemented:
             return False
         changes, _ = result
-        observed = RuntimePublicationObservation(participants, cursors, (changes,) * len(participants))
+        observed = RuntimePublicationObservation(
+            participants, cursors, (changes,) * len(participants)
+        )
         try:
             host.require_observed(observed)
             _revalidate_profile_scoped_model_embedding_route_currentness(
-                plugin_source_roots=route._source_roots, runtime_snapshot=runtime,
-                route=route, runtime_observation=observed,
+                plugin_source_roots=route._source_roots,
+                runtime_snapshot=runtime,
+                route=route,
+                runtime_observation=observed,
             )
             metadata.require_observed_current(changes, route)
             observed.finish(publish=False)
@@ -271,7 +308,15 @@ def _unchanged_memory_option_inputs(current):
 
 
 def _resolve_published_memory_embedding_binding(
-    *, home, roots, runtime, caller_plugin_id, provider_id, model_id, mounted, host,
+    *,
+    home,
+    roots,
+    runtime,
+    caller_plugin_id,
+    provider_id,
+    model_id,
+    mounted,
+    host,
 ):
     """Join route capture/sealing to the Memory option callback's two reads.
 
@@ -291,20 +336,32 @@ def _resolve_published_memory_embedding_binding(
 
     from . import bindings
 
-    if (type(host) is not _MemoryProfileCallbackCurrentness
-            or type(runtime) is not PluginRuntimeLoadingResult
-            or runtime._publication_metadata is None or host.runtime is not runtime):
+    if (
+        type(host) is not _MemoryProfileCallbackCurrentness
+        or type(runtime) is not PluginRuntimeLoadingResult
+        or runtime._publication_metadata is None
+        or host.runtime is not runtime
+    ):
         return None
-    authorities = tuple(item for item in runtime.model_embedding_authorities
-        if type(item) is ModelEmbeddingProviderAuthorityDescriptor and item.provider_id == provider_id)
+    authorities = tuple(
+        item
+        for item in runtime.model_embedding_authorities
+        if type(item) is ModelEmbeddingProviderAuthorityDescriptor
+        and item.provider_id == provider_id
+    )
     if len(authorities) != 1 or authorities[0].connection_type_id is not None:
         return None
     model_id = _require_identifier("model_id", model_id)
     with _route_preparation_read(home, runtime) as session:
         route = bindings._resolve_profile_scoped_model_embedding_route_currentness(
-            app_home=resolve_home(home), plugin_source_roots=roots, runtime_snapshot=runtime,
-            caller_plugin_id=caller_plugin_id, provider_id=provider_id, model_id=model_id,
-            mounted_runtime=mounted, storage_session=session,
+            app_home=resolve_home(home),
+            plugin_source_roots=roots,
+            runtime_snapshot=runtime,
+            caller_plugin_id=caller_plugin_id,
+            provider_id=provider_id,
+            model_id=model_id,
+            mounted_runtime=mounted,
+            storage_session=session,
         )
         if route._static.authority_snapshot.connection_type_id is not None:
             # Connection-backed metadata retains its existing credential and
@@ -315,12 +372,15 @@ def _resolve_published_memory_embedding_binding(
     _require_preparation_owner(route, runtime, roots)
     selected = captured_model_provider(
         provider=route._static.provider_descriptor,
-        resolver_reference=route.options_resolver, resolver_callable=route.options_resolver_callable,
-        authority=route._static.authority_snapshot, activation=route._static.provider_activation,
+        resolver_reference=route.options_resolver,
+        resolver_callable=route.options_resolver_callable,
+        authority=route._static.authority_snapshot,
+        activation=route._static.provider_activation,
         sidecar=route._static.sidecar,
         provider_artifact_digest=route._static.provider_artifact_facet.provider_artifact_digest,
     )
     reads = 0
+
     def require_current(*, read_facts=None):
         nonlocal reads
         _require_preparation_owner(route, runtime, roots)
@@ -343,18 +403,27 @@ def _resolve_published_memory_embedding_binding(
         _require_preparation_owner(route, runtime, roots)
 
     result = _query_selected_model_provider_options(
-        app_home=route.app_home, plugin_source_roots=roots, selected=selected,
-        requested_model_id=model_id, max_options=1, resolver_callable=route.options_resolver_callable,
-        revalidate=require_current, storage_provider=runtime._publication_metadata.storage_provider,
+        app_home=route.app_home,
+        plugin_source_roots=roots,
+        selected=selected,
+        requested_model_id=model_id,
+        max_options=1,
+        resolver_callable=route.options_resolver_callable,
+        revalidate=require_current,
+        storage_provider=runtime._publication_metadata.storage_provider,
     )
     if reads != 2:
         raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
     option = _resolved_model_provider_option(result, model_id=model_id)
     vector_space = bindings._model_embedding_vector_space_from_option(
-        option=option, model_id=model_id, static=route._static,
+        option=option,
+        model_id=model_id,
+        static=route._static,
     )
     binding = bindings._binding_from_profile_route(route, vector_space)
-    bindings._require_profile_scoped_model_embedding_binding_matches_route(binding=binding, route=route)
+    bindings._require_profile_scoped_model_embedding_binding_matches_route(
+        binding=binding, route=route
+    )
     seal = _ProfileScopedModelEmbeddingBindingCurrentness(binding, route, binding.digest)
     _require_preparation_owner(route, runtime, roots)
     return binding, seal
@@ -409,17 +478,24 @@ def _seal_profile_scoped_model_embedding_operation_binding(
             raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
         roots = tuple(plugin_source_roots)
         with _route_preparation_read(
-            route.app_home, runtime_snapshot, participant=route._publication,
+            route.app_home,
+            runtime_snapshot,
+            participant=route._publication,
         ) as session:
             bindings._revalidate_profile_scoped_model_embedding_route_currentness(
-                plugin_source_roots=roots, runtime_snapshot=runtime_snapshot,
-                route=route, storage_session=session,
+                plugin_source_roots=roots,
+                runtime_snapshot=runtime_snapshot,
+                route=route,
+                storage_session=session,
             )
             bindings._require_profile_scoped_model_embedding_binding_matches_route(
-                binding=binding, route=route,
+                binding=binding,
+                route=route,
             )
             seal = _ProfileScopedModelEmbeddingBindingCurrentness(
-                binding=binding, _route=route, _verified_binding_digest=binding.digest,
+                binding=binding,
+                _route=route,
+                _verified_binding_digest=binding.digest,
             )
         _require_preparation_owner(route, runtime_snapshot, roots)
         return seal
@@ -443,19 +519,22 @@ def _require_embedding_handler_admission(runtime, roots, child):
 
     ready = handler_ready_active_capabilities(runtime, capability_name=MODEL_EMBED_CAPABILITY_NAME)
     descriptors = tuple(
-        item for item in ready.descriptors_for(MODEL_EMBED_CAPABILITY_NAME)
+        item
+        for item in ready.descriptors_for(MODEL_EMBED_CAPABILITY_NAME)
         if item.provider_id == child.binding.provider_id
         and item.provider_plugin_id == child.binding.provider_plugin_id
     )
     inspection = runtime_inspection_from_loading_result(runtime, source_roots=roots)
     providers = tuple(
-        item for item in inspection.active_providers
+        item
+        for item in inspection.active_providers
         if item.provider_id == child.binding.provider_id
         and item.provider_plugin_id == child.binding.provider_plugin_id
         and item.capability_name == MODEL_EMBED_CAPABILITY_NAME
     )
     if (
-        len(descriptors) != 1 or len(providers) != 1
+        len(descriptors) != 1
+        or len(providers) != 1
         or type(providers[0]) is not ActiveProviderInspectionResult
         or providers[0].risk_class != MODEL_EMBED_REQUIRED_RISK_CLASS.value
         or providers[0].handler_registered is not True
@@ -488,7 +567,8 @@ def _prepare_published_embedding_inputs(*, home, roots, child, mounted, parent):
 
     if (
         type(parent) is not _EmbeddingParentRead
-        or parent.before_read is not None or not callable(parent.acquire_writer)
+        or parent.before_read is not None
+        or not callable(parent.acquire_writer)
         or type(mounted) is not MountedPluginRuntime
         or type(child.binding) is not ModelEmbeddingOperationBindingContext
         or child.binding.connection_type_id is not None
@@ -499,17 +579,29 @@ def _prepare_published_embedding_inputs(*, home, roots, child, mounted, parent):
         return None
     try:
         with _route_preparation_read(home, runtime) as session:
-            if _require_mounted_runtime_current(
-                home=home, plugin_source_roots=roots, mounted_runtime=mounted,
-                selected_plugin_ids=(child.binding.caller_plugin_id, child.binding.provider_plugin_id),
-                storage_session=session,
-            ) is not runtime:
+            if (
+                _require_mounted_runtime_current(
+                    home=home,
+                    plugin_source_roots=roots,
+                    mounted_runtime=mounted,
+                    selected_plugin_ids=(
+                        child.binding.caller_plugin_id,
+                        child.binding.provider_plugin_id,
+                    ),
+                    storage_session=session,
+                )
+                is not runtime
+            ):
                 raise ValueError("Embedding runtime changed.")
             route = bindings._resolve_profile_scoped_model_embedding_route_currentness(
-                app_home=home, plugin_source_roots=roots, runtime_snapshot=runtime,
+                app_home=home,
+                plugin_source_roots=roots,
+                runtime_snapshot=runtime,
                 caller_plugin_id=child.binding.caller_plugin_id,
-                provider_id=child.binding.provider_id, model_id=child.binding.model_id,
-                mounted_runtime=mounted, storage_session=session,
+                provider_id=child.binding.provider_id,
+                model_id=child.binding.model_id,
+                mounted_runtime=mounted,
+                storage_session=session,
             )
             route._metadata_observation.require_current(session, route)
         _require_preparation_owner(route, runtime, roots)
@@ -539,32 +631,43 @@ def _prepare_published_embedding_inputs(*, home, roots, child, mounted, parent):
                 _require_preparation_owner(route, runtime, roots)
 
         result = _query_selected_model_provider_options(
-            app_home=home, plugin_source_roots=roots, selected=selected,
-            requested_model_id=route.model_id, max_options=1,
+            app_home=home,
+            plugin_source_roots=roots,
+            selected=selected,
+            requested_model_id=route.model_id,
+            max_options=1,
             resolver_callable=route.options_resolver_callable,
             revalidate=require_local_owner,
             storage_provider=runtime._publication_metadata.storage_provider,
         )
         option = _resolved_model_provider_option(result, model_id=route.model_id)
         vector_space = bindings._model_embedding_vector_space_from_option(
-            option=option, model_id=route.model_id, static=route._static,
+            option=option,
+            model_id=route.model_id,
+            static=route._static,
         )
         binding = bindings._binding_from_profile_route(route, vector_space)
         grant = None
         with _route_preparation_read(home, runtime, participant=route._publication) as session:
             bindings._revalidate_profile_scoped_model_embedding_route_currentness(
-                plugin_source_roots=roots, runtime_snapshot=runtime, route=route,
+                plugin_source_roots=roots,
+                runtime_snapshot=runtime,
+                route=route,
                 storage_session=session,
             )
             route._metadata_observation.require_current(session, route)
             bindings._require_profile_scoped_model_embedding_binding_matches_route(
-                binding=binding, route=route,
+                binding=binding,
+                route=route,
             )
             seal = _ProfileScopedModelEmbeddingBindingCurrentness(binding, route, binding.digest)
             _require_embedding_handler_admission(runtime, roots, child)
             if binding == child.binding and _scope_from_binding(binding) == child.authority_scope:
                 grant = _exact_grant_state(
-                    app_home=home, child=child, runtime_snapshot=runtime, _session=session,
+                    app_home=home,
+                    child=child,
+                    runtime_snapshot=runtime,
+                    _session=session,
                 )
         _require_preparation_owner(route, runtime, roots)
         # Compatibility, if needed, still owns its historical checks and its

@@ -28,7 +28,8 @@ class ReportingCoverageTests(unittest.TestCase):
 
     def acknowledge(self, endpoint, coverage):
         return endpoint.acknowledge_reporting_gap(
-            gap_id=coverage["gap_id"], history_digest=coverage["history_digest"],
+            gap_id=coverage["gap_id"],
+            history_digest=coverage["history_digest"],
         )
 
     def test_legacy_gap_keeps_current_failures_visible_and_unknown_outcomes_unchanged(self):
@@ -87,9 +88,13 @@ class ReportingCoverageTests(unittest.TestCase):
         coverage = endpoint.status()["reporting_coverage"]
         before = self.events.list_events()
         for target in ("_reporting_revision", None):
-            fault = (patch.object(endpoint, target, side_effect=OperationalStatusUnavailable)
-                     if target else patch.object(SQLiteOperationalFailureStore, "audit",
-                                                 side_effect=OperationalStatusUnavailable))
+            fault = (
+                patch.object(endpoint, target, side_effect=OperationalStatusUnavailable)
+                if target
+                else patch.object(
+                    SQLiteOperationalFailureStore, "audit", side_effect=OperationalStatusUnavailable
+                )
+            )
             with fault, self.assertRaises(OperationalStatusUnavailable):
                 self.acknowledge(endpoint, coverage)
         self.assertEqual(self.events.list_events(), before)
@@ -117,8 +122,12 @@ class ReportingCoverageTests(unittest.TestCase):
     def test_failed_report_retains_exact_safe_diagnostics_without_provider_prose(self):
         operation = "capability-invocation:" + str(uuid4())
         observation = replace(self.observation, evidence=(FailureEvidence("object", operation),))
-        with patch.object(type(self.provider), "session", side_effect=RuntimeError("private-token-123")):
-            self.assertIsNone(record_observation(self.home, observation, storage_provider=self.provider))
+        with patch.object(
+            type(self.provider), "session", side_effect=RuntimeError("private-token-123")
+        ):
+            self.assertIsNone(
+                record_observation(self.home, observation, storage_provider=self.provider)
+            )
         gap = read_reporting_gap(self.home)
         self.assertEqual(gap, read_reporting_gap(self.home))
         self.assertEqual(gap.stage, "observation")

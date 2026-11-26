@@ -65,7 +65,8 @@ class FunctionToolInitialLaunchCustody:
         )
         self._prepared, self._token, self._session = prepared, token, session
         self._turn = session._take_confirmed_function_tool_turn(
-            consent=prepared, challenge=token.challenge,
+            consent=prepared,
+            challenge=token.challenge,
         )
         self._runtime_scope = runtime_scope
         self._memory = memory
@@ -86,7 +87,9 @@ class FunctionToolInitialLaunchCustody:
     def _claim(self):
         prepared = self._prepared
         prepared.profile._require_captured_binding(
-            prepared.binding, computer=prepared.computer, memory=prepared.memory,
+            prepared.binding,
+            computer=prepared.computer,
+            memory=prepared.memory,
         )
         if (
             datetime.now(UTC)

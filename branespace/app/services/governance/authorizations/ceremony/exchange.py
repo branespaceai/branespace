@@ -60,7 +60,8 @@ def _client_secret(attempt, approval):
 
 def _candidate_item(attempt, snapshot):
     entries = tuple(
-        c for c in snapshot.custody
+        c
+        for c in snapshot.custody
         if c.record["operation_id"] == attempt.operation_id
         and c.record["bundle_kind"] == "credential"
     )
@@ -230,7 +231,8 @@ def exchange_authorization_code(attempt, validated):
 
         def traced(store, effects, admission, scope, resolve):
             effect = effects.trace(
-                scope=scope, expected=attempt._effect,
+                scope=scope,
+                expected=attempt._effect,
                 trace=trace_record(attempt._effect, result_commitment_digest=commitment),
             )
             snapshot, _, _ = attempt._current(store)

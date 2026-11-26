@@ -32,7 +32,9 @@ class SavedCatalogHttpRecoveryTests(unittest.TestCase):
     ):
         self.exercise_refresh([tool("first"), tool("second")])
 
-    def test_unselected_catalog_addition_preserves_profile_and_grants_without_renewing_old_run(self):
+    def test_unselected_catalog_addition_preserves_profile_and_grants_without_renewing_old_run(
+        self,
+    ):
         self.exercise_refresh([tool("first"), tool("second"), tool("unselected")])
 
     def exercise_refresh(self, refreshed_tools):

@@ -277,7 +277,8 @@ class _RelationCases:
             def decode_during_write(head, participants):
                 nonlocal fired
                 participant_reads.append(
-                    connection.in_transaction if self.placeholder == "?"
+                    connection.in_transaction
+                    if self.placeholder == "?"
                     else connection.info.transaction_status.name == "INTRANS"
                 )
                 if not fired:

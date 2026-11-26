@@ -31,7 +31,10 @@ class SelectedMemoryCorpusView:
 
     def retain_new(self, *, generation, items, equivalent_wordings):
         return self.__dispatch(
-            "retain_new", generation=generation, items=items, equivalent_wordings=equivalent_wordings,
+            "retain_new",
+            generation=generation,
+            items=items,
+            equivalent_wordings=equivalent_wordings,
         )
 
     def read_page(self, *, after=None, limit=8):
@@ -51,20 +54,34 @@ class SelectedMemoryCorpusView:
 
 def dispatch_corpus(controller, session, scope, action, **kwargs):
     store, owner = session.memory_corpus, controller.owner
-    if (controller.purpose == "observe" and controller.high_water is not None
-            and action in ("reserve", "decline") and not kwargs):
+    if (
+        controller.purpose == "observe"
+        and controller.high_water is not None
+        and action in ("reserve", "decline")
+        and not kwargs
+    ):
         mutate = getattr(type(store), "mutate_pinned_observation", None)
         if mutate is not None:
-            result = mutate(store, action, owner=owner, observation=controller.observation,
-                            expected_generation_pin=controller.generation_pin, scope=scope)
+            result = mutate(
+                store,
+                action,
+                owner=owner,
+                observation=controller.observation,
+                expected_generation_pin=controller.generation_pin,
+                scope=scope,
+            )
             if result is not NotImplemented:
                 return result
     combined = NotImplemented
     if action == "observation" and controller.purpose == "observe":
         observe = getattr(type(store), "snapshot_with_observation", None)
         if observe is not None:
-            combined = observe(store, owner=owner, observation_id=controller.observation.observation_id,
-                               expected_generation_pin=controller.generation_pin)
+            combined = observe(
+                store,
+                owner=owner,
+                observation_id=controller.observation.observation_id,
+                expected_generation_pin=controller.generation_pin,
+            )
     if combined is NotImplemented:
         snapshot = store.snapshot(owner=owner)
     else:

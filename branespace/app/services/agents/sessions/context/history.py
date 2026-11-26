@@ -91,11 +91,18 @@ def history_body_reader(session, observations, conversation_id):
     return partial(observed_history_bodies, session, observations, conversation_id)
 
 
-def observed_history_bodies(session, observations, conversation_id, selectors, *, store, refresh=False):
+def observed_history_bodies(
+    session, observations, conversation_id, selectors, *, store, refresh=False
+):
     """Borrow message bytes only from the original protected content store in this prompt."""
-    if (observations is None or observations._closed or not selectors or len(selectors) > 512
-            or _read_history_content is not _ORIGINAL_HISTORY_READ
-            or MessageContentReader.get_bounded is not _ORIGINAL_READER):
+    if (
+        observations is None
+        or observations._closed
+        or not selectors
+        or len(selectors) > 512
+        or _read_history_content is not _ORIGINAL_HISTORY_READ
+        or MessageContentReader.get_bounded is not _ORIGINAL_READER
+    ):
         return None
     eligible = getattr(session, "can_observe_message_content", None)
     if not callable(eligible) or not eligible(store):
@@ -108,7 +115,9 @@ def observed_history_bodies(session, observations, conversation_id, selectors, *
         unique = tuple(dict.fromkeys(selectors))
         with message_content_batch(store, unique) as content_store:
             for identity, revision in unique:
-                raw = _read_history_content(MessageContentReader(content_store, identity), ObjectId(revision))
+                raw = _read_history_content(
+                    MessageContentReader(content_store, identity), ObjectId(revision)
+                )
                 total += len(raw)
                 if total > 8 * 1024 * 1024:
                     return None
@@ -190,10 +199,22 @@ def _materialize_bounded_conversation_history(
         if message is not None
     )
     try:
-        verified = None if read_verified_bodies is None else read_verified_bodies(selectors, store=objects)
-    except (ValueError, OSError, ObjectNotFoundError, ObjectStoreIntegrityError, MessageContentValidationError) as exc:
-        raise AgentSessionUnavailable("a selected conversation history message is malformed.") from exc
-    with (message_content_batch(objects, selectors) if verified is None else nullcontext(objects)) as content_store:
+        verified = (
+            None if read_verified_bodies is None else read_verified_bodies(selectors, store=objects)
+        )
+    except (
+        ValueError,
+        OSError,
+        ObjectNotFoundError,
+        ObjectStoreIntegrityError,
+        MessageContentValidationError,
+    ) as exc:
+        raise AgentSessionUnavailable(
+            "a selected conversation history message is malformed."
+        ) from exc
+    with (
+        message_content_batch(objects, selectors) if verified is None else nullcontext(objects)
+    ) as content_store:
         decoded = MessageContentDecode()
         for candidate in candidates:
             message_ids = [candidate.submitted_message_id]
@@ -217,10 +238,15 @@ def _materialize_bounded_conversation_history(
                 ):
                     if verified is None:
                         content = _read_history_content(reader, object_id)
-                        size, (blocks, text_metadata, characters) = len(content), decoded.summary(content)
+                        size, (blocks, text_metadata, characters) = (
+                            len(content),
+                            decoded.summary(content),
+                        )
                         del content
                     else:
-                        size, blocks, text_metadata, characters = verified[message_ids[index], str(object_id)]
+                        size, blocks, text_metadata, characters = verified[
+                            message_ids[index], str(object_id)
+                        ]
                     turn_object_bytes += size
                     turn_text_characters += characters
                     messages.append(
@@ -282,7 +308,9 @@ def _materialize_bounded_conversation_history(
         AgentRunConversationHistorySource(
             messages=tuple(source_messages),
             truncated=False,
-            selected_turns=tuple(candidate for candidate, *_ in ordered) if len(ordered) <= 512 else (),
+            selected_turns=tuple(candidate for candidate, *_ in ordered)
+            if len(ordered) <= 512
+            else (),
         ),
         selected_turns,
     )
@@ -297,11 +325,14 @@ def _require_history_candidate_graph(*, branes, relations, conversation_id, cand
     )
 
 
-def _require_history_candidate_graphs(*, branes, relations, conversation_id, candidates,
-                                      read_graph_counts=None, creation_events=None):
+def _require_history_candidate_graphs(
+    *, branes, relations, conversation_id, candidates, read_graph_counts=None, creation_events=None
+):
     for candidate in candidates:
         _require_history_candidate_state(candidate)
-    return _require_history_graphs(branes, relations, conversation_id, candidates, read_graph_counts, creation_events)
+    return _require_history_graphs(
+        branes, relations, conversation_id, candidates, read_graph_counts, creation_events
+    )
 
 
 def _require_history_candidate_state(candidate):
@@ -321,7 +352,9 @@ def _require_history_candidate_state(candidate):
         raise AgentSessionUnavailable("unfinished assistant context is forbidden.")
 
 
-def _require_turn_content_graph(*, branes, relations, conversation_id, candidate, read_graph_counts=None):
+def _require_turn_content_graph(
+    *, branes, relations, conversation_id, candidate, read_graph_counts=None
+):
     _require_history_graphs(branes, relations, conversation_id, (candidate,), read_graph_counts)
 
 
@@ -458,14 +491,29 @@ def matches_turn_view_graph(conversation_id, turn, nodes, edges):
         return False
     for selector, (count, _, participants) in zip(selectors, expected, strict=True):
         if type(selector) is RelationMatch:
-            matching = tuple(edge for edge in edges if edge.relation_type == selector.relation_type
-                             and edge.participants == selector.participants)
+            matching = tuple(
+                edge
+                for edge in edges
+                if edge.relation_type == selector.relation_type
+                and edge.participants == selector.participants
+            )
         else:
-            matching = tuple(edge for edge in edges if edge.relation_type in selector.relation_types
-                             and any(p.target_type.value == selector.target_type and p.target_id == selector.target_id
-                                     for p in edge.participants))
-        if (len(matching) != count or any(edge.weight != 1 or edge.schema_version != 1 for edge in matching)
-                or participants is not None and matching[0].participants != participants):
+            matching = tuple(
+                edge
+                for edge in edges
+                if edge.relation_type in selector.relation_types
+                and any(
+                    p.target_type.value == selector.target_type
+                    and p.target_id == selector.target_id
+                    for p in edge.participants
+                )
+            )
+        if (
+            len(matching) != count
+            or any(edge.weight != 1 or edge.schema_version != 1 for edge in matching)
+            or participants is not None
+            and matching[0].participants != participants
+        ):
             return False
     return True
 
@@ -478,23 +526,34 @@ def history_graph_request(conversation_id, candidates):
     return required, selectors, expected_counts
 
 
-def _require_history_graphs(branes, relations, conversation_id, candidates, read_graph_counts=None,
-                            creation_events=None):
+def _require_history_graphs(
+    branes, relations, conversation_id, candidates, read_graph_counts=None, creation_events=None
+):
     required, selectors, expected_counts = history_graph_request(conversation_id, candidates)
     if creation_events is not None:
         # A private transcript also proves unique ownership of each turn and
         # message. Replace the exact-match lookup with its stricter target window.
         if not required:
             required = ((conversation_id, CORE_CONVERSATION_BRANE_TYPE),)
-        expected_counts = tuple((1, "window", selector.participants) if type(selector) is RelationMatch else evidence
-                                for selector, evidence in zip(selectors, expected_counts, strict=True))
-        selectors = tuple(RelationTargetWindow("brane", selector.participants[-1].target_id,
-                                               (selector.relation_type,), 2)
-                          if type(selector) is RelationMatch else selector for selector in selectors)
+        expected_counts = tuple(
+            (1, "window", selector.participants) if type(selector) is RelationMatch else evidence
+            for selector, evidence in zip(selectors, expected_counts, strict=True)
+        )
+        selectors = tuple(
+            RelationTargetWindow(
+                "brane", selector.participants[-1].target_id, (selector.relation_type,), 2
+            )
+            if type(selector) is RelationMatch
+            else selector
+            for selector in selectors
+        )
     elif candidates:
         session = getattr(read_graph_counts, "__self__", None)
-        if (session is not None and getattr(session, "branes", None) is branes
-                and getattr(session, "relations", None) is relations):
+        if (
+            session is not None
+            and getattr(session, "branes", None) is branes
+            and getattr(session, "relations", None) is relations
+        ):
             unique = tuple(dict.fromkeys(required))
             counts = read_graph_counts(unique, selectors, expected_counts)
             if counts == (len(unique), len(selectors)):
@@ -542,12 +601,19 @@ def _require_history_graphs(branes, relations, conversation_id, candidates, read
             require_relation_fact,
         )
 
-        canonical = tuple((matches[0], selector.relation_types[0], participants)
-                          for selector, matches, (_, _, participants) in zip(
-                              selectors, facts, expected_counts, strict=True)
-                          if participants is not None)
-        sources = tuple(dict.fromkeys([brane.source_event_id for brane in found.values()]
-                                      + [relation.source_event_id for relation, _, _ in canonical]))
+        canonical = tuple(
+            (matches[0], selector.relation_types[0], participants)
+            for selector, matches, (_, _, participants) in zip(
+                selectors, facts, expected_counts, strict=True
+            )
+            if participants is not None
+        )
+        sources = tuple(
+            dict.fromkeys(
+                [brane.source_event_id for brane in found.values()]
+                + [relation.source_event_id for relation, _, _ in canonical]
+            )
+        )
         events = creation_events.get_events(sources)
         if len(events) != len(sources):
             raise AgentSessionUnavailable("Conversation history creation evidence is incomplete.")
@@ -556,8 +622,12 @@ def _require_history_graphs(branes, relations, conversation_id, candidates, read
             brane = found[identity]
             require_brane_fact(brane, creations[brane.source_event_id], brane_type=kind)
         for relation, kind, participants in canonical:
-            require_relation_fact(relation, creations[relation.source_event_id], relation_type=kind,
-                                  participants=participants)
+            require_relation_fact(
+                relation,
+                creations[relation.source_event_id],
+                relation_type=kind,
+                participants=participants,
+            )
 
 
 def _history_relation_sets(relations, selectors):

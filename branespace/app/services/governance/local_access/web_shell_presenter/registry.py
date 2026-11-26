@@ -105,6 +105,7 @@ class InMemoryWebShellPresenterRegistry:
             with self._lock:
                 for record in records:
                     record.retirement_listeners.discard(callback)
+
         return remove
 
     def __init__(
@@ -141,8 +142,12 @@ class InMemoryWebShellPresenterRegistry:
         if binding_authority_validator is not None and not callable(binding_authority_validator):
             raise WebShellPresenterValidationError("binding authority validator must be callable.")
         self._binding_authority_validator = binding_authority_validator
-        if binding_observation_validator is not None and not callable(binding_observation_validator):
-            raise WebShellPresenterValidationError("binding observation validator must be callable.")
+        if binding_observation_validator is not None and not callable(
+            binding_observation_validator
+        ):
+            raise WebShellPresenterValidationError(
+                "binding observation validator must be callable."
+            )
         self._binding_observation_validator = binding_observation_validator
         if binding_snapshot_validator is not None and not callable(binding_snapshot_validator):
             raise WebShellPresenterValidationError("binding snapshot validator must be callable.")
@@ -482,10 +487,16 @@ class InMemoryWebShellPresenterRegistry:
             else _timestamp("minimum_expires_at", minimum_expires_at)
         )
         return resolve_binding(
-            self, presenter_session_id=exact_session_id, shell_origin=exact_origin,
-            actor_id=exact_actor, authority_scope=exact_scope, host_generation_id=exact_generation,
-            preliminary=preliminary, minimum_expiry=absolute_minimum_expiry,
-            minimum_remaining_seconds=minimum_remaining_seconds, follow_successors=True,
+            self,
+            presenter_session_id=exact_session_id,
+            shell_origin=exact_origin,
+            actor_id=exact_actor,
+            authority_scope=exact_scope,
+            host_generation_id=exact_generation,
+            preliminary=preliminary,
+            minimum_expiry=absolute_minimum_expiry,
+            minimum_remaining_seconds=minimum_remaining_seconds,
+            follow_successors=True,
             storage_session=storage_session,
         )
 
@@ -514,9 +525,14 @@ class InMemoryWebShellPresenterRegistry:
             else _timestamp("minimum_expires_at", minimum_expires_at)
         )
         return resolve_binding(
-            self, presenter_session_id=exact_session_id, shell_origin=exact_origin,
-            actor_id=exact_actor, authority_scope=exact_scope, host_generation_id=exact_generation,
-            preliminary=preliminary, minimum_expiry=minimum_expiry,
+            self,
+            presenter_session_id=exact_session_id,
+            shell_origin=exact_origin,
+            actor_id=exact_actor,
+            authority_scope=exact_scope,
+            host_generation_id=exact_generation,
+            preliminary=preliminary,
+            minimum_expiry=minimum_expiry,
             storage_session=storage_session,
         )
 
@@ -577,7 +593,11 @@ class InMemoryWebShellPresenterRegistry:
         """Keep a reviewed command's original presenter live through its next bounded CAS."""
         with plugin_runtime_callback_gate(), self._lock:
             record = self._live_record(session.presenter_session_id, now=self._utc_snapshot())
-            if record is None or record.binding != session or not self._presenter_authority_is_active(session):
+            if (
+                record is None
+                or record.binding != session
+                or not self._presenter_authority_is_active(session)
+            ):
                 return None
             return approval_cas()
 
@@ -606,7 +626,9 @@ class InMemoryWebShellPresenterRegistry:
         preliminary: bool = False,
     ) -> WebShellPresenterSessionBinding | None:
         return self._tool_presenters.resolve(
-            job_id=job_id, presenter_session_id=presenter_session_id, for_review=for_review,
+            job_id=job_id,
+            presenter_session_id=presenter_session_id,
+            for_review=for_review,
             preliminary=preliminary,
         )
 
@@ -625,7 +647,10 @@ class InMemoryWebShellPresenterRegistry:
         Journal callers reserve the runtime callback lane before this method.
         """
         return self._tool_presenters.run_while_active(
-            job_id=job_id, binding=binding, operation=operation, for_review=for_review,
+            job_id=job_id,
+            binding=binding,
+            operation=operation,
+            for_review=for_review,
             preliminary=preliminary,
         )
 
@@ -638,10 +663,14 @@ class InMemoryWebShellPresenterRegistry:
     def _observed_tool_decision(self, *, proof, approval, host_generation_id, decision_writer):
         """A job's local presenter holds its normal lock through the writer and confirmation."""
         with plugin_runtime_callback_gate(), self._lock:
+
             def resolve(storage):
                 child = self._tool_presenters._active_locked(
-                    proof.payload["presenter_session_id"], approval.payload["job_id"],
-                    self._utc_snapshot(), for_review=True, storage_session=storage,
+                    proof.payload["presenter_session_id"],
+                    approval.payload["job_id"],
+                    self._utc_snapshot(),
+                    for_review=True,
+                    storage_session=storage,
                 )
                 return None if child is None else child.binding
 
@@ -653,8 +682,12 @@ class InMemoryWebShellPresenterRegistry:
                 except ValueError, TypeError:
                     raise _proof_rejected() from None
                 return self._tool_presenters._apply_locked(
-                    proof=exact, approval=target, host_generation_id=generation, approval_cas=cas,
-                    now=self._utc_snapshot(), storage_session=storage,
+                    proof=exact,
+                    approval=target,
+                    host_generation_id=generation,
+                    approval_cas=cas,
+                    now=self._utc_snapshot(),
+                    storage_session=storage,
                 )
 
     def apply_verified_tool_operation_proof[T](
@@ -833,16 +866,22 @@ class InMemoryWebShellPresenterRegistry:
         session_key = self._entropy(WEB_SHELL_PRESENTER_SESSION_KEY_BYTES)
         return session_id, session_key, _format_timestamp(issued), _format_timestamp(expires)
 
-    def _binding_is_active(self, binding_id: str, *, preliminary=False, storage_session=None) -> bool:
-        validator = (self._binding_observation_validator if preliminary
-                     and self._binding_observation_validator is not None
-                     else self._binding_authority_validator)
+    def _binding_is_active(
+        self, binding_id: str, *, preliminary=False, storage_session=None
+    ) -> bool:
+        validator = (
+            self._binding_observation_validator
+            if preliminary and self._binding_observation_validator is not None
+            else self._binding_authority_validator
+        )
         if validator is None:
             return False
         try:
-            result = (self._binding_snapshot_validator(binding_id, storage_session)
+            result = (
+                self._binding_snapshot_validator(binding_id, storage_session)
                 if storage_session is not None and self._binding_snapshot_validator is not None
-                else validator(binding_id))
+                else validator(binding_id)
+            )
         except Exception:
             return False
         return type(result) is bool and result
@@ -850,7 +889,9 @@ class InMemoryWebShellPresenterRegistry:
     def _presenter_authority_is_active(
         self,
         binding: WebShellPresenterSessionBinding,
-        *, preliminary=False, storage_session=None,
+        *,
+        preliminary=False,
+        storage_session=None,
     ) -> bool:
         """Require durable provenance when this host enables binding authority."""
 
@@ -858,7 +899,8 @@ class InMemoryWebShellPresenterRegistry:
             return True
         binding_id = binding.browser_binding_id
         return binding_id is not None and self._binding_is_active(
-            binding_id, preliminary=preliminary, storage_session=storage_session)
+            binding_id, preliminary=preliminary, storage_session=storage_session
+        )
 
     def _monotonic_snapshot(self) -> float:
         value = self._monotonic_now()
@@ -965,15 +1007,26 @@ def _proof_rejected() -> WebShellPresenterProofRejectedError:
     return WebShellPresenterProofRejectedError("Web Shell presenter proof is unavailable.")
 
 
-_SNAPSHOT_DISPATCH = tuple((name, vars(InMemoryWebShellPresenterRegistry)[name]) for name in (
-    "resolve_active_successor", "_live_record", "_utc_snapshot", "_binding_is_active",
-    "_presenter_authority_is_active",
-))
+_SNAPSHOT_DISPATCH = tuple(
+    (name, vars(InMemoryWebShellPresenterRegistry)[name])
+    for name in (
+        "resolve_active_successor",
+        "_live_record",
+        "_utc_snapshot",
+        "_binding_is_active",
+        "_presenter_authority_is_active",
+    )
+)
 
-_DECISION_READERS = tuple((name, vars(InMemoryWebShellPresenterRegistry)[name]) for name in (
-    "apply_verified_tool_operation_proof", "resolve_tool_operation_session", "_observed_tool_decision",
-    "_monotonic_snapshot",
-))
+_DECISION_READERS = tuple(
+    (name, vars(InMemoryWebShellPresenterRegistry)[name])
+    for name in (
+        "apply_verified_tool_operation_proof",
+        "resolve_tool_operation_session",
+        "_observed_tool_decision",
+        "_monotonic_snapshot",
+    )
+)
 
 
 def original_decision_writer(registry):
@@ -984,10 +1037,14 @@ def original_decision_writer(registry):
     from .resolution import original_snapshot_resolution
     from .tool_operation_sessions import _DECISION_METHODS, _ToolOperationPresenterSessions
 
-    return (original_snapshot_resolution(registry)
-            and registry._monotonic_now is time.monotonic
-            and _original_dispatch(registry, InMemoryWebShellPresenterRegistry, _DECISION_READERS)
-            and _original_dispatch(registry._tool_presenters, _ToolOperationPresenterSessions, _DECISION_METHODS))
+    return (
+        original_snapshot_resolution(registry)
+        and registry._monotonic_now is time.monotonic
+        and _original_dispatch(registry, InMemoryWebShellPresenterRegistry, _DECISION_READERS)
+        and _original_dispatch(
+            registry._tool_presenters, _ToolOperationPresenterSessions, _DECISION_METHODS
+        )
+    )
 
 
 __all__ = (

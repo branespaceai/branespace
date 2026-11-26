@@ -294,7 +294,9 @@ class OAuthWebSetup:
     ):
         if type(allow_refresh) is not bool:
             raise OAuthDiscoveryUnavailable
-        if expected_client_setup_id is not None and (allow_refresh or client_setup_input is not None):
+        if expected_client_setup_id is not None and (
+            allow_refresh or client_setup_input is not None
+        ):
             raise OAuthDiscoveryUnavailable
         if client_setup_input is not None:
             binding = self._binding(presenter, shell_origin)

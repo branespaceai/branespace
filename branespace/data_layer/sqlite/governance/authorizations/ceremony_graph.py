@@ -245,9 +245,14 @@ def _read_graph_rows(database, statement, parameters, limit):
 
 def _batch(graph, branes, anchors, expected):
     return _GraphReadBatch(
-        graph, branes, anchors, expected,
+        graph,
+        branes,
+        anchors,
+        expected,
         lambda sql, params, limit: _read_graph_rows(graph._db, sql, params, limit),
-        relation_from_rows, lambda name: ":" + name, adjacency=True,
+        relation_from_rows,
+        lambda name: ":" + name,
+        adjacency=True,
     )
 
 

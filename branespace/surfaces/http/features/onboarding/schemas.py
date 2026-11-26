@@ -68,7 +68,9 @@ class NativeToolCandidatesResponse(BaseModel):
 class NativeToolCatalogRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     cursor: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}:[1-9][0-9]{0,9}$")
-    selections: list[NativeToolOptionResponse] | None = Field(default=None, min_length=1, max_length=2)
+    selections: list[NativeToolOptionResponse] | None = Field(
+        default=None, min_length=1, max_length=2
+    )
 
     @model_validator(mode="after")
     def exact_selections(self):

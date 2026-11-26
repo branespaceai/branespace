@@ -286,9 +286,8 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
                     raise _unavailable()
 
     def _revalidate_agent_execution_pair(
-        self,
-        counterpart: _PreparedMemoryProfileCoordination,
-    *, storage_session=None) -> None:
+        self, counterpart: _PreparedMemoryProfileCoordination, *, storage_session=None
+    ) -> None:
         """Prove Recall and Observe came from one atomic profile preparation."""
         try:
             if (
@@ -302,11 +301,19 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
             else:
                 raise _unavailable()
             publications = self._runtime_publications() + counterpart._runtime_publications()
-            with observe_runtime_publications(publications, storage_session=storage_session) as observed:
-                self.__revalidate_snapshot(expected_state="ready",
-                    runtime_observation=observed, storage_session=storage_session)
-                counterpart.__revalidate_snapshot(expected_state="ready",
-                    runtime_observation=observed, storage_session=storage_session)
+            with observe_runtime_publications(
+                publications, storage_session=storage_session
+            ) as observed:
+                self.__revalidate_snapshot(
+                    expected_state="ready",
+                    runtime_observation=observed,
+                    storage_session=storage_session,
+                )
+                counterpart.__revalidate_snapshot(
+                    expected_state="ready",
+                    runtime_observation=observed,
+                    storage_session=storage_session,
+                )
                 with self.__lock:
                     if self.__state != "ready":
                         raise _unavailable()
@@ -317,10 +324,16 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
                     counterpart_pair_identity = counterpart.__pair_identity
                 if pair_identity is not counterpart_pair_identity:
                     raise _unavailable()
-                self.__revalidate_snapshot(expected_state="ready",
-                    runtime_observation=observed, storage_session=storage_session)
-                counterpart.__revalidate_snapshot(expected_state="ready",
-                    runtime_observation=observed, storage_session=storage_session)
+                self.__revalidate_snapshot(
+                    expected_state="ready",
+                    runtime_observation=observed,
+                    storage_session=storage_session,
+                )
+                counterpart.__revalidate_snapshot(
+                    expected_state="ready",
+                    runtime_observation=observed,
+                    storage_session=storage_session,
+                )
         except _MemoryProfileCoordinationUnavailable:
             self._revoke()
             if type(counterpart) in {
@@ -532,7 +545,9 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
 
     def _fanout_inputs(
         self,
-        *, runtime_observation=None, preparing_intent=False,
+        *,
+        runtime_observation=None,
+        preparing_intent=False,
     ) -> tuple[
         PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
         tuple[_MemoryRecallProfileLaneExecutionCustody, ...]
@@ -557,7 +572,9 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
             if type(capsule) is not _VolatileMemoryProfilePlanCoordinationCapsule:
                 raise _unavailable()
             _require_host_runtime(
-                mounted_runtime, app_home=app_home, source_roots=source_roots,
+                mounted_runtime,
+                app_home=app_home,
+                source_roots=source_roots,
             )
             arguments = dict(
                 _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
@@ -755,7 +772,9 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
         if failed:
             raise _unavailable() from None
 
-    def __revalidate_snapshot(self, *, expected_state: str, runtime_observation=None, storage_session=None) -> None:
+    def __revalidate_snapshot(
+        self, *, expected_state: str, runtime_observation=None, storage_session=None
+    ) -> None:
         with self.__lock:
             if self.__state != expected_state:
                 raise _unavailable()
@@ -768,7 +787,9 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
             execution_identity = self.__execution_identity
             plan = self.__plan
         _require_host_runtime(
-            mounted_runtime, app_home=app_home, source_roots=source_roots,
+            mounted_runtime,
+            app_home=app_home,
+            source_roots=source_roots,
         )
         _revalidate_prepared_coordination_route(
             capsule=capsule,
@@ -919,7 +940,8 @@ def _prepare_sequential_memory_profile_plan_coordinations(
             raise _unavailable()
         recall_plan = recall_admitted.plan
         observe_plan = observe_admitted.plan
-        with observe_runtime_publications(execution_identity._runtime_publications(),
+        with observe_runtime_publications(
+            execution_identity._runtime_publications(),
             storage_session=storage_session,
         ) as observed:
             execution_identity._revalidate_currentness(runtime_observation=observed)

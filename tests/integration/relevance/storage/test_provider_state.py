@@ -752,7 +752,9 @@ class SQLiteRecordProviderStateTests(SQLiteVectorFixture, unittest.TestCase):
             RecordVectorContract,
         )
 
-        job_id, self.space, self.vectors, _ = RecordVectorContract.vectors_fixture(self, open_apply=False)
+        job_id, self.space, self.vectors, _ = RecordVectorContract.vectors_fixture(
+            self, open_apply=False
+        )
         with self.provider.session() as session, session.transaction():
             store = session.relevance_projections
             parent = store.get(job_id)

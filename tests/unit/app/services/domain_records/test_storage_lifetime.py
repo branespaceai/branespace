@@ -40,12 +40,18 @@ class RecordStorageLifetimeTests(unittest.TestCase):
 
         selected, owner = self.selection()
         with patch.object(authority, "select_core_storage", side_effect=AssertionError):
-            with authority.core_local_record_storage_scope(
-                self.home, provider=selected.conversation_storage()
-            ) as borrowed, borrowed.snapshot():
+            with (
+                authority.core_local_record_storage_scope(
+                    self.home, provider=selected.conversation_storage()
+                ) as borrowed,
+                borrowed.snapshot(),
+            ):
                 pass
             self.assertGreater(owner.state().owned, 0)
-            with selected.conversation_storage().session(readonly=True) as session, session.read_snapshot():
+            with (
+                selected.conversation_storage().session(readonly=True) as session,
+                session.read_snapshot(),
+            ):
                 self.assertIsNotNone(session.local_identity.read())
 
     def test_initialization_failure_closes_new_owner(self):

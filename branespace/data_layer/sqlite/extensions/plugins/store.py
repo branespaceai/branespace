@@ -184,8 +184,13 @@ class SQLitePluginLifecycleStore:
         return self._record_by_plugin_id(normalized_plugin_id)
 
     def observed_activation_facts(self, *, storage_session, plugin_ids):
-        return read_activation_configuration(self, storage_session, plugin_ids=plugin_ids,
-            dependencies=_ACTIVATION_READERS, dialect="sqlite")
+        return read_activation_configuration(
+            self,
+            storage_session,
+            plugin_ids=plugin_ids,
+            dependencies=_ACTIVATION_READERS,
+            dialect="sqlite",
+        )
 
     def current_activation_facts(self, *, plugin_ids=None):
         query, parameters = activation_facts_query(plugin_ids=plugin_ids)
@@ -344,7 +349,9 @@ def _complete_pending_activation(
     if not pending:
         return
     wanted = {record["plugin_id"] for record in pending}
-    events = SQLiteEventStore(connection).list_events_by_type(event_types=ACTIVATION_HISTORY_EVENT_TYPES)
+    events = SQLiteEventStore(connection).list_events_by_type(
+        event_types=ACTIVATION_HISTORY_EVENT_TYPES
+    )
     latest = latest_installed_activation_events(events, wanted)
     for record in pending:
         if require_custody is not None:

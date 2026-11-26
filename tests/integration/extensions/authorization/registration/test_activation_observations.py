@@ -45,39 +45,58 @@ class ActivationObservationContract(SelectionFixture):
     def prepare_observation(self):
         discovery = discover_source_plugins(self.roots)
         self.inputs = discovery, discover_activation_manifest_candidates(discovery)
-        module = ("sqlite.extensions.plugins.store" if self.dialect == "sqlite"
-                  else self.dialect + ".extensions.plugins")
+        module = (
+            "sqlite.extensions.plugins.store"
+            if self.dialect == "sqlite"
+            else self.dialect + ".extensions.plugins"
+        )
         self.lifecycle_module = import_module("branespace.data_layer." + module)
         with self.provider.session(readonly=True) as reader:
             self.reader_code = type(reader.lifecycle).current_activation_facts.__code__
 
     def owner(self):
-        return PreparationObservations(provider=self.provider, history=self.provider.expected_history,
-                                       require_local=lambda: None)
+        return PreparationObservations(
+            provider=self.provider,
+            history=self.provider.expected_history,
+            require_local=lambda: None,
+        )
 
     def observe(self, session):
-        return _observe_oauth_sources(home=self.home, plugin_source_roots=self.roots,
-                                     storage_session=session, _source_inputs=self.inputs)
+        return _observe_oauth_sources(
+            home=self.home,
+            plugin_source_roots=self.roots,
+            storage_session=session,
+            _source_inputs=self.inputs,
+        )
 
     def require_source_origin(self, session, observation):
-        return resolve_oauth_source_origin(home=self.home, plugin_source_roots=self.roots,
-            runtime=self.runtime, source_id=self.source_id, revision=None,
-            connection_id=self.connection.connection_id, storage_session=session,
-            _source_observation=observation)
+        return resolve_oauth_source_origin(
+            home=self.home,
+            plugin_source_roots=self.roots,
+            runtime=self.runtime,
+            source_id=self.source_id,
+            revision=None,
+            connection_id=self.connection.connection_id,
+            storage_session=session,
+            _source_observation=observation,
+        )
 
     def acquire(self, owner, *, require_source=True, proof_available=True):
         reads, previous = [], sys.getprofile()
 
         def profile(frame, event, argument):
-            if event == 'call' and frame.f_code is self.reader_code:
+            if event == "call" and frame.f_code is self.reader_code:
                 reads.append(True)
             if previous is not None:
                 previous(frame, event, argument)
 
         with owner.stage() as stage, self.mounted.open_operation_scope():
-            proof = stage.session.observe_prompt_reads(dependency='authorization')
-            with (nullcontext() if proof_available else
-                  patch.object(type(stage.session), 'observe_prompt_reads', return_value=None)):
+            proof = stage.session.observe_prompt_reads(dependency="authorization")
+            with (
+                nullcontext()
+                if proof_available
+                else patch.object(type(stage.session), "observe_prompt_reads", return_value=None)
+            ):
                 sys.setprofile(profile)
                 try:
                     observed = self.observe(stage.session)
@@ -94,8 +113,8 @@ class ActivationObservationContract(SelectionFixture):
             warm, count, next_proof = self.acquire(owner)
             self.assertEqual(next_proof, proof)
             self.assertEqual(count == 0, proof)
-            if self.dialect == 'sqlite':
-                self.assertTrue(proof, 'The fixture must exercise protected prompt reuse')
+            if self.dialect == "sqlite":
+                self.assertTrue(proof, "The fixture must exercise protected prompt reuse")
             self.assertEqual(warm.activated_plugins, cold.activated_plugins)
             self.assertEqual(warm.activation_statuses, cold.activation_statuses)
             self.assertIsNot(warm.participant, cold.participant)
@@ -105,27 +124,46 @@ class ActivationObservationContract(SelectionFixture):
             self.assertEqual(self.acquire(next_prompt)[1], 1)
 
     def mutate_activation(self, *, foreign, corruption=False):
-        table = '[__core__].plugin_lifecycle' if self.dialect == 'sqlserver' else 'plugin_lifecycle'
-        change = ('activation_event_sequence=activation_event_sequence+1' if corruption
-                  else "state='disabled'")
-        column, plugin = self.activation_key(self.data['id'])
-        sql = f'UPDATE {table} SET {change} WHERE {column}=?'
+        table = "[__core__].plugin_lifecycle" if self.dialect == "sqlserver" else "plugin_lifecycle"
+        change = (
+            "activation_event_sequence=activation_event_sequence+1"
+            if corruption
+            else "state='disabled'"
+        )
+        column, plugin = self.activation_key(self.data["id"])
+        sql = f"UPDATE {table} SET {change} WHERE {column}=?"
         if not foreign:
             with self.provider.session() as writer, writer.transaction():
                 write_graph_fixture(writer, sql, (plugin,))
-        elif self.dialect == 'sqlite':
-            script = "import json,sqlite3,sys; p,s,k=json.loads(sys.stdin.read()); " \
-                     "c=sqlite3.connect(p); c.execute(s,(k,)); c.commit(); c.close()"
-            subprocess.run([sys.executable, '-c', script], input=json.dumps([str(self.path), sql, plugin]),
-                           text=True, capture_output=True, check=True, timeout=10)
+        elif self.dialect == "sqlite":
+            script = (
+                "import json,sqlite3,sys; p,s,k=json.loads(sys.stdin.read()); "
+                "c=sqlite3.connect(p); c.execute(s,(k,)); c.commit(); c.close()"
+            )
+            subprocess.run(
+                [sys.executable, "-c", script],
+                input=json.dumps([str(self.path), sql, plugin]),
+                text=True,
+                capture_output=True,
+                check=True,
+                timeout=10,
+            )
         else:
-            marker = ':plugin' if self.dialect == 'oracle' else '%(plugin)s'
-            mutate_native_from_process(self, self.provider, dialect=self.dialect,
-                statement=sql.replace('?', marker), parameters={'plugin': plugin})
+            marker = ":plugin" if self.dialect == "oracle" else "%(plugin)s"
+            mutate_native_from_process(
+                self,
+                self.provider,
+                dialect=self.dialect,
+                statement=sql.replace("?", marker),
+                parameters={"plugin": plugin},
+            )
 
     def activation_key(self, plugin):
-        return ('plugin_id', plugin) if self.dialect in ('sqlite', 'postgresql') else (
-            'plugin_key', sha256(plugin.encode('utf-8')).digest())
+        return (
+            ("plugin_id", plugin)
+            if self.dialect in ("sqlite", "postgresql")
+            else ("plugin_key", sha256(plugin.encode("utf-8")).digest())
+        )
 
     def assert_mutation_refuses(self, *, foreign, corruption=False):
         with self.owner() as owner:
@@ -136,8 +174,9 @@ class ActivationObservationContract(SelectionFixture):
             self.mutate_activation(foreign=foreign, corruption=corruption)
             if foreign:
                 self.assertEqual(self.provider.local_changes.prompt_generation, generation)
-            with self.assertRaises(PluginLifecycleValidationError if corruption
-                                   else ConnectionContractResolutionError):
+            with self.assertRaises(
+                PluginLifecycleValidationError if corruption else ConnectionContractResolutionError
+            ):
                 self.acquire(owner)
 
     def test_local_activation_change_refuses_the_next_source_join(self):
@@ -150,14 +189,25 @@ class ActivationObservationContract(SelectionFixture):
             return ":" + key if self.dialect in ("sqlite", "oracle") else "%(" + key + ")s"
 
         with self.owner() as owner, owner.stage() as stage:
-            for selected in (("fixture.first",), ("fixture.second",), ("fixture.first", "fixture.second")):
-                part = activation.invocation_query_part(stage.session, selected, bind=bind, dialect=self.dialect)
+            for selected in (
+                ("fixture.first",),
+                ("fixture.second",),
+                ("fixture.first", "fixture.second"),
+            ):
+                part = activation.invocation_query_part(
+                    stage.session, selected, bind=bind, dialect=self.dialect
+                )
                 expected = tuple(self.activation_key(plugin_id)[1] for plugin_id in selected)
                 self.assertEqual(tuple(part[4].values()), expected)
             with patch.object(self.lifecycle_module, "activation_facts_query") as substituted:
-                self.assertIsNone(activation.invocation_query_part(
-                    stage.session, selected, bind=bind, dialect=self.dialect,
-                ))
+                self.assertIsNone(
+                    activation.invocation_query_part(
+                        stage.session,
+                        selected,
+                        bind=bind,
+                        dialect=self.dialect,
+                    )
+                )
                 substituted.assert_not_called()
 
     def test_foreign_activation_change_refuses_the_next_source_join(self):
@@ -173,14 +223,20 @@ class ActivationObservationContract(SelectionFixture):
             self.acquire(owner)
             self.acquire(owner)
             with owner.stage() as stage:
-                for target, name in ((self.lifecycle_module, 'activation_facts_query'),
-                                     (self.lifecycle_module, 'decode_activation_facts'),
-                                     (type(stage.session.lifecycle), 'current_activation_facts'),
-                                     (plugins.PluginLifecycleRecord, '__post_init__'),
-                                     (plugins, 'validate_lifecycle_version')):
-                    with (self.subTest(reader=name),
-                          patch.object(target, name, side_effect=RuntimeError('substituted')) as changed,
-                          self.assertRaisesRegex(RuntimeError, 'substituted')):
+                for target, name in (
+                    (self.lifecycle_module, "activation_facts_query"),
+                    (self.lifecycle_module, "decode_activation_facts"),
+                    (type(stage.session.lifecycle), "current_activation_facts"),
+                    (plugins.PluginLifecycleRecord, "__post_init__"),
+                    (plugins, "validate_lifecycle_version"),
+                ):
+                    with (
+                        self.subTest(reader=name),
+                        patch.object(
+                            target, name, side_effect=RuntimeError("substituted")
+                        ) as changed,
+                        self.assertRaisesRegex(RuntimeError, "substituted"),
+                    ):
                         self.observe(stage.session)
                     changed.assert_called_once()
 
@@ -189,29 +245,44 @@ class ActivationObservationContract(SelectionFixture):
             self.acquire(owner)
             self.acquire(owner)
             self.assertEqual(self.acquire(owner, proof_available=False)[1], 1)
-            with (self.provider.session() as writer, writer.transaction(), owner.bind_session(writer)):
+            with (
+                self.provider.session() as writer,
+                writer.transaction(),
+                owner.bind_session(writer),
+            ):
                 self.observe(writer)
-                table = ('[__core__].plugin_lifecycle' if self.dialect == 'sqlserver'
-                         else 'plugin_lifecycle')
-                column, plugin = self.activation_key(self.data['id'])
-                write_graph_fixture(writer,
-                    f'UPDATE {table} SET activation_event_sequence=activation_event_sequence+1 '
-                    f'WHERE {column}=?', (plugin,))
+                table = (
+                    "[__core__].plugin_lifecycle"
+                    if self.dialect == "sqlserver"
+                    else "plugin_lifecycle"
+                )
+                column, plugin = self.activation_key(self.data["id"])
+                write_graph_fixture(
+                    writer,
+                    f"UPDATE {table} SET activation_event_sequence=activation_event_sequence+1 "
+                    f"WHERE {column}=?",
+                    (plugin,),
+                )
                 with self.assertRaises(PluginLifecycleValidationError):
                     self.observe(writer)
 
     @contextmanager
     def activation_writer_phase(self, owner):
-        with self.provider.phase_session(
-            readonly=False, expected_history=self.provider.expected_history,
-        ) as lease, lease.admitted_readback_transaction() as (session, scope, _), owner.bind_session(session):
+        with (
+            self.provider.phase_session(
+                readonly=False,
+                expected_history=self.provider.expected_history,
+            ) as lease,
+            lease.admitted_readback_transaction() as (session, scope, _),
+            owner.bind_session(session),
+        ):
             yield session, scope
 
     def measured_writer_activation(self, session):
         reads, previous = [], sys.getprofile()
 
         def profile(frame, event, argument):
-            if event == 'call' and frame.f_code is self.reader_code:
+            if event == "call" and frame.f_code is self.reader_code:
                 reads.append(True)
             if previous is not None:
                 previous(frame, event, argument)
@@ -228,8 +299,10 @@ class ActivationObservationContract(SelectionFixture):
             self.acquire(owner)
             for _ in range(2):
                 with self.activation_writer_phase(owner) as (session, _):
-                    eligible = (fixed_writer_reads_excluded(session)
-                                and session.transactions._observation_witness() is not None)
+                    eligible = (
+                        fixed_writer_reads_excluded(session)
+                        and session.transactions._observation_witness() is not None
+                    )
                     first, cold = self.measured_writer_activation(session)
                     second, warm = self.measured_writer_activation(session)
                     self.assertEqual(first.activated_plugins, second.activated_plugins)
@@ -237,7 +310,7 @@ class ActivationObservationContract(SelectionFixture):
                     self.assertIs(second.participant, session)
                     self.assertEqual(cold, 1)
                     self.assertEqual(warm, 0 if eligible else 1)
-                    if self.dialect == 'sqlite':
+                    if self.dialect == "sqlite":
                         self.assertTrue(eligible)
 
     def test_activation_writer_rechecks_after_savepoint_rollback_and_releases_nothing(self):
@@ -249,21 +322,34 @@ class ActivationObservationContract(SelectionFixture):
                     first, _ = self.measured_writer_activation(session)
                     phase = session.transactions._storage_phase
                     checkpoint = phase.checkpoint(scope)
-                    begin = ('SAVE TRANSACTION activation_probe' if self.dialect == 'sqlserver'
-                             else 'SAVEPOINT activation_probe')
-                    rollback = ('ROLLBACK TRANSACTION activation_probe' if self.dialect == 'sqlserver'
-                                else 'ROLLBACK TO SAVEPOINT activation_probe')
+                    begin = (
+                        "SAVE TRANSACTION activation_probe"
+                        if self.dialect == "sqlserver"
+                        else "SAVEPOINT activation_probe"
+                    )
+                    rollback = (
+                        "ROLLBACK TRANSACTION activation_probe"
+                        if self.dialect == "sqlserver"
+                        else "ROLLBACK TO SAVEPOINT activation_probe"
+                    )
                     write_graph_fixture(session, begin, ())
-                    table = '[__core__].plugin_lifecycle' if self.dialect == 'sqlserver' else 'plugin_lifecycle'
-                    column, plugin = self.activation_key(self.data['id'])
-                    write_graph_fixture(session,
-                        f'UPDATE {table} SET activation_event_sequence=activation_event_sequence+1 '
-                        f'WHERE {column}=?', (plugin,))
+                    table = (
+                        "[__core__].plugin_lifecycle"
+                        if self.dialect == "sqlserver"
+                        else "plugin_lifecycle"
+                    )
+                    column, plugin = self.activation_key(self.data["id"])
+                    write_graph_fixture(
+                        session,
+                        f"UPDATE {table} SET activation_event_sequence=activation_event_sequence+1 "
+                        f"WHERE {column}=?",
+                        (plugin,),
+                    )
                     with self.assertRaises(PluginLifecycleValidationError):
                         self.measured_writer_activation(session)
                     write_graph_fixture(session, rollback, ())
-                    if self.dialect not in ('oracle', 'sqlserver'):
-                        write_graph_fixture(session, 'RELEASE SAVEPOINT activation_probe', ())
+                    if self.dialect not in ("oracle", "sqlserver"):
+                        write_graph_fixture(session, "RELEASE SAVEPOINT activation_probe", ())
                     restored, reads = self.measured_writer_activation(session)
                     self.assertEqual(restored.activated_plugins, first.activated_plugins)
                     self.assertEqual(reads, 1)
@@ -281,16 +367,23 @@ class ActivationObservationContract(SelectionFixture):
             generation = self.provider.local_changes.prompt_generation
             self.mutate_activation(foreign=True, corruption=True)
             self.assertEqual(self.provider.local_changes.prompt_generation, generation)
-            with (self.assertRaises(PluginLifecycleValidationError),
-                  self.activation_writer_phase(owner) as (session, _)):
+            with (
+                self.assertRaises(PluginLifecycleValidationError),
+                self.activation_writer_phase(owner) as (session, _),
+            ):
                 self.measured_writer_activation(session)
 
     def test_activation_warm_writer_does_not_hide_substituted_decoder(self):
         with self.owner() as owner, self.activation_writer_phase(owner) as (session, _):
             self.measured_writer_activation(session)
-            with (patch.object(self.lifecycle_module, 'decode_activation_facts',
-                               side_effect=RuntimeError('substituted')) as changed,
-                  self.assertRaisesRegex(RuntimeError, 'substituted')):
+            with (
+                patch.object(
+                    self.lifecycle_module,
+                    "decode_activation_facts",
+                    side_effect=RuntimeError("substituted"),
+                ) as changed,
+                self.assertRaisesRegex(RuntimeError, "substituted"),
+            ):
                 self.measured_writer_activation(session)
             changed.assert_called_once()
 
@@ -298,22 +391,32 @@ class ActivationObservationContract(SelectionFixture):
         with self.owner() as owner:
             self.acquire(owner)
             self.acquire(owner)
-            with (self.provider.session() as writer, self.assertRaisesRegex(RuntimeError, 'rollback'),
-                  writer.transaction(), owner.bind_session(writer)):
+            with (
+                self.provider.session() as writer,
+                self.assertRaisesRegex(RuntimeError, "rollback"),
+                writer.transaction(),
+                owner.bind_session(writer),
+            ):
                 self.observe(writer)
-                raise RuntimeError('rollback')
+                raise RuntimeError("rollback")
             self.assertEqual(self.acquire(owner)[1], 1)
 
     def test_provider_without_optional_reader_uses_ordinary_activation_entry(self):
         calls = []
+
         def read(*, plugin_ids):
             calls.append(plugin_ids)
             return ()
+
         session = SimpleNamespace(lifecycle=SimpleNamespace(current_activation_facts=read))
         inputs = SimpleNamespace(errors=(), conflicts=()), ()
         for _ in range(2):
-            observed = _observe_oauth_sources(home=self.home, plugin_source_roots=(),
-                                             storage_session=session, _source_inputs=inputs)
+            observed = _observe_oauth_sources(
+                home=self.home,
+                plugin_source_roots=(),
+                storage_session=session,
+                _source_inputs=inputs,
+            )
             self.assertEqual(observed.activated_plugins, ())
             self.assertIs(observed.participant, session)
         self.assertEqual(calls, [(), ()])
@@ -325,14 +428,16 @@ class ActivationEventReaderSelectionTests(unittest.TestCase):
             _activation_event_readers,
         )
 
-        with patch("importlib.import_module", side_effect=AssertionError("Dynamic loading forbidden")):
+        with patch(
+            "importlib.import_module", side_effect=AssertionError("Dynamic loading forbidden")
+        ):
             for dialect in ("", "os", "provider.mcp", "sqlite/../oracle"):
                 with self.subTest(dialect=dialect), self.assertRaises(ValueError):
                     _activation_event_readers(dialect)
 
 
 class ActivationObservationTests(ActivationObservationContract, unittest.TestCase):
-    dialect = 'sqlite'
+    dialect = "sqlite"
     reopen = runtime.SQLiteRuntimeStorageTests.reopen
 
     def setUp(self):
@@ -340,9 +445,11 @@ class ActivationObservationTests(ActivationObservationContract, unittest.TestCas
         self.prepare_observation()
 
 
-@unittest.skipUnless(os.environ.get('BRANESPACE_TEST_POSTGRES_ENV'), 'disposable PostgreSQL required')
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
 class PostgreSQLActivationObservationTests(ActivationObservationContract, unittest.TestCase):
-    dialect = 'postgresql'
+    dialect = "postgresql"
     reopen = storage.PostgreSQLConversationStorageTests.reopen
 
     def setUp(self):
@@ -350,24 +457,30 @@ class PostgreSQLActivationObservationTests(ActivationObservationContract, unitte
         self.prepare_observation()
 
 
-class OracleActivationObservationTests(ActivationObservationContract, oracle._OracleAuthorizationFixture):
-    dialect = 'oracle'
+class OracleActivationObservationTests(
+    ActivationObservationContract, oracle._OracleAuthorizationFixture
+):
+    dialect = "oracle"
 
     def setUp(self):
         super().setUp()
         self.prepare_observation()
 
 
-class MySQLActivationObservationTests(ActivationObservationContract, mysql._MySQLAuthorizationFixture):
-    dialect = 'mysql'
+class MySQLActivationObservationTests(
+    ActivationObservationContract, mysql._MySQLAuthorizationFixture
+):
+    dialect = "mysql"
 
     def setUp(self):
         super().setUp()
         self.prepare_observation()
 
 
-class SQLServerActivationObservationTests(ActivationObservationContract, sqlserver._SQLServerAuthorizationFixture):
-    dialect = 'sqlserver'
+class SQLServerActivationObservationTests(
+    ActivationObservationContract, sqlserver._SQLServerAuthorizationFixture
+):
+    dialect = "sqlserver"
 
     def setUp(self):
         super().setUp()

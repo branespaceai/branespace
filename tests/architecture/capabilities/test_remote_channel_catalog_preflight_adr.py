@@ -109,5 +109,7 @@ class RemoteChannelCatalogPreflightAdrTests(unittest.TestCase):
         self.assertIn("owner-approved with ADR-170", markdown_section(self.agent, "Status"))
         self.assertIn("exactly equivalent selected definitions", self.channel)
         self.assertIn("changed selected definition or local-command", self.channel)
-        self.assertIn("unrelated catalog changes grant nothing and legacy conflicts stay blocked",
-                      (ADR_DIRECTORY / "README.md").read_text())
+        self.assertIn(
+            "unrelated catalog changes grant nothing and legacy conflicts stay blocked",
+            (ADR_DIRECTORY / "README.md").read_text(),
+        )

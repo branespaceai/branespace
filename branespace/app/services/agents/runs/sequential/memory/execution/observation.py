@@ -117,23 +117,39 @@ class SequentialMemoryObserveEffectDraft:
     memory_outcome_payload: Mapping | None
 
     def __post_init__(self):
-        if (type(self.memory_intent) is not Event
-                or self.memory_intent.event_type != MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE
-                or self.invocation_state not in {"succeeded", "outcome_unknown", "authority_denied",
-                                                 "unavailable", "provider_failed", "response_invalid",
-                                                 "request_invalid"}):
+        if (
+            type(self.memory_intent) is not Event
+            or self.memory_intent.event_type != MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE
+            or self.invocation_state
+            not in {
+                "succeeded",
+                "outcome_unknown",
+                "authority_denied",
+                "unavailable",
+                "provider_failed",
+                "response_invalid",
+                "request_invalid",
+            }
+        ):
             raise ValueError("Invalid observation outcome draft.")
         if self.memory_outcome_payload is not None:
-            object.__setattr__(self, "memory_outcome_payload", freeze_json_like(
-                parse_memory_operation_outcome_payload(self.memory_outcome_payload),
-            ))
+            object.__setattr__(
+                self,
+                "memory_outcome_payload",
+                freeze_json_like(
+                    parse_memory_operation_outcome_payload(self.memory_outcome_payload),
+                ),
+            )
 
     def resolve(self, outcome_event_id: str | None) -> SequentialMemoryObserveEffectResult:
         if (outcome_event_id is None) != (self.memory_outcome_payload is None):
             raise ValueError("Observation outcome receipt differs from its draft.")
         return SequentialMemoryObserveEffectResult(
-            lane_state=_observe_lane_state(invocation_state=self.invocation_state,
-                                           intent=self.memory_intent, outcome=outcome_event_id),
+            lane_state=_observe_lane_state(
+                invocation_state=self.invocation_state,
+                intent=self.memory_intent,
+                outcome=outcome_event_id,
+            ),
             memory_intent_event_id=self.memory_intent.id,
             memory_outcome_event_id=outcome_event_id,
         )
@@ -494,7 +510,10 @@ class SequentialMemoryObservation:
                 claim_event=claim_event,
                 revalidate=revalidate,
             )
-            if type(effect) not in (SequentialMemoryObserveEffectResult, SequentialMemoryObserveEffectDraft):
+            if type(effect) not in (
+                SequentialMemoryObserveEffectResult,
+                SequentialMemoryObserveEffectDraft,
+            ):
                 raise ValueError("Observe owner returned an invalid result.")
         except Exception:
             effect = SequentialMemoryObserveEffectResult(
@@ -520,7 +539,10 @@ class SequentialMemoryObservation:
                     raise ValueError("Observation settlement has no acknowledged receipt.")
                 effect = effect.resolve(terminal_write.event.payload["memory_outcome_event_id"])
             terminal_payload = _observation_terminal_payload(
-                identity, claim_event_id=claim_event.id, effect=effect, recorded_at=recorded_at,
+                identity,
+                claim_event_id=claim_event.id,
+                effect=effect,
+                recorded_at=recorded_at,
             )
         except Exception:
             terminal_write = SequentialMemoryObservationWrite(state="outcome_unknown")

@@ -95,7 +95,9 @@ class PostgreSQLNotificationRepository:
 
     def _ready(self, notification_id=None):
         try:
-            return projection_readiness(self._connection, dialect="postgresql", notification_id=notification_id)
+            return projection_readiness(
+                self._connection, dialect="postgresql", notification_id=notification_id
+            )
         except Error as exc:
             raise NotificationsUnavailable("notification projection is unavailable") from exc
 
@@ -179,8 +181,17 @@ class PostgreSQLNotificationRepository:
             for name, original in _PUBLICATION_METHODS
         ):
             return NotImplemented
-        return publish_new(self, draft, scope=scope, events=events, branes=branes, relations=relations,
-                           transactions=transactions, commands=commands, dialect="postgresql")
+        return publish_new(
+            self,
+            draft,
+            scope=scope,
+            events=events,
+            branes=branes,
+            relations=relations,
+            transactions=transactions,
+            commands=commands,
+            dialect="postgresql",
+        )
 
     def put(self, notification: Notification, *, event: Event) -> None:
         self._transactions.require_writable(self._connection)
@@ -329,10 +340,12 @@ def _event(row, prefix) -> Event:
 
 
 _PUBLICATION_METHODS = tuple(
-    (name, getattr(PostgreSQLNotificationRepository, name)) for name in ("require_ready", "get", "put")
+    (name, getattr(PostgreSQLNotificationRepository, name))
+    for name in ("require_ready", "get", "put")
 )
 
 
 PostgreSQLNotificationRepository._publication_readers = tuple(
-    (name, getattr(PostgreSQLNotificationRepository, name)) for name in ("_ready", "require_ready", "get", "_read_snapshot")
+    (name, getattr(PostgreSQLNotificationRepository, name))
+    for name in ("_ready", "require_ready", "get", "_read_snapshot")
 )

@@ -90,7 +90,13 @@ class ProfileMutation(Closed):
 class ProfileAvailability(Closed):
     profile_id: PresetId
     revision: Revision
-    state: Literal["available", "needs_permission", "configuration_changed", "destination_tools_changed", "unavailable"]
+    state: Literal[
+        "available",
+        "needs_permission",
+        "configuration_changed",
+        "destination_tools_changed",
+        "unavailable",
+    ]
 
 
 class DestinationToolAvailability(ProfileAvailability):

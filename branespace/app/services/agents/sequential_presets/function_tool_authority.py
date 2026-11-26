@@ -209,7 +209,12 @@ class FunctionToolProfileAuthority:
 
     @classmethod
     def from_initial_consent(
-        cls, prepared, *, monotonic=time.monotonic, _storage_session=None, _readiness=None,
+        cls,
+        prepared,
+        *,
+        monotonic=time.monotonic,
+        _storage_session=None,
+        _readiness=None,
     ):
         """Derive requirements; the capture owner admits consent before release."""
         from branespace.app.services.agents.runs.function_tools.preparation.initial import (
@@ -222,12 +227,18 @@ class FunctionToolProfileAuthority:
             # This factory publishes no inspection, grant or execution authority.
             # Its sole host caller checks complete consent after acquiring facts.
             prepared.profile._require_captured_binding(
-                prepared.binding, computer=prepared.computer, memory=prepared.memory,
+                prepared.binding,
+                computer=prepared.computer,
+                memory=prepared.memory,
                 storage_session=_storage_session,
             )
             authority = cls.__new__(cls)
             authority._initialize(
-                prepared.profile, prepared.computer, prepared.memory, monotonic, prepared.binding,
+                prepared.profile,
+                prepared.computer,
+                prepared.memory,
+                monotonic,
+                prepared.binding,
                 _initial_capture=True,
                 **({} if _storage_session is None else {"_storage_session": _storage_session}),
                 **({} if _readiness is None else {"_readiness": _readiness}),
@@ -252,12 +263,27 @@ class FunctionToolProfileAuthority:
             return roles._scope._run_while_active(construct)
 
     def _initialize(
-        self, profile, computer, memory, monotonic, binding, *, _storage_session=None, _readiness=None,
+        self,
+        profile,
+        computer,
+        memory,
+        monotonic,
+        binding,
+        *,
+        _storage_session=None,
+        _readiness=None,
         _initial_capture=False,
     ):
         initialize_requirements(
-            self, profile, computer, memory, monotonic, binding,
-            storage_session=_storage_session, readiness=_readiness, initial_capture=_initial_capture,
+            self,
+            profile,
+            computer,
+            memory,
+            monotonic,
+            binding,
+            storage_session=_storage_session,
+            readiness=_readiness,
+            initial_capture=_initial_capture,
         )
 
     def _initialize_metadata(self, home, preset_id, preset_revision, monotonic, provider, history):
@@ -502,9 +528,7 @@ class FunctionToolProfileAuthority:
                     else (record is not None and record.status.value != "revoked")
                     for record, _ in after
                 ):
-                    raise FunctionToolAuthorityUnavailable(
-                        "tool_profile_grant_state_unconfirmed"
-                    )
+                    raise FunctionToolAuthorityUnavailable("tool_profile_grant_state_unconfirmed")
                 grant_states = tuple(
                     (item.request.grant, record, revision)
                     for item, (record, revision) in zip(requirements, after, strict=True)
@@ -644,7 +668,9 @@ class FunctionToolProfileAuthority:
                 None,
             )
         self._compaction_selection = (
-            self._read_compaction() if storage_session is None else self._read_compaction(storage_session)
+            self._read_compaction()
+            if storage_session is None
+            else self._read_compaction(storage_session)
         )
         if self._compaction_selection is not None:
             compact = self._compaction_selection
@@ -672,7 +698,8 @@ class FunctionToolProfileAuthority:
                 grant_caller=compact.authority.provider_plugin_id,
             )
         for saved, leaf_scope, leaf_risk, destination in prepared_function_tool_leaves(
-            profile, **({} if storage_session is None else {"_storage_session": storage_session}),
+            profile,
+            **({} if storage_session is None else {"_storage_session": storage_session}),
             **({} if _readiness is None else {"_readiness": _readiness}),
             _capture_remote_metadata=True,
         ):
@@ -839,7 +866,9 @@ class FunctionToolProfileAuthority:
             return None
         if session is not None:
             return read_compaction_selection(
-                session=session, runtime=profile.agent.generation, record=profile.record,
+                session=session,
+                runtime=profile.agent.generation,
+                record=profile.record,
             )
         with profile_read_session(profile.home, profile.agent.generation) as session:
             return read_compaction_selection(
@@ -853,11 +882,15 @@ class FunctionToolProfileAuthority:
             # Grant-only channel preparation carries the exact local review,
             # including its live route and Shell presenter, not execution custody.
             self._computer._channel_grant_review.require_current(
-                storage_session=session, transaction_scope=scope,
+                storage_session=session,
+                transaction_scope=scope,
             )
         self._profile.require_binding_current(
-            self._binding, computer=self._computer, memory=self._memory,
-            storage_session=session, transaction_scope=scope,
+            self._binding,
+            computer=self._computer,
+            memory=self._memory,
+            storage_session=session,
+            transaction_scope=scope,
             **({} if _readiness is None else {"_readiness": _readiness}),
         )
         require_captured_remote_destinations(self._profile, self._requirements)
@@ -865,7 +898,9 @@ class FunctionToolProfileAuthority:
             raise FunctionToolAuthorityUnavailable("tool_profile_compaction_changed")
         if self._memory_child_currentness is not None:
             self._memory_child_currentness.require_current(
-                self._memory_children, storage_session=session, transaction_scope=scope,
+                self._memory_children,
+                storage_session=session,
+                transaction_scope=scope,
             )
             self._require_memory_disclosure_requirements()
         elif self._memory_children is not None or self._memory is not None:
@@ -947,21 +982,46 @@ class FunctionToolProfileAuthority:
 # Capture at the defining owner, before another module can observe substituted dispatch.
 _INITIAL_CAPTURE_DISPATCH = tuple(
     (name, getattr_static(FunctionToolProfileAuthority, name))
-    for name in ("from_initial_consent", "_initialize", "_initialize_metadata", "_derive",
-                 "_read_compaction", "_prepare_memory_children", "close", "__new__", "__getattribute__")
+    for name in (
+        "from_initial_consent",
+        "_initialize",
+        "_initialize_metadata",
+        "_derive",
+        "_read_compaction",
+        "_prepare_memory_children",
+        "close",
+        "__new__",
+        "__getattribute__",
+    )
 )
 
 _GRANT_REVIEW_CLASS = FunctionToolProfileAuthority
 _GRANT_REVIEW_DISPATCH = tuple(
     (name, getattr_static(FunctionToolProfileAuthority, name))
-    for name in ("__init__", "inspect", "_inspect", "_require_current", "_read_states",
-                 "_entry", "_expire", "_now", "_read_session")
+    for name in (
+        "__init__",
+        "inspect",
+        "_inspect",
+        "_require_current",
+        "_read_states",
+        "_entry",
+        "_expire",
+        "_now",
+        "_read_session",
+    )
 )
-_GRANT_REVIEW_READERS = tuple((name, globals()[name]) for name in (
-    "initialize_requirements", "prepared_function_tool_leaves", "read_compaction_selection",
-    "read_current_grant_set", "profile_read_session", "publish_inspection",
-    "require_captured_remote_destinations",
-))
+_GRANT_REVIEW_READERS = tuple(
+    (name, globals()[name])
+    for name in (
+        "initialize_requirements",
+        "prepared_function_tool_leaves",
+        "read_compaction_selection",
+        "read_current_grant_set",
+        "profile_read_session",
+        "publish_inspection",
+        "require_captured_remote_destinations",
+    )
+)
 
 
 def _admit(action, origin):

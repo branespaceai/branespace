@@ -38,18 +38,29 @@ class SequentialRunTerminalFactsInvalid(SequentialRunDelegationPersistenceError)
     """Canonical terminal roots or prefix contradict the requested lifecycle."""
 
 
-_TERMINAL_RECORDS = (Job, Run, SequentialRunDelegation, SequentialRunDelegationScope,
-                     CoreHistoryAdmission, CoreStoreIdentity)
-_TERMINAL_ENUMS = (JobState, RunState, SequentialRunDelegationState,
-                   SequentialRunDelegationTerminalReason)
+_TERMINAL_RECORDS = (
+    Job,
+    Run,
+    SequentialRunDelegation,
+    SequentialRunDelegationScope,
+    CoreHistoryAdmission,
+    CoreStoreIdentity,
+)
+_TERMINAL_ENUMS = (
+    JobState,
+    RunState,
+    SequentialRunDelegationState,
+    SequentialRunDelegationTerminalReason,
+)
 
 
 def _detach_terminal_value(value):
     if type(value) in _TERMINAL_RECORDS:
         result = object.__new__(type(value))
         for field in fields(value):
-            object.__setattr__(result, field.name,
-                               _detach_terminal_value(getattr(value, field.name)))
+            object.__setattr__(
+                result, field.name, _detach_terminal_value(getattr(value, field.name))
+            )
         return result
     if type(value) in _TERMINAL_ENUMS:
         return value
@@ -60,8 +71,9 @@ def _copy_inert_terminal_value(value):
     if type(value) in _TERMINAL_RECORDS:
         result = object.__new__(type(value))
         for field in fields(value):
-            object.__setattr__(result, field.name,
-                               _copy_inert_terminal_value(getattr(value, field.name)))
+            object.__setattr__(
+                result, field.name, _copy_inert_terminal_value(getattr(value, field.name))
+            )
         return result
     if type(value) in _TERMINAL_ENUMS:
         return value
@@ -118,44 +130,54 @@ class SequentialRunTerminalCommand:
         # a MappingProxyType may wrap a custom mapping; its type is not proof of
         # inert backing. The fixed command accepts only this plain JSON graph.
         for field in fields(self):
-            object.__setattr__(self, field.name,
-                               _detach_terminal_value(getattr(self, field.name)))
+            object.__setattr__(self, field.name, _detach_terminal_value(getattr(self, field.name)))
         self._require_shape()
 
     def detached_for_apply(self):
         """Validate each node while copying; never traverse wrapper backing."""
         result = object.__new__(type(self))
         for field in fields(self):
-            object.__setattr__(result, field.name,
-                               _copy_inert_terminal_value(getattr(self, field.name)))
+            object.__setattr__(
+                result, field.name, _copy_inert_terminal_value(getattr(self, field.name))
+            )
         result._require_shape()
         return result
 
     def _require_shape(self):
         if (
             type(self.history) is not CoreHistoryAdmission
-            or type(self.job) is not Job or self.job.state is not JobState.RUNNING
-            or type(self.run) is not Run or self.run.state is not RunState.RUNNING
+            or type(self.job) is not Job
+            or self.job.state is not JobState.RUNNING
+            or type(self.run) is not Run
+            or self.run.state is not RunState.RUNNING
             or self.run.job_id != self.job.id
             or type(self.delegation) is not SequentialRunDelegation
             or type(self.replacement) is not SequentialRunDelegation
             or self.replacement.delegation_id != self.delegation.delegation_id
             or type(self.event_payload) is not dict
             or self.replacement.state is not SequentialRunDelegationState.CLOSED
-            or type(self.run_state) is not RunState or type(self.job_state) is not JobState
+            or type(self.run_state) is not RunState
+            or type(self.job_state) is not JobState
             or self.run_state not in (RunState.COMPLETED, RunState.FAILED, RunState.CANCELLED)
             or self.run_state.value != self.job_state.value
             or (self.delegation.scope.job_id, self.delegation.scope.run_id)
             != (self.job.id, self.run.id)
-            or self.replacement.terminal_reason is not {
+            or self.replacement.terminal_reason
+            is not {
                 RunState.COMPLETED: SequentialRunDelegationTerminalReason.RUN_COMPLETED,
                 RunState.FAILED: SequentialRunDelegationTerminalReason.RUN_FAILED,
                 RunState.CANCELLED: SequentialRunDelegationTerminalReason.RUN_CANCELLED,
             }[self.run_state]
-            or any(type(value) is not str or not value for value in (
-                self.event_type, self.event_actor_id, self.event_source,
-                self.run_actor_id, self.job_actor_id,
-            ))
+            or any(
+                type(value) is not str or not value
+                for value in (
+                    self.event_type,
+                    self.event_actor_id,
+                    self.event_source,
+                    self.run_actor_id,
+                    self.job_actor_id,
+                )
+            )
         ):
             raise ValueError("Sequential terminal command is invalid.")
 

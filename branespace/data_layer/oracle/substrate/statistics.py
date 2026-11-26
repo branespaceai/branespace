@@ -94,8 +94,11 @@ class OracleNativeStatsRepository:
                 # The selected lease owns structural admission and maintenance
                 # exclusion. This snapshot still checks every current pin.
                 read_current_admission(
-                    connection, owner, expected_identity=self._identity,
-                    expected_revision=self._revision, expected_history=self._history,
+                    connection,
+                    owner,
+                    expected_identity=self._identity,
+                    expected_revision=self._revision,
+                    expected_history=self._history,
                 )
                 return
             if self._revision is not None:
@@ -142,7 +145,9 @@ class OracleNativeStatsRepository:
         ) as connection:
             from branespace.data_layer.transactions.connections import local_storage_changes
 
-            transactions = OracleUnitOfWork(connection, local_changes=local_storage_changes(self._identity))
+            transactions = OracleUnitOfWork(
+                connection, local_changes=local_storage_changes(self._identity)
+            )
             cleanup.transactions = transactions
             with transactions.transaction(defer_unstarted=True) as scope:
                 self._require_identity(connection, transactions=transactions, scope=scope)
@@ -154,7 +159,7 @@ class OracleNativeStatsRepository:
                 connection,
                 (
                     "SELECT * FROM events WHERE event_type=:kind AND source=:source AND "
-                    f"({EXECUTION_LOOKUPS["invocation_id"]}) IN (:locator,'?') AND "
+                    f"({EXECUTION_LOOKUPS['invocation_id']}) IN (:locator,'?') AND "
                     "DBMS_LOB.COMPARE(JSON_VALUE(payload_json,'$.invocation_id.stringOnly()' "
                     "RETURNING CLOB),:identity)=0 ORDER BY sequence FETCH FIRST 1 ROW ONLY"
                 ),
@@ -233,12 +238,22 @@ class OracleNativeStatsRepository:
         requested = json.dumps(
             [{"root_id": s.invocation_id, "job_id": s.job_id, "run_id": s.run_id} for s in scopes]
         )
-        parameters = dict(usage_requested=requested, input_metric=INPUT_TOKENS, output_metric=OUTPUT_TOKENS)
+        parameters = dict(
+            usage_requested=requested, input_metric=INPUT_TOKENS, output_metric=OUTPUT_TOKENS
+        )
         if self._stats_reader is not None:
-            return admitted_run_usage(self, scopes, dialect="oracle", ctes=AGENT_RUN_CTES,
-                                      totals=AGENT_RUN_TOTALS, parameters=parameters)
+            return admitted_run_usage(
+                self,
+                scopes,
+                dialect="oracle",
+                ctes=AGENT_RUN_CTES,
+                totals=AGENT_RUN_TOTALS,
+                parameters=parameters,
+            )
         with self._read() as connection:
-            records = native_rows(connection, AGENT_RUN_QUERY, parameters, clob_parameters=("usage_requested",))
+            records = native_rows(
+                connection, AGENT_RUN_QUERY, parameters, clob_parameters=("usage_requested",)
+            )
             return aggregate_usage(scopes, records, indexed=True)
 
     def read_daily(

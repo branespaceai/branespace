@@ -40,7 +40,11 @@ class MySQLStructuredContentStore:
                 "LEFT JOIN structured_content_objects o ON o.object_id=%(object_id)s "
                 "LEFT JOIN structured_content_references r ON r.brane_id=b.id AND r.object_id=%(object_id)s "
                 "WHERE b.id=%(brane_id)s",
-                {"brane_id": brane_id, "object_id": stored.object_id.value, "size": stored.size_bytes},
+                {
+                    "brane_id": brane_id,
+                    "object_id": stored.object_id.value,
+                    "size": stored.size_bytes,
+                },
             )
             if evidence is None:
                 raise ObjectNotFoundError("Structured content parent is unavailable.")
@@ -51,9 +55,12 @@ class MySQLStructuredContentStore:
                     "VALUES (%(1)s,%(2)s,%(3)s)",
                     (stored.object_id.value, stored.size_bytes, text),
                 )
-            elif verified_structured_content(
-                stored.object_id, evidence["size_bytes"], evidence["payload_text"]
-            ) != content:
+            elif (
+                verified_structured_content(
+                    stored.object_id, evidence["size_bytes"], evidence["payload_text"]
+                )
+                != content
+            ):
                 raise ObjectStoreIntegrityError("Structured content identity conflicts.")
             if evidence["schema_id"] is None:
                 execute(

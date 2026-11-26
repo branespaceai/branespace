@@ -362,8 +362,10 @@ class ChannelRuntimeTests(unittest.TestCase):
 
     def test_fixed_permission_bracket_rejects_a_substituted_storage_owner(self):
         self.paired()
-        with (patch.object(self.calls, "_storage_provider", object()),
-                self.assertRaises(RemoteChannelUnavailable)):
+        with (
+            patch.object(self.calls, "_storage_provider", object()),
+            self.assertRaises(RemoteChannelUnavailable),
+        ):
             self.calls.require_current(CHANNEL_SEND_CAPABILITY)
         self.assertEqual(self.invocations, [])
 
@@ -417,7 +419,8 @@ class ChannelRuntimeTests(unittest.TestCase):
             self.assertRaises(RemoteChannelUnavailable),
         ):
             transport.send(
-                source_event_id=source.id, purpose="answer",
+                source_event_id=source.id,
+                purpose="answer",
                 text=RevokingText("[Branespace] result"),
             )
         begin.assert_not_called()
@@ -587,8 +590,10 @@ class ChannelParticipantLifetimeTests(unittest.TestCase):
             case.calls.mounted._close_profile_preparations()
             return facts
 
-        with (patch.object(type(provider), "permission_admission_facts", close_after_read),
-                self.assertRaises(ValueError)):
+        with (
+            patch.object(type(provider), "permission_admission_facts", close_after_read),
+            self.assertRaises(ValueError),
+        ):
             case.calls.require_current(CHANNEL_SEND_CAPABILITY)
         self.assertEqual(len(observed), 1)
         self.assertEqual(case.invocations, [])

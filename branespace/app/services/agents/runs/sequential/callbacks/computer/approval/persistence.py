@@ -23,7 +23,8 @@ class ApprovalPersistence:
         self.storage.require_phase(phase, scope=scope)
         session = phase.session
         return ApprovalParticipants(
-            session, session.sequential_computer_approvals,
+            session,
+            session.sequential_computer_approvals,
             session.sequential_delegations,
         )
 

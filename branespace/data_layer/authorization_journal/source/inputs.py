@@ -105,11 +105,16 @@ class InputRecordDecoder:
                 return None
             alias = ROLE_ALIASES[role]
             values = [role, *(row[alias + "_" + name] for name in INPUT_COLUMNS[role])]
-            if any(type(value) not in (type(None), str, int, float, bool, bytes) for value in values):
+            if any(
+                type(value) not in (type(None), str, int, float, bool, bytes) for value in values
+            ):
                 return None
             size += sum(
-                len(value.encode("utf-8")) if type(value) is str
-                else len(value) if type(value) is bytes else 8
+                len(value.encode("utf-8"))
+                if type(value) is str
+                else len(value)
+                if type(value) is bytes
+                else 8
                 for value in values
             )
             if size > 2 * 1024 * 1024:
@@ -130,12 +135,20 @@ class InputRecordDecoder:
         try:
             try:
                 key = self._key(records)
-            except (KeyError, TypeError, ValueError, AttributeError, RuntimeError):
+            except KeyError, TypeError, ValueError, AttributeError, RuntimeError:
                 key = None
             memo = self._memo
-            if key is not None and memo is not None and (
-                type(roots) is InputRoots and type(dialect) is str
-                and key == memo[0] and roots == memo[1] and event is memo[2] and dialect == memo[3]
+            if (
+                key is not None
+                and memo is not None
+                and (
+                    type(roots) is InputRoots
+                    and type(dialect) is str
+                    and key == memo[0]
+                    and roots == memo[1]
+                    and event is memo[2]
+                    and dialect == memo[3]
+                )
             ):
                 return detached(memo[4])
             self._memo = None
@@ -181,8 +194,11 @@ def current_input_program(roots, *, bind, dialect, catalog_coordinate, include_r
         "WITH "
         + ",".join((*ctes, "input_records AS (" + " UNION ALL ".join(keys) + ")"))
         + " SELECT "
-        + (oracle_keyed_hint(column.rpartition(" AS ")[0] for column in columns)
-           if dialect == "oracle" else "")
+        + (
+            oracle_keyed_hint(column.rpartition(" AS ")[0] for column in columns)
+            if dialect == "oracle"
+            else ""
+        )
         + "k.record_role,k.record_key,k.record_position,"
         + ",".join(columns)
         + " FROM input_records k "
@@ -206,10 +222,22 @@ def catalog_input_decoder(session):
     return read_prompt_authorization(session, owner, ("catalog_input_decoder",), InputRecordDecoder)
 
 
-def load_current_inputs(roots, *, read, event, bind, dialect="sqlite", catalog_coordinate=None,
-                        recipient_rows=None, decoder=None):
+def load_current_inputs(
+    roots,
+    *,
+    read,
+    event,
+    bind,
+    dialect="sqlite",
+    catalog_coordinate=None,
+    recipient_rows=None,
+    decoder=None,
+):
     part, statement, maximum = current_input_program(
-        roots, bind=bind, dialect=dialect, catalog_coordinate=catalog_coordinate,
+        roots,
+        bind=bind,
+        dialect=dialect,
+        catalog_coordinate=catalog_coordinate,
         include_recipient=recipient_rows is not None,
     )
     records = read(statement, part[4], maximum)
@@ -220,15 +248,25 @@ def load_current_inputs(roots, *, read, event, bind, dialect="sqlite", catalog_c
 
         profile_id, expected = catalog_coordinate
         reservations = [
-            {key.removeprefix("catalog_ev_"): value for key, value in row.items()
-             if key.startswith("catalog_ev_")}
-            for row in records if row["record_role"] == "catalog_coordinate"
+            {
+                key.removeprefix("catalog_ev_"): value
+                for key, value in row.items()
+                if key.startswith("catalog_ev_")
+            }
+            for row in records
+            if row["record_role"] == "catalog_coordinate"
         ]
-        if (len(reservations) > 32
-                or authorization_coordinate(reservations, profile_id, event) != expected):
+        if (
+            len(reservations) > 32
+            or authorization_coordinate(reservations, profile_id, event) != expected
+        ):
             _invalid()
         recipient = [row for row in records if row["record_role"] == "catalog_recipient"]
-        records = tuple(row for row in records if row["record_role"] not in {"catalog_coordinate", "catalog_recipient"})
+        records = tuple(
+            row
+            for row in records
+            if row["record_role"] not in {"catalog_coordinate", "catalog_recipient"}
+        )
     decode = decode_current_input_records if decoder is None else decoder.decode
     result = decode(records, roots=roots, event=event, dialect=dialect)
     if recipient_rows is not None and catalog_coordinate is not None and len(recipient) == 1:
@@ -573,8 +611,17 @@ def _parents(
 
 # A substituted validator runs on each catalog read even if the rows match.
 _CATALOG_VALIDATORS = ImplementationBindings(
-    (globals(), check.__name__, check) for check in (
-        decode_current_input_records, _decode, _one, _registration, _registration_actor,
-        _selection, _connection, _parents, validate_source_current, validate_input_graph,
+    (globals(), check.__name__, check)
+    for check in (
+        decode_current_input_records,
+        _decode,
+        _one,
+        _registration,
+        _registration_actor,
+        _selection,
+        _connection,
+        _parents,
+        validate_source_current,
+        validate_input_graph,
     )
 )

@@ -43,13 +43,21 @@ STEER_PROFILES = frozenset(
     }
 )
 TERMINAL = frozenset({"completed", "failed", "cancelled", "outcome_unknown"})
-ROUTING_HOLD_DETAILS = frozenset({
-    "routing_catalog_tools_changed", "routing_catalog_authorization_required",
-    "routing_catalog_unavailable", "routing_catalog_preparation_expired",
-    "routing_target_authorization_required", "routing_target_authorization_unavailable",
-    "routing_target_files_unsupported", "routing_target_file_required",
-    "routing_classifier_max_output_tokens", "routing_storage_busy", "routing_unavailable",
-})
+ROUTING_HOLD_DETAILS = frozenset(
+    {
+        "routing_catalog_tools_changed",
+        "routing_catalog_authorization_required",
+        "routing_catalog_unavailable",
+        "routing_catalog_preparation_expired",
+        "routing_target_authorization_required",
+        "routing_target_authorization_unavailable",
+        "routing_target_files_unsupported",
+        "routing_target_file_required",
+        "routing_classifier_max_output_tokens",
+        "routing_storage_busy",
+        "routing_unavailable",
+    }
+)
 
 
 class PendingInputs:
@@ -66,16 +74,27 @@ class PendingInputs:
 
     @contextmanager
     def transaction(self, *, readonly=False, wait_for_locks=True):
-        with self.content_transaction(readonly=readonly, wait_for_locks=wait_for_locks) as (_context, store):
+        with self.content_transaction(readonly=readonly, wait_for_locks=wait_for_locks) as (
+            _context,
+            store,
+        ):
             yield store
 
     @contextmanager
-    def content_transaction(self, *, readonly=False, wait_for_locks=True, atomic=False, private_read=None):
+    def content_transaction(
+        self, *, readonly=False, wait_for_locks=True, atomic=False, private_read=None
+    ):
         """Bind private records and their content to one selected snapshot/writer."""
         if self._closed:
             raise PendingInputConflict("Pending input service is closed.")
-        with personal_turn_session(self.execution, readonly=readonly, wait_for_locks=wait_for_locks,
-                                   admitted_writer=True, atomic=atomic, private_read=private_read) as context:
+        with personal_turn_session(
+            self.execution,
+            readonly=readonly,
+            wait_for_locks=wait_for_locks,
+            admitted_writer=True,
+            atomic=atomic,
+            private_read=private_read,
+        ) as context:
             if readonly:
                 with context.session.personal_inputs.reader(context.principal_scope) as reader:
                     yield context, reader
@@ -106,8 +125,11 @@ class PendingInputs:
         if not records:
             return ()
         batch = getattr(type(store), "checked_commands", None)
-        if (batch is not None and getattr(self.command, "__func__", None) is _COMMAND_READER
-                and content is not None):
+        if (
+            batch is not None
+            and getattr(self.command, "__func__", None) is _COMMAND_READER
+            and content is not None
+        ):
             return batch(store, records)
         return tuple(self.command(record, store=store, content=content) for record in records)
 
@@ -127,7 +149,9 @@ class PendingInputs:
         # its gate before checking out a connection for the live presenter check.
         with ExitStack() as read:
             with gate():
-                context, store = read.enter_context(self.content_transaction(readonly=True, private_read=private))
+                context, store = read.enter_context(
+                    self.content_transaction(readonly=True, private_read=private)
+                )
                 if require_surface is not None:
                     require_surface(context.session)
             # Ordinary queue polls can read their own snapshots concurrently.
@@ -148,7 +172,9 @@ class PendingInputs:
         # reads the original command, including its originally captured surface.
         known = {} if published is None else {published[0]: published[1]}
         missing = tuple(record for record in facts.inputs if record not in known)
-        commands = self._commands_for(missing, store=store, content=context.session.structured_content)
+        commands = self._commands_for(
+            missing, store=store, content=context.session.structured_content
+        )
         known.update(zip(missing, commands, strict=True))
         turns = dict(facts.turns)
         active = turns.get(facts.session.active_turn_id)
@@ -161,9 +187,17 @@ class PendingInputs:
                 and active.execution_profile in STEER_PROFILES
                 else None
             ),
-            items=[self._project_input(context, store, record, facts.latest_route, command=known[record],
-                                       turn=turns.get(record.turn_id))
-                   for record in facts.inputs],
+            items=[
+                self._project_input(
+                    context,
+                    store,
+                    record,
+                    facts.latest_route,
+                    command=known[record],
+                    turn=turns.get(record.turn_id),
+                )
+                for record in facts.inputs
+            ],
         )
 
     @staticmethod
@@ -171,35 +205,56 @@ class PendingInputs:
         # Catalog uncertainty precedes target submission. Other unknowns may include a turn.
         if state == "outcome_unknown" and reason == "routing_catalog_outcome_unknown":
             return reason
-        return reason if state == "failed" and reason in ROUTING_HOLD_DETAILS else "routing_" + state
+        return (
+            reason if state == "failed" and reason in ROUTING_HOLD_DETAILS else "routing_" + state
+        )
 
     def _project_input(self, context, store, record, route=None, *, command=None, turn=None):
         if command is None:
             command = self.command(record, store=store, content=context.session.structured_content)
         payload = record.payload()
-        if (record.state == "held" and record.reason == "turn_failed" and turn is not None
-                and turn.turn_id == record.turn_id and turn.conversation_id == record.session_id
-                and turn.state == "failed" and (turn.reason_code in COMPUTER_APPROVAL_STOP_REASONS
-                                                or turn.reason_code == "function_tool_initial_approval_expired")):
+        if (
+            record.state == "held"
+            and record.reason == "turn_failed"
+            and turn is not None
+            and turn.turn_id == record.turn_id
+            and turn.conversation_id == record.session_id
+            and turn.state == "failed"
+            and (
+                turn.reason_code in COMPUTER_APPROVAL_STOP_REASONS
+                or turn.reason_code == "function_tool_initial_approval_expired"
+            )
+        ):
             payload["reason"] = turn.reason_code
-        if (record.state == "held" and record.reason in {"routing_failed", "routing_outcome_unknown"}
-                and command["family"] == "routing"):
-            digest = "sha256:" + hashlib.sha256(
-                canonical_json_bytes("pending-input-" + record.input_id)
-            ).hexdigest()
-            if (route is not None and route.session_id == record.session_id
-                    and route.request_key_digest == digest and record.reason == "routing_" + route.state
-                    and route.turn_id is None
-                    and route.router_profile_id == command["submission"]["router_profile_id"]
-                    and route.router_profile_revision == command["submission"]["expected_revision"]):
+        if (
+            record.state == "held"
+            and record.reason in {"routing_failed", "routing_outcome_unknown"}
+            and command["family"] == "routing"
+        ):
+            digest = (
+                "sha256:"
+                + hashlib.sha256(
+                    canonical_json_bytes("pending-input-" + record.input_id)
+                ).hexdigest()
+            )
+            if (
+                route is not None
+                and route.session_id == record.session_id
+                and route.request_key_digest == digest
+                and record.reason == "routing_" + route.state
+                and route.turn_id is None
+                and route.router_profile_id == command["submission"]["router_profile_id"]
+                and route.router_profile_revision == command["submission"]["expected_revision"]
+            ):
                 # Old holds remain canonical and unchanged. Their exact routing
                 # receipt supplies a read-only explanation in this same snapshot.
                 # The snapshot already read this route; never query per held row.
                 payload["reason"] = self.routing_hold_reason(route.state, route.reason_code)
         return dict(**payload, command=command["submission"])
 
-    def enqueue(self, *, session_id, input_id, mode, command, target_turn_id=None,
-                _return_snapshot=False):
+    def enqueue(
+        self, *, session_id, input_id, mode, command, target_turn_id=None, _return_snapshot=False
+    ):
         if str(UUID(input_id)) != input_id or mode not in {"queue", "steer"}:
             raise PendingInputConflict("Invalid pending input identity or mode.")
         submission = command["submission"]
@@ -271,8 +326,11 @@ class PendingInputs:
                 content=raw,
             )
             facts = replace(facts, inputs=(*facts.inputs, record))
-            if _return_snapshot and record.command_object_id == content_id and (
-                    getattr(self.command, "__func__", None) is _COMMAND_READER):
+            if (
+                _return_snapshot
+                and record.command_object_id == content_id
+                and (getattr(self.command, "__func__", None) is _COMMAND_READER)
+            ):
                 return self._snapshot(context, store, facts, published=(record, json.loads(raw)))
             return self._enqueue_result(context, store, record, _return_snapshot, facts=facts)
 
@@ -415,25 +473,44 @@ class PendingInputs:
             return facts
         replacements = {item.input_id: store.advance(item, **change) for item, change in changes}
         inputs = tuple(replacements.get(item.input_id, item) for item in facts.inputs)
-        control = facts.control if pause is None else PersonalQueueControl(**store.set_control(
-            facts.session.conversation_id, expected_revision=pause["revision"], paused=True))
+        control = (
+            facts.control
+            if pause is None
+            else PersonalQueueControl(
+                **store.set_control(
+                    facts.session.conversation_id, expected_revision=pause["revision"], paused=True
+                )
+            )
+        )
         # These writes change inputs/control only. Turn and ownership facts stay
         # inside this writer; each returned replacement is its canonical receipt.
-        return replace(facts, inputs=tuple(item for item in inputs if item.state in ACTIVE_INPUT_STATES),
-                       control=control)
+        return replace(
+            facts,
+            inputs=tuple(item for item in inputs if item.state in ACTIVE_INPUT_STATES),
+            control=control,
+        )
 
     def routing_receipts(self, store, items, *, content):
         pending = tuple(item for item in items if item.state == "dispatching")
         commands = PendingInputs._commands_for(self, pending, store=store, content=content)
-        routing = tuple(item for item, command in zip(pending, commands, strict=True) if command["family"] == "routing")
+        routing = tuple(
+            item
+            for item, command in zip(pending, commands, strict=True)
+            if command["family"] == "routing"
+        )
         if not routing:
             return ()
-        digests = tuple("sha256:" + hashlib.sha256(
-            canonical_json_bytes("pending-input-" + item.input_id)
-        ).hexdigest() for item in routing)
+        digests = tuple(
+            "sha256:"
+            + hashlib.sha256(canonical_json_bytes("pending-input-" + item.input_id)).hexdigest()
+            for item in routing
+        )
         read = getattr(type(store), "routes_by_requests", None)
-        routes = (read(store, digests) if read is not None else
-                  tuple(store.route_by_request(digest) for digest in digests))
+        routes = (
+            read(store, digests)
+            if read is not None
+            else tuple(store.route_by_request(digest) for digest in digests)
+        )
         return tuple(zip(routing, routes, strict=True))
 
     def _settle_routing_inputs(self, store, items, *, content, control=None):
@@ -443,54 +520,89 @@ class PendingInputs:
                 continue
             if route.state == "submitted":
                 replacements[item.input_id] = store.advance(
-                    item, state="running", turn_id=route.turn_id)
+                    item, state="running", turn_id=route.turn_id
+                )
             elif route.state in {"failed", "cancelled", "outcome_unknown"}:
                 replacements[item.input_id] = store.advance(
-                    item, state="held", reason=self.routing_hold_reason(route.state, route.reason_code))
+                    item,
+                    state="held",
+                    reason=self.routing_hold_reason(route.state, route.reason_code),
+                )
                 if control is None:
                     control = PersonalQueueControl(**store.control(item.session_id))
                 if not control.paused:
-                    control = PersonalQueueControl(**store.set_control(
-                        item.session_id, expected_revision=control.revision, paused=True))
+                    control = PersonalQueueControl(
+                        **store.set_control(
+                            item.session_id, expected_revision=control.revision, paused=True
+                        )
+                    )
         # No turn or route is changed here. Every replacement is the ordinary
         # store writer's checked canonical receipt, retained only in this writer.
         return tuple(replacements.get(item.input_id, item) for item in items), control
 
     def settle_routing(self, session_id, *, store, content):
         """Return the same writer's complete handoff inventory after settlement."""
-        items, _ = self._settle_routing_inputs(
-            store, store.list(session_id), content=content)
+        items, _ = self._settle_routing_inputs(store, store.list(session_id), content=content)
         return items
 
-    def claim(self, session_id, *, wait_for_locks=True, store=None,
-              _return_command=False, content=None, _settle_routing=False, _terminal_offer=None):
+    def claim(
+        self,
+        session_id,
+        *,
+        wait_for_locks=True,
+        store=None,
+        _return_command=False,
+        content=None,
+        _settle_routing=False,
+        _terminal_offer=None,
+    ):
         if store is None:
-            private = PersonalConversationRead(session_id, queue="claim" if _return_command else "inventory")
-            with self.content_transaction(wait_for_locks=wait_for_locks, atomic=True,
-                                          private_read=private) as (context, current):
-                return self.claim(session_id, store=current, _return_command=_return_command,
-                                  content=context.session.structured_content,
-                                  _settle_routing=_settle_routing, _terminal_offer=_terminal_offer)
+            private = PersonalConversationRead(
+                session_id, queue="claim" if _return_command else "inventory"
+            )
+            with self.content_transaction(
+                wait_for_locks=wait_for_locks, atomic=True, private_read=private
+            ) as (context, current):
+                return self.claim(
+                    session_id,
+                    store=current,
+                    _return_command=_return_command,
+                    content=context.session.structured_content,
+                    _settle_routing=_settle_routing,
+                    _terminal_offer=_terminal_offer,
+                )
         # A routing settlement may already own this principal-bound writer.
         # The store enforces its scope; no claim escapes before its owner commits.
         snapshot = getattr(type(store), "snapshot_for_claim", None) if _return_command else None
-        facts = store.snapshot_facts(session_id) if snapshot is None else snapshot(store, session_id)
+        facts = (
+            store.snapshot_facts(session_id) if snapshot is None else snapshot(store, session_id)
+        )
         if _terminal_offer is not None and len(facts.inputs) == 1 and facts.latest_route is None:
             item = facts.inputs[0]
             turn = dict(facts.turns).get(item.turn_id)
-            if (item.mode == "queue" and item.state == "running" and item.session_id == session_id
-                    and (item.input_id, item.revision, item.turn_id) == _terminal_offer
-                    and facts.session.active_turn_id is None and facts.session.latest_turn_id == item.turn_id
-                    and turn is not None and turn.turn_id == item.turn_id and turn.state == "completed"):
+            if (
+                item.mode == "queue"
+                and item.state == "running"
+                and item.session_id == session_id
+                and (item.input_id, item.revision, item.turn_id) == _terminal_offer
+                and facts.session.active_turn_id is None
+                and facts.session.latest_turn_id == item.turn_id
+                and turn is not None
+                and turn.turn_id == item.turn_id
+                and turn.state == "completed"
+            ):
                 # The independently admitted writer owns the whole inventory.
                 # Its only action is settlement of this exact acknowledged input.
                 expected = item.advance(state="completed", reason=None)
                 if store.advance(item, state="completed", reason=None) != expected:
-                    raise PendingInputConflict("Completed input receipt differs from its linked turn.")
+                    raise PendingInputConflict(
+                        "Completed input receipt differs from its linked turn."
+                    )
                 return None
         if _settle_routing:
             items, control = self._settle_routing_inputs(
-                store, facts.inputs, content=content, control=facts.control)
+                store, facts.inputs, content=content, control=facts.control
+            )
             turns = dict(facts.turns)
             for item in items:
                 if item.turn_id is not None and item.turn_id not in turns:
@@ -525,11 +637,16 @@ class PendingInputs:
         items, changes, pause = self._reconciliation(facts)
         if changes or pause is not None:
             return True
-        if (facts.session.active_turn_id or facts.control.paused
-                or any(item.state in {"dispatching", "running"} for item in items)):
+        if (
+            facts.session.active_turn_id
+            or facts.control.paused
+            or any(item.state in {"dispatching", "running"} for item in items)
+        ):
             return False
-        return (any(item.mode == "queue" and item.state == "pending" for item in items)
-                and store.active_route(session_id) is None)
+        return (
+            any(item.mode == "queue" and item.state == "pending" for item in items)
+            and store.active_route(session_id) is None
+        )
 
     def hold(self, item, reason):
         with self.transaction() as store:

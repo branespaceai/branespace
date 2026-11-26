@@ -89,7 +89,9 @@ from .memory_ownership import MemoryOwnershipContract
 
 
 class SelectedMemoryContract(
-    ContextWriteOwnershipContract, MemoryOwnershipContract, TerminalReceiptOwnershipContract,
+    ContextWriteOwnershipContract,
+    MemoryOwnershipContract,
+    TerminalReceiptOwnershipContract,
     SelectedWorkerFixture,
 ):
     consume = SelectedLaunchContract.consume
@@ -120,7 +122,8 @@ class SelectedMemoryContract(
         with (
             patch.object(existing, "WORKER_SOURCE", worker),
             patch.object(
-                test_preparation.options_fixture, "_install",
+                test_preparation.options_fixture,
+                "_install",
                 with_context_install(test_preparation.options_fixture._install),
             ),
             patch.object(test_preparation.FunctionToolProfilePreparationTests, "harness", source),
@@ -256,9 +259,14 @@ class SelectedMemoryContract(
                 claims.append(operation)
                 self.assertIsNotNone(phase.scope)
                 with (
-                    patch.object(reader_type, "read", side_effect=AssertionError("independent metadata read")),
-                    patch.object(type(self.provider), "phase_session",
-                                 side_effect=AssertionError("nested storage phase")),
+                    patch.object(
+                        reader_type, "read", side_effect=AssertionError("independent metadata read")
+                    ),
+                    patch.object(
+                        type(self.provider),
+                        "phase_session",
+                        side_effect=AssertionError("nested storage phase"),
+                    ),
                 ):
                     yield phase
 
@@ -278,13 +286,18 @@ class SelectedMemoryContract(
         def write_during_validation(facts, *, storage_phase, **values):
             original(facts, storage_phase=storage_phase, **values)
             event = storage_phase.session.events.append(
-                event_type="tests.receipt.unexpected_write", actor_id=None,
-                source="tests.receipt", payload={},
+                event_type="tests.receipt.unexpected_write",
+                actor_id=None,
+                source="tests.receipt",
+                payload={},
             )
             attempted.append(event.id)
 
-        with patch.object(SequentialMemoryRecallFacts, "require_memory_recall_intent_readback",
-                          write_during_validation):
+        with patch.object(
+            SequentialMemoryRecallFacts,
+            "require_memory_recall_intent_readback",
+            write_during_validation,
+        ):
             turn = self.execute(custody)
         self.assertEqual(len(attempted), 1)
         self.assertNotEqual(turn.state, AgentSessionTurnState.COMPLETED)
@@ -335,8 +348,10 @@ class SelectedMemoryContract(
         custody = self.consume()
         binding = self.prepared.binding.payload
         selector = dict(
-            caller_plugin_id=binding["agent_provider_plugin_id"], capability_name="memory.recall",
-            risk_class=RiskClass.HIGH, authority_scope_schema_id="memory.recall.authority_scope.v1",
+            caller_plugin_id=binding["agent_provider_plugin_id"],
+            capability_name="memory.recall",
+            risk_class=RiskClass.HIGH,
+            authority_scope_schema_id="memory.recall.authority_scope.v1",
             authority_scope_digest=binding["memory_recall_authority_scope_digest"],
         )
         with self.provider.session(readonly=True) as reader, reader.read_snapshot():
@@ -350,19 +365,24 @@ class SelectedMemoryContract(
             self.assertTrue(entered.wait(5))
             with self.provider.session() as writer:
                 result = ScopedPermissionGrantService(
-                    grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+                    grants=writer.scoped_permissions,
+                    events=writer.events,
+                    transactions=writer,
                 ).revoke(actor_id="fixture.admin", **selector)
             self.assertTrue(result.grant_found)
             self.assertFalse(result.already_revoked)
             # The normal owner wrote both canonical authority and projection.
             # Reconcile them from a new snapshot after acknowledged cleanup.
             with self.provider.session(readonly=True) as reader, reader.read_snapshot():
-                after, changed_revision = reader.scoped_permissions.get_current_with_event_revision(**selector)
+                after, changed_revision = reader.scoped_permissions.get_current_with_event_revision(
+                    **selector
+                )
             self.assertEqual(after.status.value, "revoked")
             self.assertGreater(changed_revision, revision)
             committed.set()
 
         with ThreadPoolExecutor(max_workers=1) as executor:
+
             def resolved(resolver):
                 value = resolve(resolver)
                 if not entered.is_set():
@@ -394,9 +414,14 @@ class SelectedMemoryContract(
             settings = reader.settings.get(plugin_id=plugin_id)
         self.assertIsNotNone(settings)
         replace_plugin_settings(
-            home=self.home, plugin_source_roots=(self.root,), plugin_id=plugin_id,
-            expected_revision=settings.revision, command_origin="local.cli",
-            runtime_snapshot=self.generation, storage_provider=self.provider, settings=settings.settings,
+            home=self.home,
+            plugin_source_roots=(self.root,),
+            plugin_id=plugin_id,
+            expected_revision=settings.revision,
+            command_origin="local.cli",
+            runtime_snapshot=self.generation,
+            storage_provider=self.provider,
+            settings=settings.settings,
         )
         with patch.object(AgentRunSequentialWorkerBootstrapSession, "execute") as dispatch:
             turn = self.execute(custody)
@@ -422,10 +447,14 @@ class SelectedMemoryContract(
                 binding = live._binding.payload
                 with self.provider.session() as writer:
                     changed = ScopedPermissionGrantService(
-                        grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+                        grants=writer.scoped_permissions,
+                        events=writer.events,
+                        transactions=writer,
                     ).revoke(
-                        caller_plugin_id=binding["agent_provider_plugin_id"], capability_name="memory.recall",
-                        risk_class=RiskClass.HIGH, authority_scope_schema_id="memory.recall.authority_scope.v1",
+                        caller_plugin_id=binding["agent_provider_plugin_id"],
+                        capability_name="memory.recall",
+                        risk_class=RiskClass.HIGH,
+                        authority_scope_schema_id="memory.recall.authority_scope.v1",
                         authority_scope_digest=binding["memory_recall_authority_scope_digest"],
                         actor_id="fixture.operator",
                     )
@@ -434,11 +463,15 @@ class SelectedMemoryContract(
                 revoked.append(True)
             return result
 
-        with patch.object(SelectedFunctionToolCurrentness, "_require_participant_callbacks", revoke):
+        with patch.object(
+            SelectedFunctionToolCurrentness, "_require_participant_callbacks", revoke
+        ):
             turn = self.execute(custody)
         self.assertEqual(revoked, [True])
         self.assertNotEqual(turn.state, AgentSessionTurnState.COMPLETED)
-        self.assertEqual(self.memory_log.read_text().splitlines(), ["recall provider call sentinel"])
+        self.assertEqual(
+            self.memory_log.read_text().splitlines(), ["recall provider call sentinel"]
+        )
         self.assertEqual(self.source.requests(), [])
 
     def test_recall_binds_revision_in_claim_writer_and_retires_it_before_provider(self):
@@ -461,8 +494,11 @@ class SelectedMemoryContract(
             return invoke(owner, **values)
 
         with (
-            patch.object(FunctionToolRunCurrentness,
-                         "require_callback_admission_in_current_transaction", read_revision),
+            patch.object(
+                FunctionToolRunCurrentness,
+                "require_callback_admission_in_current_transaction",
+                read_revision,
+            ),
             patch.object(SequentialADR121MemoryRecallOwner, "invoke_once", effect),
         ):
             self.assert_published(self.execute())
@@ -483,26 +519,43 @@ class SelectedMemoryContract(
             if session is None:
                 return inspect(pair, **values)
             store = session.scoped_permissions
-            with (patch.object(store, "get_current_set_with_event_revisions",
-                               wraps=store.get_current_set_with_event_revisions) as read,
-                  patch.object(provider, "phase_session", side_effect=AssertionError("nested acquisition"))):
+            with (
+                patch.object(
+                    store,
+                    "get_current_set_with_event_revisions",
+                    wraps=store.get_current_set_with_event_revisions,
+                ) as read,
+                patch.object(
+                    provider, "phase_session", side_effect=AssertionError("nested acquisition")
+                ),
+            ):
                 result = inspect(pair, **values)
             self.assertEqual(read.call_count, 1)
             acquired.append(read.call_args.kwargs["grants"])
             return result
 
-        with (patch.object(Pair, "_inspect_agent_execution_pair_currentness", read_pair),
-              patch.object(provider, "memory_pair_authority_facts",
-                           side_effect=AssertionError("standalone pair read"))):
+        with (
+            patch.object(Pair, "_inspect_agent_execution_pair_currentness", read_pair),
+            patch.object(
+                provider,
+                "memory_pair_authority_facts",
+                side_effect=AssertionError("standalone pair read"),
+            ),
+        ):
             self.assert_published(self.execute(custody))
         self.assertTrue(acquired)
-        self.assertTrue(all({"memory.recall", "memory.observe"} <=
-                            {grant.capability_name for grant in grants} for grants in acquired))
+        self.assertTrue(
+            all(
+                {"memory.recall", "memory.observe"} <= {grant.capability_name for grant in grants}
+                for grants in acquired
+            )
+        )
 
     def test_shared_runtime_observations_retire_before_real_provider_calls(self):
         custody = self.consume()
         codes = {
-            entry.handler.__code__ for entry in self.mounted.loading_result.provider_handlers
+            entry.handler.__code__
+            for entry in self.mounted.loading_result.provider_handlers
             if type(entry.handler) is FunctionType
         }
         original = ConnectionOwner.lease
@@ -548,12 +601,12 @@ class SelectedMemoryContract(
 
         custody = self.consume()
         inspect_lane = profile_participant_admission._inspect_profile_lane_authority
-        validate_lane = (
-            profile_validation._MemoryProfileValidationMixin._validate_profile_lane_runtime_currentness_after_static
-        )
+        validate_lane = profile_validation._MemoryProfileValidationMixin._validate_profile_lane_runtime_currentness_after_static
         provider = type(self.provider)
         acquire = provider.memory_participant_facts
-        phase_name = "_resource_read_phase" if hasattr(provider, "_resource_read_phase") else "phase_session"
+        phase_name = (
+            "_resource_read_phase" if hasattr(provider, "_resource_read_phase") else "phase_session"
+        )
         phase = getattr(provider, phase_name)
         reader_type = type(self.mounted._published_currentness.reader)
         calls = []
@@ -575,16 +628,30 @@ class SelectedMemoryContract(
 
             with (
                 patch.object(facts_owner, "memory_participant_facts", read),
-                patch.object(provider, phase_name, autospec=True, side_effect=phase) as acquisitions,
-                patch.object(provider, "session", side_effect=AssertionError("Independent session")),
-                patch.object(reader_type, "read", side_effect=AssertionError("Independent runtime read")),
-                patch.object(participant_read, "permission_read_session",
-                             side_effect=AssertionError("Separate grant acquisition")),
-                patch.object(participant_read._MemoryParticipantRead, "_require_participant",
-                             side_effect=AssertionError("Admitted lane was prepared again")),
-                patch.object(profile_validation._MemoryProfileValidationMixin,
-                             "_validate_profile_lane_runtime_currentness_after_static",
-                             repeat_validation),
+                patch.object(
+                    provider, phase_name, autospec=True, side_effect=phase
+                ) as acquisitions,
+                patch.object(
+                    provider, "session", side_effect=AssertionError("Independent session")
+                ),
+                patch.object(
+                    reader_type, "read", side_effect=AssertionError("Independent runtime read")
+                ),
+                patch.object(
+                    participant_read,
+                    "permission_read_session",
+                    side_effect=AssertionError("Separate grant acquisition"),
+                ),
+                patch.object(
+                    participant_read._MemoryParticipantRead,
+                    "_require_participant",
+                    side_effect=AssertionError("Admitted lane was prepared again"),
+                ),
+                patch.object(
+                    profile_validation._MemoryProfileValidationMixin,
+                    "_validate_profile_lane_runtime_currentness_after_static",
+                    repeat_validation,
+                ),
             ):
                 result = inspect_lane(owner, **kwargs)
             self.assertEqual(len(requests), 1)
@@ -592,7 +659,9 @@ class SelectedMemoryContract(
             calls.append(requests[0].authority.scoped_grants[0].capability_name)
             return result
 
-        with patch.object(profile_participant_admission, "_inspect_profile_lane_authority", inspect_once):
+        with patch.object(
+            profile_participant_admission, "_inspect_profile_lane_authority", inspect_once
+        ):
             self.assert_published(self.execute(custody))
         self.assertEqual(set(calls), {"memory.recall", "memory.observe"})
 
@@ -616,7 +685,9 @@ class SelectedMemoryContract(
             calls.append(result)
             return result
 
-        with patch.object(profile_participant_admission, "_inspect_profile_lane_authority", inspect_full):
+        with patch.object(
+            profile_participant_admission, "_inspect_profile_lane_authority", inspect_full
+        ):
             self.assert_published(self.execute(custody))
         self.assertTrue(calls)
         self.assertTrue(all(state is None for state in calls))
@@ -642,12 +713,18 @@ class SelectedMemoryContract(
         def revoke():
             with self.provider.session() as writer:
                 return ScopedPermissionGrantService(
-                    grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+                    grants=writer.scoped_permissions,
+                    events=writer.events,
+                    transactions=writer,
                 ).revoke(
-                    actor_id="fixture.admin", caller_plugin_id=binding["agent_provider_plugin_id"],
-                    capability_name=capability, risk_class=RiskClass.HIGH,
+                    actor_id="fixture.admin",
+                    caller_plugin_id=binding["agent_provider_plugin_id"],
+                    capability_name=capability,
+                    risk_class=RiskClass.HIGH,
                     authority_scope_schema_id=capability + ".authority_scope.v1",
-                    authority_scope_digest=binding[capability.replace(".", "_") + "_authority_scope_digest"],
+                    authority_scope_digest=binding[
+                        capability.replace(".", "_") + "_authority_scope_digest"
+                    ],
                 )
 
         expected_readonly = readonly
@@ -655,8 +732,11 @@ class SelectedMemoryContract(
         @contextmanager
         def before_admission(authority, provider, *, readonly):
             with session_owner(authority, provider, readonly=readonly) as owner:
-                if (readonly is expected_readonly and not revoked
-                        and authority._prepared.binding.capability_name == capability):
+                if (
+                    readonly is expected_readonly
+                    and not revoked
+                    and authority._prepared.binding.capability_name == capability
+                ):
                     result = executor.submit(revoke).result(timeout=5)
                     self.assertTrue(result.grant_found)
                     self.assertFalse(result.already_revoked)
@@ -668,12 +748,18 @@ class SelectedMemoryContract(
                 actions.append(args[2])
             return dispatch(controller, *args, **kwargs)
 
-        with (ThreadPoolExecutor(max_workers=1) as executor,
-              patch.object(commands._MemoryProviderSessionAuthority, "session_owner", before_admission),
-              patch.object(corpus_controller.SelectedMemoryCorpusController, "_dispatch", observed)):
+        with (
+            ThreadPoolExecutor(max_workers=1) as executor,
+            patch.object(
+                commands._MemoryProviderSessionAuthority, "session_owner", before_admission
+            ),
+            patch.object(corpus_controller.SelectedMemoryCorpusController, "_dispatch", observed),
+        ):
             self.execute(custody)
         self.assertEqual(revoked, [True])
-        self.assertEqual(actions, [], "Revocation must precede every corpus action in the admitted phase")
+        self.assertEqual(
+            actions, [], "Revocation must precede every corpus action in the admitted phase"
+        )
 
     def test_embedding_claim_uses_one_preparation_of_the_captured_definition(self):
         from branespace.app.services.models.embedding import bound_invocations, bound_operation
@@ -685,11 +771,19 @@ class SelectedMemoryContract(
             claims.append(owner.inputs.binding_seal.binding)
             return claim(owner)
 
-        with (patch.object(bound_operation._BoundEmbeddingOperation, "claim", claimed),
-              patch.object(bound_invocations, "_prepared_child_invocation",
-                           wraps=bound_invocations._prepared_child_invocation) as prepared,
-              patch.object(bound_invocations, "_resolve_profile_scoped_model_embedding_operation_binding",
-                           side_effect=AssertionError("repeated definition resolution"))):
+        with (
+            patch.object(bound_operation._BoundEmbeddingOperation, "claim", claimed),
+            patch.object(
+                bound_invocations,
+                "_prepared_child_invocation",
+                wraps=bound_invocations._prepared_child_invocation,
+            ) as prepared,
+            patch.object(
+                bound_invocations,
+                "_resolve_profile_scoped_model_embedding_operation_binding",
+                side_effect=AssertionError("repeated definition resolution"),
+            ),
+        ):
             self.assert_published(self.execute(custody))
         self.assertEqual(prepared.call_count, 1)
         self.assertEqual(claims, [prepared.call_args.kwargs["child"].binding])
@@ -709,9 +803,13 @@ class SelectedMemoryContract(
                 settings = reader.settings.get(plugin_id=plugin_id)
             self.assertIsNotNone(settings)
             replace_plugin_settings(
-                home=self.home, plugin_source_roots=(self.root,), plugin_id=plugin_id,
-                expected_revision=settings.revision, command_origin="local.cli",
-                runtime_snapshot=self.generation, storage_provider=self.provider,
+                home=self.home,
+                plugin_source_roots=(self.root,),
+                plugin_id=plugin_id,
+                expected_revision=settings.revision,
+                command_origin="local.cli",
+                runtime_snapshot=self.generation,
+                storage_provider=self.provider,
                 settings=settings.settings,
             )
             changes.append(plugin_id)

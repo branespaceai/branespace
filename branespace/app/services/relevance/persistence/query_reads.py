@@ -46,7 +46,9 @@ class RelevanceQueryStorageReads:
             self._thread = None
 
     def snapshot(self):
-        return self._observe(self._ordinary_snapshot if self._open_read is None else self._open_read)
+        return self._observe(
+            self._ordinary_snapshot if self._open_read is None else self._open_read
+        )
 
     def projection_snapshot(self, *, generation, authorization_digest, vector_space):
         if self._open_projection is None:
@@ -66,8 +68,11 @@ class RelevanceQueryStorageReads:
         @contextmanager
         def acquire():
             facts = query_authority_facts(provider, history, principal, grant)
-            if (storage.provider is not provider or storage.history != history
-                    or storage.principal != principal):
+            if (
+                storage.provider is not provider
+                or storage.history != history
+                or storage.principal != principal
+            ):
                 raise CoreStorageUnavailable("Query authority changed its selected owner.")
             yield facts
 
@@ -113,20 +118,28 @@ class RelevanceQueryGrantReads(RelevanceQueryStorageReads):
         """Candidate closed acquisition; the original worker scope still fences it."""
         with self._observe(lambda: self._authority_facts(grant)) as facts:
             record = facts.grant_record
-            return (facts.grant_revision if record is not None
-                    and record.status is ScopedPermissionGrantStatus.ACTIVE
-                    and record.to_grant() == grant else None)
+            return (
+                facts.grant_revision
+                if record is not None
+                and record.status is ScopedPermissionGrantStatus.ACTIVE
+                and record.to_grant() == grant
+                else None
+            )
 
     @contextmanager
     def _authority_facts(self, grant):
-        if (self._owner._storage_provider is not self._provider
-                or self._owner._storage_history != self._history
-                or self._owner._storage_principal != self._principal):
+        if (
+            self._owner._storage_provider is not self._provider
+            or self._owner._storage_history != self._history
+            or self._owner._storage_principal != self._principal
+        ):
             raise CoreStorageUnavailable("Query authority changed its selected owner.")
         facts = query_authority_facts(self._provider, self._history, self._principal, grant)
-        if (self._owner._storage_provider is not self._provider
-                or self._owner._storage_history != self._history
-                or self._owner._storage_principal != self._principal):
+        if (
+            self._owner._storage_provider is not self._provider
+            or self._owner._storage_history != self._history
+            or self._owner._storage_principal != self._principal
+        ):
             raise CoreStorageUnavailable("Query authority changed its selected owner.")
         yield facts
 
@@ -137,8 +150,10 @@ def query_authority_facts(provider, history, principal, grant):
     if type(facts) is not RelevanceQueryAuthorityFacts or facts.request != request:
         raise CoreStorageUnavailable("Query authority returned foreign facts.")
     facts.__post_init__()
-    if (facts.identity is None or PrincipalScope(
-            facts.identity.principal_id, facts.identity.private_space_id) != principal):
+    if (
+        facts.identity is None
+        or PrincipalScope(facts.identity.principal_id, facts.identity.private_space_id) != principal
+    ):
         raise CoreStorageUnavailable("Query private authority changed.")
     return facts
 
@@ -147,8 +162,9 @@ def query_message_facts(source, *, focus_conversation_id, message_ids):
     """Borrow only the caller's existing snapshot; restored histories stay generic."""
     if source.history.history_id != source.history.identity.history_id:
         return None
-    request = RelevanceQueryMessageRequest(source.history, source.principal,
-        focus_conversation_id, tuple(sorted(set(message_ids))))
+    request = RelevanceQueryMessageRequest(
+        source.history, source.principal, focus_conversation_id, tuple(sorted(set(message_ids)))
+    )
     facts = source.session.relevance_query_message_facts(request)
     if type(facts) is not RelevanceQueryMessageFacts or facts.request != request:
         raise CoreStorageUnavailable("Query message facts belong to another disclosure.")

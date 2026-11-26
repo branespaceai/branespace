@@ -58,7 +58,10 @@ class _RuntimePermissionFacts:
     def require_permissions_selector(self, caller, capability):
         self.require_issued()
         selected = self.facts.request.permission_request
-        if selected is None or (selected.caller_plugin_id, selected.capability_name) != (caller, capability):
+        if selected is None or (selected.caller_plugin_id, selected.capability_name) != (
+            caller,
+            capability,
+        ):
             raise PermissionGrantReadError(_UNAVAILABLE)
 
     def require_runtime_cursor(self, expected):
@@ -74,21 +77,32 @@ def require_permission_runtime_cursor(facts, expected):
         or len(facts.runtime_changes) != 1
     ):
         raise PermissionGrantReadError(_UNAVAILABLE)
-    changes, = facts.runtime_changes
+    (changes,) = facts.runtime_changes
     if (
-        type(changes) is not ProfilePreparationChanges or changes.invalidate_all is not False
-        or type(changes.changed_keys) is not frozenset or changes.changed_keys
-        or changes.reason is not None or type(changes.cursor) is not ProfilePreparationChangeCursor
+        type(changes) is not ProfilePreparationChanges
+        or changes.invalidate_all is not False
+        or type(changes.changed_keys) is not frozenset
+        or changes.changed_keys
+        or changes.reason is not None
+        or type(changes.cursor) is not ProfilePreparationChangeCursor
     ):
         raise PermissionGrantReadError(_UNAVAILABLE)
     cursor = changes.cursor
     if (
         (cursor.store_id, cursor.history_id) != (expected.store_id, expected.history_id)
-        or type(cursor.sequence) is not int or not expected.sequence <= cursor.sequence < 2**63
-        or cursor.sequence == expected.sequence and cursor != expected
-        or cursor.sequence > 0 and any(type(value) is not str or not value for value in (
-            cursor.event_id, cursor.event_type, cursor.event_source,
-        ))
+        or type(cursor.sequence) is not int
+        or not expected.sequence <= cursor.sequence < 2**63
+        or cursor.sequence == expected.sequence
+        and cursor != expected
+        or cursor.sequence > 0
+        and any(
+            type(value) is not str or not value
+            for value in (
+                cursor.event_id,
+                cursor.event_type,
+                cursor.event_source,
+            )
+        )
     ):
         raise PermissionGrantReadError(_UNAVAILABLE)
 
@@ -117,8 +131,12 @@ class PermissionAdmissionObservation:
     ) -> PermissionAdmissionObservation:
         try:
             return cls.from_resource_observation(
-                facts=facts.read_permissions(phase), home=home, provider=provider,
-                runtime=runtime, caller_plugin_id=caller_plugin_id, capability_name=capability_name,
+                facts=facts.read_permissions(phase),
+                home=home,
+                provider=provider,
+                runtime=runtime,
+                caller_plugin_id=caller_plugin_id,
+                capability_name=capability_name,
             )
         except Exception as exc:
             raise PermissionGrantReadError(_UNAVAILABLE) from exc
@@ -129,10 +147,19 @@ class PermissionAdmissionObservation:
     ) -> PermissionAdmissionObservation:
         try:
             publication, app_home = runtime._publication_metadata, resolve_home(home)
-            _require_binding(facts, publication, app_home, provider, caller_plugin_id, capability_name)
+            _require_binding(
+                facts, publication, app_home, provider, caller_plugin_id, capability_name
+            )
             return cls(
-                facts, app_home, provider, runtime, publication,
-                caller_plugin_id, capability_name, _FACTORY, _borrow,
+                facts,
+                app_home,
+                provider,
+                runtime,
+                publication,
+                caller_plugin_id,
+                capability_name,
+                _FACTORY,
+                _borrow,
             )
         except Exception as exc:
             raise PermissionGrantReadError(_UNAVAILABLE) from exc
@@ -156,15 +183,19 @@ class PermissionAdmissionObservation:
             if (
                 type(facts) is not RuntimeAuthorityFacts
                 or type(facts.request) is not RuntimeAuthorityRequest
-                or facts.request.settings_plugin_ids or facts.request.scoped_grants
-                or facts.request.include_identity or facts.settings or facts.scoped_grants
+                or facts.request.settings_plugin_ids
+                or facts.request.scoped_grants
+                or facts.request.include_identity
+                or facts.settings
+                or facts.scoped_grants
                 or facts.identity is not None
             ):
                 raise PermissionGrantReadError(_UNAVAILABLE)
             facts.request.__post_init__()
             yield cls.from_resource_observation(
                 facts=_RuntimePermissionFacts(facts, lifetime, get_ident()),
-                **values, _borrow=lifetime,
+                **values,
+                _borrow=lifetime,
             )
         finally:
             lifetime.closed = True
@@ -194,8 +225,12 @@ class PermissionAdmissionObservation:
             session=session, scope=scope, checkpoint=checkpoint
         ) as observation:
             yield cls.from_resource_observation(
-                facts=observation, home=home, provider=provider, runtime=runtime,
-                caller_plugin_id=caller_plugin_id, capability_name=capability_name,
+                facts=observation,
+                home=home,
+                provider=provider,
+                runtime=runtime,
+                caller_plugin_id=caller_plugin_id,
+                capability_name=capability_name,
             )
 
     def require_grants(
@@ -204,7 +239,8 @@ class PermissionAdmissionObservation:
         try:
             if (
                 self._factory is not _FACTORY
-                or self._borrow is not None and self._borrow.closed
+                or self._borrow is not None
+                and self._borrow.closed
                 or resolve_home(home) != self._home
                 or provider is not self._provider
                 or runtime is not self._runtime
@@ -231,8 +267,10 @@ def _require_binding(facts, publication, home, provider, caller, capability):
     facts.require_permissions_selector(caller, capability)
     if (
         type(publication) is not RuntimePublicationMetadata
-        or publication.home != home or publication.storage_provider is not provider
-        or publication.history is None or facts.history != publication.history
+        or publication.home != home
+        or publication.storage_provider is not provider
+        or publication.history is None
+        or facts.history != publication.history
     ):
         raise PermissionGrantReadError(_UNAVAILABLE)
     facts.require_runtime_cursor(publication.cursor)

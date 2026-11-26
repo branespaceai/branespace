@@ -57,12 +57,17 @@ class InvocationQueryShapeTests(unittest.TestCase):
         for limit in (1, 2, 3, 10, 100):
             request.prefix_read_limit = limit
             parts = invocation_parts(
-                request, dialect="oracle", identity_parts=current_identity_query_parts,
-                challenge_fields=CHALLENGE_COLUMNS, ownership_columns=_FACT_COLUMNS,
+                request,
+                dialect="oracle",
+                identity_parts=current_identity_query_parts,
+                challenge_fields=CHALLENGE_COLUMNS,
+                ownership_columns=_FACT_COLUMNS,
                 parents_request=request,
             )
             sql, parameters = statement(
-                parts, dialect="oracle", maximum_rows=MAXIMUM_ROWS + limit + 1,
+                parts,
+                dialect="oracle",
+                maximum_rows=MAXIMUM_ROWS + limit + 1,
             )
             shapes.add(sql)
             bounds.add((parameters["currentness_move_limit"], parameters["closed_maximum_rows"]))
@@ -147,11 +152,15 @@ class SequentialCurrentnessStorageTests(unittest.TestCase):
 
         with (
             patch.object(self.h.custody, "_image_generation", object()),
-            patch("branespace.app.services.agents.runs.sequential.execution.currentness.currentness."
-                  "_inspect_native_tool_effect_durable_currentness", side_effect=durable),
+            patch(
+                "branespace.app.services.agents.runs.sequential.execution.currentness.currentness."
+                "_inspect_native_tool_effect_durable_currentness",
+                side_effect=durable,
+            ),
         ):
             result = self.h.custody.native_tool_effect_currentness(
-                storage=self.storage, role=SequentialMoveRole.IMAGE_GENERATION,
+                storage=self.storage,
+                role=SequentialMoveRole.IMAGE_GENERATION,
                 **self.effect_arguments(SimpleNamespace(id="fixture.native.move")),
             )
         self.assertIsNone(result)
@@ -161,19 +170,33 @@ class SequentialCurrentnessStorageTests(unittest.TestCase):
             self.storage.require_phase(phases[0])
 
     def test_native_effect_refuses_foreign_or_already_active_owner(self):
-        foreign = RunStorage(SimpleNamespace(session=self.provider.session,
-                                            phase_session=self.provider.phase_session), self.storage.history)
+        foreign = RunStorage(
+            SimpleNamespace(
+                session=self.provider.session, phase_session=self.provider.phase_session
+            ),
+            self.storage.history,
+        )
         self.addCleanup(foreign.close)
         arguments = self.effect_arguments(SimpleNamespace(id="fixture.native.move"))
         with patch.object(self.h.custody, "_image_generation", object()):
-            self.assertEqual(self.h.custody.native_tool_effect_currentness(
-                storage=foreign, role=SequentialMoveRole.IMAGE_GENERATION, **arguments,
-            ), "outcome_unknown")
+            self.assertEqual(
+                self.h.custody.native_tool_effect_currentness(
+                    storage=foreign,
+                    role=SequentialMoveRole.IMAGE_GENERATION,
+                    **arguments,
+                ),
+                "outcome_unknown",
+            )
             self.assertEqual((self.opened, self.active), (0, 0))
             with self.storage.read("fixture.active.native.owner"):
-                self.assertEqual(self.h.custody.native_tool_effect_currentness(
-                    storage=self.storage, role=SequentialMoveRole.IMAGE_GENERATION, **arguments,
-                ), "outcome_unknown")
+                self.assertEqual(
+                    self.h.custody.native_tool_effect_currentness(
+                        storage=self.storage,
+                        role=SequentialMoveRole.IMAGE_GENERATION,
+                        **arguments,
+                    ),
+                    "outcome_unknown",
+                )
                 self.assertEqual((self.opened, self.active), (1, 1))
         self.assertEqual(self.active, 0)
 
@@ -216,7 +239,9 @@ class SequentialCurrentnessStorageTests(unittest.TestCase):
                 )
         self.assertTrue(
             predicate.accept_callback_settlement(
-                role=SequentialMoveRole.MODEL_INFERENCE, callback_ordinal=1, move=move,
+                role=SequentialMoveRole.MODEL_INFERENCE,
+                callback_ordinal=1,
+                move=move,
             )
         )
         self.assertEqual((self.opened, self.active), (4, 0))
@@ -226,17 +251,24 @@ class SequentialCurrentnessStorageTests(unittest.TestCase):
             )
         )
         self.assertEqual((self.opened, self.active), (5, 0))
-        self.assertFalse(predicate.accept_callback_settlement(
-            role=SequentialMoveRole.MODEL_INFERENCE, callback_ordinal=1, move=move,
-        ))
+        self.assertFalse(
+            predicate.accept_callback_settlement(
+                role=SequentialMoveRole.MODEL_INFERENCE,
+                callback_ordinal=1,
+                move=move,
+            )
+        )
 
     def test_effect_read_observes_revocation_and_does_not_retain_its_session(self):
         with self.storage.write("fixture.running") as phase:
             move = self.running_move(phase)
         with self.storage.read("fixture.effect") as phase:
-            self.assertIsNone(self.h.custody.model_effect_currentness(
-                **self.effect_arguments(move), storage_phase=phase,
-            ))
+            self.assertIsNone(
+                self.h.custody.model_effect_currentness(
+                    **self.effect_arguments(move),
+                    storage_phase=phase,
+                )
+            )
         self.assertEqual((self.opened, self.active), (2, 0))
         with self.storage.write("fixture.revocation") as phase:
             original = self.h.claim.delegation
@@ -249,9 +281,13 @@ class SequentialCurrentnessStorageTests(unittest.TestCase):
                 ),
             )
         with self.storage.read("fixture.revoked_effect") as phase:
-            self.assertEqual(self.h.custody.model_effect_currentness(
-                **self.effect_arguments(move), storage_phase=phase,
-            ), "cancelled")
+            self.assertEqual(
+                self.h.custody.model_effect_currentness(
+                    **self.effect_arguments(move),
+                    storage_phase=phase,
+                ),
+                "cancelled",
+            )
         self.assertEqual((self.opened, self.active), (4, 0))
 
     def test_predicate_rejects_foreign_expired_and_wrong_scope_phases(self):

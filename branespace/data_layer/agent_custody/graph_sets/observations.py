@@ -28,18 +28,29 @@ def quarantine_predicate(native):
         COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
     )
 
-    kinds = (COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE, COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
-             SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE, SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE)
+    kinds = (
+        COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
+        COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
+        SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
+        SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
+    )
     # Include rows in every evidence source, even malformed/orphaned projections.
     # The absence of a reservation alone never proves that a resource is free.
     evidence = [
-        "EXISTS (SELECT 1 FROM " + native.table("events") + " WHERE event_type IN ("
-        + ",".join("'" + kind + "'" for kind in kinds) + "))"
+        "EXISTS (SELECT 1 FROM "
+        + native.table("events")
+        + " WHERE event_type IN ("
+        + ",".join("'" + kind + "'" for kind in kinds)
+        + "))"
     ]
-    evidence.extend("EXISTS (SELECT 1 FROM " + native.table(table) + ")" for table in (
-        "computer_execution_operations", "agent_run_sequential_computer_operations",
-        "computer_execution_physical_resource_reservations",
-    ))
+    evidence.extend(
+        "EXISTS (SELECT 1 FROM " + native.table(table) + ")"
+        for table in (
+            "computer_execution_operations",
+            "agent_run_sequential_computer_operations",
+            "computer_execution_physical_resource_reservations",
+        )
+    )
     return " OR ".join(evidence)
 
 
@@ -47,16 +58,21 @@ def _quarantine_present(connection, dialect):
     from branespace.data_layer.agent_custody.currentness.parents import _read
     from branespace.data_layer.agent_custody.turns.graph import _Native
 
-    query = ("SELECT CASE WHEN " + quarantine_predicate(_Native(dialect)) + " THEN 1 ELSE 0 END AS inventory_present"
-             + (" FROM dual" if dialect == "oracle" else ""))
+    query = (
+        "SELECT CASE WHEN "
+        + quarantine_predicate(_Native(dialect))
+        + " THEN 1 ELSE 0 END AS inventory_present"
+        + (" FROM dual" if dialect == "oracle" else "")
+    )
     rows = _read(connection, query, {}, dialect=dialect, bound=1)
     if len(rows) != 1 or rows[0]["inventory_present"] not in (0, 1):
         raise TransactionScopeError("Computer quarantine inventory witness is unavailable.")
     return rows[0]["inventory_present"] == 1
 
 
-def read_canonical_inventory(store, key, read, *, dialect, participant, implementations,
-                             dependencies, additional_readers=()):
+def read_canonical_inventory(
+    store, key, read, *, dialect, participant, implementations, dependencies, additional_readers=()
+):
     """Reuse a complete canonical inventory under its original selected owner.
 
     The caller retains its native read boundary. This helper does not classify
@@ -67,9 +83,11 @@ def read_canonical_inventory(store, key, read, *, dialect, participant, implemen
     transactions = store._transactions
     phase = transactions._storage_phase
     owners = (store, *additional_readers)
-    if (not command_implementations_current(dependencies, participants=owners)
-            or not native_readers_match(owners, implementations, store._connection)):
+    if not command_implementations_current(
+        dependencies, participants=owners
+    ) or not native_readers_match(owners, implementations, store._connection):
         return read()
+
     def acquire():
         return read() if _quarantine_present(store._connection, dialect) else ()
 
@@ -84,9 +102,13 @@ def read_canonical_inventory(store, key, read, *, dialect, participant, implemen
     if getattr(session, participant) is not store:
         phase.require_scope(phase.scope)
         return acquire()
-    if (session.transactions is not transactions or session._connection is not store._connection
-            or any(getattr(owner, "_transactions", None) not in (None, transactions)
-                   for owner in owners)):
+    if (
+        session.transactions is not transactions
+        or session._connection is not store._connection
+        or any(
+            getattr(owner, "_transactions", None) not in (None, transactions) for owner in owners
+        )
+    ):
         raise TransactionScopeError("Canonical inventory belongs to another native owner.")
     phase.require_scope(phase.scope)
     records = phase._read_records if phase.scope is None else transactions.observations
@@ -103,10 +125,16 @@ def read_canonical_inventory(store, key, read, *, dialect, participant, implemen
     # can bridge a classified local writer. Inventory contains current absence
     # facts as well as historical provenance. Do not nest the phase memo here:
     # explicit prompt discard must force acquisition even if its phase survives.
-    return detached(observation.read_in_session(
-        session, ("canonical_inventory", fact_key), acquire, dependency=None,
-        allow_snapshot_result=phase.scope is None,
-        retain=lambda value: type(value) is tuple and len(value) <= 4096))
+    return detached(
+        observation.read_in_session(
+            session,
+            ("canonical_inventory", fact_key),
+            acquire,
+            dependency=None,
+            allow_snapshot_result=phase.scope is None,
+            retain=lambda value: type(value) is tuple and len(value) <= 4096,
+        )
+    )
 
 
 @contextmanager
@@ -119,8 +147,12 @@ def fixed_graph_reads(session):
     """
     transactions = session.transactions
     phase = transactions._storage_phase
-    if (type(phase) is not StorageObservationPhase or phase.session is not session
-            or phase.scope is not None and not fixed_writer_reads_excluded(session)):
+    if (
+        type(phase) is not StorageObservationPhase
+        or phase.session is not session
+        or phase.scope is not None
+        and not fixed_writer_reads_excluded(session)
+    ):
         yield
         return
     phase.require_scope(phase.scope)
@@ -135,8 +167,12 @@ def fixed_graph_reads(session):
 
     def witness():
         phase.require_scope(phase.scope)
-        if (transactions._storage_phase is not phase or session.transactions is not transactions
-                or transactions.observations is not records or phase._read_records is not records):
+        if (
+            transactions._storage_phase is not phase
+            or session.transactions is not transactions
+            or transactions.observations is not records
+            or phase._read_records is not records
+        ):
             raise TransactionScopeError("Fixed graph acquisition lost its original owner.")
         return phase, checkpoint
 

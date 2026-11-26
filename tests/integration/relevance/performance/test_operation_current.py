@@ -122,15 +122,22 @@ class SQLiteProjectionCurrentTests(unittest.TestCase):
         before = measured()
         with self.storage.provider.session() as session, session.transaction() as scope:
             service = ScopedPermissionGrantService(
-                grants=session.scoped_permissions, events=session.events,
+                grants=session.scoped_permissions,
+                events=session.events,
                 transactions=session.transactions,
             )
             for index in range(300):
                 payload = dict(self.payload, unrelated=index)
                 service.grant_in_current_transaction(
-                    **asdict(replace(self.grant,
-                                     authority_scope_digest=scoped_authority_scope_digest(payload))),
-                    authority_scope=payload, scope=scope, actor_id="fixture",
+                    **asdict(
+                        replace(
+                            self.grant,
+                            authority_scope_digest=scoped_authority_scope_digest(payload),
+                        )
+                    ),
+                    authority_scope=payload,
+                    scope=scope,
+                    actor_id="fixture",
                 )
         self.assertLessEqual(measured(), before * 1.10 + 100)
 
@@ -814,8 +821,14 @@ class SQLiteProjectionWriterConfirmationTests(unittest.TestCase):
     def journal(self):
         record = self.case.record
         return ProjectionOperationRecord(
-            record.job_id, record.inflight_operation, "sha256:" + "a" * 64,
-            None, ProjectionOperationState.RESERVED, False, 0, None,
+            record.job_id,
+            record.inflight_operation,
+            "sha256:" + "a" * 64,
+            None,
+            ProjectionOperationState.RESERVED,
+            False,
+            0,
+            None,
         )
 
     @contextmanager
@@ -843,7 +856,8 @@ class SQLiteProjectionWriterConfirmationTests(unittest.TestCase):
 
         with patch.object(CurrentOperationReader, "read", observe), self.acquisitions() as acquired:
             with case.storage.provider.projection_operation_session(
-                case.request, expected_history=case.storage.history,
+                case.request,
+                expected_history=case.storage.history,
             ) as (session, scope, current):
                 session.relevance_journal.save(record=journal, previous=None, scope=scope)
                 self.assertEqual(current.refresh().durable, case.record)
@@ -852,10 +866,13 @@ class SQLiteProjectionWriterConfirmationTests(unittest.TestCase):
         self.assertTrue(all(connection is reads[0][0] for connection, _ in reads))
         self.assertIsNotNone(reads[-1][1])
         with case.storage.read() as selected:
-            self.assertEqual(selected.source.session.relevance_journal.get(
-                job_id=case.record.job_id,
-                operation_id=case.record.inflight_operation.operation_id,
-            ), journal)
+            self.assertEqual(
+                selected.source.session.relevance_journal.get(
+                    job_id=case.record.job_id,
+                    operation_id=case.record.inflight_operation.operation_id,
+                ),
+                journal,
+            )
         with self.assertRaises(TransactionScopeError):
             current.read()
         self.assertFalse(current.unchanged())
@@ -884,16 +901,19 @@ class SQLiteProjectionWriterConfirmationTests(unittest.TestCase):
             patch.object(CurrentOperationReader, "read", mutate),
             self.assertRaises(TransactionScopeError),
             case.storage.provider.projection_operation_session(
-                case.request, expected_history=case.storage.history,
+                case.request,
+                expected_history=case.storage.history,
             ) as (session, scope, _),
         ):
             session.relevance_journal.save(record=self.journal(), previous=None, scope=scope)
         self.assertEqual(mutations, [True])
         with case.storage.read() as selected:
-            self.assertIsNone(selected.source.session.relevance_journal.get(
-                job_id=case.record.job_id,
-                operation_id=case.record.inflight_operation.operation_id,
-            ))
+            self.assertIsNone(
+                selected.source.session.relevance_journal.get(
+                    job_id=case.record.job_id,
+                    operation_id=case.record.inflight_operation.operation_id,
+                )
+            )
 
     def test_explicit_independent_confirmation_keeps_its_separate_lease(self):
         case = self.case
@@ -901,14 +921,20 @@ class SQLiteProjectionWriterConfirmationTests(unittest.TestCase):
 
         def confirmation(history):
             return SQLiteProfilePreparationChangeReader(
-                provider.path, expected_identity=provider.expected_identity,
-                expected_revision=provider.expected_revision, expected_history=history,
-                connection_owner=provider.connection_owner, confirmation=True,
+                provider.path,
+                expected_identity=provider.expected_identity,
+                expected_revision=provider.expected_revision,
+                expected_history=history,
+                connection_owner=provider.connection_owner,
+                confirmation=True,
             )
 
         with self.acquisitions() as acquired:
             with projection_operation_session(
-                provider, case.request, dialect="sqlite", confirmation_factory=confirmation,
+                provider,
+                case.request,
+                dialect="sqlite",
+                confirmation_factory=confirmation,
                 expected_history=case.storage.history,
             ) as (_, _, current):
                 self.assertEqual(current.read().durable, case.record)
@@ -920,8 +946,12 @@ class SQLiteProjectionWriterConfirmationTests(unittest.TestCase):
             patch.object(type(case.storage.provider), "phase_session") as phase,
             self.assertRaisesRegex(ValueError, "requires independent confirmation"),
             projection_operation_session(
-                case.storage.provider, case.request, dialect="sqlite", readonly=True,
-                confirmation_factory=None, expected_history=case.storage.history,
+                case.storage.provider,
+                case.request,
+                dialect="sqlite",
+                readonly=True,
+                confirmation_factory=None,
+                expected_history=case.storage.history,
             ),
         ):
             self.fail("A read phase without independent confirmation must be refused.")

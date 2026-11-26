@@ -111,8 +111,13 @@ def report_run_failure(
                 timing += f" {name}={safe}"
             timing += f" provider_returned={'true' if provider_returned is True else 'false'}"
             if type(tool_response_code) is str and tool_response_code in {
-                "succeeded", "provider_unavailable", "tool_rejected", "tool_failed",
-                "response_invalid", "authorization_required", "credential_reflection_blocked",
+                "succeeded",
+                "provider_unavailable",
+                "tool_rejected",
+                "tool_failed",
+                "response_invalid",
+                "authorization_required",
+                "credential_reflection_blocked",
             }:
                 timing += f" tool_response_code={tool_response_code}"
         _LOGGER.warning(
@@ -126,11 +131,18 @@ def report_run_failure(
             database_errors,
             timing,
             extra=failure_diagnostic_extra(
-                "run", turn_id=turn_id, challenge_id=challenge_id, run_id=run_id, stage=stage,
-                host_sites=sites, database_errors=database_errors,
+                "run",
+                turn_id=turn_id,
+                challenge_id=challenge_id,
+                run_id=run_id,
+                stage=stage,
+                host_sites=sites,
+                database_errors=database_errors,
                 exception_families=capture_host_exception_families(error),
-                invocation_id=invocation_id, tool_phase=tool_phase,
-                tool_response_code=tool_response_code, memory_failure_reason=memory_failure_reason,
+                invocation_id=invocation_id,
+                tool_phase=tool_phase,
+                tool_response_code=tool_response_code,
+                memory_failure_reason=memory_failure_reason,
                 worker_operation=worker_operation,
             ),
         )

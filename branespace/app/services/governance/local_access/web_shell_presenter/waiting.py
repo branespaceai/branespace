@@ -19,10 +19,12 @@ class ReviewWake:
         self._listeners, self._removers = set(), []
         self._stamp = None
         if changes is not None:
-            self._removers.extend((
-                changes.subscribe(self._committed),
-                changes.subscribe_reconciliation(self._reconciled),
-            ))
+            self._removers.extend(
+                (
+                    changes.subscribe(self._committed),
+                    changes.subscribe_reconciliation(self._reconciled),
+                )
+            )
 
     def checkpoint(self):
         with self._condition:
@@ -42,8 +44,14 @@ class ReviewWake:
     def signal(self, cause):
         # Only fixed host labels enter this bounded diagnostic map.
         if cause not in (
-            "decision", "closed", "cancellation", "presenter_retired", "publication",
-            "local_commit", "reconciliation", "observation_retry",
+            "decision",
+            "closed",
+            "cancellation",
+            "presenter_retired",
+            "publication",
+            "local_commit",
+            "reconciliation",
+            "observation_retry",
         ):
             raise ValueError("review_wake_cause_invalid")
         with self._condition:
@@ -65,8 +73,9 @@ class ReviewWake:
                 if remaining <= 0:
                     return ("deadline",)
                 self._condition.wait(timeout=remaining)
-            return tuple(cause for cause, version in self._causes.items()
-                         if version > checkpoint) or ("closed",)
+            return tuple(
+                cause for cause, version in self._causes.items() if version > checkpoint
+            ) or ("closed",)
 
     def subscribe(self, callback):
         with self._condition:
@@ -78,12 +87,14 @@ class ReviewWake:
         def remove():
             with self._condition:
                 self._listeners.discard(callback)
+
         return remove
 
     def _committed(self):
         with self._condition:
             if not self._changes.current(
-                self._stamp, publishing=self._dependencies is None,
+                self._stamp,
+                publishing=self._dependencies is None,
             ):
                 self.signal("local_commit")
 
@@ -106,14 +117,16 @@ class ReviewWake:
         self._removers.clear()
 
     def observe_retirement(self, registry, presenter_id):
-        self._removers.append(registry.subscribe_retirement(
-            presenter_id, lambda: self.signal("presenter_retired"),
-        ))
+        self._removers.append(
+            registry.subscribe_retirement(
+                presenter_id,
+                lambda: self.signal("presenter_retired"),
+            )
+        )
 
 
 def review_deadline(*, now, expires, monotonic_remaining):
     """Translate the existing owner's clocks; never extend a review lifetime."""
     current = datetime.fromisoformat(now)
-    remaining = min((datetime.fromisoformat(value) - current).total_seconds()
-                    for value in expires)
+    remaining = min((datetime.fromisoformat(value) - current).total_seconds() for value in expires)
     return time.monotonic() + max(0, min(remaining, monotonic_remaining))

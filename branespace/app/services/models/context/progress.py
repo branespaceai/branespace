@@ -71,7 +71,9 @@ def turn_progress_from_events(turn, started, status):
     if started is None:
         return None
     operation_id = _operation_from_start(started, "turn_id", turn.turn_id, turn.conversation_id)
-    return _materialize_progress(started, operation_id, status, turn.state.value, turn.terminal_at or turn.updated_at)
+    return _materialize_progress(
+        started, operation_id, status, turn.state.value, turn.terminal_at or turn.updated_at
+    )
 
 
 def _operation_from_start(event, parent_field, parent_id, conversation_id):
@@ -86,7 +88,9 @@ def _operation_from_start(event, parent_field, parent_id, conversation_id):
 
 
 def _materialize_progress(latest, operation_id, status, state, terminal_at):
-    progress = context_operation_status(status, operation_id) or CompactionProgress(operation_id, "measuring")
+    progress = context_operation_status(status, operation_id) or CompactionProgress(
+        operation_id, "measuring"
+    )
     timestamp = status[-1].created_at if status else latest.created_at
     if progress.phase.value in {"measuring", "compacting", "selecting"} and state in {
         "completed",

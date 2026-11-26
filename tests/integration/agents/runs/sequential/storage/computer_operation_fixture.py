@@ -39,9 +39,14 @@ class SelectedComputerOperationFixture:
         self.assertEqual(result.state, "initialized", result.reason)
         self.claim = result.custody.claim_for_worker_launch()
         self.initial = initial
-        self.run_storage = self.enterContext(closing(RunStorage(
-            self.storage, self.claim._history,
-        )))
+        self.run_storage = self.enterContext(
+            closing(
+                RunStorage(
+                    self.storage,
+                    self.claim._history,
+                )
+            )
+        )
         self.operation_id = str(uuid4())
         bound = self.claim.binding.computer_binding
         # Outer callback/currentness and provider dispatch remain outside this
@@ -108,7 +113,9 @@ class SelectedComputerOperationFixture:
         with self.run_storage.write("fixture.computer.intent") as phase:
             self.move, self.intent = self.reserve_in(phase)
             self.facts.require_computer_execution_intent_readback(
-                move=self.move, evidence=self.intent, storage_phase=phase,
+                move=self.move,
+                evidence=self.intent,
+                storage_phase=phase,
             )
         self.facts.acknowledge_intent_commit(move=self.move, intent=self.intent)
         self.effect = SequentialMoveEffect(
@@ -142,10 +149,15 @@ class SelectedComputerOperationFixture:
         with self.run_storage.write("fixture.computer.settle") as phase:
             terminal = self.settle_in(phase)
             self.facts.require_computer_execution_terminal_readback(
-                move=self.move, intent=self.intent, effect=self.effect, terminal=terminal,
+                move=self.move,
+                intent=self.intent,
+                effect=self.effect,
+                terminal=terminal,
                 storage_phase=phase,
             )
-        self.facts.acknowledge_terminal_commit(move=self.move, intent=self.intent, terminal=terminal)
+        self.facts.acknowledge_terminal_commit(
+            move=self.move, intent=self.intent, terminal=terminal
+        )
 
     def operation(self):
         with self.run_storage.read("fixture.inspect.operation") as phase:

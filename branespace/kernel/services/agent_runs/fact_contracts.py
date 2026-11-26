@@ -405,7 +405,9 @@ def require_agent_run_relation_targets_unused(
     *,
     participants: Sequence[RelationParticipant],
 ) -> None:
-    targets = ((participant.target_type.value, participant.target_id) for participant in participants)
+    targets = (
+        (participant.target_type.value, participant.target_id) for participant in participants
+    )
     for existing in agent_run_relation_windows(relations, targets, limit=2):
         if existing:
             raise AgentRunRelationTargetAlreadyUsed("agent run relation target is already used.")

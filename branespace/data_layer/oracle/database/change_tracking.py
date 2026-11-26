@@ -26,15 +26,17 @@ _GUARD_BODY = (
 )
 # Core upgrades retain their installed spelling. Match each complete program;
 # arbitrary whitespace normalization or a prefix cannot attest a guard.
-_GUARD_BODIES = frozenset((
-    _GUARD_BODY,
-    _GUARD_BODY.replace("-20023, '", "-20023,'"),
-    "BEGIN\n"
-    "    UPDATE oracle_storage_changes SET revision=revision+1 WHERE singleton=1;\n"
-    "    IF SQL%ROWCOUNT<>1 THEN RAISE_APPLICATION_ERROR(-20023, "
-    "'Core mutation clock is unavailable'); END IF;\n"
-    "END;",
-))
+_GUARD_BODIES = frozenset(
+    (
+        _GUARD_BODY,
+        _GUARD_BODY.replace("-20023, '", "-20023,'"),
+        "BEGIN\n"
+        "    UPDATE oracle_storage_changes SET revision=revision+1 WHERE singleton=1;\n"
+        "    IF SQL%ROWCOUNT<>1 THEN RAISE_APPLICATION_ERROR(-20023, "
+        "'Core mutation clock is unavailable'); END IF;\n"
+        "END;",
+    )
+)
 
 
 def _trigger(table):
@@ -57,14 +59,20 @@ def revision_query_parts():
     """Compose the clock only inside an eligible, owned fixed read."""
     return (
         ["committed_change_input AS (SELECT 1 AS singleton FROM dual)"],
-        ["SELECT 'committed_change' AS record_role,'1' AS record_key,"
-         "CAST(NULL AS NUMBER(10)) AS record_position FROM committed_change_input"],
-        ["committed_clock.revision AS committed_change_revision",
-         "committed_clock.ORA_ROWSCN AS committed_change_commit_scn",
-         "CASE WHEN k.record_role='committed_change' THEN SYS_CONTEXT('USERENV','CURRENT_SCHEMA') "
-         "END AS committed_change_namespace"],
-        ["LEFT JOIN oracle_storage_changes committed_clock "
-         "ON k.record_role='committed_change' AND committed_clock.singleton=1"],
+        [
+            "SELECT 'committed_change' AS record_role,'1' AS record_key,"
+            "CAST(NULL AS NUMBER(10)) AS record_position FROM committed_change_input"
+        ],
+        [
+            "committed_clock.revision AS committed_change_revision",
+            "committed_clock.ORA_ROWSCN AS committed_change_commit_scn",
+            "CASE WHEN k.record_role='committed_change' THEN SYS_CONTEXT('USERENV','CURRENT_SCHEMA') "
+            "END AS committed_change_namespace",
+        ],
+        [
+            "LEFT JOIN oracle_storage_changes committed_clock "
+            "ON k.record_role='committed_change' AND committed_clock.singleton=1"
+        ],
         {},
     )
 
@@ -82,13 +90,16 @@ def decode_revision(records):
         revision = record["committed_change_revision"]
         commit_scn = record["committed_change_commit_scn"]
         selector = record["record_role"], record["record_key"], record["record_position"]
-    except (KeyError, TypeError):
+    except KeyError, TypeError:
         raise TransactionScopeError("Committed-change evidence is invalid.") from None
     if (
         selector != ("committed_change", "1", None)
-        or type(namespace) is not str or not namespace
-        or type(revision) is not int or revision < 0
-        or type(commit_scn) is not int or commit_scn < 0
+        or type(namespace) is not str
+        or not namespace
+        or type(revision) is not int
+        or revision < 0
+        or type(commit_scn) is not int
+        or commit_scn < 0
     ):
         raise TransactionScopeError("Committed-change evidence is invalid.")
     return namespace, revision, commit_scn
@@ -155,14 +166,14 @@ def change_tracking_statements(*, tables=_SUBSTRATE_TABLES):
 
 
 _CLOCK_PRIVILEGES = (
-        "CASE WHEN "
-        "SYS_CONTEXT('USERENV','SESSION_USER')=SYS_CONTEXT('USERENV','CURRENT_SCHEMA') OR "
-        "EXISTS (SELECT 1 FROM session_privs WHERE privilege <> 'CREATE SESSION') OR "
-        "EXISTS (SELECT 1 FROM (SELECT table_schema,table_name,grantee,privilege FROM all_tab_privs "
-        "UNION ALL SELECT table_schema,table_name,grantee,privilege FROM all_col_privs) grants "
-        "WHERE table_schema=SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AND table_name='ORACLE_STORAGE_CHANGES' "
-        "AND privilege <> 'SELECT' AND (grantee=USER OR grantee='PUBLIC' OR grantee IN "
-        "(SELECT role FROM session_roles))) THEN 0 ELSE 1 END"
+    "CASE WHEN "
+    "SYS_CONTEXT('USERENV','SESSION_USER')=SYS_CONTEXT('USERENV','CURRENT_SCHEMA') OR "
+    "EXISTS (SELECT 1 FROM session_privs WHERE privilege <> 'CREATE SESSION') OR "
+    "EXISTS (SELECT 1 FROM (SELECT table_schema,table_name,grantee,privilege FROM all_tab_privs "
+    "UNION ALL SELECT table_schema,table_name,grantee,privilege FROM all_col_privs) grants "
+    "WHERE table_schema=SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AND table_name='ORACLE_STORAGE_CHANGES' "
+    "AND privilege <> 'SELECT' AND (grantee=USER OR grantee='PUBLIC' OR grantee IN "
+    "(SELECT role FROM session_roles))) THEN 0 ELSE 1 END"
 )
 
 
@@ -199,8 +210,12 @@ def change_tracking_eligible(connection):
         owner = getattr(connection._lease._owner, "_structural_profile_owner", None)
         if type(owner) is OracleConnectionOwner and owner._lifecycle_profile:
             return owner._physical_profile(connection) is True
-    identity = row(connection, "SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS namespace,"
-                   + _CLOCK_PRIVILEGES + " AS eligible FROM dual")
+    identity = row(
+        connection,
+        "SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS namespace,"
+        + _CLOCK_PRIVILEGES
+        + " AS eligible FROM dual",
+    )
     return identity["eligible"] == 1 and _guards_present(connection, identity["namespace"])
 
 
@@ -215,21 +230,29 @@ def physical_runtime_profile(connection, destination, revision, history):
     from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
     presence, parameters = _table_presence(_SUBSTRATE_TABLES, destination.namespace)
-    part = ((), ("SELECT 'physical_profile','1',0 FROM dual",), (
-        "SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS physical_namespace",
-        "SYS_CONTEXT('USERENV','SESSION_USER') AS physical_principal",
-        "SYS_CONTEXT('USERENV','PROXY_USER') AS physical_proxy",
-        presence + " AS physical_table_count",
-        "(SELECT COUNT(*) FROM (SELECT singleton FROM core_schema_current FETCH FIRST 2 ROWS ONLY))"
-        " AS physical_head_count",
-        _CLOCK_PRIVILEGES + " AS physical_clock_eligibility",
-    ), (), parameters)
+    part = (
+        (),
+        ("SELECT 'physical_profile','1',0 FROM dual",),
+        (
+            "SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS physical_namespace",
+            "SYS_CONTEXT('USERENV','SESSION_USER') AS physical_principal",
+            "SYS_CONTEXT('USERENV','PROXY_USER') AS physical_proxy",
+            presence + " AS physical_table_count",
+            "(SELECT COUNT(*) FROM (SELECT singleton FROM core_schema_current FETCH FIRST 2 ROWS ONLY))"
+            " AS physical_head_count",
+            _CLOCK_PRIVILEGES + " AS physical_clock_eligibility",
+        ),
+        (),
+        parameters,
+    )
     try:
         records = acquire_current_admission_records(
-            read=lambda sql, binds: rows(connection, sql, binds), expected_history=history,
-            parts=(part,), maximum_rows=66,
+            read=lambda sql, binds: rows(connection, sql, binds),
+            expected_history=history,
+            parts=(part,),
+            maximum_rows=66,
         )
-    except (DatabaseError, CoreStorageUnavailable):
+    except DatabaseError, CoreStorageUnavailable:
         # An incomplete upgrade can have an unreadable canonical projection.
         # Preserve its ordinary incomplete profile only after validating the
         # original namespace/table roster and the complete standalone header.
@@ -239,27 +262,49 @@ def physical_runtime_profile(connection, destination, revision, history):
             raise
         return False, head["revision"]
     profiles = [rec for rec in records if rec["record_role"] == "physical_profile"]
-    if len(profiles) != 1 or (profiles[0]["record_key"], profiles[0]["record_position"]) != ("1", 0):
+    if len(profiles) != 1 or (profiles[0]["record_key"], profiles[0]["record_position"]) != (
+        "1",
+        0,
+    ):
         raise CoreStorageUnavailable("Oracle physical profile is missing or ambiguous.")
     profile = profiles[0]
     if destination.proxy_user and (profile["physical_principal"], profile["physical_proxy"]) != (
-            destination.user, destination.proxy_user):
+        destination.user,
+        destination.proxy_user,
+    ):
         from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
         raise ConversationStorageError("Oracle recovery proxy identity differs.")
-    _require_namespace(destination.namespace, profile["physical_namespace"],
-                       len(_SUBSTRATE_TABLES), profile["physical_table_count"])
+    _require_namespace(
+        destination.namespace,
+        profile["physical_namespace"],
+        len(_SUBSTRATE_TABLES),
+        profile["physical_table_count"],
+    )
     if profile["physical_head_count"] != 1:
         raise CoreStorageUnavailable("Current schema projection is missing or ambiguous.")
     storage = tuple(rec for rec in records if rec["record_role"] != "physical_profile")
-    head = decode_head([{name: rec["storage_sc_" + name] for name in COLUMNS}
-                        for rec in storage if rec["record_role"] == "storage_schema_current"])
+    head = decode_head(
+        [
+            {name: rec["storage_sc_" + name] for name in COLUMNS}
+            for rec in storage
+            if rec["record_role"] == "storage_schema_current"
+        ]
+    )
     if not head["complete"]:
         return False, head["revision"]
     migrations, manifest = installed_schema("oracle")
-    decode_current_admission_records(storage, migrations=migrations, schema_manifest=manifest,
-        expected_store_id=revision.identity.store_id, expected_revision=revision, expected_history=history)
-    eligible = profile["physical_clock_eligibility"] == 1 and _guards_present(connection, destination.namespace)
+    decode_current_admission_records(
+        storage,
+        migrations=migrations,
+        schema_manifest=manifest,
+        expected_store_id=revision.identity.store_id,
+        expected_revision=revision,
+        expected_history=history,
+    )
+    eligible = profile["physical_clock_eligibility"] == 1 and _guards_present(
+        connection, destination.namespace
+    )
     return eligible, head["revision"]
 
 
@@ -276,8 +321,10 @@ def writer_clock_eligible(transactions):
 
     connection, owner = transactions._connection, transactions._structural_profile_owner
     selected = (
-        type(transactions) is OracleUnitOfWork and type(owner) is OracleConnectionOwner
-        and owner._revision is not None and type(connection) is LeaseConnection
+        type(transactions) is OracleUnitOfWork
+        and type(owner) is OracleConnectionOwner
+        and owner._revision is not None
+        and type(connection) is LeaseConnection
         and connection._lease._owner is owner._owner
     )
     state = owner._preparation.get(connection._lease) if selected else None
@@ -285,21 +332,35 @@ def writer_clock_eligible(transactions):
         _require_writer_profile_owner(transactions, owner, state)
         return owner._physical_profile(connection) is True
     if state is None:
-        namespace = row(connection,
-            "SELECT phase FROM managed_namespace_history ORDER BY revision DESC FETCH FIRST 1 ROWS ONLY")
-        return (namespace is None or namespace["phase"] == "ready") and change_tracking_eligible(connection)
+        namespace = row(
+            connection,
+            "SELECT phase FROM managed_namespace_history ORDER BY revision DESC FETCH FIRST 1 ROWS ONLY",
+        )
+        return (namespace is None or namespace["phase"] == "ready") and change_tracking_eligible(
+            connection
+        )
     _require_writer_profile_owner(transactions, owner, state)
     head, context, managed_phase = _writer_profile_dependencies(connection, state["keys"])
     _require_writer_profile_owner(transactions, owner, state)
-    if (head["complete"] != 1 or managed_phase not in (None, "ready")
-            or context[:3] != (owner.destination.user, owner.destination.namespace, owner.destination.user)):
+    if (
+        head["complete"] != 1
+        or managed_phase not in (None, "ready")
+        or context[:3]
+        != (owner.destination.user, owner.destination.namespace, owner.destination.user)
+    ):
         return False
     key = owner._revision, owner._history, context, tuple(sorted(head.items()))
     # A same-borrow candidate has already passed the full audit under these
     # exact dependencies. The physical owner publishes it only after cleanup.
     candidate = transactions._writer_structural_candidate
-    same_writer = candidate is not None and candidate[0] is transactions._scope and candidate[1] == key
-    if not same_writer and key != owner._structural_profile and not change_tracking_eligible(connection):
+    same_writer = (
+        candidate is not None and candidate[0] is transactions._scope and candidate[1] == key
+    )
+    if (
+        not same_writer
+        and key != owner._structural_profile
+        and not change_tracking_eligible(connection)
+    ):
         return False
     transactions._writer_structural_candidate = transactions._scope, key
     transactions._structural_profile_candidate = key
@@ -313,13 +374,19 @@ def _require_writer_profile_owner(transactions, owner, state):
     connection = transactions._connection
     connection._require_live()
     transactions.require_active(transactions._scope)
-    if (not state["active"] or state["thread"] != get_ident()
-            or state["lease"] is not connection._lease
-            or state["native"] is not connection.native_for_validation()
-            or state["keys"] != tuple(_lock_id(owner.destination.namespace, purpose)
-                                      for purpose in ("initialization", "managed:barrier"))
-            or owner._preparation.get(connection._lease) is not state
-            or transactions._structural_profile_owner is not owner):
+    if (
+        not state["active"]
+        or state["thread"] != get_ident()
+        or state["lease"] is not connection._lease
+        or state["native"] is not connection.native_for_validation()
+        or state["keys"]
+        != tuple(
+            _lock_id(owner.destination.namespace, purpose)
+            for purpose in ("initialization", "managed:barrier")
+        )
+        or owner._preparation.get(connection._lease) is not state
+        or transactions._structural_profile_owner is not owner
+    ):
         raise TransactionScopeError("Oracle writer structural custody changed.")
 
 
@@ -339,8 +406,10 @@ def _writer_profile_dependencies(connection, keys):
     with connection.cursor() as cursor:
         numeric = {"singleton", "format_version", "revision", "complete", "migration_count"}
         head = {name: cursor.var(int if name in numeric else str, size=4096) for name in COLUMNS}
-        context = {name: cursor.var(str, size=4096)
-                   for name in ("principal", "namespace", "current_user", "proxy")}
+        context = {
+            name: cursor.var(str, size=4096)
+            for name in ("principal", "namespace", "current_user", "proxy")
+        }
         roles, managed = cursor.var(DB_TYPE_CLOB), cursor.var(str, size=128)
         cursor.execute(
             "BEGIN IF SYS.DBMS_LOCK.CONVERT(id=>:schema_lock,lockmode=>4,timeout=>0) <> 0 "
@@ -350,22 +419,30 @@ def _writer_profile_dependencies(connection, keys):
             "SYS_CONTEXT('USERENV','CURRENT_USER'),SYS_CONTEXT('USERENV','PROXY_USER'),"
             "(SELECT JSON_ARRAYAGG(role ORDER BY role RETURNING CLOB) FROM session_roles) "
             "INTO :principal,:namespace,:current_user,:proxy,:roles FROM dual; "
-            "SELECT " + ",".join(COLUMNS) + " INTO " + ",".join(":" + name for name in COLUMNS)
+            "SELECT "
+            + ",".join(COLUMNS)
+            + " INTO "
+            + ",".join(":" + name for name in COLUMNS)
             + " FROM core_schema_current; "
             "SELECT (SELECT phase FROM managed_namespace_history ORDER BY revision DESC "
             "FETCH FIRST 1 ROWS ONLY) INTO :managed_phase FROM dual; END;",
-            head | context | dict(roles=roles, managed_phase=managed,
-                                  schema_lock=keys[0], barrier_lock=keys[1]),
+            head
+            | context
+            | dict(roles=roles, managed_phase=managed, schema_lock=keys[0], barrier_lock=keys[1]),
         )
         record = {name: value.getvalue() for name, value in head.items()}
         identity = tuple(value.getvalue() for value in context.values())
         role_value = roles.getvalue()
         enabled = json.loads(role_value.read()) if role_value is not None else []
         managed_phase = managed.getvalue()
-    if (any(type(value) is not str or not value for value in identity[:3])
-            or identity[3] is not None or type(enabled) is not list
-            or any(type(role) is not str or not role for role in enabled)
-            or enabled != sorted(set(enabled))
-            or managed_phase is not None and type(managed_phase) is not str):
+    if (
+        any(type(value) is not str or not value for value in identity[:3])
+        or identity[3] is not None
+        or type(enabled) is not list
+        or any(type(role) is not str or not role for role in enabled)
+        or enabled != sorted(set(enabled))
+        or managed_phase is not None
+        and type(managed_phase) is not str
+    ):
         raise TransactionScopeError("Oracle writer structural context is invalid.")
     return decode_head((record,)), (*identity[:3], tuple(enabled)), managed_phase

@@ -245,12 +245,19 @@ class ProjectionGenerationStorageCompositionTests(unittest.TestCase):
 
         calls = {
             "complete_batch": {
-                "job_id": None, "operation": None, "message_sources": (),
-                "record_sources": (), "tombstones": (), "scope": None,
+                "job_id": None,
+                "operation": None,
+                "message_sources": (),
+                "record_sources": (),
+                "tombstones": (),
+                "scope": None,
             },
             "inherit_base": {
-                "job_id": None, "base": None, "operation": None,
-                "vector_space": None, "scope": None,
+                "job_id": None,
+                "base": None,
+                "operation": None,
+                "vector_space": None,
+                "scope": None,
             },
             "save": {"record": None, "previous": None, "scope": None},
             "get": {"job_id": None},
@@ -290,9 +297,7 @@ class ProjectionGenerationStorageCompositionTests(unittest.TestCase):
                     signature(
                         getattr(RelevanceProjectionGenerationStore, operation),
                         annotation_format=Format.STRING,
-                    ).bind(
-                        None, **arguments
-                    )
+                    ).bind(None, **arguments)
                     signature(
                         getattr(implementation, operation), annotation_format=Format.STRING
                     ).bind(None, **arguments)
@@ -437,7 +442,9 @@ class StartupStorageFactoryTests(unittest.TestCase):
         )
         self.assertIn("not private bootstrap types or discovery powers", storage)
         self.assertIn("exposing types grants none of those authorities", storage)
-        self.assertIn("Setup selects exact artifacts through bounded inert non-secret fields", storage)
+        self.assertIn(
+            "Setup selects exact artifacts through bounded inert non-secret fields", storage
+        )
         self.assertIn(
             "Host-owned bootstrap custody retains provider/contract, destination, credential references",
             storage,
@@ -537,7 +544,8 @@ class AcceptedStorageOwnershipAdrTests(unittest.TestCase):
             self.assertIn("Owner-approved 2026-10-31", status)
             self.assertIn("Owner-approved 2026-11-25 with ADR-" + reciprocal, status)
             self.assertIn(
-                "coordinated with ADR-" + reciprocal if number == "161"
+                "coordinated with ADR-" + reciprocal
+                if number == "161"
                 else "Owner-approved 2026-10-31 with ADR-161",
                 status,
             )

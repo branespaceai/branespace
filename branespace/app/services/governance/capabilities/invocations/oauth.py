@@ -210,15 +210,25 @@ class _DirectInvocation:
     def _require_entry_permission(self, facts, phase):
         from .queries import revalidate_prepared_invocation
 
-        values = dict(facts=facts, home=self.prepared.preparation.app_home, provider=self.provider,
-                      runtime=self.runtime, caller_plugin_id=self.envelope.caller_plugin_id,
-                      capability_name=self.envelope.capability_name)
-        boundary = (PermissionAdmissionObservation.for_resource_observation(**values)
-                    if phase is None else nullcontext(
-                        PermissionAdmissionObservation.from_current_facts(**values, phase=phase)))
+        values = dict(
+            facts=facts,
+            home=self.prepared.preparation.app_home,
+            provider=self.provider,
+            runtime=self.runtime,
+            caller_plugin_id=self.envelope.caller_plugin_id,
+            capability_name=self.envelope.capability_name,
+        )
+        boundary = (
+            PermissionAdmissionObservation.for_resource_observation(**values)
+            if phase is None
+            else nullcontext(
+                PermissionAdmissionObservation.from_current_facts(**values, phase=phase)
+            )
+        )
         with boundary as permission:
             denied = revalidate_prepared_invocation(
-                prepared=self.prepared, request_envelope=self.envelope,
+                prepared=self.prepared,
+                request_envelope=self.envelope,
                 _permission_observation=permission,
             )
             if denied is not None:
@@ -249,15 +259,19 @@ class _DirectInvocation:
             with _borrow_observed_runtime_sources(
                 home=self.prepared.preparation.app_home,
                 plugin_source_roots=self.prepared.plugin_source_roots,
-                mounted_runtime=self.mounted, runtime=self.runtime,
+                mounted_runtime=self.mounted,
+                runtime=self.runtime,
             ) as borrowed:
-                facts = self._resource_owner.read_current(OAuthResourceReadRequest(
-                    connection_type_id=self.connection_type_id,
-                    invocation_id=self.envelope.invocation_id,
-                    caller_plugin_id=self.envelope.caller_plugin_id,
-                    capability_name=self.envelope.capability_name,
-                    plugin_ids=borrowed.plugin_ids, runtime_cursor=borrowed.cursor,
-                ))
+                facts = self._resource_owner.read_current(
+                    OAuthResourceReadRequest(
+                        connection_type_id=self.connection_type_id,
+                        invocation_id=self.envelope.invocation_id,
+                        caller_plugin_id=self.envelope.caller_plugin_id,
+                        capability_name=self.envelope.capability_name,
+                        plugin_ids=borrowed.plugin_ids,
+                        runtime_cursor=borrowed.cursor,
+                    )
+                )
                 borrowed.require_current()
                 if not facts.current.disconnect_requested:
                     yield None, None, facts, borrowed.source_inputs
@@ -387,7 +401,9 @@ class _DirectInvocation:
                 from .oauth_commands import execute_direct_command
 
                 try:
-                    expected = execute_direct_command(self, operation, normalized=normalized, values=values)
+                    expected = execute_direct_command(
+                        self, operation, normalized=normalized, values=values
+                    )
                 except DirectResourceCompletionRequired:
                     # The fixed writer observed a disconnect and rolled back
                     # before mutation. The generic path must acquire its own
@@ -396,7 +412,9 @@ class _DirectInvocation:
                     fixed = False
             if not fixed:
                 with (
-                    self.provider.phase_session(readonly=False, expected_history=self.history) as owner,
+                    self.provider.phase_session(
+                        readonly=False, expected_history=self.history
+                    ) as owner,
                     owner.admitted_transaction() as (storage, _, _),
                 ):
                     participants = self._participants(storage)
@@ -420,16 +438,18 @@ class _DirectInvocation:
                             else:
                                 self._require_storage(storage, participants)
 
-                        values["require_evidence" if operation == "settle" else "require_current"] = (
-                            require_current
-                        )
+                        values[
+                            "require_evidence" if operation == "settle" else "require_current"
+                        ] = require_current
                         journal = storage.direct_resource_invocations
                         if normalized is not None:
                             if operation != "settle":
                                 raise ValueError("oauth_direct_normalized_settlement_unavailable")
                             require_current()
-                            current = observed[0].invocation if observed is not None else journal.get(
-                                self.envelope.invocation_id
+                            current = (
+                                observed[0].invocation
+                                if observed is not None
+                                else journal.get(self.envelope.invocation_id)
                             )
                             if current != values["expected"]:
                                 raise ValueError("oauth_direct_normalized_receipt_changed")
@@ -440,7 +460,9 @@ class _DirectInvocation:
                                 and settlement["diagnostic_code"] == "credential_reflection_blocked"
                             ):
                                 raise ValueError("oauth_direct_normalized_outcome_changed")
-                            values["settlement"] = settlement | {"response_admission_digest": digest}
+                            values["settlement"] = settlement | {
+                                "response_admission_digest": digest
+                            }
                         command = {
                             "reserve": journal.reserve,
                             "mark_dispatch": journal.mark_dispatch,
@@ -487,7 +509,10 @@ class _DirectInvocation:
             # the next effect but cannot turn the acknowledged write into abort.
             self.record = current
             self._evaluate_resource_facts(
-                facts, source_inputs, selected=selected, phase=phase,
+                facts,
+                source_inputs,
+                selected=selected,
+                phase=phase,
                 allow_settled=current.settlement is not None,
             )
         self._last_acknowledgement = (current, facts if phase is None else None)
@@ -497,8 +522,10 @@ class _DirectInvocation:
         self._require_open()
         acknowledgement, self._last_acknowledgement = self._last_acknowledgement, None
         if (
-            acknowledgement is None or acknowledgement[0] is not self.record
-            or self._writer_unknown or time.monotonic_ns() >= self.deadline_ns
+            acknowledgement is None
+            or acknowledgement[0] is not self.record
+            or self._writer_unknown
+            or time.monotonic_ns() >= self.deadline_ns
         ):
             raise ValueError("oauth_direct_acknowledgement_unavailable")
         self.scope._run_while_active(lambda: None)
@@ -583,27 +610,41 @@ class _DirectInvocation:
             borrowed.require_current()
 
     def _evaluate_resource_facts(
-        self, facts, source_inputs, *, selected=None, phase=None, maintenance=False,
+        self,
+        facts,
+        source_inputs,
+        *,
+        selected=None,
+        phase=None,
+        maintenance=False,
         allow_settled=False,
     ):
         from .queries import revalidate_prepared_invocation
 
         values = dict(
-            facts=facts, home=self.prepared.preparation.app_home, provider=self.provider,
-            runtime=self.runtime, caller_plugin_id=self.envelope.caller_plugin_id,
+            facts=facts,
+            home=self.prepared.preparation.app_home,
+            provider=self.provider,
+            runtime=self.runtime,
+            caller_plugin_id=self.envelope.caller_plugin_id,
             capability_name=self.envelope.capability_name,
         )
         boundary = (
             PermissionAdmissionObservation.for_resource_observation(**values)
-            if phase is None else nullcontext(
+            if phase is None
+            else nullcontext(
                 PermissionAdmissionObservation.from_current_facts(**values, phase=phase)
             )
         )
         with boundary as permission:
-            if revalidate_prepared_invocation(
-                prepared=self.prepared, request_envelope=self.envelope,
-                _permission_observation=permission,
-            ) is not None:
+            if (
+                revalidate_prepared_invocation(
+                    prepared=self.prepared,
+                    request_envelope=self.envelope,
+                    _permission_observation=permission,
+                )
+                is not None
+            ):
                 raise ValueError("oauth_direct_grant_unavailable")
             current = self._authorization_from_facts(facts, source_inputs, maintenance=maintenance)
             self._require_authorization(current)
@@ -615,7 +656,9 @@ class _DirectInvocation:
                 if facts.current.disconnect_requested:
                     if selected is None:
                         raise ValueError("oauth_direct_disconnect_evidence_unavailable")
-                    selected.direct_resource_invocations.require_oauth_fence(self.record.reservation)
+                    selected.direct_resource_invocations.require_oauth_fence(
+                        self.record.reservation
+                    )
                 else:
                     facts.require_oauth_fence(self.record.reservation)
 
@@ -625,7 +668,9 @@ class _DirectInvocation:
             from .oauth_environment import prepare_direct_environment
 
             self._direct_environment = prepare_direct_environment(
-                owner=self, facts=facts, source_inputs=source_inputs,
+                owner=self,
+                facts=facts,
+                source_inputs=source_inputs,
             )
 
     @contextmanager
@@ -765,19 +810,21 @@ class _DirectInvocation:
             or reservation["consumer_binding"] != self.authorization.origin.consumer_binding
         ):
             raise ValueError("oauth_direct_normalized_binding_changed")
-        return ticket.consume(expected_binding=typed_response_binding(
-            operation_id=self.envelope.invocation_id,
-            source_binding_digest=self.authorization.origin.consumer_digest,
-            recipient_acceptance_digest=reservation["authority_scope"][
-                "recipient_confidentiality_acceptance_digest"
-            ],
-            dispatch_fence_digest=current.dispatch["dispatch_fence_digest"],
-            protected_resource_dispatch_digest=value_digest(
-                "connection.authorization.oauth.protected_resource_dispatch.v1",
-                current.dispatch["protected_resource_dispatch"],
-            ),
-            **reservation["oauth_fences"],
-        ))
+        return ticket.consume(
+            expected_binding=typed_response_binding(
+                operation_id=self.envelope.invocation_id,
+                source_binding_digest=self.authorization.origin.consumer_digest,
+                recipient_acceptance_digest=reservation["authority_scope"][
+                    "recipient_confidentiality_acceptance_digest"
+                ],
+                dispatch_fence_digest=current.dispatch["dispatch_fence_digest"],
+                protected_resource_dispatch_digest=value_digest(
+                    "connection.authorization.oauth.protected_resource_dispatch.v1",
+                    current.dispatch["protected_resource_dispatch"],
+                ),
+                **reservation["oauth_fences"],
+            )
+        )
 
     def settle(self, *, state, diagnostic=None, admission=None, normalized=None):
         # Success is based on the exact independently acknowledged marker; its
@@ -830,7 +877,12 @@ class _DirectInvocation:
 
 
 def invoke_oauth_provider_if_selected(
-    *, prepared, runtime, handler, pre_handler_check=None, _entry_revalidation_deferred=False,
+    *,
+    prepared,
+    runtime,
+    handler,
+    pre_handler_check=None,
+    _entry_revalidation_deferred=False,
 ):
     """Return None only for a provider with no registered OAuth context variant."""
     if type(_entry_revalidation_deferred) is not bool:
@@ -908,7 +960,8 @@ def invoke_oauth_provider_if_selected(
             normalized = context.prepare_normalized(value)
             if normalized.reflection_blocked:
                 owner.settle(
-                    state="outcome_unknown", diagnostic="credential_reflection_blocked",
+                    state="outcome_unknown",
+                    diagnostic="credential_reflection_blocked",
                     normalized=normalized,
                 )
                 return failed("outcome_unknown")
@@ -939,7 +992,8 @@ def invoke_oauth_provider_if_selected(
                 except ValueError:
                     return failed("unavailable")
                 denied = revalidate_prepared_invocation(
-                    prepared=prepared, request_envelope=prepared.request_envelope,
+                    prepared=prepared,
+                    request_envelope=prepared.request_envelope,
                 )
                 if denied is not None:
                     return result_from_preparation(preparation=denied)

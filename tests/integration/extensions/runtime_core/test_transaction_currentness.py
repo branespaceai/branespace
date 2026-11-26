@@ -48,7 +48,9 @@ class TransactionCurrentnessTests(unittest.TestCase):
     def inspect(self, fixture):
         prepared = fixture.custody._prepared
         with (
-            closing(RunStorage(prepared.session._storage_provider, prepared.session._history)) as storage,
+            closing(
+                RunStorage(prepared.session._storage_provider, prepared.session._history)
+            ) as storage,
             storage.read("fixture.lifecycle_currentness") as storage_phase,
         ):
             return prepared.currentness.inspect_lifecycle_currentness(
@@ -162,7 +164,9 @@ class TransactionCurrentnessTests(unittest.TestCase):
         )
 
         fixture = self.fixture()
-        with closing(manager.connect_existing_database(manager.database_path(fixture.app_home))) as connection:
+        with closing(
+            manager.connect_existing_database(manager.database_path(fixture.app_home))
+        ) as connection:
             self.assertEqual(connection.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
         runtime = fixture.mounted_runtime.loading_result
         publication = runtime._publication_metadata
@@ -177,27 +181,35 @@ class TransactionCurrentnessTests(unittest.TestCase):
                 connection.row_factory = sqlite3.Row
                 with SQLiteUnitOfWork(connection).transaction():
                     SQLiteEventStore(connection).append(
-                        event_type="fixture.unrelated", source="fixture", actor_id=None, payload={},
+                        event_type="fixture.unrelated",
+                        source="fixture",
+                        actor_id=None,
+                        payload={},
                     )
             state.require_current(selected, strict=False)
 
         failures = []
         with (
             publication.storage_provider.phase_session(
-                readonly=True, expected_history=publication.history,
+                readonly=True,
+                expected_history=publication.history,
             ) as owner,
             owner.admitted_read() as (session, _),
             ThreadPoolExecutor(1) as worker,
         ):
             try:
-                initial = session.preparation_changes.read(cursor=publication.cursor, runtime_only=True)
+                initial = session.preparation_changes.read(
+                    cursor=publication.cursor, runtime_only=True
+                )
                 worker.submit(advance).result(timeout=5)
                 advanced = state.cursor
                 self.assertGreater(advanced.sequence, initial.cursor.sequence)
                 state.require_current(selected, strict=False, storage_session=session)
                 self.assertEqual(state.cursor, advanced)
                 try:
-                    incompatible = session.preparation_changes.read(cursor=advanced, runtime_only=True)
+                    incompatible = session.preparation_changes.read(
+                        cursor=advanced, runtime_only=True
+                    )
                 except ProfilePreparationChangesUnavailable:
                     pass
                 else:
@@ -206,7 +218,6 @@ class TransactionCurrentnessTests(unittest.TestCase):
                 failures.append(error)
         if failures:
             raise failures[0]
-
 
 
 class CurrentnessTransactionBoundaryTests(unittest.TestCase):
@@ -228,9 +239,17 @@ class CurrentnessTransactionBoundaryTests(unittest.TestCase):
 
         def select():
             return _select_personal_context(
-                profile=None, computer=None, provider=SimpleNamespace(session=session),
-                claimed=None, binding=None, origin=None, presenter_id=None, memory=None,
-                web_roles=None, actor=None, remote=None,
+                profile=None,
+                computer=None,
+                provider=SimpleNamespace(session=session),
+                claimed=None,
+                binding=None,
+                origin=None,
+                presenter_id=None,
+                memory=None,
+                web_roles=None,
+                actor=None,
+                remote=None,
             )
 
         with ThreadPoolExecutor(1) as worker:
@@ -322,7 +341,9 @@ class CurrentnessTransactionBoundaryTests(unittest.TestCase):
             entered, release = threading.Event(), threading.Event()
 
             class Reader:
-                def read(self, *, entered=entered, release=release, changed_read=changed_read, **_kwargs):
+                def read(
+                    self, *, entered=entered, release=release, changed_read=changed_read, **_kwargs
+                ):
                     old = threading.current_thread().name.startswith("older")
                     if old:
                         entered.set()
@@ -332,7 +353,8 @@ class CurrentnessTransactionBoundaryTests(unittest.TestCase):
                     return ProfilePreparationChanges(
                         older if old else newer,
                         frozenset({("plugin_runtime", "fixture")}) if changed else frozenset(),
-                        False, None,
+                        False,
+                        None,
                     )
 
                 def close(self):
@@ -343,9 +365,10 @@ class CurrentnessTransactionBoundaryTests(unittest.TestCase):
             state._namespace_pending = False
             state.namespace_ready = True
             state.dependencies = {"fixture": {"fixture"}}
-            with self.subTest(changed_read=changed_read), ThreadPoolExecutor(
-                1, thread_name_prefix="older"
-            ) as workers:
+            with (
+                self.subTest(changed_read=changed_read),
+                ThreadPoolExecutor(1, thread_name_prefix="older") as workers,
+            ):
                 pending = workers.submit(state.require_current, ("fixture",), strict=False)
                 try:
                     self.assertTrue(entered.wait(2))
@@ -381,17 +404,28 @@ class CurrentnessTransactionBoundaryTests(unittest.TestCase):
         )
 
         original = ProfilePreparationChangeCursor("store", "history", 0, None, None, None)
-        snapshot = ProfilePreparationChangeCursor("store", "history", 10, "e10", "fixture", "fixture")
+        snapshot = ProfilePreparationChangeCursor(
+            "store", "history", 10, "e10", "fixture", "fixture"
+        )
         newer = ProfilePreparationChangeCursor("store", "history", 20, "e20", "fixture", "fixture")
         history = object()
         for changed in (False, True):
             with self.subTest(changed=changed):
-                runtime = SimpleNamespace(_publication_metadata=SimpleNamespace(
-                    cursor=original, history=history,
-                ))
-                state = _PublishedCurrentness(runtime, None, reader=SimpleNamespace(
-                    read=Mock(return_value=ProfilePreparationChanges(newer, frozenset(), False, None)),
-                ))
+                runtime = SimpleNamespace(
+                    _publication_metadata=SimpleNamespace(
+                        cursor=original,
+                        history=history,
+                    )
+                )
+                state = _PublishedCurrentness(
+                    runtime,
+                    None,
+                    reader=SimpleNamespace(
+                        read=Mock(
+                            return_value=ProfilePreparationChanges(newer, frozenset(), False, None)
+                        ),
+                    ),
+                )
                 state._namespace_pending = False
                 state.namespace_ready = True
                 state.dependencies = {"fixture": {"fixture"}}
@@ -405,8 +439,10 @@ class CurrentnessTransactionBoundaryTests(unittest.TestCase):
                     if cursor.sequence > snapshot.sequence:
                         raise ProfilePreparationChangesUnavailable("cursor_after_snapshot")
                     return ProfilePreparationChanges(
-                        snapshot, frozenset({("plugin_runtime", "fixture")})
-                        if changed else frozenset(), False, None,
+                        snapshot,
+                        frozenset({("plugin_runtime", "fixture")}) if changed else frozenset(),
+                        False,
+                        None,
                     )
 
                 session = SimpleNamespace(

@@ -56,10 +56,16 @@ class MemoryOwnershipContract:
 
             with (
                 patch.object(type(self.provider), "phase_session", counted),
-                patch.object(type(self.provider), "memory_pair_authority_facts",
-                             side_effect=AssertionError("Parent opened an independent read")),
-                patch.object(type(self.provider), "memory_participant_facts",
-                             side_effect=AssertionError("Lane opened an independent read")),
+                patch.object(
+                    type(self.provider),
+                    "memory_pair_authority_facts",
+                    side_effect=AssertionError("Parent opened an independent read"),
+                ),
+                patch.object(
+                    type(self.provider),
+                    "memory_participant_facts",
+                    side_effect=AssertionError("Lane opened an independent read"),
+                ),
             ):
                 result = inspect(**values)
             observed.append((acquisitions, result))
@@ -75,8 +81,13 @@ class MemoryOwnershipContract:
         with ExitStack() as patches:
             for name in ("session", "phase_session", "_resource_read_phase"):
                 if getattr(type(self.provider), name, None) is not None:
-                    patches.enter_context(patch.object(type(self.provider), name,
-                        side_effect=AssertionError("local launch handoff acquired storage")))
+                    patches.enter_context(
+                        patch.object(
+                            type(self.provider),
+                            name,
+                            side_effect=AssertionError("local launch handoff acquired storage"),
+                        )
+                    )
             prepared, _, claim, _ = custody._claim_for_worker_launch()
         self.assertIs(prepared, custody._prepared)
         self.assertIs(claim.binding, prepared.binding)
@@ -90,8 +101,10 @@ class MemoryOwnershipContract:
 
         custody = self.consume()
         result = self.sessions.cancel_turn(
-            session_id=self.turn.conversation_id, turn_id=self.turn.turn_id,
-            command_origin="local.cli", authority_scope=f"app_home:{self.home}",
+            session_id=self.turn.conversation_id,
+            turn_id=self.turn.turn_id,
+            command_origin="local.cli",
+            authority_scope=f"app_home:{self.home}",
             idempotency_key=str(uuid4()),
         )
         self.assertEqual(result.turn.state, AgentSessionTurnState.CANCELLATION_REQUESTED)
@@ -118,6 +131,7 @@ class MemoryOwnershipContract:
                 self.assertFalse(active, f"Memory metadata acquired storage: {active}")
                 with acquire(provider, **kwargs) as owner:
                     yield owner
+
             return opened
 
         def local(method, name):
@@ -128,6 +142,7 @@ class MemoryOwnershipContract:
                     return method(owner, **kwargs)
                 finally:
                     active.pop()
+
             return called
 
         with ExitStack() as patches:
@@ -163,10 +178,16 @@ class MemoryOwnershipContract:
                     return
                 observed.append(phase)
                 with (
-                    patch.object(PreparedFunctionToolProfile, "_require_configuration_current",
-                                 side_effect=AssertionError("independent initial Profile read")),
-                    patch.object(ComputerResourceResolverReference, "resolve",
-                                 side_effect=AssertionError("resolver inside initialization snapshot")),
+                    patch.object(
+                        PreparedFunctionToolProfile,
+                        "_require_configuration_current",
+                        side_effect=AssertionError("independent initial Profile read"),
+                    ),
+                    patch.object(
+                        ComputerResourceResolverReference,
+                        "resolve",
+                        side_effect=AssertionError("resolver inside initialization snapshot"),
+                    ),
                 ):
                     yield phase
 
@@ -191,13 +212,16 @@ class MemoryOwnershipContract:
                     acquisitions.append(kwargs)
                     with acquire(provider, **kwargs) as owner:
                         yield owner
+
                 return opened
 
             with ExitStack() as patches:
                 for name in ("phase_session", "_resource_read_phase"):
                     acquire = getattr(type(self.provider), name, None)
                     if acquire is not None:
-                        patches.enter_context(patch.object(type(self.provider), name, counted(acquire)))
+                        patches.enter_context(
+                            patch.object(type(self.provider), name, counted(acquire))
+                        )
                 result = transaction(controller, **values)
             callbacks.append(len(acquisitions))
             return result
@@ -230,7 +254,9 @@ class MemoryOwnershipContract:
         self.assertEqual(database_calls, [])
         self.assertIs(turn.state, AgentSessionTurnState.COMPLETED)
         self.assertEqual(self.observations[0].observation_lane_state, "failed")
-        self.assertEqual(self.memory_log.read_text().splitlines(), ["recall provider call sentinel"])
+        self.assertEqual(
+            self.memory_log.read_text().splitlines(), ["recall provider call sentinel"]
+        )
 
     def test_recall_revocation_during_inert_handle_preparation_blocks_provider(self):
         self._recall_entry_revocation("recall")
@@ -244,9 +270,12 @@ class MemoryOwnershipContract:
             result = prepare(**values)
             with self.provider.session() as writer:
                 changed = ScopedPermissionGrantService(
-                    grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+                    grants=writer.scoped_permissions,
+                    events=writer.events,
+                    transactions=writer,
                 ).revoke(
-                    caller_plugin_id=binding["agent_provider_plugin_id"], capability_name=f"memory.{role}",
+                    caller_plugin_id=binding["agent_provider_plugin_id"],
+                    capability_name=f"memory.{role}",
                     risk_class=RiskClass.HIGH,
                     authority_scope_schema_id=f"memory.{role}.authority_scope.v1",
                     authority_scope_digest=binding[f"memory_{role}_authority_scope_digest"],
@@ -257,8 +286,9 @@ class MemoryOwnershipContract:
             revoked.append(True)
             return result
 
-        with patch.object(recall_execution, "_prepare_memory_recall_profile_database_facet",
-                          prepare_then_revoke):
+        with patch.object(
+            recall_execution, "_prepare_memory_recall_profile_database_facet", prepare_then_revoke
+        ):
             turn = self.execute(custody)
         self.assertEqual(revoked, [True])
         self.assertIsNot(turn.state, AgentSessionTurnState.COMPLETED)
@@ -281,6 +311,7 @@ class MemoryOwnershipContract:
                     counts[-1][1] += 1
                 with acquire(provider, **kwargs) as owner:
                     yield owner
+
             return opened
 
         def owned(invoke, name):
@@ -291,6 +322,7 @@ class MemoryOwnershipContract:
                     return invoke(owner, *args, **kwargs)
                 finally:
                     active.pop()
+
             return call
 
         with ExitStack() as patches:
@@ -299,10 +331,20 @@ class MemoryOwnershipContract:
                 if acquire is not None:
                     patches.enter_context(patch.object(type(self.provider), name, counted(acquire)))
             for name in ("claim", "settle"):
-                patches.enter_context(patch.object(_BoundEmbeddingOperation, name,
-                    owned(getattr(_BoundEmbeddingOperation, name), name)))
-            patches.enter_context(patch.object(bound_invocations, "_inspect_current_embedding_child",
-                side_effect=AssertionError("Embedding reopened child metadata/authority")))
+                patches.enter_context(
+                    patch.object(
+                        _BoundEmbeddingOperation,
+                        name,
+                        owned(getattr(_BoundEmbeddingOperation, name), name),
+                    )
+                )
+            patches.enter_context(
+                patch.object(
+                    bound_invocations,
+                    "_inspect_current_embedding_child",
+                    side_effect=AssertionError("Embedding reopened child metadata/authority"),
+                )
+            )
             self.assert_published(self.execute(custody))
         self.assertEqual(counts, [["claim", 1], ["settle", 1]])
 
@@ -312,18 +354,28 @@ class MemoryOwnershipContract:
         binding = operation.prepared.operation_binding_context
         authority = _scope_from_binding(binding)
         with self.provider.session() as writer:
-            result = ScopedPermissionGrantService(grants=writer.scoped_permissions,
-                events=writer.events, transactions=writer).revoke(
-                    caller_plugin_id=binding.caller_plugin_id, capability_name="model.embed",
-                    risk_class=RiskClass.HIGH, authority_scope_schema_id=authority.schema_id,
-                    authority_scope_digest=authority.digest, actor_id="fixture.admin")
+            result = ScopedPermissionGrantService(
+                grants=writer.scoped_permissions, events=writer.events, transactions=writer
+            ).revoke(
+                caller_plugin_id=binding.caller_plugin_id,
+                capability_name="model.embed",
+                risk_class=RiskClass.HIGH,
+                authority_scope_schema_id=authority.schema_id,
+                authority_scope_digest=authority.digest,
+                actor_id="fixture.admin",
+            )
         self.assertTrue(result.grant_found)
         self.assertFalse(result.already_revoked)
 
     def _embedding_facts(self):
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            return tuple(tuple(reader.events.list_events_by_type(event_types=(event_type,))) for event_type in (
-                "kernel.model.embedding.started", "kernel.model.embedding.completed"))
+            return tuple(
+                tuple(reader.events.list_events_by_type(event_types=(event_type,)))
+                for event_type in (
+                    "kernel.model.embedding.started",
+                    "kernel.model.embedding.completed",
+                )
+            )
 
     def test_embedding_revoked_before_claim_never_dispatches(self):
         from branespace.app.services.models.embedding.bound_operation import (
@@ -421,7 +473,9 @@ class MemoryOwnershipContract:
             clean(session)
             receipts.append(True)
             if len(receipts) == lost_at:
-                raise TransactionCommitOutcomeUnknownError("synthetic embedding acknowledgement loss")
+                raise TransactionCommitOutcomeUnknownError(
+                    "synthetic embedding acknowledgement loss"
+                )
 
         with patch.object(bound_operation, "_require_clean", lose):
             turn = self.execute(custody)
@@ -446,9 +500,13 @@ class MemoryOwnershipContract:
 
         def mutate(inputs, session, scope):
             state = inspect(inputs, session, scope)
-            event = session.events.append_in_current_transaction(scope=scope,
-                event_type="fixture.embedding_mutation", actor_id="fixture.admin",
-                source="fixture", payload={})
+            event = session.events.append_in_current_transaction(
+                scope=scope,
+                event_type="fixture.embedding_mutation",
+                actor_id="fixture.admin",
+                source="fixture",
+                payload={},
+            )
             inserted.append(event.id)
             return state
 
@@ -473,14 +531,24 @@ class MemoryOwnershipContract:
                     acquisitions.append(True)
                 with acquire(provider, **kwargs) as owner:
                     yield owner
+
             return entered
 
         def owned(owner, **values):
             active.append(True)
             try:
-                with (patch.object(RunStorage, "read", side_effect=AssertionError("terminal helper reopened storage")),
-                      patch.object(SequentialComputerCurrentnessProof, "_prepare_mounted_resource",
-                                   side_effect=AssertionError("terminal resolved a new resource"))):
+                with (
+                    patch.object(
+                        RunStorage,
+                        "read",
+                        side_effect=AssertionError("terminal helper reopened storage"),
+                    ),
+                    patch.object(
+                        SequentialComputerCurrentnessProof,
+                        "_prepare_mounted_resource",
+                        side_effect=AssertionError("terminal resolved a new resource"),
+                    ),
+                ):
                     return terminal(owner, **values)
             finally:
                 active.pop()
@@ -490,7 +558,9 @@ class MemoryOwnershipContract:
                 acquire = getattr(type(self.provider), name, None)
                 if acquire is not None:
                     patches.enter_context(patch.object(type(self.provider), name, counted(acquire)))
-            patches.enter_context(patch.object(SequentialAgentRunTerminalizer, "terminalize_success", owned))
+            patches.enter_context(
+                patch.object(SequentialAgentRunTerminalizer, "terminalize_success", owned)
+            )
             self.assert_published(self.execute(custody))
         self.assertEqual(acquisitions, [True])
 
@@ -501,7 +571,10 @@ class MemoryOwnershipContract:
         self._require_terminal_cancellation_wins(revoke_model=True)
 
     def _require_terminal_cancellation_wins(
-        self, *, revoke_model, expected_state=AgentSessionTurnState.CANCELLED,
+        self,
+        *,
+        revoke_model,
+        expected_state=AgentSessionTurnState.CANCELLED,
     ):
         custody = self.consume()
         writer, requested = RunStorage.terminal_commit_writer, []
@@ -514,38 +587,54 @@ class MemoryOwnershipContract:
         @contextmanager
         def cancel(owner):
             if not requested:
-                self.sessions.cancel_turn(session_id=self.turn.conversation_id, turn_id=self.turn.turn_id,
-                    command_origin="local.cli", authority_scope=f"app_home:{self.home}",
-                    idempotency_key=str(uuid4()))
+                self.sessions.cancel_turn(
+                    session_id=self.turn.conversation_id,
+                    turn_id=self.turn.turn_id,
+                    command_origin="local.cli",
+                    authority_scope=f"app_home:{self.home}",
+                    idempotency_key=str(uuid4()),
+                )
                 requested.append(True)
                 self.assertTrue(controls[0]._currentness._turn_cancellation_requested())
                 if revoke_model:
                     binding = self.prepared.binding.payload
                     with self.reopen().session() as session:
                         revoked = ScopedPermissionGrantService(
-                            grants=session.scoped_permissions, events=session.events, transactions=session,
-                        ).revoke(actor_id="fixture.admin",
+                            grants=session.scoped_permissions,
+                            events=session.events,
+                            transactions=session,
+                        ).revoke(
+                            actor_id="fixture.admin",
                             caller_plugin_id=binding["agent_provider_plugin_id"],
-                            capability_name="model.infer", risk_class=RiskClass.HIGH,
+                            capability_name="model.infer",
+                            risk_class=RiskClass.HIGH,
                             authority_scope_schema_id=binding["model_authority_scope_schema_id"],
-                            authority_scope_digest=binding["model_authority_scope_digest"])
+                            authority_scope_digest=binding["model_authority_scope_digest"],
+                        )
                     self.assertTrue(revoked.grant_found)
                     self.assertFalse(revoked.already_revoked)
             with writer(owner) as phase:
                 yield phase
 
-        with (patch.object(RunStorage, "terminal_commit_writer", cancel),
-              self._terminal_decisions() as decisions):
+        with (
+            patch.object(RunStorage, "terminal_commit_writer", cancel),
+            self._terminal_decisions() as decisions,
+        ):
             turn = self.execute(custody, live_control_ready=ready)
         self.assertEqual(requested, [True])
-        self.assertEqual((decisions[0].state, decisions[0].reason_code),
-                         ("unavailable", "cancellation_requested"))
+        self.assertEqual(
+            (decisions[0].state, decisions[0].reason_code),
+            ("unavailable", "cancellation_requested"),
+        )
         self.assertIs(turn.state, expected_state)
         self.assertEqual(len(self.source.requests()), 1)
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertIs(reader.runtime.get_run(turn.run_id).state,
-                          RunState.CANCELLED if expected_state is AgentSessionTurnState.CANCELLED
-                          else RunState.RUNNING)
+            self.assertIs(
+                reader.runtime.get_run(turn.run_id).state,
+                RunState.CANCELLED
+                if expected_state is AgentSessionTurnState.CANCELLED
+                else RunState.RUNNING,
+            )
             moves = reader.runtime.list_moves_for_run(turn.run_id)
             self.assertEqual(len(moves), 2)
             self.assertTrue(all(move.state is MoveState.COMPLETED for move in moves))
@@ -557,12 +646,18 @@ class MemoryOwnershipContract:
 
         def mutate(fence, **values):
             receipt(fence, **values)
-            event = fence._events.append_in_current_transaction(scope=values["scope"],
-                event_type="fixture.terminal_receipt_mutation", actor_id="fixture.admin",
-                source="fixture", payload={})
+            event = fence._events.append_in_current_transaction(
+                scope=values["scope"],
+                event_type="fixture.terminal_receipt_mutation",
+                actor_id="fixture.admin",
+                source="fixture",
+                payload={},
+            )
             inserted.append(event.id)
 
-        with patch.object(SequentialAgentRunTerminalIntegrityFence, "require_terminal_readback", mutate):
+        with patch.object(
+            SequentialAgentRunTerminalIntegrityFence, "require_terminal_readback", mutate
+        ):
             turn = self.execute(custody)
         self.assertEqual(len(inserted), 1)
         self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
@@ -580,7 +675,9 @@ class MemoryOwnershipContract:
             with writer(owner) as phase:
                 yield phase
             lost.append(True)
-            raise TransactionCommitOutcomeUnknownError("synthetic terminal commit acknowledgement loss")
+            raise TransactionCommitOutcomeUnknownError(
+                "synthetic terminal commit acknowledgement loss"
+            )
 
         with patch.object(RunStorage, "terminal_commit_writer", lose_ack):
             turn = self.execute(custody)
@@ -604,6 +701,7 @@ class MemoryOwnershipContract:
                     counts[-1] += 1
                 with acquire(provider, **kwargs) as owner:
                     yield owner
+
             return entered
 
         def observed(live, **values):
@@ -611,9 +709,18 @@ class MemoryOwnershipContract:
             counts.append(0)
             owners.append("frame")
             try:
-                with (patch.object(RunStorage, "read", side_effect=AssertionError("delivery reopened Run storage")),
-                      patch.object(type(live._computer), "_prepare_mounted_resource",
-                                   side_effect=AssertionError("delivery resolved a new resource"))):
+                with (
+                    patch.object(
+                        RunStorage,
+                        "read",
+                        side_effect=AssertionError("delivery reopened Run storage"),
+                    ),
+                    patch.object(
+                        type(live._computer),
+                        "_prepare_mounted_resource",
+                        side_effect=AssertionError("delivery resolved a new resource"),
+                    ),
+                ):
                     facts = delivery(live, **values)
                     self.assertIsNone(live._storage._phase)
                     return facts
@@ -634,11 +741,17 @@ class MemoryOwnershipContract:
                 acquire = getattr(type(self.provider), name, None)
                 if acquire is not None:
                     patches.enter_context(patch.object(type(self.provider), name, counted(acquire)))
-            patches.enter_context(patch.object(FunctionToolRunCurrentness, "_delivery_facts", observed))
-            patches.enter_context(patch.object(FunctionToolRunCurrentness, "accept_callback_settlement", accepted))
+            patches.enter_context(
+                patch.object(FunctionToolRunCurrentness, "_delivery_facts", observed)
+            )
+            patches.enter_context(
+                patch.object(FunctionToolRunCurrentness, "accept_callback_settlement", accepted)
+            )
             self.assert_published(self.execute(custody))
-        self.assertEqual(list(zip(owners, counts, strict=True)),
-                         [("handoff", 0), ("frame", 1), ("handoff", 0), ("frame", 1)])
+        self.assertEqual(
+            list(zip(owners, counts, strict=True)),
+            [("handoff", 0), ("frame", 1), ("handoff", 0), ("frame", 1)],
+        )
 
     def test_substituted_acknowledged_move_cannot_pass_actual_frame_delivery(self):
         custody = self.consume()
@@ -649,7 +762,9 @@ class MemoryOwnershipContract:
             inspected.append(moves[-1].id)
             return delivery(live, moves[:-1] + (replace(moves[-1], id=str(uuid4())),))
 
-        with patch.object(FunctionToolRunCurrentness, "require_frame_delivery_currentness", substituted):
+        with patch.object(
+            FunctionToolRunCurrentness, "require_frame_delivery_currentness", substituted
+        ):
             turn = self.execute(custody)
         self.assertIsNot(turn.state, AgentSessionTurnState.COMPLETED)
         self.assertEqual(len(inspected), 1)
@@ -669,19 +784,28 @@ class MemoryOwnershipContract:
                 facts = host._currentness._execution_facts
                 authority = facts.context_scope
                 with self.provider.session() as writer:
-                    result = ScopedPermissionGrantService(grants=writer.scoped_permissions,
-                        events=writer.events, transactions=writer).revoke(
-                            caller_plugin_id=facts.caller_plugin_id, capability_name="model.infer",
-                            risk_class=RiskClass.HIGH, authority_scope_schema_id=authority.schema_id,
-                            authority_scope_digest=authority.digest, actor_id="fixture.admin")
+                    result = ScopedPermissionGrantService(
+                        grants=writer.scoped_permissions, events=writer.events, transactions=writer
+                    ).revoke(
+                        caller_plugin_id=facts.caller_plugin_id,
+                        capability_name="model.infer",
+                        risk_class=RiskClass.HIGH,
+                        authority_scope_schema_id=authority.schema_id,
+                        authority_scope_digest=authority.digest,
+                        actor_id="fixture.admin",
+                    )
                 self.assertTrue(result.grant_found)
-            with delivery(host, operation=operation, operation_ordinal=operation_ordinal) as current:
+            with delivery(
+                host, operation=operation, operation_ordinal=operation_ordinal
+            ) as current:
                 if not current:
                     denied.append(operation)
                 yield current
 
-        with (patch.object(FunctionToolWorkerHostSession, "callback_delivery_window", revoked),
-              patch.object(FunctionToolWorkerHostSession, "_materialize_model_frame") as materialize):
+        with (
+            patch.object(FunctionToolWorkerHostSession, "callback_delivery_window", revoked),
+            patch.object(FunctionToolWorkerHostSession, "_materialize_model_frame") as materialize,
+        ):
             turn = self.execute(custody)
         self.assertIsNot(turn.state, AgentSessionTurnState.COMPLETED)
         self.assertEqual(denied, ["tool_model_inference"])
@@ -711,23 +835,34 @@ class MemoryOwnershipContract:
                 yield phase
 
         with (
-            patch.object(observation_adapter.SequentialADR121MemoryObserveOwner,
-                         "invoke_once", substituted),
+            patch.object(
+                observation_adapter.SequentialADR121MemoryObserveOwner, "invoke_once", substituted
+            ),
             patch.object(RunStorage, "write", counted),
         ):
             turn = self.execute(custody)
         self.assertEqual(settlements, [])
         self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
         self.assertEqual(self.observations[0].observation_lane_state, "outcome_unknown")
-        self.assertEqual(self.memory_log.read_text().splitlines(),
-                         ["recall provider call sentinel", "observe provider call sentinel"])
+        self.assertEqual(
+            self.memory_log.read_text().splitlines(),
+            ["recall provider call sentinel", "observe provider call sentinel"],
+        )
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertEqual(reader.events.list_events_by_type(
-                event_types=(OUTCOME,), capability_name="memory.observe",
-            ), ())
-            self.assertEqual(reader.events.list_events_by_type(
-                event_types=(SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,), run_id=turn.run_id,
-            ), ())
+            self.assertEqual(
+                reader.events.list_events_by_type(
+                    event_types=(OUTCOME,),
+                    capability_name="memory.observe",
+                ),
+                (),
+            )
+            self.assertEqual(
+                reader.events.list_events_by_type(
+                    event_types=(SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,),
+                    run_id=turn.run_id,
+                ),
+                (),
+            )
 
     def test_observe_grant_revoked_after_claim_still_blocks_provider(self):
         custody = self.consume()
@@ -739,9 +874,12 @@ class MemoryOwnershipContract:
             self.assertEqual(result.state, "confirmed")
             with self.provider.session() as writer:
                 changed = ScopedPermissionGrantService(
-                    grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+                    grants=writer.scoped_permissions,
+                    events=writer.events,
+                    transactions=writer,
                 ).revoke(
-                    caller_plugin_id=binding["agent_provider_plugin_id"], capability_name="memory.observe",
+                    caller_plugin_id=binding["agent_provider_plugin_id"],
+                    capability_name="memory.observe",
                     risk_class=RiskClass.HIGH,
                     authority_scope_schema_id="memory.observe.authority_scope.v1",
                     authority_scope_digest=binding["memory_observe_authority_scope_digest"],
@@ -752,19 +890,26 @@ class MemoryOwnershipContract:
             revoked.append(True)
             return result
 
-        with patch.object(observation_adapter.SequentialMemoryObservationLedger,
-                          "append_claim_and_readback", revoke_after_claim):
+        with patch.object(
+            observation_adapter.SequentialMemoryObservationLedger,
+            "append_claim_and_readback",
+            revoke_after_claim,
+        ):
             turn = self.execute(custody)
         self.assertEqual(revoked, [True])
         self.assertIs(turn.state, AgentSessionTurnState.COMPLETED)
         self.assertEqual(self.observations[0].observation_lane_state, "failed")
-        self.assertEqual(self.memory_log.read_text().splitlines(), ["recall provider call sentinel"])
+        self.assertEqual(
+            self.memory_log.read_text().splitlines(), ["recall provider call sentinel"]
+        )
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             (intent,) = reader.events.list_events_by_type(
-                event_types=(INTENT,), capability_name="memory.observe",
+                event_types=(INTENT,),
+                capability_name="memory.observe",
             )
             (outcome,) = reader.events.list_events_by_type(
-                event_types=(OUTCOME,), operation_id=intent.payload["operation_id"],
+                event_types=(OUTCOME,),
+                operation_id=intent.payload["operation_id"],
             )
             self.assertEqual(outcome.payload["outcome_state"], "failed")
 
@@ -787,8 +932,10 @@ class MemoryOwnershipContract:
                 with acquire(provider, **values) as owner:
                     yield owner
 
-            with (patch.object(type(storage.provider), "phase_session", counted),
-                  write(storage, operation) as phase):
+            with (
+                patch.object(type(storage.provider), "phase_session", counted),
+                write(storage, operation) as phase,
+            ):
                 phases.append(phase)
                 try:
                     yield phase
@@ -803,23 +950,32 @@ class MemoryOwnershipContract:
 
         @contextmanager
         def owned_receipt(storage, operation):
-            self.assertNotIn(operation, {
-                "memory_observation_claim_readback", "memory_observation_effect_readback",
-                "memory_observation_terminal_readback", "memory_observe_provider_readback",
-            })
+            self.assertNotIn(
+                operation,
+                {
+                    "memory_observation_claim_readback",
+                    "memory_observation_effect_readback",
+                    "memory_observation_terminal_readback",
+                    "memory_observe_provider_readback",
+                },
+            )
             with read(storage, operation) as phase:
                 yield phase
 
         with (
             patch.object(invocation_events, "_append_memory_fact_in_transaction", own_event),
-            patch.object(invocation_events, "_append_and_confirm",
-                         side_effect=AssertionError("independent Memory writer")),
+            patch.object(
+                invocation_events,
+                "_append_and_confirm",
+                side_effect=AssertionError("independent Memory writer"),
+            ),
             patch.object(RunStorage, "write", owned_write),
             patch.object(RunStorage, "read", owned_receipt),
         ):
             self.assert_published(self.execute(custody))
-        self.assertEqual(writes, [("memory_observation_claim", INTENT),
-                                  ("memory_observation_terminal", OUTCOME)])
+        self.assertEqual(
+            writes, [("memory_observation_claim", INTENT), ("memory_observation_terminal", OUTCOME)]
+        )
         self.assertEqual(acquisitions, ["memory_observation_claim", "memory_observation_terminal"])
 
     def test_memory_receipt_validator_write_rolls_back_before_observe(self):
@@ -832,8 +988,10 @@ class MemoryOwnershipContract:
                 validate(*args, **kwargs)
                 if kwargs["expected"] is not None:
                     event = session.events.append(
-                        event_type="tests.receipt.unexpected_write", actor_id=None,
-                        source="tests.receipt", payload={},
+                        event_type="tests.receipt.unexpected_write",
+                        actor_id=None,
+                        source="tests.receipt",
+                        payload={},
                     )
                     attempted.append(event.id)
 
@@ -845,16 +1003,26 @@ class MemoryOwnershipContract:
         self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
         self.assertEqual(len(attempted), 1)
         self.assertEqual(self.observations[0].observation_lane_state, "not_recorded")
-        self.assertEqual(self.memory_log.read_text().splitlines(), ["recall provider call sentinel"])
+        self.assertEqual(
+            self.memory_log.read_text().splitlines(), ["recall provider call sentinel"]
+        )
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.COMPLETED)
             self.assertIsNone(reader.events.get_event(attempted[0]))
-            self.assertEqual(reader.events.list_events_by_type(
-                event_types=(INTENT,), capability_name="memory.observe",
-            ), ())
-            self.assertEqual(reader.events.list_events_by_type(
-                event_types=(SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,), run_id=turn.run_id,
-            ), ())
+            self.assertEqual(
+                reader.events.list_events_by_type(
+                    event_types=(INTENT,),
+                    capability_name="memory.observe",
+                ),
+                (),
+            )
+            self.assertEqual(
+                reader.events.list_events_by_type(
+                    event_types=(SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,),
+                    run_id=turn.run_id,
+                ),
+                (),
+            )
 
     def test_observe_terminal_receipt_write_rolls_back_without_replaying_effect(self):
         custody = self.consume()
@@ -874,8 +1042,10 @@ class MemoryOwnershipContract:
             validate(actual, expected, **kwargs)
             if kwargs["event_type"] == SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE:
                 event = sessions[-1].events.append(
-                    event_type="tests.receipt.unexpected_write", actor_id=None,
-                    source="tests.receipt", payload={},
+                    event_type="tests.receipt.unexpected_write",
+                    actor_id=None,
+                    source="tests.receipt",
+                    payload={},
                 )
                 attempted.append(event.id)
 
@@ -886,21 +1056,33 @@ class MemoryOwnershipContract:
             turn = self.execute(custody)
         self.assertEqual(len(attempted), 1)
         self.assertEqual(self.observations[0].observation_lane_state, "outcome_unknown")
-        self.assertEqual(self.memory_log.read_text().splitlines(),
-                         ["recall provider call sentinel", "observe provider call sentinel"])
+        self.assertEqual(
+            self.memory_log.read_text().splitlines(),
+            ["recall provider call sentinel", "observe provider call sentinel"],
+        )
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertIsNone(reader.events.get_event(attempted[0]))
-            self.assertEqual(reader.events.list_events_by_type(
-                event_types=(OUTCOME,), capability_name="memory.observe",
-            ), ())
-            self.assertEqual(reader.events.list_events_by_type(
-                event_types=(SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,), run_id=turn.run_id,
-            ), ())
+            self.assertEqual(
+                reader.events.list_events_by_type(
+                    event_types=(OUTCOME,),
+                    capability_name="memory.observe",
+                ),
+                (),
+            )
+            self.assertEqual(
+                reader.events.list_events_by_type(
+                    event_types=(SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,),
+                    run_id=turn.run_id,
+                ),
+                (),
+            )
 
     def lose_observe_acknowledgement(self, event_type):
         custody = self.consume()
         write, lost = RunStorage.write, []
-        operation = "memory_observation_claim" if event_type == INTENT else "memory_observation_terminal"
+        operation = (
+            "memory_observation_claim" if event_type == INTENT else "memory_observation_terminal"
+        )
 
         @contextmanager
         def uncertain(storage, name):
@@ -908,7 +1090,8 @@ class MemoryOwnershipContract:
                 yield phase
                 if name == operation:
                     (event,) = phase.session.events.list_events_by_type(
-                        event_types=(event_type,), capability_name="memory.observe",
+                        event_types=(event_type,),
+                        capability_name="memory.observe",
                     )
                     lost.append(event.id)
             if name == operation:
@@ -919,17 +1102,21 @@ class MemoryOwnershipContract:
         self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
         self.assertEqual(len(lost), 1)
         self.assertEqual(self.observations[0].observation_lane_state, "outcome_unknown")
-        self.assertEqual(self.memory_log.read_text().splitlines(),
-                         ["recall provider call sentinel"]
-                         + (["observe provider call sentinel"] if event_type == OUTCOME else []))
+        self.assertEqual(
+            self.memory_log.read_text().splitlines(),
+            ["recall provider call sentinel"]
+            + (["observe provider call sentinel"] if event_type == OUTCOME else []),
+        )
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertIsNotNone(reader.events.get_event(lost[0]))
             self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.COMPLETED)
             claims = reader.events.list_events_by_type(
-                event_types=(SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,), run_id=turn.run_id,
+                event_types=(SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,),
+                run_id=turn.run_id,
             )
             terminals = reader.events.list_events_by_type(
-                event_types=(SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,), run_id=turn.run_id,
+                event_types=(SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,),
+                run_id=turn.run_id,
             )
             self.assertEqual(len(claims), 1)
             self.assertEqual(len(terminals), int(event_type == OUTCOME))
@@ -956,14 +1143,18 @@ class MemoryOwnershipContract:
             def foreign(provider, **values):
                 history, history_id = values["expected_history"], str(uuid4())
                 values["expected_history"] = replace(
-                    history, identity=replace(history.identity, history_id=history_id), history_id=history_id,
+                    history,
+                    identity=replace(history.identity, history_id=history_id),
+                    history_id=history_id,
                 )
                 mismatched.append(True)
                 with acquire(provider, **values) as owner:
                     yield owner
 
-            with (patch.object(type(storage.provider), "phase_session", foreign),
-                  write(storage, operation) as phase):
+            with (
+                patch.object(type(storage.provider), "phase_session", foreign),
+                write(storage, operation) as phase,
+            ):
                 yield phase
 
         with patch.object(RunStorage, "write", wrong_history):
@@ -971,8 +1162,14 @@ class MemoryOwnershipContract:
         self.assertEqual(mismatched, [True])
         self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
         self.assertNotEqual(self.observations[0].observation_lane_state, "succeeded")
-        self.assertEqual(self.memory_log.read_text().splitlines(), ["recall provider call sentinel"])
+        self.assertEqual(
+            self.memory_log.read_text().splitlines(), ["recall provider call sentinel"]
+        )
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertEqual(reader.events.list_events_by_type(
-                event_types=(INTENT,), capability_name="memory.observe",
-            ), ())
+            self.assertEqual(
+                reader.events.list_events_by_type(
+                    event_types=(INTENT,),
+                    capability_name="memory.observe",
+                ),
+                (),
+            )

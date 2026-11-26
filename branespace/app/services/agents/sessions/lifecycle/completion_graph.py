@@ -151,68 +151,152 @@ def _record_turn_execution_relation(
 
 
 def completion_event_fields(
-    message_id, content_id, artifacts, *, current, actor_id, invocation_id, job_id, run_id,
-    move_id, terminal_id=None, input_ids=(),
+    message_id,
+    content_id,
+    artifacts,
+    *,
+    current,
+    actor_id,
+    invocation_id,
+    job_id,
+    run_id,
+    move_id,
+    terminal_id=None,
+    input_ids=(),
 ):
     return dict(
         event_type=AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
         actor_id=actor_id,
         source=AGENT_SESSION_TURN_EVENT_SOURCE,
         payload=turn_event_payload(
-            dict(turn_id=current.turn_id, conversation_id=current.conversation_id,
-                 output_message_id=message_id, output_content_object_id=content_id,
-                 agent_run_invocation_id=invocation_id, job_id=job_id, run_id=run_id,
-                 move_id=move_id, model_invocation_terminal_event_id=terminal_id,
-                 model_input_message_ids=list(input_ids), previous_revision=current.revision,
-                 output_artifacts=[_output_artifact_event_payload(item) for item in artifacts])
+            dict(
+                turn_id=current.turn_id,
+                conversation_id=current.conversation_id,
+                output_message_id=message_id,
+                output_content_object_id=content_id,
+                agent_run_invocation_id=invocation_id,
+                job_id=job_id,
+                run_id=run_id,
+                move_id=move_id,
+                model_invocation_terminal_event_id=terminal_id,
+                model_input_message_ids=list(input_ids),
+                previous_revision=current.revision,
+                output_artifacts=[_output_artifact_event_payload(item) for item in artifacts],
+            )
         ),
     )
 
 
 def publish_completed_turn_message(
-    *, turns, registry, content_store, events, scope, current, content, fields_for_message,
-    timestamp, reason, job_id, run_id, move_id, preceding_input=None, construction_provenance=None,
+    *,
+    turns,
+    registry,
+    content_store,
+    events,
+    scope,
+    current,
+    content,
+    fields_for_message,
+    timestamp,
+    reason,
+    job_id,
+    run_id,
+    move_id,
+    preceding_input=None,
+    construction_provenance=None,
 ):
-    method = "publish_turn_message" if construction_provenance is None else "publish_constructed_turn_message"
+    method = (
+        "publish_turn_message"
+        if construction_provenance is None
+        else "publish_constructed_turn_message"
+    )
     publish = getattr(type(turns), method, None)
     if publish is None:
         return NotImplemented
-    links = partial(_execution_relation_drafts, turn_id=current.turn_id, job_id=job_id,
-                    run_id=run_id, move_id=move_id)
+    links = partial(
+        _execution_relation_drafts,
+        turn_id=current.turn_id,
+        job_id=job_id,
+        run_id=run_id,
+        move_id=move_id,
+    )
     message = prepare_turn_message(
-        current.conversation_id, content, links, preceding_input=preceding_input,
+        current.conversation_id,
+        content,
+        links,
+        preceding_input=preceding_input,
     )
     fields = fields_for_message(message.message_id, content.object_id.value, ())
     return publish(
-        turns, scope=scope, registry=registry, content_store=content_store, events=events,
-        message=message, fields=fields, previous=current, timestamp=timestamp, reason=reason,
-        **({} if construction_provenance is None else {"construction_provenance": construction_provenance}),
+        turns,
+        scope=scope,
+        registry=registry,
+        content_store=content_store,
+        events=events,
+        message=message,
+        fields=fields,
+        previous=current,
+        timestamp=timestamp,
+        reason=reason,
+        **(
+            {}
+            if construction_provenance is None
+            else {"construction_provenance": construction_provenance}
+        ),
     )
 
 
 def record_completed_message_graph(
-    *, registry, scope, conversation_id, turn_id, content, content_store,
-    job_id, run_id, move_id, actor_id, drafts, stored_objects, ownership, principal_scope, preceding_input=None,
+    *,
+    registry,
+    scope,
+    conversation_id,
+    turn_id,
+    content,
+    content_store,
+    job_id,
+    run_id,
+    move_id,
+    actor_id,
+    drafts,
+    stored_objects,
+    ownership,
+    principal_scope,
+    preceding_input=None,
 ):
     if len(drafts) != len(stored_objects):
         raise AgentSessionUnavailable("Agent Run artifact output custody is incomplete.")
-    links = partial(_execution_relation_drafts, turn_id=turn_id, job_id=job_id,
-                    run_id=run_id, move_id=move_id)
+    links = partial(
+        _execution_relation_drafts, turn_id=turn_id, job_id=job_id, run_id=run_id, move_id=move_id
+    )
     output, _ = record_message_graph_with_links(
-        registry=registry, scope=scope, conversation_id=conversation_id, content=content,
-        content_store=content_store, actor_id=actor_id, links_for_message=None if drafts else links, planned_links=True,
+        registry=registry,
+        scope=scope,
+        conversation_id=conversation_id,
+        content=content,
+        content_store=content_store,
+        actor_id=actor_id,
+        links_for_message=None if drafts else links,
+        planned_links=True,
         preceding_input=preceding_input,
     )
     if not drafts:
         return output, ()
     # Artifact events precede execution links in the canonical turn history.
     artifacts = _record_output_artifact_graphs(
-        registry=registry, scope=scope, turn_id=turn_id, drafts=drafts,
-        stored_objects=stored_objects, actor_id=actor_id, ownership=ownership,
+        registry=registry,
+        scope=scope,
+        turn_id=turn_id,
+        drafts=drafts,
+        stored_objects=stored_objects,
+        actor_id=actor_id,
+        ownership=ownership,
         principal_scope=principal_scope,
     )
     registry.create_relations_in_current_transaction(
-        scope=scope, actor_id=actor_id, relations=links(output.message_id),
+        scope=scope,
+        actor_id=actor_id,
+        relations=links(output.message_id),
     )
     return output, artifacts
 

@@ -141,7 +141,9 @@ class SequentialAgentLaunchFailureTerminalizationTests(unittest.TestCase):
                 receipt_checks.append(result.event.id)
                 raise ValueError("fixture receipt validation lost")
 
-            with patch.object(terminal_command, "_require_result", side_effect=lose_provisional_receipt):
+            with patch.object(
+                terminal_command, "_require_result", side_effect=lose_provisional_receipt
+            ):
                 result = terminalize_sequential_agent_worker_launch_failure(
                     app_home=harness.app_home,
                     claim=harness.claim,
@@ -157,12 +159,20 @@ class SequentialAgentLaunchFailureTerminalizationTests(unittest.TestCase):
                 runtime = SQLiteRuntimeStore(connection)
                 self.assertIs(runtime.get_job(harness.claim.job.id).state, JobState.RUNNING)
                 self.assertIs(runtime.get_run(harness.claim.run.id).state, RunState.RUNNING)
-                self.assertEqual(SQLiteSequentialRunDelegationStore(connection).get(
-                    harness.claim.delegation.delegation_id), harness.claim.delegation)
-                self.assertEqual(SQLiteEventStore(connection).list_events_by_type(
-                    event_types=(SEQUENTIAL_FAILURE_CLOSURE_EVENT_TYPE,),
-                    invocation_id=harness.claim.delegation.scope.invocation_id, limit=2,
-                ), ())
+                self.assertEqual(
+                    SQLiteSequentialRunDelegationStore(connection).get(
+                        harness.claim.delegation.delegation_id
+                    ),
+                    harness.claim.delegation,
+                )
+                self.assertEqual(
+                    SQLiteEventStore(connection).list_events_by_type(
+                        event_types=(SEQUENTIAL_FAILURE_CLOSURE_EVENT_TYPE,),
+                        invocation_id=harness.claim.delegation.scope.invocation_id,
+                        limit=2,
+                    ),
+                    (),
+                )
                 self.assertEqual(
                     len(
                         SQLiteEventStore(connection).list_events_by_type(

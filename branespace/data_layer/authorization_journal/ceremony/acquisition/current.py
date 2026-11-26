@@ -180,9 +180,7 @@ def _graph_parts(dialect):
         # Oracle expand these graph probes through the whole evidence query.
         # Keep the same ordering and overflow witnesses in the same snapshot.
         connection = (
-            "SELECT e.id FROM head h CROSS APPLY ("
-            + _bound(connection, 2, dialect)
-            + ") e"
+            "SELECT e.id FROM head h CROSS APPLY (" + _bound(connection, 2, dialect) + ") e"
         )
         relations = (
             "SELECT r.id FROM graph_relation_sources s CROSS APPLY ("
@@ -453,7 +451,9 @@ def _parts(target, parameters, bind, dialect):
             "WHERE oauth_ceremony_subject_id=a.operation_id ORDER BY sequence LIMIT 1) e ON TRUE)"
         )
     elif dialect == "oracle":
-        ctes.append("actor_events AS (SELECT e.id FROM actor_keys a CROSS APPLY (" + actor_event + ") e)")
+        ctes.append(
+            "actor_events AS (SELECT e.id FROM actor_keys a CROSS APPLY (" + actor_event + ") e)"
+        )
     else:
         ctes.append(
             "actor_events AS (SELECT e.id FROM actor_keys a JOIN events e ON e.id IN ("
@@ -800,7 +800,8 @@ def default_connection_query_parts(*, profile_id, bind, dialect):
     def selected(name):
         return (
             "(SELECT connection_id FROM resource_default_lookup)"
-            if name == "connection_id" else bind(name)
+            if name == "connection_id"
+            else bind(name)
         )
 
     parameters = {"connection_id": None, "profile_id": profile_id}
@@ -852,8 +853,12 @@ def load(
             return decoded[key]
 
         return decode_current_records(
-            acquire_actor_witnesses(part, read=read, event=decode_event, bind=bind, dialect=dialect),
-            event=decode_event, authorization_id=authorization_id, parameters=part[4],
+            acquire_actor_witnesses(
+                part, read=read, event=decode_event, bind=bind, dialect=dialect
+            ),
+            event=decode_event,
+            authorization_id=authorization_id,
+            parameters=part[4],
         )
     if dialect in ("mysql", "sqlserver"):
         from branespace.data_layer.authorization_journal.ceremony.acquisition.staged import (
@@ -879,9 +884,11 @@ def _read_part(part, *, read, dialect):
     # These graph keys are already the bounded closure. Drive point reads from
     # them rather than letting Oracle hash-join the home's entire graph. Exact
     # row/duplicate validation and the caller's coherent snapshot are unchanged.
-    select = ("SELECT /*+ LEADING(k) USE_NL(g0 g1 g2 g3) "
-              "INDEX(g0) INDEX(g1) INDEX(g2) INDEX(g3) */ "
-              if dialect == "oracle" else "SELECT ")
+    select = (
+        "SELECT /*+ LEADING(k) USE_NL(g0 g1 g2 g3) INDEX(g0) INDEX(g1) INDEX(g2) INDEX(g3) */ "
+        if dialect == "oracle"
+        else "SELECT "
+    )
     statement = (
         "WITH "
         + ",\n".join((*ctes, "selected_keys AS (" + " UNION ".join(keys) + ")"))

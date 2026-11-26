@@ -56,18 +56,31 @@ class ScopedGrantReadbackContract:
         grants = []
         with self.provider.session() as session:
             service = ScopedPermissionGrantService(
-                grants=session.scoped_permissions, events=session.events, transactions=session,
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session,
             )
             for name in ("fixture.model", "fixture.context"):
                 payload = {"provider_id": name}
-                grants.append(service.grant(
-                    caller_plugin_id="fixture.agent", capability_name="model.infer",
-                    risk_class=RiskClass.HIGH, authority_scope_schema_id="fixture.grant.v1",
-                    authority_scope=payload, authority_scope_digest=scoped_authority_scope_digest(payload),
-                    actor_id="fixture.operator",
-                ).to_grant())
-        grants.append(replace(grants[0], authority_scope_digest=scoped_authority_scope_digest(
-            {"provider_id": "fixture.absent"})))
+                grants.append(
+                    service.grant(
+                        caller_plugin_id="fixture.agent",
+                        capability_name="model.infer",
+                        risk_class=RiskClass.HIGH,
+                        authority_scope_schema_id="fixture.grant.v1",
+                        authority_scope=payload,
+                        authority_scope_digest=scoped_authority_scope_digest(payload),
+                        actor_id="fixture.operator",
+                    ).to_grant()
+                )
+        grants.append(
+            replace(
+                grants[0],
+                authority_scope_digest=scoped_authority_scope_digest(
+                    {"provider_id": "fixture.absent"}
+                ),
+            )
+        )
         acquired = []
         original = FactComponents.read
 
@@ -82,53 +95,84 @@ class ScopedGrantReadbackContract:
                 self.assertIsNotNone(phase.session.scoped_permissions._retained_fact_binding)
                 with self.assertRaises(ScopedPermissionGrantReadError):
                     phase.session.scoped_permissions.get_current_set_with_event_revisions(
-                        grants=(grants[0], grants[0]))
+                        grants=(grants[0], grants[0])
+                    )
                 acquired.clear()
                 meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-                with patch.object(FactComponents, "read", observe), meter.enabled(), meter.measure(label):
-                    results.append(phase.session.scoped_permissions.get_current_set_with_event_revisions(
-                        grants=tuple(grants),
-                    ))
+                with (
+                    patch.object(FactComponents, "read", observe),
+                    meter.enabled(),
+                    meter.measure(label),
+                ):
+                    results.append(
+                        phase.session.scoped_permissions.get_current_set_with_event_revisions(
+                            grants=tuple(grants),
+                        )
+                    )
                 from dataclasses import asdict
 
                 with meter.enabled(), meter.measure("individual"):
                     for grant, expected in zip(grants, results[-1], strict=True):
-                        self.assertEqual(phase.session.scoped_permissions.get_current_with_event_revision(
-                            **asdict(grant)), expected)
+                        self.assertEqual(
+                            phase.session.scoped_permissions.get_current_with_event_revision(
+                                **asdict(grant)
+                            ),
+                            expected,
+                        )
                 report = meter.report()
                 self.assertTrue(report["valid"])
                 self.assertEqual(report["windows"][label]["product"]["execute"], 1)
-                self.assertEqual(report["windows"].get("individual", {}).get("product", {}).get("execute", 0), 0)
+                self.assertEqual(
+                    report["windows"].get("individual", {}).get("product", {}).get("execute", 0), 0
+                )
                 self.assertEqual(results[-1][-1], (None, None))
                 payloads = {"authority_grant_0_grant", "authority_grant_1_grant"}
                 self.assertEqual(set(acquired) & payloads, payloads if label == "cold" else set())
         self.assertEqual(results[0], results[1])
-        with self.provider.phase_session(expected_history=self.run_storage.history) as owner, owner.admitted_read() as (
-            session, _history
+        with (
+            self.provider.phase_session(expected_history=self.run_storage.history) as owner,
+            owner.admitted_read() as (session, _history),
         ):
             cursor = session.transactions._storage_phase.observation.cursor
-        with (self.provider.phase_session(expected_history=self.run_storage.history) as owner,
-              owner.admitted_read(runtime_hint=cursor) as (session, _history)):
+        with (
+            self.provider.phase_session(expected_history=self.run_storage.history) as owner,
+            owner.admitted_read(runtime_hint=cursor) as (session, _history),
+        ):
             heads = session.transactions._storage_phase.observation.grant_heads
             self.assertEqual({grant for grant, _ in heads}, set(grants[:2]))
             meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
             with meter.enabled(), meter.measure("selected_heads"):
-                self.assertEqual(session.scoped_permissions.get_current_set_with_event_revisions(
-                    grants=tuple(grants[:2])), results[0][:2])
-            self.assertFalse(any(row["method"] == "execute" and not row["driver_internal"]
-                                 for row in meter.calls))
+                self.assertEqual(
+                    session.scoped_permissions.get_current_set_with_event_revisions(
+                        grants=tuple(grants[:2])
+                    ),
+                    results[0][:2],
+                )
+            self.assertFalse(
+                any(
+                    row["method"] == "execute" and not row["driver_internal"] for row in meter.calls
+                )
+            )
         with self.provider.session() as writer, writer.transaction():
             writer._connection.execute(
                 "UPDATE scoped_permission_grants SET authority_scope_json=" + self.parameter,
                 ('{"provider_id":"fixture.changed"}',),
             )
-        with (self.provider.phase_session(expected_history=self.run_storage.history) as owner,
-              owner.admitted_read(runtime_hint=cursor) as (session, _history),
-              self.assertRaises(ScopedPermissionGrantReadError)):
-            session.scoped_permissions.get_current_set_with_event_revisions(grants=tuple(grants[:2]))
-        with (self.assertRaises(ScopedPermissionGrantReadError),
-              self.run_storage.read("fixture_changed_grants") as phase):
-            phase.session.scoped_permissions.get_current_set_with_event_revisions(grants=tuple(grants))
+        with (
+            self.provider.phase_session(expected_history=self.run_storage.history) as owner,
+            owner.admitted_read(runtime_hint=cursor) as (session, _history),
+            self.assertRaises(ScopedPermissionGrantReadError),
+        ):
+            session.scoped_permissions.get_current_set_with_event_revisions(
+                grants=tuple(grants[:2])
+            )
+        with (
+            self.assertRaises(ScopedPermissionGrantReadError),
+            self.run_storage.read("fixture_changed_grants") as phase,
+        ):
+            phase.session.scoped_permissions.get_current_set_with_event_revisions(
+                grants=tuple(grants)
+            )
 
 
 class ToolInvocationHistoryReuseTests(unittest.TestCase):
@@ -198,8 +242,10 @@ class ToolInvocationHistoryReuseTests(unittest.TestCase):
         )
         malformed["dispatched_at"] = "invalid-timestamp"
         # Simulate damaged canonical history beyond the normal append-time guard.
-        with (patch.object(event_store, "project_resource_event", return_value=None),
-              self.f.transactions.transaction()):
+        with (
+            patch.object(event_store, "project_resource_event", return_value=None),
+            self.f.transactions.transaction(),
+        ):
             self.f.events.append(
                 event_type=TOOL_INVOCATION_DISPATCH_EVENT,
                 source=TOOL_INVOCATION_EVENT_SOURCE,
@@ -288,8 +334,10 @@ class ToolInvocationHistoryReuseTests(unittest.TestCase):
         dispatched = self.f.journal.mark_dispatch_started(self.seal)
         self.store.get(self.identity)
         # Simulate damaged canonical history beyond the normal append-time guard.
-        with (patch.object(event_store, "project_resource_event", return_value=None),
-              self.f.transactions.transaction()):
+        with (
+            patch.object(event_store, "project_resource_event", return_value=None),
+            self.f.transactions.transaction(),
+        ):
             self.f.events.append(
                 event_type=TOOL_INVOCATION_DISPATCH_EVENT,
                 source=TOOL_INVOCATION_EVENT_SOURCE,
@@ -363,9 +411,7 @@ class DerivedToolInvocationHistoryReuseTests(unittest.TestCase):
         identity = record.reservation.payload["invocation_id"]
         self.assertEqual(store.get(identity), record)
         self.assertEqual(store.get(identity), record)
-        f.connection.execute(
-            "DELETE FROM branes WHERE id = ?", (consent.payload["consent_id"],)
-        )
+        f.connection.execute("DELETE FROM branes WHERE id = ?", (consent.payload["consent_id"],))
         with self.assertRaises(RememberedToolApprovalUnavailable):
             store.get(identity)
 
@@ -389,7 +435,9 @@ class SelectedInvocationReceiptTests(unittest.TestCase):
         self.identity = self.record.reservation.payload["invocation_id"]
         self.connection = connect_existing_database(database_path(self.owner.home))
         self.addCleanup(self.connection.close)
-        self.store = SQLiteToolInvocationStore(self.connection, transactions=SQLiteUnitOfWork(self.connection))
+        self.store = SQLiteToolInvocationStore(
+            self.connection, transactions=SQLiteUnitOfWork(self.connection)
+        )
 
     def test_native_receipt_acquires_lineage_and_all_dependencies_in_one_read(self):
         statements = []
@@ -416,8 +464,12 @@ class SelectedInvocationReceiptTests(unittest.TestCase):
             dispatched = self.owner.journal.mark_dispatch_started(self.seal)
         self.assertEqual(self.store.get(self.identity), dispatched)
         self.assertEqual(len([roles for roles in reads if "ir_live_parent" in roles]), 1)
-        self.assertTrue(any({"ir_live_parent", "inv_read_invocation", "inv_read_approval"} <= roles
-                            for roles in reads))
+        self.assertTrue(
+            any(
+                {"ir_live_parent", "inv_read_invocation", "inv_read_approval"} <= roles
+                for roles in reads
+            )
+        )
 
     def test_caught_projection_failure_cannot_commit_a_fixed_dispatch_prefix(self):
         from branespace.data_layer.sqlite.substrate.events import store as events
@@ -425,9 +477,15 @@ class SelectedInvocationReceiptTests(unittest.TestCase):
         from branespace.kernel.ports.tools.invocation_commands import ToolInvocationDispatchCommand
 
         before = self.owner.event_rows()
-        command = ToolInvocationDispatchCommand.capture(self.owner.history, self.record,
-            dispatched_at=self.record.reservation.payload["issued_at"])
-        original_project, original_append = events.project_resource_event, events.SQLiteEventStore.append
+        command = ToolInvocationDispatchCommand.capture(
+            self.owner.history,
+            self.record,
+            dispatched_at=self.record.reservation.payload["issued_at"],
+        )
+        original_project, original_append = (
+            events.project_resource_event,
+            events.SQLiteEventStore.append,
+        )
         captured = []
 
         def project(connection, event, **options):
@@ -442,11 +500,13 @@ class SelectedInvocationReceiptTests(unittest.TestCase):
             except RuntimeError:
                 return captured[-1]
 
-        with (patch.object(events, "project_resource_event", project),
-              patch.object(events.SQLiteEventStore, "append", swallow),
-              self.assertRaises(TransactionScopeError),
-              self.owner.run_storage.write("fixture_caught_projection") as phase,
-              self.assertRaises(TransactionScopeError)):
+        with (
+            patch.object(events, "project_resource_event", project),
+            patch.object(events.SQLiteEventStore, "append", swallow),
+            self.assertRaises(TransactionScopeError),
+            self.owner.run_storage.write("fixture_caught_projection") as phase,
+            self.assertRaises(TransactionScopeError),
+        ):
             phase.session.tool_invocations.apply_command(command, scope=phase.scope)
         self.assertEqual(len(captured), 1)
         self.assertEqual(self.owner.event_rows(), before)
@@ -456,26 +516,33 @@ class SelectedInvocationReceiptTests(unittest.TestCase):
         event = self.owner.event_rows()[0]
         self.connection.execute(
             "INSERT INTO relation_participants(relation_id,role,target_type,target_id,position) "
-            "VALUES(?, 'extra', 'event', ?, 7)", (self.identity, event.id),
+            "VALUES(?, 'extra', 'event', ?, 7)",
+            (self.identity, event.id),
         )
         with self.assertRaises(ToolInvocationPersistenceError):
             self.store.get(self.identity)
 
     def test_joint_receipt_rejects_each_changed_dependency(self):
         changes = (
-            ("UPDATE agent_tool_operation_approvals SET record_digest=? WHERE approval_id=?",
-             ("sha256:" + "f" * 64, self.record.reservation.approval.payload["approval_id"])),
+            (
+                "UPDATE agent_tool_operation_approvals SET record_digest=? WHERE approval_id=?",
+                ("sha256:" + "f" * 64, self.record.reservation.approval.payload["approval_id"]),
+            ),
             ("UPDATE moves SET state='completed' WHERE id=?", (self.record.move.id,)),
             ("DELETE FROM relation_participants WHERE relation_id=?", (self.identity,)),
-            ("UPDATE branes SET brane_type='fixture.changed' WHERE id=?",
-             (self.record.reservation.approval.payload["approval_id"],)),
+            (
+                "UPDATE branes SET brane_type='fixture.changed' WHERE id=?",
+                (self.record.reservation.approval.payload["approval_id"],),
+            ),
         )
         for sql, parameters in changes:
             with self.subTest(sql=sql):
                 self.connection.execute("SAVEPOINT corrupt_receipt")
                 try:
                     self.connection.execute(sql, parameters)
-                    with self.assertRaises((ToolInvocationPersistenceError, ToolApprovalPersistenceError)):
+                    with self.assertRaises(
+                        (ToolInvocationPersistenceError, ToolApprovalPersistenceError)
+                    ):
                         self.store.get(self.identity)
                 finally:
                     self.connection.execute("ROLLBACK TO SAVEPOINT corrupt_receipt")
@@ -510,11 +577,15 @@ class PendingReviewRawInputsTests(unittest.TestCase):
                 meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
                 with meter.enabled(), meter.measure("ordinal"):
                     self.assertEqual(self.available(phase.session.tool_invocations), prior + 1)
-                self.assertEqual(meter.report()["windows"]["ordinal"]["product"]["execute"], 1 + bool(prior))
+                self.assertEqual(
+                    meter.report()["windows"]["ordinal"]["product"]["execute"], 1 + bool(prior)
+                )
             if prior < 2:
                 seal = self.f.reserve()
                 self.f.journal.mark_dispatch_started(seal)
-                self.f.journal.settle(seal, observation=self.f.observation(success=True), result_bytes=0)
+                self.f.journal.settle(
+                    seal, observation=self.f.observation(success=True), result_bytes=0
+                )
                 self.f.next_proposal()
 
     def test_proposal_history_and_grants_share_one_query_and_decode_in_order(self):
@@ -523,10 +594,16 @@ class PendingReviewRawInputsTests(unittest.TestCase):
         )
 
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-        with (self.f.run_storage.read("fixture.pending.combined") as phase, self.inputs(phase) as inputs,
-              meter.enabled(), meter.measure("pending")):
+        with (
+            self.f.run_storage.read("fixture.pending.combined") as phase,
+            self.inputs(phase) as inputs,
+            meter.enabled(),
+            meter.measure("pending"),
+        ):
             self.assertEqual(self.available(phase.session.tool_invocations), 1)
-            rows = phase.session.scoped_permissions.get_current_set_with_event_revisions(grants=inputs.grants)
+            rows = phase.session.scoped_permissions.get_current_set_with_event_revisions(
+                grants=inputs.grants
+            )
             self.assertEqual(rows, ((None, None),))
             self.assertEqual(self.available(phase.session.tool_invocations), 1)
         self.assertEqual(meter.report()["windows"]["pending"]["product"]["execute"], 1)
@@ -537,38 +614,61 @@ class PendingReviewRawInputsTests(unittest.TestCase):
         from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 
         if grants is None:
-            grants = (ScopedPermissionGrant(
-                "fixture.agent", "model.infer", RiskClass.HIGH, "fixture.pending.v1", "sha256:" + "0" * 64,
-            ),)
+            grants = (
+                ScopedPermissionGrant(
+                    "fixture.agent",
+                    "model.infer",
+                    RiskClass.HIGH,
+                    "fixture.pending.v1",
+                    "sha256:" + "0" * 64,
+                ),
+            )
         cursor = phase.session.transactions._storage_phase.observation.cursor
         with phase.session.pending_tool_approval_inputs(
-            scope=phase.scope, job_id=self.f.parents["job_id"], run_id=self.f.parents["run_id"],
-            profile_cursor=cursor, runtime_cursor=cursor, grants=grants,
+            scope=phase.scope,
+            job_id=self.f.parents["job_id"],
+            run_id=self.f.parents["run_id"],
+            profile_cursor=cursor,
+            runtime_cursor=cursor,
+            grants=grants,
         ) as inputs:
             yield inputs
 
     def available(self, store):
         value = self.f.prepared.payload
         return store.available_call_ordinal(
-            **{name: value[name] for name in (
-                "job_id", "run_id", "worker_generation", "source_model_move_id", "proposal_id",
-            )},
-            binding_digest=self.f.bindings.bindings[0].digest, limits=self.f.limits,
-            argument_bytes=len(fixture.canonical_json_bytes(fixture.ARGUMENTS)), result_limit_bytes=65_536,
+            **{
+                name: value[name]
+                for name in (
+                    "job_id",
+                    "run_id",
+                    "worker_generation",
+                    "source_model_move_id",
+                    "proposal_id",
+                )
+            },
+            binding_digest=self.f.bindings.bindings[0].digest,
+            limits=self.f.limits,
+            argument_bytes=len(fixture.canonical_json_bytes(fixture.ARGUMENTS)),
+            result_limit_bytes=65_536,
         )
 
     def test_unsettled_history_refuses_before_malformed_later_parent(self):
         self.f.reserve()
         # Valid SQL JSON can still violate the original duplicate-key decoder.
         # The earlier unsettled invocation must remain the first refusal.
-        self.f.connection.execute("UPDATE jobs SET payload_json=? WHERE id=?",
-                                  ('{"duplicate":1,"duplicate":2}', self.f.parents["job_id"]))
+        self.f.connection.execute(
+            "UPDATE jobs SET payload_json=? WHERE id=?",
+            ('{"duplicate":1,"duplicate":2}', self.f.parents["job_id"]),
+        )
         expected = "tool_run_budget_binding_changed"
         with self.assertRaisesRegex(ToolInvocationPersistenceError, expected):
             self.f.available_call_ordinal()
-        with (self.assertRaisesRegex(ToolInvocationPersistenceError, expected),
-              self.f.run_storage.write("fixture.pending.history") as phase,
-              self.inputs(phase) as inputs):
+        with (
+            self.assertRaisesRegex(ToolInvocationPersistenceError, expected),
+            self.f.run_storage.write("fixture.pending.history") as phase,
+            self.inputs(phase) as inputs,
+        ):
             self.assertIsNotNone(inputs)
             self.available(phase.session.tool_invocations)
 
@@ -578,16 +678,27 @@ class PendingReviewRawInputsTests(unittest.TestCase):
         with self.f.transactions.transaction() as scope:
             for _ in range(65):
                 move = self.f.runtime.create_move_in_current_transaction(
-                    scope=scope, run_id=self.f.parents["run_id"], move_type="agent.run.model_inference.v1",
-                    payload={"schema_version": 1}, actor_id="fixture.operator",
+                    scope=scope,
+                    run_id=self.f.parents["run_id"],
+                    move_type="agent.run.model_inference.v1",
+                    payload={"schema_version": 1},
+                    actor_id="fixture.operator",
                 )
                 for state in (MoveState.RUNNING, MoveState.COMPLETED):
                     self.f.runtime.transition_move_in_current_transaction(
-                        scope=scope, move_id=move.id, state=state, actor_id="fixture.operator",
+                        scope=scope,
+                        move_id=move.id,
+                        state=state,
+                        actor_id="fixture.operator",
                     )
-        self.f.prepared = ToolOperationApproval(self.f.prepared.payload | {"source_model_move_id": move.id})
+        self.f.prepared = ToolOperationApproval(
+            self.f.prepared.payload | {"source_model_move_id": move.id}
+        )
         expected = self.f.available_call_ordinal()
-        with self.f.run_storage.write("fixture.pending.long_prefix") as phase, self.inputs(phase) as inputs:
+        with (
+            self.f.run_storage.write("fixture.pending.long_prefix") as phase,
+            self.inputs(phase) as inputs,
+        ):
             self.assertIsNotNone(inputs)
             self.assertEqual(self.available(phase.session.tool_invocations), expected)
             self.assertEqual(len(inputs.history.moves()), 66)
@@ -608,42 +719,65 @@ class PendingReviewRawInputsTests(unittest.TestCase):
         grants = []
         with self.f.provider.session() as writer:
             service = ScopedPermissionGrantService(
-                grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+                grants=writer.scoped_permissions,
+                events=writer.events,
+                transactions=writer,
             )
             for name in ("first", "later"):
                 payload = {"fixture": name}
-                grants.append(service.grant(
-                    caller_plugin_id="fixture.agent", capability_name="model.infer", risk_class=RiskClass.HIGH,
-                    authority_scope_schema_id="fixture.pending.v1", authority_scope=payload,
-                    authority_scope_digest=scoped_authority_scope_digest(payload), actor_id="fixture.operator",
-                ).to_grant())
+                grants.append(
+                    service.grant(
+                        caller_plugin_id="fixture.agent",
+                        capability_name="model.infer",
+                        risk_class=RiskClass.HIGH,
+                        authority_scope_schema_id="fixture.pending.v1",
+                        authority_scope=payload,
+                        authority_scope_digest=scoped_authority_scope_digest(payload),
+                        actor_id="fixture.operator",
+                    ).to_grant()
+                )
             service.revoke(**asdict(grants[0]), actor_id="fixture.operator")
         self.f.connection.execute(
             "UPDATE scoped_permission_grants SET authority_scope_json=? WHERE authority_scope_digest=?",
             ('{"duplicate":1,"duplicate":2}', grants[1].authority_scope_digest),
         )
-        with self.f.run_storage.write("fixture.pending.first_grant") as phase, self.inputs(
-            phase, grants=tuple(grants),
-        ) as inputs:
+        with (
+            self.f.run_storage.write("fixture.pending.first_grant") as phase,
+            self.inputs(
+                phase,
+                grants=tuple(grants),
+            ) as inputs,
+        ):
             self.assertIsNotNone(inputs)
-            ((record, _),) = phase.session.scoped_permissions.get_current_set_with_event_revisions(grants=(grants[0],))
+            ((record, _),) = phase.session.scoped_permissions.get_current_set_with_event_revisions(
+                grants=(grants[0],)
+            )
             self.assertIs(record.status, ScopedPermissionGrantStatus.REVOKED)
-        with (self.assertRaises(ScopedPermissionGrantReadError),
-              self.f.run_storage.write("fixture.pending.later_grant") as phase,
-              self.inputs(phase, grants=tuple(grants)) as inputs):
+        with (
+            self.assertRaises(ScopedPermissionGrantReadError),
+            self.f.run_storage.write("fixture.pending.later_grant") as phase,
+            self.inputs(phase, grants=tuple(grants)) as inputs,
+        ):
             self.assertIsNotNone(inputs)
-            phase.session.scoped_permissions.get_current_set_with_event_revisions(grants=(grants[1],))
+            phase.session.scoped_permissions.get_current_set_with_event_revisions(
+                grants=(grants[1],)
+            )
 
     def test_savepoint_rollback_cannot_release_pending_inputs(self):
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
         before = self.f.events.list_events()
-        with (self.assertRaises(TransactionScopeError), self.f.run_storage.write("fixture.pending.mutation") as phase,
-              self.inputs(phase) as inputs):
+        with (
+            self.assertRaises(TransactionScopeError),
+            self.f.run_storage.write("fixture.pending.mutation") as phase,
+            self.inputs(phase) as inputs,
+        ):
             self.assertIsNotNone(inputs)
             self.assertEqual(self.available(phase.session.tool_invocations), 1)
             phase.session._connection.execute("SAVEPOINT pending_mutation")
-            phase.session.events.append(event_type="fixture.pending", source="fixture", payload={}, actor_id=None)
+            phase.session.events.append(
+                event_type="fixture.pending", source="fixture", payload={}, actor_id=None
+            )
             phase.session._connection.execute("ROLLBACK TO pending_mutation")
             phase.session._connection.execute("RELEASE pending_mutation")
         self.assertEqual(self.f.events.list_events(), before)
@@ -658,10 +792,15 @@ class PendingReviewRawInputsTests(unittest.TestCase):
             raw = SQLiteRuntimeStore(phase.session._connection)
             self.assertFalse(hasattr(raw, "_transactions"))
             commands = ObservedRuntimeCommands(
-                runtime=raw, events=phase.session.events, transactions=phase.session.transactions,
+                runtime=raw,
+                events=phase.session.events,
+                transactions=phase.session.transactions,
             )
             job = commands.create_job_in_current_transaction(
-                scope=phase.scope, job_type="fixture.pending", payload={}, actor_id="fixture.operator",
+                scope=phase.scope,
+                job_type="fixture.pending",
+                payload={},
+                actor_id="fixture.operator",
             )
             self.assertEqual(raw.get_job(job.id), job)
 
@@ -676,8 +815,10 @@ class PendingReviewRawInputsTests(unittest.TestCase):
             calls.append(True)
             raise ValueError("fixture snapshot refused")
 
-        with (self.assertRaises(ProfilePreparationChangesUnavailable),
-              self.f.run_storage.write("fixture.pending.custom_snapshot") as phase):
+        with (
+            self.assertRaises(ProfilePreparationChangesUnavailable),
+            self.f.run_storage.write("fixture.pending.custom_snapshot") as phase,
+        ):
             phase.session.preparation_changes._is_snapshot_active = refused
             with self.inputs(phase) as inputs:
                 self.assertIsNone(inputs)
@@ -691,8 +832,10 @@ class PendingReviewRawInputsTests(unittest.TestCase):
         connection = sqlite3.connect(":memory:")
         foreign = SQLiteRuntimeStore(connection)
         connection.close()
-        with (self.assertRaises(ToolInvocationPersistenceError),
-              self.f.run_storage.write("fixture.pending.foreign") as phase):
+        with (
+            self.assertRaises(ToolInvocationPersistenceError),
+            self.f.run_storage.write("fixture.pending.foreign") as phase,
+        ):
             store = phase.session.tool_invocations
             store._runtime.list_moves_for_run = foreign.list_moves_for_run
             with self.inputs(phase) as inputs:
@@ -702,14 +845,25 @@ class PendingReviewRawInputsTests(unittest.TestCase):
     def test_later_phase_does_not_reuse_an_earlier_parent(self):
         from branespace.kernel.domain.extensions.runtime import JobState
 
-        with self.f.run_storage.write("fixture.pending.before") as phase, self.inputs(phase) as inputs:
+        with (
+            self.f.run_storage.write("fixture.pending.before") as phase,
+            self.inputs(phase) as inputs,
+        ):
             self.assertIsNotNone(inputs)
             self.assertEqual(self.available(phase.session.tool_invocations), 1)
         with self.f.transactions.transaction() as scope:
             self.f.runtime.transition_job_in_current_transaction(
-                scope=scope, job_id=self.f.parents["job_id"], state=JobState.CANCELLED, actor_id="fixture.operator",
+                scope=scope,
+                job_id=self.f.parents["job_id"],
+                state=JobState.CANCELLED,
+                actor_id="fixture.operator",
             )
-        with (self.assertRaisesRegex(ToolInvocationPersistenceError, "tool_invocation_parent_not_live"),
-              self.f.run_storage.write("fixture.pending.after") as phase, self.inputs(phase) as inputs):
+        with (
+            self.assertRaisesRegex(
+                ToolInvocationPersistenceError, "tool_invocation_parent_not_live"
+            ),
+            self.f.run_storage.write("fixture.pending.after") as phase,
+            self.inputs(phase) as inputs,
+        ):
             self.assertIsNotNone(inputs)
             self.available(phase.session.tool_invocations)

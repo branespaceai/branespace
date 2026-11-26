@@ -283,8 +283,9 @@ class ConversationEventStore(EventAppender, Protocol):
 
     def list_events(self) -> tuple[Event, ...]: ...
 
-    def read_context_record_window(self, *, namespace: str, event_type: str,
-                                   before_sequence: int | None = None) -> tuple[Event, ...]:
+    def read_context_record_window(
+        self, *, namespace: str, event_type: str, before_sequence: int | None = None
+    ) -> tuple[Event, ...]:
         """At most 33 newest canonical generation/selection records in this snapshot.
 
         Namespace is only a metadata selector. Readers verify complete ancestry;
@@ -321,7 +322,10 @@ class ConversationEventStore(EventAppender, Protocol):
 
 
 class ConversationStorageSession(
-    ContextStorageSession, FunctionToolModelSettlementWriter, _RelevanceSessionFacts, Protocol,
+    ContextStorageSession,
+    FunctionToolModelSettlementWriter,
+    _RelevanceSessionFacts,
+    Protocol,
 ):
     def read_browser_binding(self, binding_id: str) -> LocalShellBrowserBinding | None:
         """Canonical local-browser binding in this operation's admitted read or writer."""
@@ -407,7 +411,10 @@ class ConversationStorageSession(
         ...
 
     def memory_participant_facts(
-        self, request: MemoryParticipantFactsRequest, *, scope: TransactionScope | None = None,
+        self,
+        request: MemoryParticipantFactsRequest,
+        *,
+        scope: TransactionScope | None = None,
     ) -> MemoryParticipantFacts:
         """Read raw facts inside this admitted read or exact serialized writer.
 
@@ -541,8 +548,13 @@ class ConversationStorageSession(
         ...
 
     def prepare_sequential_terminal(
-        self, *, job_id: str, run_id: str, delegation_id: str,
-        expected_move_count: int, scope: TransactionScope,
+        self,
+        *,
+        job_id: str,
+        run_id: str,
+        delegation_id: str,
+        expected_move_count: int,
+        scope: TransactionScope,
     ) -> SequentialRunTerminalFacts:
         """Acquire bounded terminal roots once in the original serialized writer.
 
@@ -556,7 +568,10 @@ class ConversationStorageSession(
         return NotImplemented
 
     def apply_sequential_terminal(
-        self, command: SequentialRunTerminalCommand, *, scope: TransactionScope,
+        self,
+        command: SequentialRunTerminalCommand,
+        *,
+        scope: TransactionScope,
     ) -> SequentialRunTerminalResult:
         """Apply fixed terminal writes in the original admitted writer.
 
@@ -566,13 +581,21 @@ class ConversationStorageSession(
         ...
 
     def prepare_function_tool_model_start(
-        self, *, job_id: str, run_id: str, delegation_id: str, scope: TransactionScope,
+        self,
+        *,
+        job_id: str,
+        run_id: str,
+        delegation_id: str,
+        scope: TransactionScope,
     ) -> FunctionToolModelStartFacts:
         """Acquire claim facts once inside their original serialized writer."""
         ...
 
     def apply_function_tool_model_start(
-        self, command: FunctionToolModelStartCommand, *, scope: TransactionScope,
+        self,
+        command: FunctionToolModelStartCommand,
+        *,
+        scope: TransactionScope,
     ) -> FunctionToolModelStartResult:
         """Apply one fixed model start under this exact original admitted writer.
 
@@ -583,7 +606,10 @@ class ConversationStorageSession(
         ...
 
     def apply_function_tool_native_start(
-        self, command: FunctionToolNativeStartCommand, *, scope: TransactionScope,
+        self,
+        command: FunctionToolNativeStartCommand,
+        *,
+        scope: TransactionScope,
     ) -> FunctionToolNativeStartResult:
         """Fixed Web/Image intent tail; provisional until owner cleanup and readback.
 
@@ -593,7 +619,10 @@ class ConversationStorageSession(
         ...
 
     def inspect_model_move_receipt(
-        self, request: ModelMoveReceiptRequest, *, scope: TransactionScope,
+        self,
+        request: ModelMoveReceiptRequest,
+        *,
+        scope: TransactionScope,
     ) -> ModelMoveReceiptFacts:
         """Inspect exact receipt facts inside this writer without another acquisition.
 
@@ -621,7 +650,6 @@ class ConversationStorageSession(
         """
         return None
 
-
     def pending_tool_approval_inputs(self, *, scope: TransactionScope | None, **selectors):
         """Optional raw inputs for an exact host review; omitted readers stay ordinary."""
         return NotImplemented
@@ -631,7 +659,10 @@ class ConversationStorageSession(
         ...
 
     def read_function_tool_invocation_currentness(
-        self, request: FunctionToolInvocationCurrentnessRequest, *, scope: TransactionScope | None,
+        self,
+        request: FunctionToolInvocationCurrentnessRequest,
+        *,
+        scope: TransactionScope | None,
         checkpoint: object | None = None,
     ) -> FunctionToolInvocationCurrentnessFacts:
         """Read fresh parent/turn facts in this exact admitted read or writer phase.
@@ -650,17 +681,29 @@ class ToolReadbackPhase(Protocol):
     """Optional tool operations of the selected storage phase owner."""
 
     def select_tool_readback(
-        self, *, grants: tuple[ScopedPermissionGrant, ...], catalog: tuple[str, str] | None,
-        invocation_id: str | None = None, approval_id: str | None = None,
+        self,
+        *,
+        grants: tuple[ScopedPermissionGrant, ...],
+        catalog: tuple[str, str] | None,
+        invocation_id: str | None = None,
+        approval_id: str | None = None,
     ) -> None: ...
 
     def admitted_readback_transaction(
-        self, *, invocation_id: str | None = None, grants: tuple[ScopedPermissionGrant, ...] = (),
-        catalog: tuple[str, str] | None = None, runtime_hint: ProfilePreparationChangeCursor | None = None,
+        self,
+        *,
+        invocation_id: str | None = None,
+        grants: tuple[ScopedPermissionGrant, ...] = (),
+        catalog: tuple[str, str] | None = None,
+        runtime_hint: ProfilePreparationChangeCursor | None = None,
         profile_hint: ProfilePreparationChangeCursor | None = None,
-    ) -> AbstractContextManager[tuple[ConversationStorageSession, TransactionScope, CoreHistoryAdmission]]: ...
+    ) -> AbstractContextManager[
+        tuple[ConversationStorageSession, TransactionScope, CoreHistoryAdmission]
+    ]: ...
 
-    def supports_stable_reads(self, session: ConversationStorageSession, scope: TransactionScope | None) -> bool:
+    def supports_stable_reads(
+        self, session: ConversationStorageSession, scope: TransactionScope | None
+    ) -> bool:
         """True only for this owner's live snapshot or writer with proven exclusion."""
         ...
 
@@ -702,7 +745,10 @@ class ConversationStorageProvider(MemoryCurrentnessStorageProvider, Protocol):
         ...
 
     def record_context_progress(
-        self, command: ContextProgressCommand, *, expected_history: CoreHistoryAdmission | None = None
+        self,
+        command: ContextProgressCommand,
+        *,
+        expected_history: CoreHistoryAdmission | None = None,
     ) -> CompactionProgress:
         """Validate current private ownership and atomically persist canonical progress.
 
@@ -743,13 +789,15 @@ class ConversationStorageProvider(MemoryCurrentnessStorageProvider, Protocol):
         ...
 
     def execute_relevance_query_command(
-        self, command: QueryOperationCreation | QueryAuthorityBinding | QueryNonceConsumption,
+        self,
+        command: QueryOperationCreation | QueryAuthorityBinding | QueryNonceConsumption,
     ) -> RelevanceQueryOperationRecord:
         """Apply one audit transition and independently confirm its exact committed event."""
         ...
 
     def execute_projection_command(
-        self, command: ProjectionJobAcquisition | ProjectionReceiptSettlement,
+        self,
+        command: ProjectionJobAcquisition | ProjectionReceiptSettlement,
     ) -> RelevanceHostProjectionCoordinationRecord:
         """Apply an exact Job acquisition or receipt command; detach after cleanup."""
         ...
@@ -794,7 +842,9 @@ class ConversationStorageProvider(MemoryCurrentnessStorageProvider, Protocol):
         ...
 
     def projection_planning_currentness_facts(
-        self, request: ProjectionPlanningCurrentRequest, *,
+        self,
+        request: ProjectionPlanningCurrentRequest,
+        *,
         expected_fixed: ProjectionPlanningFixedFacts | None = None,
     ) -> ProjectionPlanningCurrentFacts:
         """Join raw planning facts and fresh source counts after exact comparison.
@@ -806,9 +856,9 @@ class ConversationStorageProvider(MemoryCurrentnessStorageProvider, Protocol):
         """
         ...
 
-
     def relevance_completed_focus_facts(
-        self, request: RelevanceCompletedFocusRequest,
+        self,
+        request: RelevanceCompletedFocusRequest,
     ) -> RelevanceCompletedFocusFacts:
         """Fresh private canonical proof before scalar source reads in one snapshot.
 
@@ -818,7 +868,8 @@ class ConversationStorageProvider(MemoryCurrentnessStorageProvider, Protocol):
         ...
 
     def relevance_query_authority_facts(
-        self, request: RelevanceQueryAuthorityRequest,
+        self,
+        request: RelevanceQueryAuthorityRequest,
     ) -> RelevanceQueryAuthorityFacts:
         """Read fresh private identity and exact scoped grant after closed native custody.
 
@@ -826,7 +877,6 @@ class ConversationStorageProvider(MemoryCurrentnessStorageProvider, Protocol):
         observation retains original history and canonical grant occurrence.
         """
         ...
-
 
     def permission_admission_facts(self, request: RuntimeAuthorityRequest) -> RuntimeAuthorityFacts:
         """Fresh ordinary grants and exact runtime/history admission, with closed custody.
@@ -856,11 +906,15 @@ class ConversationStorageProvider(MemoryCurrentnessStorageProvider, Protocol):
         """Return the runtime changes and optional complete change proof from one private read."""
         return NotImplemented
 
-    def personal_turn_view_facts(self, history, conversation_id, turn_id, profiles, *, include_progress=True):
+    def personal_turn_view_facts(
+        self, history, conversation_id, turn_id, profiles, *, include_progress=True
+    ):
         """Acquire the current local turn, private content graph and status in one snapshot."""
         return NotImplemented
 
-    def model_disclosure_facts(self, request: RuntimeAuthorityRequest, context: ContextCurrentnessRequest):
+    def model_disclosure_facts(
+        self, request: RuntimeAuthorityRequest, context: ContextCurrentnessRequest
+    ):
         """Acquire leaf authority and the selected Context graph at one disclosure."""
         return NotImplemented
 
@@ -904,7 +958,10 @@ class ConversationStorageProvider(MemoryCurrentnessStorageProvider, Protocol):
         ...
 
     def oauth_refresh_session(
-        self, *, readonly: bool = False, wait_for_locks: bool = True,
+        self,
+        *,
+        readonly: bool = False,
+        wait_for_locks: bool = True,
         expected_history: CoreHistoryAdmission | None = None,
     ) -> AbstractContextManager[object]:
         """Open a fixed refresh owner that never exposes generic participants.

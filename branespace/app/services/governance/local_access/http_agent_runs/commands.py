@@ -102,22 +102,37 @@ def invoke_agent_run_from_local_http(
 
     result = None
     with runtime_result_scope(
-        runtime_generation, owned=runtime_loading_result is None,
+        runtime_generation,
+        owned=runtime_loading_result is None,
         preserve_result=lambda: isinstance(result, LocalHttpAgentRunResult),
     ):
         result = _invoke_prepared_local_http_agent_run(
-            preparation=preparation, runtime_generation=runtime_generation,
-            authority_scope=authority_scope, agent_provider_id=agent_provider_id,
-            idempotency_key=idempotency_key, clock=clock, source_roots=source_roots,
-            vault=vault, activity_sink=activity_sink,
+            preparation=preparation,
+            runtime_generation=runtime_generation,
+            authority_scope=authority_scope,
+            agent_provider_id=agent_provider_id,
+            idempotency_key=idempotency_key,
+            clock=clock,
+            source_roots=source_roots,
+            vault=vault,
+            activity_sink=activity_sink,
             conversation_history_source=conversation_history_source,
         )
         return result
 
 
 def _invoke_prepared_local_http_agent_run(
-    *, preparation, runtime_generation, authority_scope, agent_provider_id,
-    idempotency_key, clock, source_roots, vault, activity_sink, conversation_history_source,
+    *,
+    preparation,
+    runtime_generation,
+    authority_scope,
+    agent_provider_id,
+    idempotency_key,
+    clock,
+    source_roots,
+    vault,
+    activity_sink,
+    conversation_history_source,
 ):
     scope = CommandIdempotencyScope(
         command_name=AGENT_RUN_INVOKE_COMMAND,

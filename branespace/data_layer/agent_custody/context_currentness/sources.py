@@ -49,11 +49,21 @@ def read_source_graphs(session, sources, *, conversation_id, adapter):
         # its ordinary path even when this prompt has already read the graph.
         # Only canonical graph rows are retained, never the owner's permission
         # decision or message bytes. Source/content validation remains outside.
-        facts = observed.read_in_session(session,
-            ("context.message_graphs", dialect, conversation_id, tuple(
-                (source.source_id, source.source_revision, source.start, source.end) for source in sources)),
+        facts = observed.read_in_session(
+            session,
+            (
+                "context.message_graphs",
+                dialect,
+                conversation_id,
+                tuple(
+                    (source.source_id, source.source_revision, source.start, source.end)
+                    for source in sources
+                ),
+            ),
             lambda: _read_source_graphs(session, sources, dialect=dialect),
-            dependency="history", retain=lambda _: len(sources) <= 4096)
+            dependency="history",
+            retain=lambda _: len(sources) <= 4096,
+        )
         return detached(facts)
     return _read_source_graphs(session, sources, dialect=dialect)
 
@@ -64,35 +74,61 @@ def read_source_material(session, sources, *, conversation_id, adapter, graph_re
     from branespace.kernel.domain.substrate.objects import ObjectId, verified_structured_content
 
     session.require_coherent_read()
-    if (type(sources) is not tuple or not 1 <= len(sources) <= 512
-            or type(conversation_id) is not str or len(conversation_id.encode()) > 4000
-            or any(type(span) is not ContextSourceSpan or max(len(span.source_id.encode()),
-                   len(span.source_revision.encode())) > 4000 for span in sources)
-            or getattr(session.context_message_graphs, "__func__", None) is not graph_reader
-            or _read is not _READ or not adapter.source_readers
-            or not native_readers_match((session.branes, session.events, session.relations),
-                                        adapter.source_readers, session._connection)
-            or not current_message_content(session, session.structured_content, dialect=adapter.dialect)):
+    if (
+        type(sources) is not tuple
+        or not 1 <= len(sources) <= 512
+        or type(conversation_id) is not str
+        or len(conversation_id.encode()) > 4000
+        or any(
+            type(span) is not ContextSourceSpan
+            or max(len(span.source_id.encode()), len(span.source_revision.encode())) > 4000
+            for span in sources
+        )
+        or getattr(session.context_message_graphs, "__func__", None) is not graph_reader
+        or _read is not _READ
+        or not adapter.source_readers
+        or not native_readers_match(
+            (session.branes, session.events, session.relations),
+            adapter.source_readers,
+            session._connection,
+        )
+        or not current_message_content(session, session.structured_content, dialect=adapter.dialect)
+    ):
         return NotImplemented
-    ctes, selected, _, parameters = source_graph_query(sources, adapter.dialect, include_bodies=True)
+    ctes, selected, _, parameters = source_graph_query(
+        sources, adapter.dialect, include_bodies=True
+    )
     query = "WITH " + ",".join(ctes) + " " + selected + " ORDER BY i.selector_index"
     from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
     from branespace.data_layer.transactions.phase import StorageObservationPhase
 
     phase = session.transactions._storage_phase
     acquisition = getattr(phase, "_context_publication", None)
-    current_writer = (type(phase) is StorageObservationPhase and phase.session is session and phase.scope is not None
-                      and acquisition is not None and fixed_writer_reads_excluded(session))
+    current_writer = (
+        type(phase) is StorageObservationPhase
+        and phase.session is session
+        and phase.scope is not None
+        and acquisition is not None
+        and fixed_writer_reads_excluded(session)
+    )
     cut = phase.read_checkpoint(phase.scope) if current_writer else None
-    records = _read(session._connection, query, parameters, dialect=adapter.dialect, bound=len(sources))
+    records = _read(
+        session._connection, query, parameters, dialect=adapter.dialect, bound=len(sources)
+    )
     graphs = decode_source_graphs(records, sources, adapter.dialect)
     if any(graph.message is None or graph.message.brane_type != "core.message" for graph in graphs):
         return graphs, None
-    if any(row["body_id"] != source.source_revision or row["body_text"] is None
-           for row, source in zip(records, sources, strict=True)):
+    if any(
+        row["body_id"] != source.source_revision or row["body_text"] is None
+        for row, source in zip(records, sources, strict=True)
+    ):
         return graphs, None
-    bodies = tuple(verified_structured_content(ObjectId(source.source_revision), row["body_size"], row["body_text"])
-                   for row, source in zip(records, sources, strict=True))
+    bodies = tuple(
+        verified_structured_content(
+            ObjectId(source.source_revision), row["body_size"], row["body_text"]
+        )
+        for row, source in zip(records, sources, strict=True)
+    )
     if current_writer:
         phase.require_read_unchanged(phase.scope, cut)
         known = getattr(phase, "_publication_source_rows", None)
@@ -140,7 +176,9 @@ def source_graph_query(sources, dialect, *, include_bodies=False):
     source_cte, source_parameters = selector_table(
         "sources",
         selected if include_bodies else [item[:2] for item in selected],
-        ("selector_index", "source_id", "object_id") if include_bodies else ("selector_index", "source_id"),
+        ("selector_index", "source_id", "object_id")
+        if include_bodies
+        else ("selector_index", "source_id"),
         dialect=dialect,
     )
     ctes.append(source_cte)
@@ -172,26 +210,36 @@ def source_graph_query(sources, dialect, *, include_bodies=False):
         # for every source; SQLite also repeated its per-source aggregate.
         # Join the message type here to keep malformed/non-message behavior
         # identical. Missing relations remain an empty set in the decoder.
-        ctes.append("source_graphs AS " + materialized + "(SELECT s.source_index,"
+        ctes.append(
+            "source_graphs AS "
+            + materialized
+            + "(SELECT s.source_index,"
             + packed_array(tuple(graph_fields), dialect=dialect)
-            + " AS source_relations FROM " + graph_source
+            + " AS source_relations FROM "
+            + graph_source
             + " JOIN rel_set_sources selected_source ON selected_source.selector_index=s.source_index"
             + " JOIN branes selected_message ON selected_message.id=selected_source.source_id"
-            + " AND selected_message.brane_type='core.message' GROUP BY s.source_index)")
+            + " AND selected_message.brane_type='core.message' GROUP BY s.source_index)"
+        )
         graphs = "g.source_relations"
         graph_join = " LEFT JOIN source_graphs g ON g.source_index=i.selector_index"
     else:
-        graphs = packed_rows(tuple(graph_fields), graph_source,
-            "b.brane_type='core.message' AND s.source_index=i.selector_index", dialect=dialect)
-    fields = [("selector_index", "i.selector_index"),
-              *(("message_" + name, "b." + name) for name in _BRANE),
-              *(("creation_" + name, "e." + name) for name in _EVENT),
-              ("source_relations", graphs)]
+        graphs = packed_rows(
+            tuple(graph_fields),
+            graph_source,
+            "b.brane_type='core.message' AND s.source_index=i.selector_index",
+            dialect=dialect,
+        )
+    fields = [
+        ("selector_index", "i.selector_index"),
+        *(("message_" + name, "b." + name) for name in _BRANE),
+        *(("creation_" + name, "e." + name) for name in _EVENT),
+        ("source_relations", graphs),
+    ]
     joins = (
         " FROM rel_set_sources i "
         "LEFT JOIN branes b ON b.id=i.source_id "
-        "LEFT JOIN events e ON e.id=b.source_event_id AND b.brane_type='core.message'"
-        + graph_join
+        "LEFT JOIN events e ON e.id=b.source_event_id AND b.brane_type='core.message'" + graph_join
     )
     if include_bodies:
         from branespace.data_layer.agent_custody.turns.graph import _Native
@@ -206,17 +254,29 @@ def source_graph_query(sources, dialect, *, include_bodies=False):
             " ON obj.object_id=ref.object_id"
         )
         parameters["source_body_schema"] = MESSAGE_CONTENT_SCHEMA_ID
-        length = {"sqlite": "length(CAST(obj.payload_text AS BLOB))", "postgresql": "octet_length(obj.payload_text)",
-                  "mysql": "OCTET_LENGTH(obj.payload_text)", "sqlserver": "DATALENGTH(obj.payload_text)",
-                  "oracle": "DBMS_LOB.GETLENGTH(obj.payload_text)"}[dialect]
+        length = {
+            "sqlite": "length(CAST(obj.payload_text AS BLOB))",
+            "postgresql": "octet_length(obj.payload_text)",
+            "mysql": "OCTET_LENGTH(obj.payload_text)",
+            "sqlserver": "DATALENGTH(obj.payload_text)",
+            "oracle": "DBMS_LOB.GETLENGTH(obj.payload_text)",
+        }[dialect]
         maximum = MAX_CONTENT_BATCH_ITEM_BYTES
         physical = maximum * (2 if dialect == "sqlserver" else 1)
         size = f"CASE WHEN {length} BETWEEN 0 AND {physical} THEN {length} ELSE {physical + 1} END"
         total_limit = 8 * 1024 * 1024 // (4 if dialect == "oracle" else 1)
-        fields.extend((("body_id", "obj.object_id"), ("body_size", "obj.size_bytes"),
-                       ("body_text", f"CASE WHEN obj.size_bytes BETWEEN 0 AND {maximum} "
-                                     f"AND {length}<={physical} AND SUM({size}) OVER ()<={total_limit} "
-                                     "THEN obj.payload_text END")))
+        fields.extend(
+            (
+                ("body_id", "obj.object_id"),
+                ("body_size", "obj.size_bytes"),
+                (
+                    "body_text",
+                    f"CASE WHEN obj.size_bytes BETWEEN 0 AND {maximum} "
+                    f"AND {length}<={physical} AND SUM({size}) OVER ()<={total_limit} "
+                    "THEN obj.payload_text END",
+                ),
+            )
+        )
     query = "SELECT " + ",".join(expr + " AS " + key for key, expr in fields) + joins
     return ctes, query, tuple(key for key, _ in fields), parameters
 

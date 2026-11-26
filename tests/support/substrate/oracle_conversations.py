@@ -25,11 +25,15 @@ class OracleConversationFixtureProvider:
             session.local_identity = session.identities
             session.runtime = OracleRuntimeStore(connection, transactions)
             session.brane_commands = ObservedBraneCommands(
-                branes=session.branes, relations=session.relations, events=session.events,
-                transactions=transactions, dialect="oracle",
+                branes=session.branes,
+                relations=session.relations,
+                events=session.events,
+                transactions=transactions,
+                dialect="oracle",
             )
             session.structured_content = OracleStructuredContentStore(
-                connection, transactions,
+                connection,
+                transactions,
                 require_readable=lambda: transactions.require_readable(connection),
             )
             session.conversations = OracleConversationMetadataStore(

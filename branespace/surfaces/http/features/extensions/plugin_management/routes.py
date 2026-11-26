@@ -170,7 +170,8 @@ async def put_plugin_settings(
             settings=replacement.settings,
             **(
                 {"expected_manifest_digest": replacement.expected_manifest_digest}
-                if replacement.expected_manifest_digest is not None else {}
+                if replacement.expected_manifest_digest is not None
+                else {}
             ),
         )
     except PluginSettingsRevisionConflict:
@@ -598,8 +599,11 @@ def _runtime_confirms_plugin_absent(services: HttpServices, plugin_id: str) -> b
         and runtime.activated_plugin_omitted_count == 0
         and runtime.activated_plugin_count == len(runtime.activated_plugins)
         and all(identity.plugin_id != plugin_id for identity in runtime.activated_plugins)
-        and all(result.state == "skipped_not_activated" for result in runtime.plugin_results
-                if result.plugin_id == plugin_id)
+        and all(
+            result.state == "skipped_not_activated"
+            for result in runtime.plugin_results
+            if result.plugin_id == plugin_id
+        )
     )
 
 

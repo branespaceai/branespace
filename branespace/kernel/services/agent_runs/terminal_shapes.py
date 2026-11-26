@@ -141,7 +141,9 @@ def _read_relation_facts(
     if evidence is None:
         found: dict[str, Relation] = {}
         try:
-            for page in agent_run_relation_windows(relations, sorted(targets), limit=_RELATION_READ_LIMIT):
+            for page in agent_run_relation_windows(
+                relations, sorted(targets), limit=_RELATION_READ_LIMIT
+            ):
                 for relation in page:
                     found[relation.id] = relation
         except BraneValidationError:
@@ -160,9 +162,11 @@ def _read_relation_facts(
                 raise _AgentRunFactReadUnavailable from exc
     else:
         candidates, all_events = evidence
-        relation_values = tuple(relation for relation in candidates
-                                if any((p.target_type.value, p.target_id) in targets
-                                       for p in relation.participants))
+        relation_values = tuple(
+            relation
+            for relation in candidates
+            if any((p.target_type.value, p.target_id) in targets for p in relation.participants)
+        )
         acquired = {event.id: event for event in all_events}
     source_events: list[Event] = []
     errors: list[str] = []

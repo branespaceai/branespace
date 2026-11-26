@@ -76,8 +76,12 @@ class ArtifactApprovalTerminalWaitTests(unittest.TestCase):
                 raise WebShellPresenterUnavailableError("fixture_binding_revoked")
             return original(**values)
 
-        with (patch.object(type(self.registry), "run_while_tool_operation_session_active", denied_at_delivery),
-              self.assertRaises(ComputerArtifactApprovalUnavailable)):
+        with (
+            patch.object(
+                type(self.registry), "run_while_tool_operation_session_active", denied_at_delivery
+            ),
+            self.assertRaises(ComputerArtifactApprovalUnavailable),
+        ):
             self.presenter.wait_for_approval(**self.selectors, after_revision=0, wait_ms=0)
 
     def during_wait(self, close):
@@ -156,11 +160,13 @@ class ArtifactApprovalTerminalWaitTests(unittest.TestCase):
             self.assertTrue(parked.wait(2))
             action()
 
-        with (ThreadPoolExecutor(max_workers=1) as pool,
-              patch.object(LocalStorageChanges, "_notify"),
-              patch.object(self.presenter._condition, "wait", wait),
-              patch.object(self.owner, "prepare", return_value=review),
-              patch.object(self.owner, "refresh", side_effect=checked) as reads):
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            patch.object(LocalStorageChanges, "_notify"),
+            patch.object(self.presenter._condition, "wait", wait),
+            patch.object(self.owner, "prepare", return_value=review),
+            patch.object(self.owner, "refresh", side_effect=checked) as reads,
+        ):
             future = pool.submit(browser)
             with self.assertRaises(ComputerArtifactApprovalUnavailable):
                 self.presenter.present()
@@ -174,8 +180,10 @@ class ArtifactApprovalTerminalWaitTests(unittest.TestCase):
 
         review, count = self.parked_owner(cancel)
         self.assertEqual(count, 2)
-        self.assertEqual(self.read_approval(review.approval.payload["approval_id"]).payload["state"],
-                         "invalidated")
+        self.assertEqual(
+            self.read_approval(review.approval.payload["approval_id"]).payload["state"],
+            "invalidated",
+        )
 
     def test_page_retirement_wakes_parked_owner_without_a_commit_notification(self):
         _, count = self.parked_owner(self.retire)
@@ -216,8 +224,9 @@ class ArtifactApprovalTerminalWaitTests(unittest.TestCase):
         with patch.object(self.owner, "prepare", prepare):
             review, count = self.parked_owner(start_expiry_clock)
         self.assertEqual(count, 2)
-        self.assertEqual(self.read_approval(review.approval.payload["approval_id"]).payload["state"],
-                         "expired")
+        self.assertEqual(
+            self.read_approval(review.approval.payload["approval_id"]).payload["state"], "expired"
+        )
 
     def _assert_run_wait_discards_refreshed_facts(self, *, failed_observation):
         from dataclasses import replace
@@ -252,8 +261,12 @@ class ArtifactApprovalTerminalWaitTests(unittest.TestCase):
         finally:
             selected.close()
         provider = replace(provider, expected_revision=revision)
-        connections = SQLiteConnectionOwner(provider.path, expected_identity=provider.expected_identity,
-            expected_revision=provider.expected_revision, expected_history=self.history)
+        connections = SQLiteConnectionOwner(
+            provider.path,
+            expected_identity=provider.expected_identity,
+            expected_revision=provider.expected_revision,
+            expected_history=self.history,
+        )
         self.addCleanup(connections.close)
         self.run_storage = RunStorage(replace(provider, connection_owner=connections), self.history)
         self.addCleanup(self.run_storage.close)
@@ -262,9 +275,13 @@ class ArtifactApprovalTerminalWaitTests(unittest.TestCase):
         self.presenter = ComputerArtifactApprovalPresenter(owner=self.owner)
         self.addCleanup(self.presenter.close)
         storage = self.run_storage
-        observed = self.enterContext(PreparationObservations(
-            provider=storage.provider, history=storage.history, require_local=lambda: None,
-        ))
+        observed = self.enterContext(
+            PreparationObservations(
+                provider=storage.provider,
+                history=storage.history,
+                require_local=lambda: None,
+            )
+        )
         self.enterContext(storage.observe_prompt(observed))
         review = fixture.ArtifactApprovalTests.prepare(self)
         refresh, entered = self.owner.refresh, []
@@ -272,8 +289,12 @@ class ArtifactApprovalTerminalWaitTests(unittest.TestCase):
         def warmed_refresh():
             result = refresh()
             with storage.read("fixture_artifact_wait_facts") as phase:
-                observed.read_in_session(phase.session, "catalog",
-                    phase.session.connections.list_records, dependency="catalog")
+                observed.read_in_session(
+                    phase.session,
+                    "catalog",
+                    phase.session.connections.list_records,
+                    dependency="catalog",
+                )
             self.assertTrue(observed._prompt_answers)
             if failed_observation:
                 raise ComputerArtifactApprovalObservationUnavailable("fixture_lost_read")
@@ -287,10 +308,12 @@ class ArtifactApprovalTerminalWaitTests(unittest.TestCase):
             entered.append(True)
             raise WaitObserved
 
-        with (patch.object(self.owner, "prepare", return_value=review),
-              patch.object(self.owner, "refresh", warmed_refresh),
-              patch.object(type(self.presenter._wake), "wait", wait),
-              self.assertRaises(WaitObserved)):
+        with (
+            patch.object(self.owner, "prepare", return_value=review),
+            patch.object(self.owner, "refresh", warmed_refresh),
+            patch.object(type(self.presenter._wake), "wait", wait),
+            self.assertRaises(WaitObserved),
+        ):
             self.presenter.present()
         self.assertEqual(entered, [True])
         observed.require_open()

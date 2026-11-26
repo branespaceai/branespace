@@ -103,9 +103,11 @@ class MySQLLocalShellBrowserBindingStore:
                 ) as (connection, transactions),
                 transactions.read_snapshot() if readonly else transactions.transaction() as scope,
             ):
-                admit = (require_current_session_admission
-                         if readonly and self._expected_revision is not None
-                         else require_session_admission)
+                admit = (
+                    require_current_session_admission
+                    if readonly and self._expected_revision is not None
+                    else require_session_admission
+                )
                 history = admit(
                     connection,
                     expected_store_id=self._expected_store_id,
@@ -320,8 +322,11 @@ def _verified_binding_by_column(connection, transactions, column, value):
         identity_value = facts[0].payload.get(identity_column)
         if type(identity_value) is not str:
             raise BindingProjectionError("browser-binding registration identity is invalid.")
-        canonical = (facts if (identity_column, identity_value) == (column, value) else
-                     _registered_candidates(connection, transactions, identity_column, identity_value))
+        canonical = (
+            facts
+            if (identity_column, identity_value) == (column, value)
+            else _registered_candidates(connection, transactions, identity_column, identity_value)
+        )
         if len(canonical) != 1 or canonical[0] != facts[0]:
             raise BindingProjectionError("browser-binding registration provenance is ambiguous.")
     revoked = native_rows(
@@ -360,8 +365,11 @@ def _verified_binding_by_column(connection, transactions, column, value):
         )
     except ValueError, TypeError, KeyError:
         raise BindingProjectionError("browser-binding canonical history is invalid.") from None
-    binding = (projected if (column, value) == ("binding_id", binding_id) else
-               _binding_by_column(connection, "binding_id", binding_id))
+    binding = (
+        projected
+        if (column, value) == ("binding_id", binding_id)
+        else _binding_by_column(connection, "binding_id", binding_id)
+    )
     if (
         binding is None
         or projected != binding

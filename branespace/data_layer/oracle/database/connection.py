@@ -252,7 +252,9 @@ _SUBSTRATE_TABLES = (
         "EVENT_TYPE_HEADS",
         "TURN_PROJECTION_CHANGES",
         "INPUT_PROJECTION_CHANGES",
-        "JOB_EVENT_HEADS", "AGENT_RELATION_TARGETS", "AGENT_JOB_INVOCATIONS",
+        "JOB_EVENT_HEADS",
+        "AGENT_RELATION_TARGETS",
+        "AGENT_JOB_INVOCATIONS",
         "NOTIFICATION_PROJECTION_STATE",
     }
 )
@@ -429,22 +431,29 @@ class OracleConnectionOwner:
             "oracle.operator" if destination.user == destination.namespace else "oracle.runtime"
         )
         self._closed_natives = set()
-        self.writer_admission = OracleWriterAdmission(service_seconds=_NATIVE_CALL_TIMEOUT_MS / 1000)
+        self.writer_admission = OracleWriterAdmission(
+            service_seconds=_NATIVE_CALL_TIMEOUT_MS / 1000
+        )
         self._owner = ConnectionOwner(
             binding=lambda: _resolve_binding(destination, (expected_revision, expected_history)),
             opener=self._open_transport,
             root_capacity=4,
             root_service_timeout=_NATIVE_CALL_TIMEOUT_MS / 1000,
-            storage_identity=(getattr(expected_revision, "identity", None)
-                              or getattr(expected_history, "identity", None)),
+            storage_identity=(
+                getattr(expected_revision, "identity", None)
+                or getattr(expected_history, "identity", None)
+            ),
         )
         self.fact_retention = self._owner.fact_retention
         self.changes = self._owner.changes
         self._structural_profile = None
         self._preparation = {}
         self._physical_profiles = {}
-        self._lifecycle_profile = (expected_revision is not None and not destination.proxy_user
-                                   and destination.user != destination.namespace)
+        self._lifecycle_profile = (
+            expected_revision is not None
+            and not destination.proxy_user
+            and destination.user != destination.namespace
+        )
         self._owner._structural_profile_owner = self
         if self._lifecycle_profile:
             self._owner._physical_profile_owner = self
@@ -498,14 +507,20 @@ class OracleConnectionOwner:
         generation = self.changes.structure_generation
         connection.call_timeout = _NATIVE_CALL_TIMEOUT_MS
         connection.autocommit = False
-        keys = tuple(_lock_id(self.destination.namespace, purpose) for purpose in ("initialization", "managed:barrier"))
+        keys = tuple(
+            _lock_id(self.destination.namespace, purpose)
+            for purpose in ("initialization", "managed:barrier")
+        )
         _acquire_preparation(connection, self.destination, keys)
         try:
             # This private physical connection has no session or callback yet.
             # Inspect table presence, history and guards in one read-only cut.
             with _snapshot(OracleUnitOfWork(connection)):
                 eligible, schema_revision = physical_runtime_profile(
-                    connection, self.destination, self._revision, self._history,
+                    connection,
+                    self.destination,
+                    self._revision,
+                    self._history,
                 )
         finally:
             _release_preparation(connection, keys)
@@ -519,8 +534,11 @@ class OracleConnectionOwner:
             connection._require_live()
         native = connection._lease.connection if type(connection) is LeaseConnection else connection
         profile = self._physical_profiles.get(id(native))
-        if (profile is None or profile[0] is not native
-                or profile[1] != self.changes.structure_generation):
+        if (
+            profile is None
+            or profile[0] is not native
+            or profile[1] != self.changes.structure_generation
+        ):
             return None
         return profile[2]
 
@@ -536,13 +554,20 @@ class OracleConnectionOwner:
             connection._require_live()
         native = connection._lease.connection if type(connection) is LeaseConnection else connection
         profile = self._physical_profiles.get(id(native))
-        if (profile is None or profile[0] is not native
-                or profile[1] != self.changes.structure_generation or (require_clock and not profile[2])
-                or type(revision) is not int or profile[3] != revision):
+        if (
+            profile is None
+            or profile[0] is not native
+            or profile[1] != self.changes.structure_generation
+            or (require_clock and not profile[2])
+            or type(revision) is not int
+            or profile[3] != revision
+        ):
             if type(connection) is LeaseConnection:
                 connection._lease.discard()
             self.changes.invalidate_structure()
-            raise TransactionScopeError("Oracle structural admission changed; reopen the physical connection.")
+            raise TransactionScopeError(
+                "Oracle structural admission changed; reopen the physical connection."
+            )
 
     @contextmanager
     def lease(self, *, readonly, confirmation=False, nonblocking=False):
@@ -552,7 +577,9 @@ class OracleConnectionOwner:
             ) as lease:
                 state = self._prepare_owned(lease)
                 if state is None:
-                    _prepare_connection(lease.connection, self.destination, required_tables=_SUBSTRATE_TABLES)
+                    _prepare_connection(
+                        lease.connection, self.destination, required_tables=_SUBSTRATE_TABLES
+                    )
                 try:
                     yield lease
                 finally:
@@ -564,7 +591,9 @@ class OracleConnectionOwner:
                             if not closed:
                                 _release_preparation(state["native"], state["keys"])
                             if state["joined"]:
-                                raise ConversationStorageError("Oracle preparation join escaped its owner.")
+                                raise ConversationStorageError(
+                                    "Oracle preparation join escaped its owner."
+                                )
                         except BaseException:
                             # Preserve any acknowledged writer result. The existing
                             # provider cleanup receipt withholds successful release.
@@ -631,7 +660,6 @@ class OracleConnectionOwner:
         self._structural_profile = None
         self._owner.close()
 
-
     def _prepare_owned(self, lease):
         """Borrow current maintenance custody; structure was audited at physical open."""
         from branespace.data_layer.oracle.database.locks import _lock_id
@@ -645,14 +673,22 @@ class OracleConnectionOwner:
             raise ConversationStorageError("Oracle preparation requires an idle native connection.")
         connection.call_timeout = _NATIVE_CALL_TIMEOUT_MS
         connection.autocommit = False
-        keys = tuple(_lock_id(destination.namespace, purpose)
-                     for purpose in ("initialization", "managed:barrier"))
+        keys = tuple(
+            _lock_id(destination.namespace, purpose)
+            for purpose in ("initialization", "managed:barrier")
+        )
         held = ()
         try:
             _acquire_preparation(connection, destination, keys)
             held = keys
-            state = dict(lease=lease, native=connection, thread=get_ident(), keys=keys,
-                         active=True, joined=set())
+            state = dict(
+                lease=lease,
+                native=connection,
+                thread=get_ident(),
+                keys=keys,
+                active=True,
+                joined=set(),
+            )
             self._preparation[lease] = state
             return state
         except BaseException:
@@ -691,17 +727,28 @@ def _verify_namespace(connection, destination, *, required_tables):
     ) != {"principal": destination.user, "proxy": destination.proxy_user}:
         raise ConversationStorageError("Oracle recovery proxy identity differs.")
     presence, parameters = _table_presence(required_tables, destination.namespace)
-    selected = row(connection, "SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS name,"
-                   + presence + " AS present FROM dual", parameters)
-    _require_namespace(destination.namespace, selected["name"], len(required_tables or ()), selected["present"])
+    selected = row(
+        connection,
+        "SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS name,"
+        + presence
+        + " AS present FROM dual",
+        parameters,
+    )
+    _require_namespace(
+        destination.namespace, selected["name"], len(required_tables or ()), selected["present"]
+    )
 
 
 def _table_presence(required_tables, namespace):
     if not required_tables:
         return "0", {}
     binds = {f"t{i}": table for i, table in enumerate(sorted(required_tables))}
-    return ("(SELECT COUNT(*) FROM all_tables WHERE owner=:owner AND table_name IN ("
-            + ",".join(":" + key for key in binds) + "))", binds | {"owner": namespace})
+    return (
+        "(SELECT COUNT(*) FROM all_tables WHERE owner=:owner AND table_name IN ("
+        + ",".join(":" + key for key in binds)
+        + "))",
+        binds | {"owner": namespace},
+    )
 
 
 def _require_namespace(expected, actual, count, present):
@@ -762,8 +809,11 @@ def open_connection(
                 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 
                 transactions = cleanup_receipt.transactions
-                if (type(transactions) is not OracleUnitOfWork or transactions._connection is not borrowed
-                        or getattr(transactions, "_unstarted_refusal", None) is not error):
+                if (
+                    type(transactions) is not OracleUnitOfWork
+                    or transactions._connection is not borrowed
+                    or getattr(transactions, "_unstarted_refusal", None) is not error
+                ):
                     raise
                 transactions._unstarted_refusal = None
                 completed, refusal = True, error
@@ -845,8 +895,11 @@ def _acquire_preparation(connection, destination, keys):
             try:
                 cursor.execute(sql, status | {"init_key": keys[0], "managed_key": keys[1]})
             finally:
-                held = tuple(key for name, key in zip(status, keys, strict=True)
-                             if status[name].getvalue() == 0)
+                held = tuple(
+                    key
+                    for name, key in zip(status, keys, strict=True)
+                    if status[name].getvalue() == 0
+                )
             if held != keys:
                 raise ConversationStorageError("Oracle preparation exclusion is unavailable.")
     except BaseException:
@@ -860,8 +913,13 @@ def _release_preparation(connection, keys):
         return
     with connection.cursor() as cursor:
         outputs = {f"r{index}": cursor.var(int) for index in range(len(keys))}
-        cursor.execute("BEGIN " + ''.join(
-            f":r{index}:=SYS.DBMS_LOCK.RELEASE(id=>:k{index});" for index in range(len(keys))
-        ) + " END;", outputs | {f"k{index}": key for index, key in enumerate(reversed(keys))})
+        cursor.execute(
+            "BEGIN "
+            + "".join(
+                f":r{index}:=SYS.DBMS_LOCK.RELEASE(id=>:k{index});" for index in range(len(keys))
+            )
+            + " END;",
+            outputs | {f"k{index}": key for index, key in enumerate(reversed(keys))},
+        )
         if any(value.getvalue() != 0 for value in outputs.values()):
             raise ConversationStorageError("Oracle preparation release is unconfirmed.")

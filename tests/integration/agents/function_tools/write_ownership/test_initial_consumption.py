@@ -55,9 +55,11 @@ class SQLiteInitialConsumptionOwnerTests(fixture.RemoteExecutionFixture, unittes
             with lease(lease_owner, *args, **kwargs) as handle:
                 yield handle
 
-        with (patch(test_live_owner._PRESENTER, return_value=True),
-              patch.object(consumption, check.__name__, checked),
-              patch.object(ConnectionOwner, "lease", counted)):
+        with (
+            patch(test_live_owner._PRESENTER, return_value=True),
+            patch.object(consumption, check.__name__, checked),
+            patch.object(ConnectionOwner, "lease", counted),
+        ):
             result = owner.present_and_consume()
         self.assertEqual(entered, [True])
         if result.custody is not None:
@@ -129,8 +131,12 @@ class SQLiteInitialConsumptionOwnerTests(fixture.RemoteExecutionFixture, unittes
             return sealed
 
         try:
-            with (patch(test_live_owner._PRESENTER, return_value=True),
-                  patch.object(test_live_owner.owners, "capture_function_tool_initial_authority", drift)):
+            with (
+                patch(test_live_owner._PRESENTER, return_value=True),
+                patch.object(
+                    test_live_owner.owners, "capture_function_tool_initial_authority", drift
+                ),
+            ):
                 result = owner.present_and_consume()
             self.assertEqual(reached, [True])
             self.assertEqual(result.state.value, "denied")
@@ -142,7 +148,9 @@ class SQLiteInitialConsumptionOwnerTests(fixture.RemoteExecutionFixture, unittes
             self.assertFalse(self.source.computer_calls.exists())
         finally:
             with self.reopen().session() as writer, writer.transaction() as scope:
-                self.assertEqual(writer.catalog_operations.rebuild(scope=scope, operation_id=identity), journal)
+                self.assertEqual(
+                    writer.catalog_operations.rebuild(scope=scope, operation_id=identity), journal
+                )
 
     def test_initial_consumption_rejects_completed_mutation_and_savepoint_rollback(self):
         import sys
@@ -156,14 +164,20 @@ class SQLiteInitialConsumptionOwnerTests(fixture.RemoteExecutionFixture, unittes
         @contextmanager
         def interpose(arguments):
             code = PreparedFunctionToolInitialConsent.require_current.__code__
-            identity = self.profile.remote_tools[0]._binding_observation().journal.record.payload["operation_id"]
+            identity = (
+                self.profile.remote_tools[0]
+                ._binding_observation()
+                .journal.record.payload["operation_id"]
+            )
 
             def observe(frame, event, result):
                 if event != "call" or frame.f_code is not code or entered:
                     return
                 connection = arguments["storage"]._connection
                 connection.execute("SAVEPOINT consumption_probe").close()
-                cursor = connection.execute("DELETE FROM relation_adjacency WHERE relation_id = ?", (identity,))
+                cursor = connection.execute(
+                    "DELETE FROM relation_adjacency WHERE relation_id = ?", (identity,)
+                )
                 try:
                     self.assertGreater(cursor.rowcount, 0)
                 finally:
@@ -260,16 +274,23 @@ class SQLiteInitialConsumptionOwnerTests(fixture.RemoteExecutionFixture, unittes
                     return MethodType(refuse, receiver)
                 return get(receiver, name)
 
-            target, replacement = (("__getattribute__", access) if lookup else ("phase_session", refuse))
+            target, replacement = (
+                ("__getattribute__", access) if lookup else ("phase_session", refuse)
+            )
             with patch.object(kind, target, replacement):
                 yield
 
         result, acquisitions = self._consume_with_writer_probe(interpose)
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             jobs = len(reader.runtime.list_jobs())
-        self.metadata_probe = {"provider_read_refusals": len(reached), "provider_lookups": len(lookups),
-                               "state": result.state.value, "custody": result.custody is not None,
-                               "jobs": jobs, "nested_acquisitions": len(acquisitions)}
+        self.metadata_probe = {
+            "provider_read_refusals": len(reached),
+            "provider_lookups": len(lookups),
+            "state": result.state.value,
+            "custody": result.custody is not None,
+            "jobs": jobs,
+            "nested_acquisitions": len(acquisitions),
+        }
         self.assertEqual(reached, [True])
         self.assertEqual(lookups, [True] if lookup else [])
         self.assertEqual(result.state.value, "denied")

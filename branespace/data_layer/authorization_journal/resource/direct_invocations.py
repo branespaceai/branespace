@@ -153,8 +153,13 @@ class DirectResourceInvocationJournal:
         # Only the fixed adapter append is acknowledged. Authority callbacks
         # must finish with their original witness before this boundary opens.
         with repository_write(self, scope):
-            return self._append(trace) if _projection is None else self._append(
-                trace, _resource_projection=_projection,
+            return (
+                self._append(trace)
+                if _projection is None
+                else self._append(
+                    trace,
+                    _resource_projection=_projection,
+                )
             )
 
     def _require_observed(self, identity, observed):
@@ -197,7 +202,8 @@ class DirectResourceInvocationJournal:
 
     def _current(self, identity, observed):
         return (
-            self.get(identity) if observed is None
+            self.get(identity)
+            if observed is None
             else self._require_observed(identity, observed).invocation
         )
 
@@ -214,7 +220,12 @@ class DirectResourceInvocationJournal:
         return current
 
     def reserve(
-        self, *, base, reservation, require_current, _observed_fence=None,
+        self,
+        *,
+        base,
+        reservation,
+        require_current,
+        _observed_fence=None,
         _observed_transition=None,
     ):
         reserved = DirectResourceReservation(reservation)
@@ -229,13 +240,24 @@ class DirectResourceInvocationJournal:
                 direct_resource_trace(base, reservation=reserved.payload), scope
             )
         return self._transition_result(
-            identity, current, event, _observed_transition,
-            reservation=reserved.payload, dispatch=None, settlement=None,
+            identity,
+            current,
+            event,
+            _observed_transition,
+            reservation=reserved.payload,
+            dispatch=None,
+            settlement=None,
         )
 
     def mark_dispatch(
-        self, *, expected, base, protected_resource_dispatch, require_current,
-        _observed_fence=None, _observed_transition=None,
+        self,
+        *,
+        expected,
+        base,
+        protected_resource_dispatch,
+        require_current,
+        _observed_fence=None,
+        _observed_transition=None,
     ):
         reserved = expected.reservation
         identity = reserved.payload["invocation_id"]
@@ -253,8 +275,13 @@ class DirectResourceInvocationJournal:
                 direct_resource_trace(base, reservation=reserved.payload, dispatch=dispatch), scope
             )
         return self._transition_result(
-            identity, expected, event, _observed_transition,
-            reservation=reserved.payload, dispatch=dispatch, settlement=None,
+            identity,
+            expected,
+            event,
+            _observed_transition,
+            reservation=reserved.payload,
+            dispatch=dispatch,
+            settlement=None,
         )
 
     def settle(self, *, expected, base, settlement, require_evidence, _observed_transition=None):
@@ -266,7 +293,10 @@ class DirectResourceInvocationJournal:
             settlement=settlement,
         )
         with self._transaction() as scope:
-            if self._current(identity, _observed_transition) != expected or expected.settlement is not None:
+            if (
+                self._current(identity, _observed_transition) != expected
+                or expected.settlement is not None
+            ):
                 raise ValueError("oauth_direct_settlement_unavailable")
             require_evidence()
             if _observed_transition is not None:
@@ -283,8 +313,6 @@ class DirectResourceInvocationJournal:
         return current
 
 
-
-
 def _require_closed_authority(environment, facts):
     from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
         OAuthCredentialBundleMetadata,
@@ -294,26 +322,44 @@ def _require_closed_authority(environment, facts):
     if inputs is None or facts.history != environment.source.runtime_history:
         raise ValueError("oauth_direct_current_inputs_unavailable")
     facts.require_runtime_cursor(environment.source.runtime_cursor)
-    facts.require_permissions_selector(environment.caller.plugin_id, environment.provider.capability_name)
+    facts.require_permissions_selector(
+        environment.caller.plugin_id, environment.provider.capability_name
+    )
     environment.require_current_inputs(
-        source=inputs.source, connection=inputs.connection,
-        connection_revision=inputs.connection_revision, registration=inputs.registration,
-        selection=inputs.selection, activations=facts.activations,
+        source=inputs.source,
+        connection=inputs.connection,
+        connection_revision=inputs.connection_revision,
+        registration=inputs.registration,
+        selection=inputs.selection,
+        activations=facts.activations,
     )
     environment.require_policy(facts.permissions)
     if current.binding is None or current.pointer is None or current.disconnect_requested:
         raise ValueError("oauth_direct_current_authority_unavailable")
-    approval, = (a for a in current.approvals if a.digest == current.binding["ceremony_approval_digest"])
+    (approval,) = (
+        a for a in current.approvals if a.digest == current.binding["ceremony_approval_digest"]
+    )
     original = approval.payload["operation_id"]
-    operation, = (o for o in current.operations if o.record.payload["operation_id"] == original)
-    effect, = (e for e in current.effects if e.record.payload["operation_id"] == original
-               and e.pending is not None and e.record.kind == "code_exchange")
-    validation, = (v for v in current.validations if v.digest == current.pointer["validation_fact_digest"])
+    (operation,) = (o for o in current.operations if o.record.payload["operation_id"] == original)
+    (effect,) = (
+        e
+        for e in current.effects
+        if e.record.payload["operation_id"] == original
+        and e.pending is not None
+        and e.record.kind == "code_exchange"
+    )
+    (validation,) = (
+        v for v in current.validations if v.digest == current.pointer["validation_fact_digest"]
+    )
     environment.require_authorization(
-        lifecycle=current.lifecycle, lease=current.lease, binding=current.binding,
+        lifecycle=current.lifecycle,
+        lease=current.lease,
+        binding=current.binding,
         pointer=current.pointer,
         metadata=OAuthCredentialBundleMetadata(validation.payload["candidate_metadata"]),
-        approval=approval, ceremony_operation=operation, ceremony_effect=effect,
+        approval=approval,
+        ceremony_operation=operation,
+        ceremony_effect=effect,
         now_epoch_ms=time_ns() // 1_000_000,
     )
 
@@ -359,23 +405,34 @@ def _closed_trace(command, environment, facts):
         else:
             raise ValueError("oauth_direct_command_unavailable")
     environment.require_invocation(
-        base=command.base, reservation=reservation, now_epoch_ms=time_ns() // 1_000_000,
+        base=command.base,
+        reservation=reservation,
+        now_epoch_ms=time_ns() // 1_000_000,
     )
     if type(command) is SettleDirectResource:
-        admitted = command.prepared_response.consume(expected_binding=typed_response_binding(
-            operation_id=environment.invocation_id,
-            source_binding_digest=consumer_binding_digest(environment.source.selection.payload),
-            recipient_acceptance_digest=reservation["authority_scope"]["recipient_confidentiality_acceptance_digest"],
-            dispatch_fence_digest=dispatch["dispatch_fence_digest"],
-            protected_resource_dispatch_digest=value_digest(
-                "connection.authorization.oauth.protected_resource_dispatch.v1",
-                dispatch["protected_resource_dispatch"],
-            ), **reservation["oauth_fences"],
-        ))
-        settlement = {"state": "succeeded", "diagnostic_code": None,
-                      "response_admission_digest": admitted}
-    return direct_resource_trace(command.base, reservation=reservation,
-        dispatch=dispatch, settlement=settlement)
+        admitted = command.prepared_response.consume(
+            expected_binding=typed_response_binding(
+                operation_id=environment.invocation_id,
+                source_binding_digest=consumer_binding_digest(environment.source.selection.payload),
+                recipient_acceptance_digest=reservation["authority_scope"][
+                    "recipient_confidentiality_acceptance_digest"
+                ],
+                dispatch_fence_digest=dispatch["dispatch_fence_digest"],
+                protected_resource_dispatch_digest=value_digest(
+                    "connection.authorization.oauth.protected_resource_dispatch.v1",
+                    dispatch["protected_resource_dispatch"],
+                ),
+                **reservation["oauth_fences"],
+            )
+        )
+        settlement = {
+            "state": "succeeded",
+            "diagnostic_code": None,
+            "response_admission_digest": admitted,
+        }
+    return direct_resource_trace(
+        command.base, reservation=reservation, dispatch=dispatch, settlement=settlement
+    )
 
 
 def execute_fixed_resource(owner, command, *, environment, request):
@@ -395,16 +452,23 @@ def execute_fixed_resource(owner, command, *, environment, request):
     )
 
     if (
-        type(owner) is not DeferredStorageSession or owner._closed or owner._entered or owner._used
-        or not owner._resource_only or owner._refresh_only or owner._source_only
+        type(owner) is not DeferredStorageSession
+        or owner._closed
+        or owner._entered
+        or owner._used
+        or not owner._resource_only
+        or owner._refresh_only
+        or owner._source_only
         or owner._thread != get_ident()
         or type(environment) is not OAuthDirectEnvironment
-        or type(command) not in (ReserveDirectResource, DispatchDirectResource, SettleDirectResource)
+        or type(command)
+        not in (ReserveDirectResource, DispatchDirectResource, SettleDirectResource)
     ):
         raise TransactionScopeError("Fixed resource command owner is unavailable.")
     if type(request) is not OAuthResourceReadRequest or request != OAuthResourceReadRequest(
         connection_type_id=environment.source.registration.payload["connection_type_id"],
-        invocation_id=environment.invocation_id, caller_plugin_id=environment.caller.plugin_id,
+        invocation_id=environment.invocation_id,
+        caller_plugin_id=environment.caller.plugin_id,
         capability_name=environment.provider.capability_name,
         plugin_ids=environment.source.publication_plugin_ids,
         runtime_cursor=environment.source.runtime_cursor,
@@ -421,10 +485,16 @@ def execute_fixed_resource(owner, command, *, environment, request):
             # Read acquisition has no owned mutation to acknowledge. Bind its
             # original native transaction before fetching any facts.
             original = session.transactions.phase_checkpoint(scope)
-            observation, facts = reader.acquire(session,
-                connection_type_id=request.connection_type_id, invocation_id=request.invocation_id,
-                caller_plugin_id=request.caller_plugin_id, capability_name=request.capability_name,
-                plugin_ids=request.plugin_ids, runtime_cursor=request.runtime_cursor, _projection=True)
+            observation, facts = reader.acquire(
+                session,
+                connection_type_id=request.connection_type_id,
+                invocation_id=request.invocation_id,
+                caller_plugin_id=request.caller_plugin_id,
+                capability_name=request.capability_name,
+                plugin_ids=request.plugin_ids,
+                runtime_cursor=request.runtime_cursor,
+                _projection=True,
+            )
             identity, revision, history = _pins(session)
             require_observation(observation, identity=identity, revision=revision, history=history)
             if type(command) is SettleDirectResource and facts.current.disconnect_requested:
@@ -435,7 +505,9 @@ def execute_fixed_resource(owner, command, *, environment, request):
             # Ticket consumption follows fresh authority and the original
             # read-only witness. All remaining calls belong to this executor.
             trace = _closed_trace(command, environment, facts)
-            phase = _ClosedResourcePhase(session, scope, observation, reader._reader._components.dialect)
+            phase = _ClosedResourcePhase(
+                session, scope, observation, reader._reader._components.dialect
+            )
             session.transactions._storage_phase = phase
             try:
                 from .current_projection import _DirectProjectionWitness
@@ -446,7 +518,8 @@ def execute_fixed_resource(owner, command, *, environment, request):
                 # ceremony, connection and grant facts are outside its write set.
                 with prompt_domain_command(
                     session.transactions,
-                    preserved=_direct_append_preserved(journal), fragments=(journal,),
+                    preserved=_direct_append_preserved(journal),
+                    fragments=(journal,),
                 ):
                     event = journal._append_owned(trace, scope, _projection=projection)
                 projection.require_consumed(event)
@@ -484,12 +557,20 @@ def capture_direct_append_implementations(namespace, journal_type, event_type, *
 
     from . import current_facts, current_projection
 
-    namespaces = (namespace, globals(), vars(modules[event_type.__module__]),
-                  vars(current_projection), vars(current_facts), vars(access), vars(event_commands))
+    namespaces = (
+        namespace,
+        globals(),
+        vars(modules[event_type.__module__]),
+        vars(current_projection),
+        vars(current_facts),
+        vars(access),
+        vars(event_commands),
+    )
     if dialect in ("mysql", "oracle", "sqlserver"):
         namespaces += (vars(import_module(f"branespace.data_layer.{dialect}.database.statements")),)
-    return journal_type, tuple(binding for item in namespaces
-                               for binding in capture_command_implementations(item))
+    return journal_type, tuple(
+        binding for item in namespaces for binding in capture_command_implementations(item)
+    )
 
 
 def _direct_append_preserved(journal):
@@ -497,7 +578,10 @@ def _direct_append_preserved(journal):
 
     module = modules.get(type(journal).__module__)
     captured = None if module is None else vars(module).get("_DIRECT_APPEND_IMPLEMENTATIONS")
-    if (captured is None or type(journal) is not captured[0]
-            or not command_implementations_current(captured[1], participants=(journal,))):
+    if (
+        captured is None
+        or type(journal) is not captured[0]
+        or not command_implementations_current(captured[1], participants=(journal,))
+    ):
         return ()
     return ("catalog", "authorization")

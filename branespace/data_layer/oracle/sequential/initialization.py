@@ -68,5 +68,6 @@ class OracleSequentialInitializationRuntimeStore(OracleRuntimeStore):
 
 
 _PINNED_RUNTIME_IMPLEMENTATIONS = (
-    OracleSequentialInitializationRuntimeStore, capture_command_implementations({"runtime": OracleSequentialInitializationRuntimeStore})
+    OracleSequentialInitializationRuntimeStore,
+    capture_command_implementations({"runtime": OracleSequentialInitializationRuntimeStore}),
 )

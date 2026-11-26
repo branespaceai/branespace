@@ -155,7 +155,9 @@ def maintain_managed_selection(session, *, before, after, migration_digest):
     )
 
 
-def _maintain_selection(connection, *, before, after, migration_digest, require_custody, upgrade_message_spaces=None):
+def _maintain_selection(
+    connection, *, before, after, migration_digest, require_custody, upgrade_message_spaces=None
+):
     require_custody()
     if (
         before.identity != after.identity

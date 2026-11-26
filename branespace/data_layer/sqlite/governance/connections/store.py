@@ -65,13 +65,17 @@ class SQLiteConnectionStore:
 
     def get_active_with_event_revision(self, connection_id):
         connection_id = validate_connection_id(connection_id)
+
         def read():
             return self._read_active_with_event_revision(connection_id)
 
         if not native_readers_match((self,), _CONNECTION_READERS, self._connection):
             return read()
         return read_observed_record(
-            self, participant="connections", key=("active_revision", connection_id), read=read,
+            self,
+            participant="connections",
+            key=("active_revision", connection_id),
+            read=read,
         )
 
     def _read_active_with_event_revision(self, connection_id: str) -> tuple[ConnectionRecord, int]:
@@ -503,9 +507,7 @@ def _active_record(record, row):
             "secret_refs",
         )
     ):
-        raise ConnectionValidationError(
-            "connection projection does not match its current event."
-        )
+        raise ConnectionValidationError("connection projection does not match its current event.")
     return record, event.sequence
 
 

@@ -169,8 +169,14 @@ class SQLiteAgentRunCompositionPresetStore:
         from branespace.data_layer.agent_custody.currentness.profiles import model_preset_with_event
 
         return model_preset_with_event(
-            self, preset_id, dialect="sqlite", head=_LATEST_PRESET_EVENT, kinds=_MUTATION_TYPES,
-            projection=_record_from_row, event=read_stored_event, readers=_MODEL_PRESET_READERS,
+            self,
+            preset_id,
+            dialect="sqlite",
+            head=_LATEST_PRESET_EVENT,
+            kinds=_MUTATION_TYPES,
+            projection=_record_from_row,
+            event=read_stored_event,
+            readers=_MODEL_PRESET_READERS,
         )
 
     def latest_event(self, preset_id):
@@ -435,7 +441,10 @@ _MUTATION_TYPES = (
 )
 
 
-_MODEL_PRESET_READERS = (SQLiteAgentRunCompositionPresetStore.get, SQLiteAgentRunCompositionPresetStore.latest_event)
+_MODEL_PRESET_READERS = (
+    SQLiteAgentRunCompositionPresetStore.get,
+    SQLiteAgentRunCompositionPresetStore.latest_event,
+)
 _LATEST_PRESET_EVENT = (
     "SELECT * FROM events WHERE event_type IN (?, ?, ?) "
     """AND json_extract(payload_json, '$.preset_id') = ? ORDER BY sequence DESC LIMIT 1"""

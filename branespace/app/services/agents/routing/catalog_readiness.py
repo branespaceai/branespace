@@ -101,21 +101,34 @@ def _ready_in_stage(catalog, bindings, read_stage):
     An unsettled or expired catalog takes the ordinary effect-owning path only
     after this read closes. No earlier readiness or authority answer is kept.
     """
-    if (read_stage is None or not _original_source_pipeline(catalog)
-            or not preparation_materializers_original()):
+    if (
+        read_stage is None
+        or not _original_source_pipeline(catalog)
+        or not preparation_materializers_original()
+    ):
         return False
     with read_stage() as storage:
         observations = selected_binding_observations(catalog, bindings, storage_session=storage)
         if not _fresh(observations):
             return False
-        sources = {(item.journal.record.payload["authority_scope"]["remote_source_id"],
-                    item.journal.record.payload["connection_id"]) for item in observations}
+        sources = {
+            (
+                item.journal.record.payload["authority_scope"]["remote_source_id"],
+                item.journal.record.payload["connection_id"],
+            )
+            for item in observations
+        }
         selectors = tuple(sorted(sources))
         store = storage.catalog_operations
         acquire = getattr(store, "latest_for_sources", None)
-        latest_records = (acquire(selectors) if callable(acquire) else
-                          tuple(store.latest_for_source(source_id=source, connection_id=connection)
-                                for source, connection in selectors))
+        latest_records = (
+            acquire(selectors)
+            if callable(acquire)
+            else tuple(
+                store.latest_for_source(source_id=source, connection_id=connection)
+                for source, connection in selectors
+            )
+        )
         for _, latest in zip(selectors, latest_records, strict=True):
             if latest is None or latest.state not in {"observed", "rejected"}:
                 return False
@@ -126,8 +139,16 @@ def _ready_in_stage(catalog, bindings, read_stage):
     return _fresh(observations)
 
 
-def refresh_routed_catalogs(catalog, *, profile, attempt_id, deadline_ns, require_current, read_stage=None,
-                            _review_provider=None):
+def refresh_routed_catalogs(
+    catalog,
+    *,
+    profile,
+    attempt_id,
+    deadline_ns,
+    require_current,
+    read_stage=None,
+    _review_provider=None,
+):
     """Use existing local commands once per exact target, without renewing a Run.
 
     The caller checks its original deadline/presenter/cancellation before and
@@ -146,14 +167,25 @@ def refresh_routed_catalogs(catalog, *, profile, attempt_id, deadline_ns, requir
         if type(catalog) is not RemoteCatalogDiscovery:
             raise RoutingCatalogPreflightFailed("unavailable")
         issue = selected_typed_release_issue(
-            profile.document.function_tool_bindings.bindings, catalog._mounted.loading_result.activated_manifest_digests
+            profile.document.function_tool_bindings.bindings,
+            catalog._mounted.loading_result.activated_manifest_digests,
         )
         if issue:
             raise RoutingCatalogPreflightFailed(issue[0])
-        if (read_stage is not None and _original_source_pipeline(catalog)
-                and preparation_materializers_original()):
-            return _refresh_in_stages(catalog, bindings, attempt_id, deadline_ns, require_current,
-                                      read_stage, _review_provider)
+        if (
+            read_stage is not None
+            and _original_source_pipeline(catalog)
+            and preparation_materializers_original()
+        ):
+            return _refresh_in_stages(
+                catalog,
+                bindings,
+                attempt_id,
+                deadline_ns,
+                require_current,
+                read_stage,
+                _review_provider,
+            )
         if _ready_in_stage(catalog, bindings, read_stage):
             return
         require_current()
@@ -182,20 +214,26 @@ def refresh_routed_catalogs(catalog, *, profile, attempt_id, deadline_ns, requir
                 observed = selected_binding_observations(catalog, tuple(selected))
                 if _fresh(observed):
                     break
-                review = catalog._authority.inspect_saved(source_id=source, connection_id=connection)
+                review = catalog._authority.inspect_saved(
+                    source_id=source, connection_id=connection
+                )
                 if review.grant_status != "active" or review.grant_revision is None:
                     raise RoutingCatalogPreflightFailed("authorization_required")
                 # Recheck complete saved lineage and parent authority immediately
                 # before the existing command owns any OAuth/catalog effects.
                 selected_binding_observations(catalog, bindings)
                 for current_source, current_connection in groups:
-                    _latest(catalog, current_source, current_connection, require_current, deadline_ns)
+                    _latest(
+                        catalog, current_source, current_connection, require_current, deadline_ns
+                    )
                 require_current()
                 if _fresh(selected_binding_observations(catalog, tuple(selected))):
                     break
                 key = (
                     "routing-catalog-"
-                    + hashlib.sha256(canonical_json_bytes([attempt_id, source, connection])).hexdigest()
+                    + hashlib.sha256(
+                        canonical_json_bytes([attempt_id, source, connection])
+                    ).hexdigest()
                 )
                 try:
                     result = catalog.discover_command(
@@ -220,7 +258,10 @@ def refresh_routed_catalogs(catalog, *, profile, attempt_id, deadline_ns, requir
                     raise RoutingCatalogPreflightFailed("outcome_unknown") from None
                 # Preserve returned uncertainty before any post-refresh read/guard
                 # can itself fail, expire, or observe cancellation.
-                if result.dispatch_status == "unknown" or result.status not in ("observed", "rejected"):
+                if result.dispatch_status == "unknown" or result.status not in (
+                    "observed",
+                    "rejected",
+                ):
                     raise RoutingCatalogPreflightFailed("outcome_unknown")
                 require_current()
                 after = tuple(
@@ -229,7 +270,8 @@ def refresh_routed_catalogs(catalog, *, profile, attempt_id, deadline_ns, requir
                     if (
                         item.journal.record.payload["authority_scope"]["remote_source_id"],
                         item.journal.record.payload["connection_id"],
-                    ) == (source, connection)
+                    )
+                    == (source, connection)
                 )
                 if result.status != "observed" or not after or not _fresh(after):
                     raise RoutingCatalogPreflightFailed("unavailable")
@@ -259,16 +301,24 @@ def _catalog_inputs(catalog, bindings, storage):
     selectors = tuple(grouped)
     store = storage.catalog_operations
     acquire = getattr(store, "latest_for_sources", None)
-    values = (acquire(selectors) if callable(acquire) and len(selectors) > 1 else
-              tuple(store.latest_for_source(source_id=source, connection_id=connection)
-                    for source, connection in selectors))
+    values = (
+        acquire(selectors)
+        if callable(acquire) and len(selectors) > 1
+        else tuple(
+            store.latest_for_source(source_id=source, connection_id=connection)
+            for source, connection in selectors
+        )
+    )
     latest = dict(zip(selectors, values, strict=True))
     pending = []
     for key, current in latest.items():
         if current is None:
             raise RoutingCatalogPreflightFailed("outcome_unknown")
         result = catalog._inspect_current(current)
-        if result.status in ("reserved", "dispatch_started") and result.dispatch_status in ("not_started", "started"):
+        if result.status in ("reserved", "dispatch_started") and result.dispatch_status in (
+            "not_started",
+            "started",
+        ):
             pending.append(key)
         elif result.status not in ("observed", "rejected") or result.dispatch_status == "unknown":
             raise RoutingCatalogPreflightFailed("outcome_unknown")
@@ -282,17 +332,25 @@ def _catalog_stage(catalog, bindings, read_stage, *, review_provider=None, refre
         with read_stage() as storage:
             grouped, pending = _catalog_inputs(catalog, bindings, storage)
             publish, selected = None, None
-            if (review_provider is not None and not pending
-                    and selected_binding_observations is _SELECTED_OBSERVATIONS):
-                selected = next((key for key, values in grouped.items() if not _fresh(values)), None)
+            if (
+                review_provider is not None
+                and not pending
+                and selected_binding_observations is _SELECTED_OBSERVATIONS
+            ):
+                selected = next(
+                    (key for key, values in grouped.items() if not _fresh(values)), None
+                )
                 if selected is not None and selected not in refreshed:
-                    publish = reviews.enter_context(catalog._authority._routed_saved_review(
-                        storage, review_provider, *selected))
+                    publish = reviews.enter_context(
+                        catalog._authority._routed_saved_review(storage, review_provider, *selected)
+                    )
         # Leave the admitted read before issuing its short-lived selector.
         return grouped, pending, (selected, publish()) if publish is not None else None
 
 
-def _refresh_in_stages(catalog, bindings, attempt_id, deadline_ns, require_current, read_stage, review_provider):
+def _refresh_in_stages(
+    catalog, bindings, attempt_id, deadline_ns, require_current, read_stage, review_provider
+):
     """One read per preparation boundary; the existing command owns every effect.
 
     A wait or a command retires all observations. Neither its success nor an
@@ -301,7 +359,8 @@ def _refresh_in_stages(catalog, bindings, attempt_id, deadline_ns, require_curre
     refreshed = set()
     while True:
         grouped, pending, reviewed = _catalog_stage(
-            catalog, bindings, read_stage, review_provider=review_provider, refreshed=refreshed)
+            catalog, bindings, read_stage, review_provider=review_provider, refreshed=refreshed
+        )
         if pending:
             for source, connection in pending:
                 _latest(catalog, source, connection, require_current, deadline_ns)
@@ -313,8 +372,11 @@ def _refresh_in_stages(catalog, bindings, attempt_id, deadline_ns, require_curre
         if key in refreshed:
             raise RoutingCatalogPreflightFailed("unavailable")
         joined = reviewed is not None and reviewed[0] == key
-        review = (reviewed[1] if joined else
-                  catalog._authority.inspect_saved(source_id=source, connection_id=connection))
+        review = (
+            reviewed[1]
+            if joined
+            else catalog._authority.inspect_saved(source_id=source, connection_id=connection)
+        )
         if review.grant_status != "active" or review.grant_revision is None:
             raise RoutingCatalogPreflightFailed("authorization_required")
         if not joined:
@@ -322,13 +384,16 @@ def _refresh_in_stages(catalog, bindings, attempt_id, deadline_ns, require_curre
             grouped, pending, _ = _catalog_stage(catalog, bindings, read_stage)
             if pending or _fresh(grouped[key]):
                 continue
-        command_key = "routing-catalog-" + hashlib.sha256(
-            canonical_json_bytes([attempt_id, source, connection])).hexdigest()
+        command_key = (
+            "routing-catalog-"
+            + hashlib.sha256(canonical_json_bytes([attempt_id, source, connection])).hexdigest()
+        )
         try:
             result = catalog.discover_command(
                 idempotency_key=command_key,
                 authority_requirement_id=review.authority_requirement_id,
-                source_id=source, connection_id=connection,
+                source_id=source,
+                connection_id=connection,
                 expected_selection_revision=review.selection_revision,
                 expected_grant_revision=review.grant_revision,
                 command_origin="local.http",

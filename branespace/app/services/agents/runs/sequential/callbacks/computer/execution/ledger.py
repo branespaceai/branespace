@@ -56,8 +56,11 @@ class SequentialComputerFactLedgerAdapter:
     ) -> Event:
         self._require_live()
         return self._events.append_in_current_transaction(
-            scope=self._phase.scope, event_type=event_type, actor_id=actor_id,
-            source=source, payload=payload,
+            scope=self._phase.scope,
+            event_type=event_type,
+            actor_id=actor_id,
+            source=source,
+            payload=payload,
         )
 
     def get_event(self, event_id: str) -> Event | None:
@@ -65,12 +68,17 @@ class SequentialComputerFactLedgerAdapter:
         return self._events.get_event(event_id)
 
     def list_events_by_type(
-        self, *, event_types: tuple[str, ...], move_id: str | None = None,
+        self,
+        *,
+        event_types: tuple[str, ...],
+        move_id: str | None = None,
         operation_id: str | None = None,
     ) -> tuple[Event, ...]:
         self._require_live()
         return self._events.list_events_by_type(
-            event_types=event_types, move_id=move_id, operation_id=operation_id,
+            event_types=event_types,
+            move_id=move_id,
+            operation_id=operation_id,
         )
 
     def create_relation_in_current_transaction(

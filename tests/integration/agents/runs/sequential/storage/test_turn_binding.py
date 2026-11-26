@@ -41,8 +41,10 @@ from tests.integration.substrate.restore.sqlserver.fixture import SQLServerResto
 
 class SelectedTurnBindingContract:
     def consume(self):
-        with (closing(RunStorage(self.provider, self.history)) as owner,
-              owner.write("fixture.initialize") as phase):
+        with (
+            closing(RunStorage(self.provider, self.history)) as owner,
+            owner.write("fixture.initialize") as phase,
+        ):
             return fixture.consume_and_bind(self, phase.session, phase.scope)
 
     def read(self, consumed):
@@ -142,7 +144,9 @@ class SelectedTurnBindingContract:
     def test_failed_fresh_readback_never_replays_consumption(self):
         _, _, consumed, bound = self.consume()
         with (
-            patch.object(MessageContentReader, "get_bounded", side_effect=OSError("unavailable")) as read,
+            patch.object(
+                MessageContentReader, "get_bounded", side_effect=OSError("unavailable")
+            ) as read,
             self.assertRaises(binder.FunctionToolTurnBindingUnavailable),
         ):
             self.read(consumed)
@@ -211,7 +215,9 @@ class SelectedTurnBindingContract:
         with patch.object(
             MessageContentReader, "get_bounded", side_effect=AssertionError("private bytes")
         ) as read:
-            with self.assertRaises((CoreStorageUnavailable, ConversationStorageError, TransactionScopeError)):
+            with self.assertRaises(
+                (CoreStorageUnavailable, ConversationStorageError, TransactionScopeError)
+            ):
                 self.consume()
             read.assert_not_called()
         self.assert_unconsumed()
@@ -270,7 +276,9 @@ class SQLiteSelectedTurnBindingTests(SelectedTurnBindingContract, unittest.TestC
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         initialize_selected_core(self.home)
-        self.reopen = lambda: self.enterContext(select_core_storage(self.home)).conversation_storage()
+        self.reopen = lambda: self.enterContext(
+            select_core_storage(self.home)
+        ).conversation_storage()
         self.provider = self.reopen()
         fixture.arrange(self)
 
@@ -300,19 +308,25 @@ class _NativeTurnBindingSetup:
 
 
 class MySQLSelectedTurnBindingTests(
-    SelectedTurnBindingContract, _NativeTurnBindingSetup, MySQLRestoreFixture,
+    SelectedTurnBindingContract,
+    _NativeTurnBindingSetup,
+    MySQLRestoreFixture,
 ):
     engine, fixture_type = "mysql", MySQLRestoreFixture
 
 
 class OracleSelectedTurnBindingTests(
-    SelectedTurnBindingContract, _NativeTurnBindingSetup, OracleRestoreFixture,
+    SelectedTurnBindingContract,
+    _NativeTurnBindingSetup,
+    OracleRestoreFixture,
 ):
     engine, fixture_type = "oracle", OracleRestoreFixture
 
 
 class SQLServerSelectedTurnBindingTests(
-    SelectedTurnBindingContract, _NativeTurnBindingSetup, SQLServerRestoreFixture,
+    SelectedTurnBindingContract,
+    _NativeTurnBindingSetup,
+    SQLServerRestoreFixture,
 ):
     engine, fixture_type = "sqlserver", SQLServerRestoreFixture
 

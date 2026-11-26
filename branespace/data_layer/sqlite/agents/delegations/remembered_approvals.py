@@ -28,8 +28,11 @@ class SQLiteRememberedToolApprovalStore:
         self._events, self._branes = SQLiteEventStore(connection), SQLiteBraneStore(connection)
 
     def _snapshot(self):
-        return (nullcontext() if self._db.in_transaction else
-                sqlite_read_snapshot(self._db, transactions=self._transactions))
+        return (
+            nullcontext()
+            if self._db.in_transaction
+            else sqlite_read_snapshot(self._db, transactions=self._transactions)
+        )
 
     def get(self, consent_id, *, revision=None, principal_scope=None):
         require_correlation_id(consent_id)

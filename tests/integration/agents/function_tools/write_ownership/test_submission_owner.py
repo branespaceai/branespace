@@ -54,21 +54,27 @@ class SubmissionOwnerContract(fixture.RemoteExecutionFixture):
         with self.provider.session() as session, session.transaction() as scope:
             initialize_local_identity_in_session(session, scope=scope)
         self.sessions = AgentSessionService(
-            app_home=self.home, plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
+            app_home=self.home,
+            plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
             storage_provider=self.provider,
         )
         self.addCleanup(self.sessions.close)
         created = self.sessions.create_session(
-            command_origin="local.cli", authority_scope=f"app_home:{self.home}",
+            command_origin="local.cli",
+            authority_scope=f"app_home:{self.home}",
             idempotency_key=str(uuid4()),
         )
         self.request = dict(
-            service=self.sessions, profile=self.profile, session_id=created.session.session_id,
-            text_blocks=("One selected submission owner.",), generation_id=str(uuid4()),
+            service=self.sessions,
+            profile=self.profile,
+            session_id=created.session.session_id,
+            text_blocks=("One selected submission owner.",),
+            generation_id=str(uuid4()),
             idempotency_key=str(uuid4()),
         )
         self.receipt_scope = CommandIdempotencyScope(
-            command_name=AGENT_SESSION_TURN_SUBMIT_COMMAND, command_origin="local.cli",
+            command_name=AGENT_SESSION_TURN_SUBMIT_COMMAND,
+            command_origin="local.cli",
             authority_scope=f"app_home:{self.home}",
             profile_namespace=AGENT_SESSION_TURN_PROFILE_NAMESPACE,
             requested_provider_id=self.profile.record.document.agent_provider_id,
@@ -111,7 +117,8 @@ class SubmissionOwnerContract(fixture.RemoteExecutionFixture):
             self.assertEqual((queued.state.value, queued.revision), ("queued", 1))
             self.assertEqual(values["turns"].get(queued.turn_id), queued)
             receipt = session.idempotency.get(
-                scope=self.receipt_scope, idempotency_key=self.request["idempotency_key"],
+                scope=self.receipt_scope,
+                idempotency_key=self.request["idempotency_key"],
             )
             self.assertIs(receipt.state, CommandIdempotencyRecordState.COMPLETED)
             self.assertEqual(receipt.invocation_id, queued.turn_id)
@@ -120,9 +127,11 @@ class SubmissionOwnerContract(fixture.RemoteExecutionFixture):
             claimed.append(queued)
             return claim(**values)
 
-        with (patch.object(ConnectionOwner, "lease", counted),
-              patch.object(DeferredStorageSession, "transaction", written),
-              patch.object(submission, "claim_turn_in_current_transaction", ordered_claim)):
+        with (
+            patch.object(ConnectionOwner, "lease", counted),
+            patch.object(DeferredStorageSession, "transaction", written),
+            patch.object(submission, "claim_turn_in_current_transaction", ordered_claim),
+        ):
             result = self.submit()
         self.assertEqual(len(acquisitions), 1)
         self.assertEqual(len(transactions), 1)
@@ -135,7 +144,8 @@ class SubmissionOwnerContract(fixture.RemoteExecutionFixture):
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertEqual(reader.turns.get(claimed.turn_id), claimed)
             receipt = reader.idempotency.get(
-                scope=self.receipt_scope, idempotency_key=self.request["idempotency_key"],
+                scope=self.receipt_scope,
+                idempotency_key=self.request["idempotency_key"],
             )
             self.assertIs(receipt.state, CommandIdempotencyRecordState.COMPLETED)
             self.assertEqual(receipt.invocation_id, claimed.turn_id)
@@ -149,9 +159,12 @@ class SubmissionOwnerContract(fixture.RemoteExecutionFixture):
         self.assertEqual(self.events(), events)
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertIsNone(reader.turns.active_for_conversation(self.request["session_id"]))
-            self.assertIsNone(reader.idempotency.get(
-                scope=self.receipt_scope, idempotency_key=self.request["idempotency_key"],
-            ))
+            self.assertIsNone(
+                reader.idempotency.get(
+                    scope=self.receipt_scope,
+                    idempotency_key=self.request["idempotency_key"],
+                )
+            )
             self.assertEqual(reader.runtime.list_jobs(), ())
         self.assertEqual(self.source.requests(), [])
         self.assertFalse(self.source.computer_calls.exists())
@@ -166,12 +179,19 @@ class SubmissionOwnerContract(fixture.RemoteExecutionFixture):
         self.assertEqual((claimed.state.value, claimed.revision), ("running", 2))
         self.assertEqual(claimed.claimed_generation_id, self.request["generation_id"])
         self.assertEqual(result.turn.turn_id, claimed.turn_id)
-        self.assertEqual(tuple(event.event_type for event in self.events()[len(before):]), (
-            BRANE_CREATED_EVENT_TYPE, BRANE_CREATED_EVENT_TYPE,
-            RELATION_CREATED_EVENT_TYPE, RELATION_CREATED_EVENT_TYPE,
-            RELATION_CREATED_EVENT_TYPE, RELATION_CREATED_EVENT_TYPE,
-            AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE, AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,
-        ))
+        self.assertEqual(
+            tuple(event.event_type for event in self.events()[len(before) :]),
+            (
+                BRANE_CREATED_EVENT_TYPE,
+                BRANE_CREATED_EVENT_TYPE,
+                RELATION_CREATED_EVENT_TYPE,
+                RELATION_CREATED_EVENT_TYPE,
+                RELATION_CREATED_EVENT_TYPE,
+                RELATION_CREATED_EVENT_TYPE,
+                AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
+                AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,
+            ),
+        )
         self.assertIs(index._cursor, frontier)
         self.require_receipt(claimed)
         committed = self.events()
@@ -204,8 +224,10 @@ class SubmissionOwnerContract(fixture.RemoteExecutionFixture):
         self.arrange_submission()
         first, claimed = self.count_submission()
         archived = self.sessions.archive_session(
-            session_id=self.request["session_id"], command_origin="local.cli",
-            authority_scope=f"app_home:{self.home}", idempotency_key=str(uuid4()),
+            session_id=self.request["session_id"],
+            command_origin="local.cli",
+            authority_scope=f"app_home:{self.home}",
+            idempotency_key=str(uuid4()),
         )
         self.assertTrue(archived.session.archived)
         committed = self.events()
@@ -231,17 +253,26 @@ class SubmissionOwnerContract(fixture.RemoteExecutionFixture):
             if not arrived:
                 arrived.append(True)
                 if change_back:
-                    for endpoint in ("https://mcp.example/changed", "https://mcp.example/synthetic"):
+                    for endpoint in (
+                        "https://mcp.example/changed",
+                        "https://mcp.example/synthetic",
+                    ):
                         update_connection(
-                            home=self.home, plugin_source_roots=(self.root,),
+                            home=self.home,
+                            plugin_source_roots=(self.root,),
                             connection_id=self.connection.connection_id,
-                            display_name="Selected remote tool", settings={"endpoint": endpoint},
-                            secret_refs={}, command_origin="local.cli", storage_provider=self.reopen(),
+                            display_name="Selected remote tool",
+                            settings={"endpoint": endpoint},
+                            secret_refs={},
+                            command_origin="local.cli",
+                            storage_provider=self.reopen(),
                         )
                 if archive:
                     archived = self.sessions.archive_session(
-                        session_id=self.request["session_id"], command_origin="local.cli",
-                        authority_scope=f"app_home:{self.home}", idempotency_key=str(uuid4()),
+                        session_id=self.request["session_id"],
+                        command_origin="local.cli",
+                        authority_scope=f"app_home:{self.home}",
+                        idempotency_key=str(uuid4()),
                     )
                     self.assertTrue(archived.session.archived)
                 committed.extend(self.events())
@@ -250,9 +281,13 @@ class SubmissionOwnerContract(fixture.RemoteExecutionFixture):
                 yield context
 
         content_store = self.content_store_type()
-        with (patch.object(ConnectionOwner, "lease", intervene),
-              patch.object(content_store, "publish", side_effect=AssertionError("private content")) as content,
-              self.assertRaises(AgentSessionError)):
+        with (
+            patch.object(ConnectionOwner, "lease", intervene),
+            patch.object(
+                content_store, "publish", side_effect=AssertionError("private content")
+            ) as content,
+            self.assertRaises(AgentSessionError),
+        ):
             self.submit()
         self.assertEqual(arrived, [True])
         self.assertEqual(completed, [True])
@@ -266,9 +301,13 @@ class SubmissionOwnerContract(fixture.RemoteExecutionFixture):
         self.before_acquisition_refusal(change_back=False, archive=True)
         committed = self.events()
         content_store = self.content_store_type()
-        with (patch.object(intake, "prepare_submission_owner", return_value=None),
-              patch.object(content_store, "publish", side_effect=AssertionError("private content")) as content,
-              self.assertRaises(AgentSessionConflict)):
+        with (
+            patch.object(intake, "prepare_submission_owner", return_value=None),
+            patch.object(
+                content_store, "publish", side_effect=AssertionError("private content")
+            ) as content,
+            self.assertRaises(AgentSessionConflict),
+        ):
             self.submit()
         content.assert_not_called()
         self.require_absent(committed)
@@ -279,7 +318,10 @@ class SubmissionOwnerContract(fixture.RemoteExecutionFixture):
     def test_failure_after_claim_rolls_back_without_publishing_a_frontier(self):
         self.arrange_submission()
         before = self.events()
-        index, claim = self.profile._configuration.lease._owner, submission.claim_turn_in_current_transaction
+        index, claim = (
+            self.profile._configuration.lease._owner,
+            submission.claim_turn_in_current_transaction,
+        )
         frontier, reached = index._cursor, []
 
         def interrupted(**values):
@@ -287,8 +329,10 @@ class SubmissionOwnerContract(fixture.RemoteExecutionFixture):
             reached.append(True)
             raise OSError("synthetic failure after claim")
 
-        with (patch.object(submission, "claim_turn_in_current_transaction", interrupted),
-              self.assertRaises(AgentSessionUnavailable)):
+        with (
+            patch.object(submission, "claim_turn_in_current_transaction", interrupted),
+            self.assertRaises(AgentSessionUnavailable),
+        ):
             self.submit()
         self.assertEqual(reached, [True])
         self.assertIs(index._cursor, frontier)
@@ -306,8 +350,10 @@ class SubmissionOwnerContract(fixture.RemoteExecutionFixture):
             reached.append(True)
             raise TransactionCommittedCleanupError("synthetic lost cleanup acknowledgement")
 
-        with (patch.object(owners._PersonalSubmissionOwner, "transaction", lose_cleanup),
-              self.assertRaises(AgentSessionOutcomeUnknown)):
+        with (
+            patch.object(owners._PersonalSubmissionOwner, "transaction", lose_cleanup),
+            self.assertRaises(AgentSessionOutcomeUnknown),
+        ):
             self.submit()
         self.assertEqual(reached, [True])
         before = self.events()
@@ -329,9 +375,14 @@ class SubmissionOwnerContract(fixture.RemoteExecutionFixture):
             self.assertIsNone(values.get("_transaction_scope"))
             return capture(receiver, *args, **values)
 
-        with (patch.object(kind, "_capture", custom),
-              patch.object(owners._PersonalSubmissionOwner, "transaction",
-                           side_effect=AssertionError("custom metadata entered the owned writer"))):
+        with (
+            patch.object(kind, "_capture", custom),
+            patch.object(
+                owners._PersonalSubmissionOwner,
+                "transaction",
+                side_effect=AssertionError("custom metadata entered the owned writer"),
+            ),
+        ):
             result, claimed = self.submit()
         self.assertTrue(reached)
         self.assertFalse(result.duplicate)
@@ -352,9 +403,14 @@ class SubmissionOwnerContract(fixture.RemoteExecutionFixture):
             reached.append(True)
             return phase(provider, *args, **values)
 
-        with (patch.object(kind, "phase_session", custom),
-              patch.object(owners._PersonalSubmissionOwner, "transaction",
-                           side_effect=AssertionError("custom provider entered the owned writer"))):
+        with (
+            patch.object(kind, "phase_session", custom),
+            patch.object(
+                owners._PersonalSubmissionOwner,
+                "transaction",
+                side_effect=AssertionError("custom provider entered the owned writer"),
+            ),
+        ):
             result, claimed = self.submit()
         self.assertTrue(reached)
         self.assertFalse(result.duplicate)
@@ -374,14 +430,20 @@ class SQLiteSubmissionOwnerTests(SubmissionOwnerContract, unittest.TestCase):
 
         self.arrange_submission()
         before, reached = self.events(), []
-        index, code = self.profile._configuration.lease._owner, (
-            _PreparedFunctionToolConfiguration._require_profile_matches.__code__
+        index, code = (
+            self.profile._configuration.lease._owner,
+            (_PreparedFunctionToolConfiguration._require_profile_matches.__code__),
         )
         frontier = index._cursor
 
         def observe(frame, event, result):
-            if (event != "call" or frame.f_code is not code or reached
-                    or frame.f_back.f_code is not owners._PersonalSubmissionOwner._require_current.__code__):
+            if (
+                event != "call"
+                or frame.f_code is not code
+                or reached
+                or frame.f_back.f_code
+                is not owners._PersonalSubmissionOwner._require_current.__code__
+            ):
                 return
             connection = frame.f_back.f_locals["session"]._connection
             connection.execute("SAVEPOINT submission_probe").close()
@@ -409,7 +471,9 @@ class SQLiteSubmissionOwnerTests(SubmissionOwnerContract, unittest.TestCase):
         self.require_absent(before)
 
 
-@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required")
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
 class PostgreSQLSubmissionOwnerTests(SubmissionOwnerContract, unittest.TestCase):
     setUp = test_profile.PostgreSQLProfileTests.setUp
     reopen = test_profile.PostgreSQLProfileTests.reopen

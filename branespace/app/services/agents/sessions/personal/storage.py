@@ -150,6 +150,7 @@ def personal_execution_storage_from_selection(selected: SelectedCoreStorage):
 @dataclass(slots=True)
 class QueuedAnswerInput:
     """The scheduler supplies only a locator. The answer writer fills in its actual receipt."""
+
     locator: tuple[str, int] | None
     settled: PendingInput | None = None
 
@@ -192,11 +193,15 @@ class PersonalTurnAccess:
         return self._store.inspect_local(turn_id, **self._arguments)
 
     def get_many(self, turn_ids, *, conversation_id):
-        return tuple(record for offset in range(0, len(turn_ids), 101)
-                     for record in self._store.get_many(
-                         turn_ids[offset:offset + 101], conversation_id=conversation_id,
-                         **self._arguments,
-                     ))
+        return tuple(
+            record
+            for offset in range(0, len(turn_ids), 101)
+            for record in self._store.get_many(
+                turn_ids[offset : offset + 101],
+                conversation_id=conversation_id,
+                **self._arguments,
+            )
+        )
 
     def require(self, turn_id):
         return self._store.require_personal_turn(turn_id, **self._arguments)
@@ -208,8 +213,11 @@ class PersonalTurnAccess:
         from branespace.kernel.ports.agents.personal_turns import PersonalTurnStore
 
         select = getattr(type(self._store), "queued_for_claim", None)
-        if (not callable(select) or select is PersonalTurnStore.queued_for_claim
-                or "next_queued" in getattr(self._store, "__dict__", {})):
+        if (
+            not callable(select)
+            or select is PersonalTurnStore.queued_for_claim
+            or "next_queued" in getattr(self._store, "__dict__", {})
+        ):
             candidate = self.next_queued()
             return candidate, candidate is not None
         return select(self._store, **self._arguments)
@@ -237,16 +245,33 @@ class PersonalTurnAccess:
         write = getattr(type(self._store), "append_transition", None)
         if write is None:
             return NotImplemented
-        return write(self._store, events, previous, fields, timestamp, reason=reason, **self._arguments)
+        return write(
+            self._store, events, previous, fields, timestamp, reason=reason, **self._arguments
+        )
 
-    def publish_reserved_queued_turn(self, *, scope, registry, content_store, events, message, fields, **transition):
+    def publish_reserved_queued_turn(
+        self, *, scope, registry, content_store, events, message, fields, **transition
+    ):
         self._require_writer(scope)
         publish = getattr(type(self._store), "publish_reserved_queued_turn", None)
-        if publish is None or publish is not getattr(self._store.publish_turn_message, "__func__", None):
+        if publish is None or publish is not getattr(
+            self._store.publish_turn_message, "__func__", None
+        ):
             return NotImplemented
-        return publish(self._store, registry, content_store, events, message, fields, **transition, **self._arguments)
+        return publish(
+            self._store,
+            registry,
+            content_store,
+            events,
+            message,
+            fields,
+            **transition,
+            **self._arguments,
+        )
 
-    def publish_turn_message(self, *, scope, registry, content_store, events, message, fields, **transition):
+    def publish_turn_message(
+        self, *, scope, registry, content_store, events, message, fields, **transition
+    ):
         self._require_writer(scope)
         publish = getattr(type(self._store), "publish_turn_message", None)
         if publish is None:
@@ -254,24 +279,48 @@ class PersonalTurnAccess:
         queued = self.queued_answer
         answer = getattr(type(self._store), "publish_queued_turn_answer", None)
         if queued is not None and answer is publish and transition.get("previous") is not None:
-            result = answer(self._store, registry, content_store, events, message, fields,
-                            queued_answer_input=queued.locator, discover_queued_answer=queued.locator is None,
-                            **transition, **self._arguments)
+            result = answer(
+                self._store,
+                registry,
+                content_store,
+                events,
+                message,
+                fields,
+                queued_answer_input=queued.locator,
+                discover_queued_answer=queued.locator is None,
+                **transition,
+                **self._arguments,
+            )
             if type(result) is tuple:
                 turn, item = result
-                if (type(item) is not PendingInput or item.mode != "queue" or item.state != "completed"
-                        or queued.locator is not None and (item.input_id, item.revision - 1) != queued.locator
-                        or (item.session_id, item.turn_id) != (turn.conversation_id, turn.turn_id)):
+                if (
+                    type(item) is not PendingInput
+                    or item.mode != "queue"
+                    or item.state != "completed"
+                    or queued.locator is not None
+                    and (item.input_id, item.revision - 1) != queued.locator
+                    or (item.session_id, item.turn_id) != (turn.conversation_id, turn.turn_id)
+                ):
                     raise ConversationStorageError("Queue settlement differs from its answer.")
                 queued.settled = item
                 return turn
             return result
-        return publish(self._store, registry, content_store, events, message, fields,
-                       **transition, **self._arguments)
+        return publish(
+            self._store,
+            registry,
+            content_store,
+            events,
+            message,
+            fields,
+            **transition,
+            **self._arguments,
+        )
 
     def publish_constructed_turn_message(self, **publication):
         method = getattr(type(self._store), "publish_constructed_turn_message", None)
-        if method is None or method is not getattr(self._store.publish_turn_message, "__func__", None):
+        if method is None or method is not getattr(
+            self._store.publish_turn_message, "__func__", None
+        ):
             return NotImplemented
         return self.publish_turn_message(**publication)
 
@@ -314,8 +363,19 @@ class PersonalTurnSession:
 
 
 @contextmanager
-def personal_turn_session(execution, *, readonly=False, profiles=None, wait_for_locks=True,
-                          admitted_writer=True, atomic=False, observations=None, reservation_time=None, private_read=None, worker_read=False):
+def personal_turn_session(
+    execution,
+    *,
+    readonly=False,
+    profiles=None,
+    wait_for_locks=True,
+    admitted_writer=True,
+    atomic=False,
+    observations=None,
+    reservation_time=None,
+    private_read=None,
+    worker_read=False,
+):
     from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
         require_personal_scope,
     )
@@ -327,13 +387,22 @@ def personal_turn_session(execution, *, readonly=False, profiles=None, wait_for_
             # Only database writer exclusion may defer before the body: skipping
             # the transport queue can starve pending work under sustained reads.
             admitted_read = readonly and execution.expected_history is not None
-            admitted_write = not readonly and admitted_writer and execution.expected_history is not None
+            admitted_write = (
+                not readonly and admitted_writer and execution.expected_history is not None
+            )
             if admitted_read or admitted_write:
-                owner = stack.enter_context(execution.provider.phase_session(
-                    readonly=readonly, expected_history=execution.expected_history,
-                    wait_for_locks=True,
-                ))
-                if worker_read and (worker := getattr(type(owner), "select_worker_candidates", None)) is not None:
+                owner = stack.enter_context(
+                    execution.provider.phase_session(
+                        readonly=readonly,
+                        expected_history=execution.expected_history,
+                        wait_for_locks=True,
+                    )
+                )
+                if (
+                    worker_read
+                    and (worker := getattr(type(owner), "select_worker_candidates", None))
+                    is not None
+                ):
                     worker(owner)
                 select = getattr(type(owner), "select_private_conversation", None)
                 if select is not None and private_read is not None:
@@ -351,20 +420,32 @@ def personal_turn_session(execution, *, readonly=False, profiles=None, wait_for_
                     if reservation_time is None:
                         boundary = observations.admission(owner, writer=not readonly)
                     else:
-                        boundary = observations.admission(owner, writer=not readonly, reservation_time=reservation_time)
+                        boundary = observations.admission(
+                            owner, writer=not readonly, reservation_time=reservation_time
+                        )
                 elif reservation_time is not None and admitted_write and wait_for_locks:
                     from branespace.app.runtime.storage.selection import preparation_admission
 
-                    boundary = preparation_admission(execution.provider, owner, writer=True,
-                                                     runtime_hint=None, reservation_time=reservation_time)
+                    boundary = preparation_admission(
+                        execution.provider,
+                        owner,
+                        writer=True,
+                        runtime_hint=None,
+                        reservation_time=reservation_time,
+                    )
                 else:
-                    boundary = (owner.admitted_read() if readonly else
-                                owner.admitted_transaction(defer_unstarted=not wait_for_locks))
+                    boundary = (
+                        owner.admitted_read()
+                        if readonly
+                        else owner.admitted_transaction(defer_unstarted=not wait_for_locks)
+                    )
             else:
                 session = stack.enter_context(execution.provider.session(readonly=readonly))
                 boundary = (
-                    session.read_snapshot() if readonly
-                    else session.transaction() if wait_for_locks
+                    session.read_snapshot()
+                    if readonly
+                    else session.transaction()
+                    if wait_for_locks
                     else session.admission_transaction()
                 )
             with boundary as acquired:
@@ -382,7 +463,11 @@ def personal_turn_session(execution, *, readonly=False, profiles=None, wait_for_
                     execution.allowed_profiles if profiles is None else profiles,
                     None if readonly else scope,
                 )
-                with atomic_write_command(session.transactions, scope) if atomic and not readonly else nullcontext():
+                with (
+                    atomic_write_command(session.transactions, scope)
+                    if atomic and not readonly
+                    else nullcontext()
+                ):
                     yield PersonalTurnSession(
                         session,
                         scope,
@@ -410,7 +495,9 @@ def personal_operation(message):
     try:
         yield
     except TransactionCommittedCleanupError as exc:
-        raise AgentSessionOutcomeUnknown(message + " Committed result cleanup is unconfirmed.") from exc
+        raise AgentSessionOutcomeUnknown(
+            message + " Committed result cleanup is unconfirmed."
+        ) from exc
     except TransactionOutcomeUnknownError:
         raise AgentSessionOutcomeUnknown(message + " Outcome is unknown.") from None
     except AgentSessionError:

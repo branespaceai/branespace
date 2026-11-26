@@ -24,7 +24,14 @@ def _rows(cursor):
 
 
 def _candidate_inputs(
-    connection, history, *, session_id=None, active=True, scope=None, work_only=False, input_ids=None,
+    connection,
+    history,
+    *,
+    session_id=None,
+    active=True,
+    scope=None,
+    work_only=False,
+    input_ids=None,
 ):
     # Terminal omission needs the same lifecycle proof as a direct read. Select
     # all canonical session memberships so a moved head cannot hide its origin.
@@ -43,7 +50,8 @@ def _candidate_inputs(
             arguments.append(session_id)
     else:
         query = "WITH candidates AS (" + " UNION ALL ".join(
-            "SELECT ? AS input_id" for _ in input_ids)
+            "SELECT ? AS input_id" for _ in input_ids
+        )
         arguments = list(input_ids)
     query += (
         ") SELECT c.input_id AS candidate_id, p.latest_event_id AS projected_event_id, "
@@ -54,16 +62,22 @@ def _candidate_inputs(
         "ORDER BY c.input_id, e.sequence"
     )
     arguments.append(INPUT_EVENT)
-    current = (observed_current_history(history, scope=scope)
+    current = (
+        observed_current_history(history, scope=scope)
         if type(history) is SQLiteHistoryReader
-        and getattr(history.fact_history, "__func__", None) is _FACT_HISTORY else None)
+        and getattr(history.fact_history, "__func__", None) is _FACT_HISTORY
+        else None
+    )
     with closing(connection.execute(query, arguments)) as cursor:
         for identity, grouped in groupby(_rows(cursor), key=lambda row: row["candidate_id"]):
             first = next(grouped)
             if (
                 active
-                and (first["projected_state"] in {"completed", "removed"}
-                     or work_only and first["projected_state"] == "held")
+                and (
+                    first["projected_state"] in {"completed", "removed"}
+                    or work_only
+                    and first["projected_state"] == "held"
+                )
                 and first["source"] == INPUT_SOURCE
                 and first["actor_id"] == "local.node.operator"
             ):
@@ -75,7 +89,9 @@ def _candidate_inputs(
                 # stage already checked the current history and its last
                 # transition; only an older interval needs another lookup.
                 if current is None or created.sequence < (current.transition_sequence or 0):
-                    history.fact_history(created.sequence, last_sequence=latest.sequence, scope=scope)
+                    history.fact_history(
+                        created.sequence, last_sequence=latest.sequence, scope=scope
+                    )
                 if (
                     first["projected_event_id"] != latest.id
                     or record.input_id != identity

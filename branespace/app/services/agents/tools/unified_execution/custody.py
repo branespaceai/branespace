@@ -55,7 +55,15 @@ class RunOperationCustody:
     currentness owner. This object neither creates Moves nor grants permissions.
     """
 
-    def __init__(self, *, saved_bindings, run_binding_digest, operations, image_model_id=None, app_definitions=()):
+    def __init__(
+        self,
+        *,
+        saved_bindings,
+        run_binding_digest,
+        operations,
+        image_model_id=None,
+        app_definitions=(),
+    ):
         self._thread = get_ident()
         self._closed = False
         self._entries = []

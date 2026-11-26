@@ -213,7 +213,8 @@ class OracleManagedInputContentStore:
 
     def _insert_text(self, identity, position, text):
         insert(
-            self._connection, "managed_input_text_blocks",
+            self._connection,
+            "managed_input_text_blocks",
             {"object_id": identity, "position": position, "block_text": text},
             clob_parameters=("block_text",),
         )

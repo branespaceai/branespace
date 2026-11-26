@@ -147,7 +147,9 @@ def _write_success_terminal_for_profile(
         try:
             prefix = _captured_relation(lifecycle, attempt)
         except _BoundModelProvenanceInvalid:
-            return AgentRunTerminalWriteResult(state="failed", reason=BOUND_MODEL_PROVENANCE_INVALID_REASON)
+            return AgentRunTerminalWriteResult(
+                state="failed", reason=BOUND_MODEL_PROVENANCE_INVALID_REASON
+            )
     progress = AgentRunTerminalWriteProgress()
     trace: Event | None = None
     confirmed = False
@@ -174,12 +176,16 @@ def _write_success_terminal_for_profile(
                         lifecycle=lifecycle,
                         agent_run_invocation_id=agent_run_invocation_id,
                         attempt=attempt,
-                        progress=progress, _captured_relation_facts=prefix,
+                        progress=progress,
+                        _captured_relation_facts=prefix,
                     )
                     readback = _validate_terminal_receipt(
-                        session=session, scope=scope, lifecycle=lifecycle,
+                        session=session,
+                        scope=scope,
+                        lifecycle=lifecycle,
                         agent_run_invocation_id=agent_run_invocation_id,
-                        expected_state="completed", expected_failure_reason=None,
+                        expected_state="completed",
+                        expected_failure_reason=None,
                     )
             except TransactionOutcomeUnknownError:
                 return AgentRunTerminalWriteResult(
@@ -468,9 +474,12 @@ def _attempt_failure_terminal_variant_for_profile(
                         )
                     )
                     receipt = _validate_terminal_receipt(
-                        session=session, scope=scope, lifecycle=lifecycle,
+                        session=session,
+                        scope=scope,
+                        lifecycle=lifecycle,
                         agent_run_invocation_id=agent_run_invocation_id,
-                        expected_state="failed", expected_failure_reason=committed_reason,
+                        expected_state="failed",
+                        expected_failure_reason=committed_reason,
                     )
                     trace = receipt.outer_trace_event or trace
             except TransactionOutcomeUnknownError:
@@ -537,7 +546,8 @@ def _captured_relation(lifecycle, attempt):
         raise _BoundModelProvenanceInvalid
     try:
         return captured, agent_run_model_relation_participants_from_captured(
-            move_id=lifecycle.move_id, captured=captured)
+            move_id=lifecycle.move_id, captured=captured
+        )
     except ValueError:
         raise _BoundModelProvenanceInvalid from None
 
@@ -562,8 +572,11 @@ def _write_success_terminal_for_profile_in_current_transaction(
     )
     service, registry = session.runtime_commands, session.brane_commands
     progress = AgentRunTerminalWriteProgress() if progress is None else progress
-    captured, relation_participants = (_captured_relation(lifecycle, attempt) if _captured_relation_facts is None
-                                       else _captured_relation_facts)
+    captured, relation_participants = (
+        _captured_relation(lifecycle, attempt)
+        if _captured_relation_facts is None
+        else _captured_relation_facts
+    )
     facts, eligibility = _require_closure_eligible_running_facts_for_terminalization_profile(
         profile=profile,
         runtime=runtime,
@@ -588,13 +601,22 @@ def _write_success_terminal_for_profile_in_current_transaction(
         relations=relations,
         participants=relation_participants,
     )
-    trace_args = dict(profile=profile, agent_run_invocation_id=agent_run_invocation_id,
-                      invocation_state="succeeded", invocation_reason="agent_run_completed")
+    trace_args = dict(
+        profile=profile,
+        agent_run_invocation_id=agent_run_invocation_id,
+        invocation_state="succeeded",
+        invocation_reason="agent_run_completed",
+    )
     publish = getattr(type(registry), "publish_agent_run_provenance", None)
     trace = NotImplemented
     if publish is not None and _trace_writers_current():
-        trace = publish(registry, scope=scope, participants=relation_participants,
-                        actor_id=profile.agent_provider_plugin_id, trace=_outer_trace_fields(**trace_args))
+        trace = publish(
+            registry,
+            scope=scope,
+            participants=relation_participants,
+            actor_id=profile.agent_provider_plugin_id,
+            trace=_outer_trace_fields(**trace_args),
+        )
     if trace is NotImplemented:
         registry.create_relation_in_current_transaction(
             scope=scope,
@@ -604,7 +626,10 @@ def _write_success_terminal_for_profile_in_current_transaction(
             schema_version=1,
         )
         trace = _append_outer_trace_for_terminalization_profile(
-            events=events, transactions=transactions, scope=scope, **trace_args,
+            events=events,
+            transactions=transactions,
+            scope=scope,
+            **trace_args,
         )
     progress.stage = AgentRunTerminalWriteStage.TERMINALIZATION
     transition_agent_run_lifecycle_in_current_transaction(
@@ -615,9 +640,16 @@ def _write_success_terminal_for_profile_in_current_transaction(
         caller_plugin_id=profile.caller_plugin_id,
         agent_provider_plugin_id=profile.agent_provider_plugin_id,
         initiator=profile.initiator,
-        **({"expected_records": (facts.job, facts.run, facts.move),
-            "closing": lifecycle_identity(lifecycle=lifecycle, agent_run_invocation_id=agent_run_invocation_id)}
-           if transition_agent_run_lifecycle_in_current_transaction is _TRANSITION_RUN else {}),
+        **(
+            {
+                "expected_records": (facts.job, facts.run, facts.move),
+                "closing": lifecycle_identity(
+                    lifecycle=lifecycle, agent_run_invocation_id=agent_run_invocation_id
+                ),
+            }
+            if transition_agent_run_lifecycle_in_current_transaction is _TRANSITION_RUN
+            else {}
+        ),
     )
     session.require_participants(scope)
     return trace
@@ -713,7 +745,9 @@ def _attempt_failure_terminal_variant_for_profile_in_current_transaction(
             raise _FailureVariantRetryable
         if not canonical_captured_child_facts_match(facts, captured):
             raise _BoundModelProvenanceInvalid
-        participants = agent_run_model_relation_participants_from_captured(move_id=lifecycle.move_id, captured=captured)
+        participants = agent_run_model_relation_participants_from_captured(
+            move_id=lifecycle.move_id, captured=captured
+        )
         require_relation_targets_unused(
             relations=relations,
             participants=participants,
@@ -861,10 +895,15 @@ def _append_outer_trace_from_terminalization_profile(
     invocation_reason: str,
 ) -> Event:
     transactions.require_active(scope)
-    return events.append_in_current_transaction(scope=scope, **_outer_trace_fields(
-        profile=profile, agent_run_invocation_id=agent_run_invocation_id,
-        invocation_state=invocation_state, invocation_reason=invocation_reason,
-    ))
+    return events.append_in_current_transaction(
+        scope=scope,
+        **_outer_trace_fields(
+            profile=profile,
+            agent_run_invocation_id=agent_run_invocation_id,
+            invocation_state=invocation_state,
+            invocation_reason=invocation_reason,
+        ),
+    )
 
 
 def _outer_trace_fields(*, profile, agent_run_invocation_id, invocation_state, invocation_reason):
@@ -907,34 +946,50 @@ def _outer_trace_fields(*, profile, agent_run_invocation_id, invocation_state, i
     )
 
 
-_TRACE_WRITERS = (append_outer_trace, _append_outer_trace_for_terminalization_profile,
-                  _append_outer_trace_from_terminalization_profile)
+_TRACE_WRITERS = (
+    append_outer_trace,
+    _append_outer_trace_for_terminalization_profile,
+    _append_outer_trace_from_terminalization_profile,
+)
 _TRANSITION_RUN = transition_agent_run_lifecycle_in_current_transaction
 
 
 def _trace_writers_current():
-    return (append_outer_trace, _append_outer_trace_for_terminalization_profile,
-                              _append_outer_trace_from_terminalization_profile) == _TRACE_WRITERS
+    return (
+        append_outer_trace,
+        _append_outer_trace_for_terminalization_profile,
+        _append_outer_trace_from_terminalization_profile,
+    ) == _TRACE_WRITERS
 
 
 _ORDINARY_RUN_VALIDATOR = validate_agent_run_facts
 
 
 def _validate_terminal_receipt(
-    *, session, scope, lifecycle, agent_run_invocation_id,
-    expected_state, expected_failure_reason,
+    *,
+    session,
+    scope,
+    lifecycle,
+    agent_run_invocation_id,
+    expected_state,
+    expected_failure_reason,
 ):
     """Validate provisional canonical facts without allowing validator writes."""
     checkpoint = session.transactions.phase_checkpoint(scope)
-    identity = lifecycle_identity(lifecycle=lifecycle, agent_run_invocation_id=agent_run_invocation_id)
+    identity = lifecycle_identity(
+        lifecycle=lifecycle, agent_run_invocation_id=agent_run_invocation_id
+    )
     facts = NotImplemented
     acquire = getattr(session, "read_terminal_run_receipt", None)
     if acquire is not None and validate_agent_run_facts is _ORDINARY_RUN_VALIDATOR:
         facts = acquire(identity, scope=scope)
     if facts is NotImplemented:
         facts = validate_agent_run_facts(
-            runtime=session.runtime, events=session.events, relations=session.relations,
-            job_id=lifecycle.job_id, locator=identity,
+            runtime=session.runtime,
+            events=session.events,
+            relations=session.relations,
+            job_id=lifecycle.job_id,
+            locator=identity,
         )
     if not agent_run_terminal_readback_matches(
         facts,
@@ -974,8 +1029,10 @@ def read_agent_run_facts(
         owner.admitted_read() as (session, _),
     ):
         facts = validate_agent_run_facts(
-            runtime=session.runtime, events=session.events,
-            relations=session.relations, job_id=job_id,
+            runtime=session.runtime,
+            events=session.events,
+            relations=session.relations,
+            job_id=job_id,
         )
     cleanup = getattr(session, "_fact_cleanup_receipt", None)
     if cleanup is None or cleanup.confirmed is not True:

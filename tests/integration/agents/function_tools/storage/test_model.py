@@ -141,7 +141,9 @@ class SelectedModelFixture(fixture.ProfileFixture):
         with self.bound._storage.read("test.run.initialize") as phase:
             self.moves = FunctionToolModelMoves(
                 phase=phase,
-                bound=self.bound, deadline=self.deadline, model_policy=self.prepared.model_policy
+                bound=self.bound,
+                deadline=self.deadline,
+                model_policy=self.prepared.model_policy,
             )
         self.addCleanup(self.moves.close)
         self.control = self.source.control
@@ -195,8 +197,10 @@ class SelectedModelFixture(fixture.ProfileFixture):
                 yield phase
             raise TransactionCommitOutcomeUnknownError("synthetic lost acknowledgement")
 
-        with (patch.object(RunStorage, "write", lost_ack),
-              patch.object(RunStorage, "model_start_writer", lost_claim)):
+        with (
+            patch.object(RunStorage, "write", lost_ack),
+            patch.object(RunStorage, "model_start_writer", lost_claim),
+        ):
             yield
 
     def inputs(self):
@@ -236,7 +240,9 @@ class SelectedModelContract(SelectedModelFixture):
             for phase in (expired, foreign):
                 with self.subTest(phase=phase.operation), self.assertRaises(TransactionScopeError):
                     FunctionToolModelMoves(
-                        phase=phase, bound=self.bound, deadline=self.deadline,
+                        phase=phase,
+                        bound=self.bound,
+                        deadline=self.deadline,
                         model_policy=self.prepared.model_policy,
                     )
 
@@ -305,13 +311,20 @@ class SelectedModelContract(SelectedModelFixture):
         original = self.moves._acknowledge_start
 
         def changed(result, prefix, parents):
-            replacement = None if missing else replace(
-                getattr(result, field), id=result.selection.id,
+            replacement = (
+                None
+                if missing
+                else replace(
+                    getattr(result, field),
+                    id=result.selection.id,
+                )
             )
             return original(replace(result, **{field: replacement}), prefix, parents)
 
-        with (patch.object(self.moves, "_acknowledge_start", changed),
-              self.assertRaises(SequentialMoveOutcomeUnknown)):
+        with (
+            patch.object(self.moves, "_acknowledge_start", changed),
+            self.assertRaises(SequentialMoveOutcomeUnknown),
+        ):
             self.invoke()
         self.assertEqual([move.state for move in self.durable_moves()], [MoveState.RUNNING])
         self.assert_closed(0)
@@ -384,7 +397,9 @@ class SelectedModelContract(SelectedModelFixture):
             self.assertTrue(kwargs["settled"])
             self.assertTrue(facts.terminal and facts.trace and kwargs["relation"])
             provisional.append((facts, kwargs["relation"]))
-            return replace(facts, relations=tuple((kind, target, ()) for kind, target, _ in facts.relations))
+            return replace(
+                facts, relations=tuple((kind, target, ()) for kind, target, _ in facts.relations)
+            )
 
         with (
             patch.object(self.moves, "_read_receipt", missing),
@@ -516,17 +531,21 @@ class SelectedModelContract(SelectedModelFixture):
 
         with patch.object(service, "content_transaction", transaction):
             item = service.enqueue(
-                session_id=self.turn.conversation_id, input_id=str(uuid4()), mode="steer",
+                session_id=self.turn.conversation_id,
+                input_id=str(uuid4()),
+                mode="steer",
                 target_turn_id=self.turn.turn_id,
                 command={"family": "steer", "submission": {"text": text}},
             )
-        self.assertEqual(service.snapshot(self.turn.conversation_id)["items"][0]["input_id"],
-                         item.input_id)
+        self.assertEqual(
+            service.snapshot(self.turn.conversation_id)["items"][0]["input_id"], item.input_id
+        )
         self.invoke()
         self.assertIn(text, repr(self.requests()[0]["input"]))
         retained = service.snapshot(self.turn.conversation_id)["items"]
-        self.assertEqual([(row["input_id"], row["state"]) for row in retained],
-                         [(item.input_id, "applied")])
+        self.assertEqual(
+            [(row["input_id"], row["state"]) for row in retained], [(item.input_id, "applied")]
+        )
 
     def test_unrecognized_steering_cannot_capture_other_execution_arguments(self):
         self.arrange()

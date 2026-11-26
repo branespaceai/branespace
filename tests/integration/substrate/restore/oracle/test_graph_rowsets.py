@@ -21,10 +21,15 @@ class OracleHistoryRowsetTests(OracleRestoreFixture):
         from branespace.data_layer.oracle.runtime import history
 
         def observe(pin):
-            with (self.native.session() as session, session.transactions.read_snapshot(),
-                  patch.object(history, "rows", wraps=history.rows) as read):
+            with (
+                self.native.session() as session,
+                session.transactions.read_snapshot(),
+                patch.object(history, "rows", wraps=history.rows) as read,
+            ):
                 actual = history.read_current_admission(
-                    session.connection, session.transactions, expected_identity=self.identity,
+                    session.connection,
+                    session.transactions,
+                    expected_identity=self.identity,
                     expected_history=pin,
                 ).history
             read.assert_called_once()
@@ -129,13 +134,16 @@ class OracleGraphRowsetTests(SelectedOracleFixture):
                     )
                     actual = rows(
                         session._connection,
-                        "WITH " + cte
+                        "WITH "
+                        + cte
                         + " SELECT selector_index,payload FROM rel_set_unicode ORDER BY selector_index",
                         parameters,
                     )
                     self.assertEqual(
                         actual,
-                        tuple({"selector_index": index, "payload": value} for index, value in expected),
+                        tuple(
+                            {"selector_index": index, "payload": value} for index, value in expected
+                        ),
                     )
                     self.assertFalse(session._connection.discarded)
                 self.assertTrue(session._fact_cleanup_receipt.confirmed)
@@ -156,16 +164,21 @@ class OracleGraphRowsetTests(SelectedOracleFixture):
         )
 
         authority = {"fixture": str(uuid4())}
-        key = dict(caller_plugin_id="fixture.permission", capability_name="fixture.read",
-                   risk_class=RiskClass.LOW, authority_scope_schema_id="fixture.scope.v1",
-                   authority_scope_digest=scoped_authority_scope_digest(authority))
+        key = dict(
+            caller_plugin_id="fixture.permission",
+            capability_name="fixture.read",
+            risk_class=RiskClass.LOW,
+            authority_scope_schema_id="fixture.scope.v1",
+            authority_scope_digest=scoped_authority_scope_digest(authority),
+        )
         native, previous = self._warm_connection(), 0
         with patch("oracledb.connect", wraps=oracledb.connect) as opened:
             for status in (ScopedPermissionGrantStatus.ACTIVE, ScopedPermissionGrantStatus.REVOKED):
                 with self.storage.session() as session:
                     self.assertIs(session._connection._lease.connection, native)
                     service = ScopedPermissionGrantService(
-                        grants=session.scoped_permissions, events=session.events,
+                        grants=session.scoped_permissions,
+                        events=session.events,
                         transactions=session.transactions,
                     )
                     if status is ScopedPermissionGrantStatus.ACTIVE:
@@ -176,21 +189,35 @@ class OracleGraphRowsetTests(SelectedOracleFixture):
                 self.assertTrue(session._fact_cleanup_receipt.confirmed)
                 with self.storage.session(readonly=True) as session, session.read_snapshot():
                     self.assertIs(session._connection._lease.connection, native)
-                    record, revision = session.scoped_permissions.get_current_with_event_revision(**key)
+                    record, revision = session.scoped_permissions.get_current_with_event_revision(
+                        **key
+                    )
                     self.assertIs(record.status, status)
                     self.assertIs(record.risk_class, RiskClass.LOW)
                     self.assertEqual(record.authority_scope, authority)
                     self.assertGreater(revision, previous)
                     previous = revision
-                    selection = dict(caller_plugin_id=key["caller_plugin_id"],
-                                     capability_name=key["capability_name"],
-                                     risk_class=key["risk_class"], status=status, limit=2)
-                    self.assertEqual(session.scoped_permissions.list_current_grants(
-                        **selection, authority_scope_schema_id=key["authority_scope_schema_id"],
-                    ), (record,))
-                    self.assertEqual(session.scoped_permissions.list_current_grants(
-                        **selection, authority_scope_schema_id="fixture.other_scope.v1",
-                    ), ())
+                    selection = dict(
+                        caller_plugin_id=key["caller_plugin_id"],
+                        capability_name=key["capability_name"],
+                        risk_class=key["risk_class"],
+                        status=status,
+                        limit=2,
+                    )
+                    self.assertEqual(
+                        session.scoped_permissions.list_current_grants(
+                            **selection,
+                            authority_scope_schema_id=key["authority_scope_schema_id"],
+                        ),
+                        (record,),
+                    )
+                    self.assertEqual(
+                        session.scoped_permissions.list_current_grants(
+                            **selection,
+                            authority_scope_schema_id="fixture.other_scope.v1",
+                        ),
+                        (),
+                    )
                     self.assertFalse(session._connection.discarded)
                 self.assertTrue(session._fact_cleanup_receipt.confirmed)
                 self.assertIs(self._warm_connection(), native)
@@ -242,8 +269,10 @@ class OracleGraphRowsetTests(SelectedOracleFixture):
 
         native = self._warm_connection()
         with patch("oracledb.connect", wraps=oracledb.connect) as opened:
-            for initial, updated in (("a" * 40001, "b" * 41003),
-                                     ("🪐ž東京" * 9000, "東京ž🪐" * 9001)):
+            for initial, updated in (
+                ("a" * 40001, "b" * 41003),
+                ("🪐ž東京" * 9000, "東京ž🪐" * 9001),
+            ):
                 self.assertGreater(len(initial), 32767)
                 self.assertGreater(len(updated), 32767)
                 values = self._projection_values(initial)
@@ -255,7 +284,10 @@ class OracleGraphRowsetTests(SelectedOracleFixture):
                             self._project_text(session, values)
                             self.assertFalse(session._connection.discarded)
                         self.assertTrue(session._fact_cleanup_receipt.confirmed)
-                        with self.storage.session(readonly=True) as session, session.read_snapshot():
+                        with (
+                            self.storage.session(readonly=True) as session,
+                            session.read_snapshot(),
+                        ):
                             self.assertIs(session._connection._lease.connection, native)
                             found = self._read_projection_text(session, values["storage_key"])
                             self.assertEqual(found["text_value"], value)

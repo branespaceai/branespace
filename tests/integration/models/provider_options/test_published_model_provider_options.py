@@ -68,7 +68,9 @@ class PublishedModelProviderOptionsTests(unittest.TestCase):
 
     def test_cold_options_copy_only_the_bound_connection_declarations(self):
         inputs = published_model_inputs(
-            self.fixture.app_home, (self.fixture.plugin_source_root,), self.runtime,
+            self.fixture.app_home,
+            (self.fixture.plugin_source_root,),
+            self.runtime,
             _select_model_provider(self.runtime, provider_id=PROVIDER_ID),
         )
         self.assertEqual(

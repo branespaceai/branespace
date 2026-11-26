@@ -35,8 +35,11 @@ class ResourceReadObservation:
     def require_issued(self):
         owner = self._owner()
         if (
-            owner is None or owner._closed or owner._busy
-            or owner._thread != get_ident() or owner._serial != self._serial
+            owner is None
+            or owner._closed
+            or owner._busy
+            or owner._thread != get_ident()
+            or owner._serial != self._serial
         ):
             raise TransactionScopeError("Resource observation lifetime has ended.")
         self._facts.require_issued()
@@ -107,8 +110,15 @@ class LogicalResourceReadOwner:
     """The factory is adapter-owned; callers can supply only typed selectors."""
 
     __slots__ = (
-        "_provider", "_history", "_request", "_reader", "_thread", "_busy", "_closed",
-        "_serial", "__weakref__",
+        "_provider",
+        "_history",
+        "_request",
+        "_reader",
+        "_thread",
+        "_busy",
+        "_closed",
+        "_serial",
+        "__weakref__",
     )
 
     def __init__(self, provider, expected_history):
@@ -132,7 +142,8 @@ class LogicalResourceReadOwner:
             raise TransactionScopeError("Resource observation cannot replace sealed selectors.")
         cursor = request.runtime_cursor
         if (cursor.store_id, cursor.history_id) != (
-            self._history.identity.store_id, self._history.history_id
+            self._history.identity.store_id,
+            self._history.history_id,
         ):
             raise TransactionScopeError("Resource observation belongs to another history.")
         self._request, self._busy = request, True
@@ -140,12 +151,18 @@ class LogicalResourceReadOwner:
         try:
             with closed_read_phase(self._provider, expected_history=self._history) as owner:
                 if (
-                    type(owner) is not DeferredStorageSession or owner._closed
-                    or owner._entered or owner._used or owner._refresh_only or owner._source_only
+                    type(owner) is not DeferredStorageSession
+                    or owner._closed
+                    or owner._entered
+                    or owner._used
+                    or owner._refresh_only
+                    or owner._source_only
                     or owner._resource_only
                     or owner._thread != get_ident()
                 ):
-                    raise TransactionScopeError("Resource acquisition requires a fresh native owner.")
+                    raise TransactionScopeError(
+                        "Resource acquisition requires a fresh native owner."
+                    )
                 session = owner._session
                 if session.transactions._storage_phase is not None:
                     raise TransactionScopeError("Resource acquisition requires a fresh snapshot.")
@@ -197,16 +214,24 @@ class LogicalResourceReadOwner:
         self._require_idle()
         request = self._request
         if (
-            request is None or self._reader is None
+            request is None
+            or self._reader is None
             or type(environment) is not direct_environment.OAuthDirectEnvironment
             or environment.source.runtime_history != self._history
             or environment.source.runtime_cursor != request.runtime_cursor
             or environment.source.publication_plugin_ids != request.plugin_ids
-            or (environment.invocation_id, environment.caller.plugin_id,
+            or (
+                environment.invocation_id,
+                environment.caller.plugin_id,
                 environment.provider.capability_name,
-                environment.source.registration.payload["connection_type_id"])
-            != (request.invocation_id, request.caller_plugin_id, request.capability_name,
-                request.connection_type_id)
+                environment.source.registration.payload["connection_type_id"],
+            )
+            != (
+                request.invocation_id,
+                request.caller_plugin_id,
+                request.capability_name,
+                request.connection_type_id,
+            )
         ):
             raise TransactionScopeError("Resource command changed its sealed operation.")
         # Retire issued observations before the writer. Only detached ceremony
@@ -225,12 +250,17 @@ class LogicalResourceReadOwner:
 
                 native = resource_write_phase(self._provider, expected_history=self._history)
             else:
-                native = self._provider.phase_session(readonly=False, expected_history=self._history)
+                native = self._provider.phase_session(
+                    readonly=False, expected_history=self._history
+                )
             with native as owner:
                 if not owner._resource_only:
                     owner.restrict_to_oauth_resource()
                 result = execute_fixed_resource(
-                    owner, command, environment=environment, request=request,
+                    owner,
+                    command,
+                    environment=environment,
+                    request=request,
                 )
                 session = owner._session
             cleanup = getattr(session, "_fact_cleanup_receipt", None)
@@ -270,7 +300,8 @@ def _read(owner, reader, request):
         # at its own fresh visibility cut. Other profiles retain coherent snapshots.
         with closed_read_boundary(session, reader._reader._components.dialect):
             _, facts = ResourcePhaseReader.acquire(
-                reader, session,
+                reader,
+                session,
                 connection_type_id=request.connection_type_id,
                 invocation_id=request.invocation_id,
                 caller_plugin_id=request.caller_plugin_id,

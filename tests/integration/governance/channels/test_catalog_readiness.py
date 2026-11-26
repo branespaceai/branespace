@@ -42,8 +42,13 @@ class ChannelSelectedCatalogBoundaryTests(unittest.TestCase):
         arguments = case.arguments
         with (
             patch.object(case, "harness", return_value=remote.harness),
-            patch.object(case, "arguments", lambda owner, harness:
-                         arguments(owner, harness) | {"remote_catalog": remote.catalog}),
+            patch.object(
+                case,
+                "arguments",
+                lambda owner, harness: (
+                    arguments(owner, harness) | {"remote_catalog": remote.catalog}
+                ),
+            ),
         ):
             admitted.setUp()
         # The existing fixture has a canonical paired route and typed intake;
@@ -54,18 +59,34 @@ class ChannelSelectedCatalogBoundaryTests(unittest.TestCase):
         target = readiness._Target(value["source_id"], remote.connection.connection_id, bindings)
 
         def active():
-            with readiness._channel_records(admitted.transport.calls._storage_provider) as (authority, _):
-                authority.require_active(admitted.admission.binding.route_id, admitted.admission.binding.revision)
+            with readiness._channel_records(admitted.transport.calls._storage_provider) as (
+                authority,
+                _,
+            ):
+                authority.require_active(
+                    admitted.admission.binding.route_id, admitted.admission.binding.revision
+                )
 
         owner = readiness._ChannelCatalogRefresh(
-            remote.catalog, admitted.admission, admitted.profile.record, target, active,
-            time.monotonic_ns() + 300_000_000_000, guard=readiness._GUARD,
+            remote.catalog,
+            admitted.admission,
+            admitted.profile.record,
+            target,
+            active,
+            time.monotonic_ns() + 300_000_000_000,
+            guard=readiness._GUARD,
         )
         original_profile = admitted.profile.record
         owner.require_current()
-        with fault_server(remote.http, lambda body, _: reply(body, {
-            "tools": [tool("first"), tool("second"), tool("unselected")],
-        })):
+        with fault_server(
+            remote.http,
+            lambda body, _: reply(
+                body,
+                {
+                    "tools": [tool("first"), tool("second"), tool("unselected")],
+                },
+            ),
+        ):
             self.assertEqual(remote.catalog.discover(**remote.command).status, "observed")
         before = tuple(remote.harness.events.list_events())
         with patch("socket.getaddrinfo", side_effect=AssertionError("Currentness rediscovered")):
@@ -73,9 +94,15 @@ class ChannelSelectedCatalogBoundaryTests(unittest.TestCase):
         self.assertEqual(tuple(remote.harness.events.list_events()), before)
         self.assertEqual(readiness._profile(admitted.admission), original_profile)
         changed = tool("second") | {"description": "Changed selected description"}
-        with fault_server(remote.http, lambda body, _: reply(body, {
-            "tools": [tool("first"), changed, tool("unselected")],
-        })):
+        with fault_server(
+            remote.http,
+            lambda body, _: reply(
+                body,
+                {
+                    "tools": [tool("first"), changed, tool("unselected")],
+                },
+            ),
+        ):
             self.assertEqual(remote.catalog.discover(**remote.command).status, "observed")
         with self.assertRaises(CatalogObservationChanged):
             owner.require_current()

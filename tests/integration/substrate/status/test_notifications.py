@@ -82,10 +82,13 @@ class NotificationTests(unittest.TestCase):
 
     def test_attention_validates_existing_evidence_without_reprojecting_links(self):
         notice = self.publish()
-        with patch(
-            "branespace.kernel.services.status.notifications.project_notification_links",
-            side_effect=AssertionError("attention must not rewrite publication projections"),
-        ), self.transactions.transaction() as scope:
+        with (
+            patch(
+                "branespace.kernel.services.status.notifications.project_notification_links",
+                side_effect=AssertionError("attention must not rewrite publication projections"),
+            ),
+            self.transactions.transaction() as scope,
+        ):
             read = self.service.mark_read(notice.notification_id, scope=scope)
             dismissed = self.service.dismiss(notice.notification_id, scope=scope)
         self.assertTrue(read.is_read)
@@ -518,16 +521,26 @@ class NotificationTests(unittest.TestCase):
 
         projection = NoticeProjection(replace(self.draft, body=""))
         row = {"notice_" + field: value for field, value in projection.values().items()}
-        row.update(sequence=7, notice_published_event_sequence=7, attention_revision=1,
-                   attention_last_event_sequence=7, attention_published_event_sequence=7)
+        row.update(
+            sequence=7,
+            notice_published_event_sequence=7,
+            attention_revision=1,
+            attention_last_event_sequence=7,
+            attention_published_event_sequence=7,
+        )
         for field in ("source_scope", "release_id", "body"):
             row["notice_" + field] = None
             row["notice_" + field + "_length"] = 0
         projection.require_receipt(row, dialect="oracle")
         for field in ("source_scope", "release_id", "body"):
             for length in (None, 1):
-                with self.subTest(field=field, length=length), self.assertRaises(NotificationConflict):
-                    projection.require_receipt({**row, "notice_" + field + "_length": length}, dialect="oracle")
+                with (
+                    self.subTest(field=field, length=length),
+                    self.assertRaises(NotificationConflict),
+                ):
+                    projection.require_receipt(
+                        {**row, "notice_" + field + "_length": length}, dialect="oracle"
+                    )
         missing_length = dict(row)
         del missing_length["notice_body_length"]
         with self.assertRaises(NotificationConflict):

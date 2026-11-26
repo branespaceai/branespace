@@ -142,9 +142,14 @@ def inspect_sequential_agent_run_composition_preset_availability(
     ):
         return _unavailable(MODEL_PLUGIN_DRIFT_REASON)
     model_option = next(
-        (option for option in options.model_options if (
-            option.model_provider_id == preset.model_provider_id and option.model_id == preset.model_id
-        )),
+        (
+            option
+            for option in options.model_options
+            if (
+                option.model_provider_id == preset.model_provider_id
+                and option.model_id == preset.model_id
+            )
+        ),
         None,
     )
     if model_option is None:

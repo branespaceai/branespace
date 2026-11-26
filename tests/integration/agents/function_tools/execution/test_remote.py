@@ -516,7 +516,8 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
         with (
             self.assertLogs(
                 "branespace.app.services.agents.runs.sequential.preparation.session.diagnostics",
-                level="WARNING") as logs,
+                level="WARNING",
+            ) as logs,
             fault_server(
                 self.base.http,
                 lambda body, _: reply(

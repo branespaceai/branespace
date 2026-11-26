@@ -202,7 +202,9 @@ class OracleConversationSession(NativeContextJournalReads):
         history = self.require_observed_history(self._expected_history)
         if history.history_id != history.identity.history_id:
             raise CoreStorageUnavailable("Restored browser authority is not admitted.")
-        return _verified_binding_by_column(self._connection, self.transactions, "binding_id", binding_id)
+        return _verified_binding_by_column(
+            self._connection, self.transactions, "binding_id", binding_id
+        )
 
     def oauth_resource_reader(self):
         from branespace.data_layer.authorization_journal.phase.components import components
@@ -232,7 +234,9 @@ class OracleConversationSession(NativeContextJournalReads):
     def admitted_history(self):
         return self._expected_history
 
-    def require_observed_history(self, expected: CoreHistoryAdmission | None) -> CoreHistoryAdmission:
+    def require_observed_history(
+        self, expected: CoreHistoryAdmission | None
+    ) -> CoreHistoryAdmission:
         """Check an exact phase observation, or inspect history outside an owned phase."""
         phase = self.transactions._storage_phase
         if phase is None:
@@ -260,10 +264,14 @@ class OracleConversationSession(NativeContextJournalReads):
         self._connection = connection
         self._idle_proof = idle_proof
         self._preparation_snapshot_active = False
-        self.transactions = OracleUnitOfWork(connection, readonly=readonly, wait_for_locks=wait_for_locks)
+        self.transactions = OracleUnitOfWork(
+            connection, readonly=readonly, wait_for_locks=wait_for_locks
+        )
         self.transactions._prompt_session = self
         self.transactions._prompt_dialect = "oracle"
-        self.agent_run_policy = OracleAgentRunPolicyStore(connection, transactions=self.transactions)
+        self.agent_run_policy = OracleAgentRunPolicyStore(
+            connection, transactions=self.transactions
+        )
         self.computer_delegation_policy = OracleComputerDelegationPolicyStore(
             connection, transactions=self.transactions
         )
@@ -274,7 +282,9 @@ class OracleConversationSession(NativeContextJournalReads):
         self._expected_history = expected_history
         self._expected_revision = expected_revision
         self._checked_admission = None
-        self.history = OracleHistoryReader(connection, self.transactions, expected_store_id=expected_store_id)
+        self.history = OracleHistoryReader(
+            connection, self.transactions, expected_store_id=expected_store_id
+        )
         self.deletions = OracleAgentSessionDeletionStore(connection, self.transactions)
         self.events = OracleEventStore(connection, self.transactions)
         self.preparation_changes = OracleProfilePreparationSessionReader(
@@ -293,7 +303,9 @@ class OracleConversationSession(NativeContextJournalReads):
         self.notifications = OracleNotificationRepository(connection, self.transactions)
         self.idempotency = OracleCommandIdempotencyRegistry(connection, self.transactions)
         self.local_identity = OracleLocalIdentityStore(connection, transactions=self.transactions)
-        self.ownership = OracleResourceOwnershipStore(connection, self.transactions, local_identity=self.local_identity)
+        self.ownership = OracleResourceOwnershipStore(
+            connection, self.transactions, local_identity=self.local_identity
+        )
         self.domain_records = OracleDomainRecordProjectionStore(
             connection, transactions=self.transactions, ownership=self.ownership
         )
@@ -301,12 +313,24 @@ class OracleConversationSession(NativeContextJournalReads):
             connection, transactions=self.transactions, ownership=self.ownership
         )
         self.origin_attempts = OracleOriginAttemptStore(connection, transactions=self.transactions)
-        self.managed_contexts = OracleManagedContextStore(connection, transactions=self.transactions)
-        self.local_node_bindings = OracleLocalNodeBindingStore(connection, transactions=self.transactions)
-        self.managed_identities = OracleManagedIdentityStore(connection, transactions=self.transactions)
-        self.conversations = OracleConversationMetadataStore(connection, self.transactions, self.ownership)
+        self.managed_contexts = OracleManagedContextStore(
+            connection, transactions=self.transactions
+        )
+        self.local_node_bindings = OracleLocalNodeBindingStore(
+            connection, transactions=self.transactions
+        )
+        self.managed_identities = OracleManagedIdentityStore(
+            connection, transactions=self.transactions
+        )
+        self.conversations = OracleConversationMetadataStore(
+            connection, self.transactions, self.ownership
+        )
         self.turns = OracleAgentSessionTurnStore(
-            connection, self.transactions, self.conversations, history=self.history, expected_history=expected_history
+            connection,
+            self.transactions,
+            self.conversations,
+            history=self.history,
+            expected_history=expected_history,
         )
         self.personal_turns = OraclePersonalTurnStore(
             connection,
@@ -328,17 +352,29 @@ class OracleConversationSession(NativeContextJournalReads):
             presets=self.presets,
             require_readable=self.require_coherent_read,
         )
-        self.embedding_presets = OracleModelEmbeddingTargetPresetStore(connection, self.transactions)
+        self.embedding_presets = OracleModelEmbeddingTargetPresetStore(
+            connection, self.transactions
+        )
         self.sequential_presets = OracleSequentialAgentRunCompositionPresetStore(
             connection, self.transactions, legacy_only=True
         )
-        self.agent_profile_presets = OracleSequentialAgentRunCompositionPresetStore(connection, self.transactions)
+        self.agent_profile_presets = OracleSequentialAgentRunCompositionPresetStore(
+            connection, self.transactions
+        )
         self.sequential_revision_use = OracleSequentialPresetRevisionUse(
-            connection, self.transactions, turns=self.turns, history=self.history, expected_history=expected_history
+            connection,
+            self.transactions,
+            turns=self.turns,
+            history=self.history,
+            expected_history=expected_history,
         )
         self.computer_quarantine = OracleComputerQuarantineReader(connection, self.transactions)
-        self.computer_executions = OracleComputerExecutionStore(connection, transactions=self.transactions)
-        self.sequential_challenges = OracleSequentialRunChallengeStore(connection, transactions=self.transactions)
+        self.computer_executions = OracleComputerExecutionStore(
+            connection, transactions=self.transactions
+        )
+        self.sequential_challenges = OracleSequentialRunChallengeStore(
+            connection, transactions=self.transactions
+        )
         self.function_tool_turns = OracleFunctionToolTurnStore(
             connection,
             self.transactions,
@@ -351,7 +387,10 @@ class OracleConversationSession(NativeContextJournalReads):
         )
         self.runtime = OracleRuntimeStore(connection, self.transactions)
         self.runtime_commands = ObservedRuntimeCommands(
-            runtime=self.runtime, events=self.events, transactions=self.transactions, dialect="oracle"
+            runtime=self.runtime,
+            events=self.events,
+            transactions=self.transactions,
+            dialect="oracle",
         )
         self.brane_commands = ObservedBraneCommands(
             branes=self.branes,
@@ -361,7 +400,9 @@ class OracleConversationSession(NativeContextJournalReads):
             dialect="oracle",
             write_program=_MODEL_SETTLEMENT,
         )
-        self.memory_authorizations = OracleMemoryRevectorizeJobAuthorizationStore(connection, self.transactions)
+        self.memory_authorizations = OracleMemoryRevectorizeJobAuthorizationStore(
+            connection, self.transactions
+        )
         self.artifact_approvals = OracleComputerArtifactApprovalStore(
             connection,
             self.transactions,
@@ -370,11 +411,19 @@ class OracleConversationSession(NativeContextJournalReads):
             history=self.history,
             expected_history=expected_history,
         )
-        self.sequential_diagnostics = OracleSequentialDiagnosticReader(self._connection, self.transactions)
+        self.sequential_diagnostics = OracleSequentialDiagnosticReader(
+            self._connection, self.transactions
+        )
         self.client_setups = OracleOAuthClientSetupStore(self._connection, self.transactions)
-        self.native_tool_checks = OracleNativeToolCheckStore(self._connection, transactions=self.transactions)
-        self.tool_approvals = OracleToolOperationApprovalStore(connection, transactions=self.transactions)
-        self.tool_invocations = OracleToolInvocationStore(connection, transactions=self.transactions)
+        self.native_tool_checks = OracleNativeToolCheckStore(
+            self._connection, transactions=self.transactions
+        )
+        self.tool_approvals = OracleToolOperationApprovalStore(
+            connection, transactions=self.transactions
+        )
+        self.tool_invocations = OracleToolInvocationStore(
+            connection, transactions=self.transactions
+        )
         self.plugin_view_results = OraclePluginViewResultStore(
             connection,
             self.transactions,
@@ -388,12 +437,22 @@ class OracleConversationSession(NativeContextJournalReads):
         self.direct_resource_invocations = OracleDirectResourceInvocationStore(
             self._connection, transactions=self.transactions
         )
-        self.catalog_operations = OracleCatalogOperationStore(connection, transactions=self.transactions)
-        self.recipient_acceptance = OracleRecipientAcceptanceStore(connection, transactions=self.transactions)
-        self.remote_client_selections = OracleRemoteClientSelectionStore(connection, transactions=self.transactions)
+        self.catalog_operations = OracleCatalogOperationStore(
+            connection, transactions=self.transactions
+        )
+        self.recipient_acceptance = OracleRecipientAcceptanceStore(
+            connection, transactions=self.transactions
+        )
+        self.remote_client_selections = OracleRemoteClientSelectionStore(
+            connection, transactions=self.transactions
+        )
         self.remote_sources = OracleRemoteSourceStore(connection, transactions=self.transactions)
-        self.tool_rejections = OracleToolProposalRejectionStore(connection, transactions=self.transactions)
-        self.sequential_delegations = OracleSequentialRunDelegationStore(connection, transactions=self.transactions)
+        self.tool_rejections = OracleToolProposalRejectionStore(
+            connection, transactions=self.transactions
+        )
+        self.sequential_delegations = OracleSequentialRunDelegationStore(
+            connection, transactions=self.transactions
+        )
         self.sequential_computer_operations = OracleSequentialComputerOperationStore(
             connection,
             self.transactions,
@@ -412,7 +471,11 @@ class OracleConversationSession(NativeContextJournalReads):
             expected_history=expected_history,
         )
         self.plugin_activity = OraclePluginLifecycleActivityReader(
-            connection, self.transactions, turns=self.turns, history=self.history, expected_history=expected_history
+            connection,
+            self.transactions,
+            turns=self.turns,
+            history=self.history,
+            expected_history=expected_history,
         )
         self.routing_profiles = OracleRoutingProfileStore(connection, self.transactions)
         self.routing_attempts = OracleRoutingAttemptStore(connection, self.transactions)
@@ -445,7 +508,9 @@ class OracleConversationSession(NativeContextJournalReads):
             delegations=self.sequential_delegations,
         )
         self.relevance_queries = OracleRelevanceQueryOperationStore(connection, self.transactions)
-        self.relevance_messages = OracleMessageRelevanceSource(connection, transactions=self.transactions)
+        self.relevance_messages = OracleMessageRelevanceSource(
+            connection, transactions=self.transactions
+        )
         self.relevance_journal = OracleRelevanceProjectionJournalStore(
             connection,
             self.transactions,
@@ -536,10 +601,15 @@ class OracleConversationSession(NativeContextJournalReads):
     def sequential_initialization_commands(self, *, scope, job_id, run_id):
         self.require_active(scope)
         runtime = OracleSequentialInitializationRuntimeStore(
-            self._connection, transactions=self.transactions, scope=scope, job_id=job_id, run_id=run_id
+            self._connection,
+            transactions=self.transactions,
+            scope=scope,
+            job_id=job_id,
+            run_id=run_id,
         )
-        return ObservedRuntimeCommands(runtime=runtime, events=self.events, transactions=self.transactions,
-                                       dialect="oracle")
+        return ObservedRuntimeCommands(
+            runtime=runtime, events=self.events, transactions=self.transactions, dialect="oracle"
+        )
 
     def require_active(self, scope):
         if not require_admitted_participants(self, scope):
@@ -572,12 +642,16 @@ class OracleConversationSession(NativeContextJournalReads):
 
     def registration_store(self, *, require_origin_current):
         return OracleAuthorizationRegistrationStore(
-            self._connection, transactions=self.transactions, require_origin_current=require_origin_current
+            self._connection,
+            transactions=self.transactions,
+            require_origin_current=require_origin_current,
         )
 
     def registration_selection_store(self, *, require_choice_current):
         return OracleAuthorizationRegistrationSelectionStore(
-            self._connection, transactions=self.transactions, require_choice_current=require_choice_current
+            self._connection,
+            transactions=self.transactions,
+            require_choice_current=require_choice_current,
         )
 
     def require_participant_lifetime(self, scope: TransactionScope) -> None:
@@ -607,7 +681,13 @@ class OracleConversationSession(NativeContextJournalReads):
             phase.require_scope(scope)
             return
         self.transactions.require_active_for_connection(scope, connection=self._connection)
-        key = (scope, self.history, self._expected_store_id, self._expected_revision, self._expected_history)
+        key = (
+            scope,
+            self.history,
+            self._expected_store_id,
+            self._expected_revision,
+            self._expected_history,
+        )
         if self._checked_admission != key or not self.transactions.pristine_writer(scope):
             self._checked_admission = None
             self._require_current_admission()
@@ -730,13 +810,19 @@ class OracleConversationSession(NativeContextJournalReads):
         return read_relevance_query_messages(self, request, dialect="oracle")
 
     def memory_pair_authority_facts(self, request, *, scope=None):
-        return memory_authority.read_memory_pair_authority(self, request, dialect="oracle", scope=scope)
+        return memory_authority.read_memory_pair_authority(
+            self, request, dialect="oracle", scope=scope
+        )
 
     def memory_participant_facts(self, request, *, scope=None):
-        return memory_authority.read_memory_participant_facts(self, request, dialect="oracle", scope=scope)
+        return memory_authority.read_memory_participant_facts(
+            self, request, dialect="oracle", scope=scope
+        )
 
     def history_graph_counts(self, required, selectors, expected):
-        return history_graph_reads.history_graph_counts(self, required, selectors, expected, adapter=_CONTEXT_GRAPH)
+        return history_graph_reads.history_graph_counts(
+            self, required, selectors, expected, adapter=_CONTEXT_GRAPH
+        )
 
     def conversation_context_owner_facts(self, request):
         return conversation_reads.current_conversation(self, request, adapter=_CONTEXT_GRAPH)
@@ -748,7 +834,10 @@ class OracleConversationSession(NativeContextJournalReads):
 
     def context_message_material(self, sources, *, conversation_id):
         return context_source_reads.read_source_material(
-            self, sources, conversation_id=conversation_id, adapter=_CONTEXT_GRAPH,
+            self,
+            sources,
+            conversation_id=conversation_id,
+            adapter=_CONTEXT_GRAPH,
             graph_reader=_CONTEXT_MESSAGE_GRAPHS,
         )
 
@@ -769,7 +858,9 @@ class OracleConversationSession(NativeContextJournalReads):
     def apply_context_tool_sources(self, command, *, scope):
         return context_tool_sources.apply_tool_sources(self, command, scope=scope, dialect="oracle")
 
-    def prepare_sequential_terminal(self, *, job_id, run_id, delegation_id, expected_move_count, scope):
+    def prepare_sequential_terminal(
+        self, *, job_id, run_id, delegation_id, expected_move_count, scope
+    ):
         from branespace.data_layer.agent_custody.terminal.facts import prepare_sequential_terminal
 
         return prepare_sequential_terminal(
@@ -796,14 +887,20 @@ class OracleConversationSession(NativeContextJournalReads):
         from branespace.data_layer.agent_custody.model_start.facts import prepare_model_start
 
         return prepare_model_start(
-            self, job_id=job_id, run_id=run_id, delegation_id=delegation_id, scope=scope, dialect="oracle"
+            self,
+            job_id=job_id,
+            run_id=run_id,
+            delegation_id=delegation_id,
+            scope=scope,
+            dialect="oracle",
         )
 
     def apply_function_tool_model_start(self, command, *, scope):
         from branespace.data_layer.agent_custody.model_start.command import apply_model_move
 
-        return apply_model_move(self, command, scope=scope, dialect="oracle",
-                                write_program=_MODEL_SETTLEMENT)
+        return apply_model_move(
+            self, command, scope=scope, dialect="oracle", write_program=_MODEL_SETTLEMENT
+        )
 
     def apply_function_tool_model_settlement(self, command, *, scope):
         return _MODEL_SETTLEMENT.apply(self, command, scope=scope)
@@ -834,7 +931,10 @@ class OracleConversationSession(NativeContextJournalReads):
         from branespace.data_layer.transactions.observations import observe_prompt_read_set
 
         return observe_prompt_read_set(
-            self, dialect="oracle", dependencies=dependencies, original=_PROMPT_READ_OBSERVER,
+            self,
+            dialect="oracle",
+            dependencies=dependencies,
+            original=_PROMPT_READ_OBSERVER,
         )
 
     def observe_core_writer_reads(self, *, scope):
@@ -907,7 +1007,12 @@ class OracleConversationSession(NativeContextJournalReads):
         )
 
         return read_invocation_currentness(
-            self, request, scope=scope, checkpoint=checkpoint, dialect="oracle", graph_adapter=_INVOCATION_GRAPH
+            self,
+            request,
+            scope=scope,
+            checkpoint=checkpoint,
+            dialect="oracle",
+            graph_adapter=_INVOCATION_GRAPH,
         )
 
     def _preparation_snapshot_current(self):
@@ -965,7 +1070,12 @@ _TERMINAL_COMMAND = TerminalCommandAdapter(
 )
 
 _MODEL_SETTLEMENT = ModelSettlementAdapter(
-    "oracle", OracleRuntimeStore, OracleEventStore, OracleRelationStore, OracleBraneStore, OracleUnitOfWork
+    "oracle",
+    OracleRuntimeStore,
+    OracleEventStore,
+    OracleRelationStore,
+    OracleBraneStore,
+    OracleUnitOfWork,
 )
 
 

@@ -59,7 +59,9 @@ class SQLiteOperationLedgerTests(unittest.TestCase):
         raw = self.capture(work)
         result = operation_ledger(raw)
         self.assertEqual(result["counts"], {"autocommit_read": 2, "transaction": 1})
-        assigned = result["protocol_calls"] + [c for r in result["acquisitions"] for c in r["calls"]]
+        assigned = result["protocol_calls"] + [
+            c for r in result["acquisitions"] for c in r["calls"]
+        ]
         expected = [c["id"] for c in raw["calls"] if c["method"] in {"execute", "executemany"}]
         self.assertCountEqual(assigned, expected)
         self.assertEqual(len(set(assigned)), len(assigned))

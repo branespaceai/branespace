@@ -22,8 +22,11 @@ def original_initial_authority_dispatch(authority=None):
     )
 
     kind = FunctionToolProfileAuthority
-    if (getattr_static(kind, "__getattr__", None) is not None
-            or authority is not None and type(authority) is not kind):
+    if (
+        getattr_static(kind, "__getattr__", None) is not None
+        or authority is not None
+        and type(authority) is not kind
+    ):
         return False
     return all(
         getattr_static(kind, name, None) is original
@@ -33,7 +36,15 @@ def original_initial_authority_dispatch(authority=None):
 
 
 def initialize_requirements(
-    owner, profile, computer, memory, monotonic, binding, *, storage_session=None, readiness=None,
+    owner,
+    profile,
+    computer,
+    memory,
+    monotonic,
+    binding,
+    *,
+    storage_session=None,
+    readiness=None,
     initial_capture=False,
 ):
     """Initialize one grant owner from the exact binding, preserving ordinary derivation."""
@@ -57,7 +68,12 @@ def initialize_requirements(
     provider = runtime_storage_provider(profile.home, profile.agent.generation)
     history = profile.agent.generation._publication_metadata.history
     owner._initialize_metadata(
-        profile.home, profile.record.preset_id, profile.record.revision, monotonic, provider, history,
+        profile.home,
+        profile.record.preset_id,
+        profile.record.revision,
+        monotonic,
+        provider,
+        history,
     )
     owner._profile, owner._computer, owner._memory = profile, computer, memory
     owner._binding = binding
@@ -69,12 +85,14 @@ def initialize_requirements(
 
             owner._memory_children = _captured_memory_child_requirements(
                 memory_plugin_id=binding.payload["memory_plugin_id"],
-                recall=memory._recall_admitted.plan, observe=memory._observe_admitted.plan,
+                recall=memory._recall_admitted.plan,
+                observe=memory._observe_admitted.plan,
             )
         if owner._memory_children is None:
             owner._memory_child_currentness = owner._prepare_memory_children()
             owner._memory_children = (
-                None if owner._memory_child_currentness is None
+                None
+                if owner._memory_child_currentness is None
                 else owner._memory_child_currentness.authority
             )
         # Captured requirements grant no review/mutation authority: without a
@@ -101,21 +119,29 @@ def publish_inspection(owner, states):
     snapshot = _Snapshot(
         str(uuid.uuid4()),
         tuple(
-            replace(requirement, view=replace(
-                requirement.view, requirement_id=str(uuid.uuid4()),
-                grant_status="missing" if state[0] is None else state[0].status.value,
-                grant_revision=state[1],
-            ))
+            replace(
+                requirement,
+                view=replace(
+                    requirement.view,
+                    requirement_id=str(uuid.uuid4()),
+                    grant_status="missing" if state[0] is None else state[0].status.value,
+                    grant_revision=state[1],
+                ),
+            )
             for requirement, state in zip(owner._requirements, states, strict=True)
         ),
         owner._now() + _LIFETIME_SECONDS,
     )
     owner._snapshots[snapshot.identity] = snapshot
     return FunctionToolGrantInspection(
-        snapshot.identity, owner._preset_id, owner._preset_revision, owner._binding.digest,
+        snapshot.identity,
+        owner._preset_id,
+        owner._preset_revision,
+        owner._binding.digest,
         tuple(item.view for item in snapshot.requirements),
         max(0, math.floor(snapshot.deadline - owner._now())),
-        None if owner._compaction_selection is None
+        None
+        if owner._compaction_selection is None
         else owner._compaction_selection.configuration_revision,
     )
 
@@ -127,11 +153,15 @@ def _original_review_dispatch(owner=None):
     return (
         kind is authority._GRANT_REVIEW_CLASS
         and original_initial_authority_dispatch(owner)
-        and all(getattr_static(kind, name, None) is original
-                and (owner is None or getattr_static(owner, name, None) is original)
-                for name, original in authority._GRANT_REVIEW_DISPATCH)
-        and all(vars(authority).get(name) is original
-                for name, original in authority._GRANT_REVIEW_READERS)
+        and all(
+            getattr_static(kind, name, None) is original
+            and (owner is None or getattr_static(owner, name, None) is original)
+            for name, original in authority._GRANT_REVIEW_DISPATCH
+        )
+        and all(
+            vars(authority).get(name) is original
+            for name, original in authority._GRANT_REVIEW_READERS
+        )
     )
 
 
@@ -162,7 +192,8 @@ def _prepare_cli_grant_review(roles):
         # Decide before field access or a replaceable factory: a self-restoring
         # callback must keep ordinary dispatch for this whole review.
         plain = type(roles) is PreparedFunctionToolRunRoles and _plain_fields(
-            roles, ("profile", "computer", "memory", "binding"),
+            roles,
+            ("profile", "computer", "memory", "binding"),
         )
         profile, computer, memory = roles.profile, roles.computer, roles.memory
         provider = _review_provider(profile, computer, memory) if plain else None
@@ -177,21 +208,34 @@ def _prepare_cli_grant_review(roles):
         readiness, initialized = [], False
         try:
             with profile.mounted_runtime.open_operation_scope() as operation:
+
                 def inspect():
                     nonlocal initialized
                     with authority_module.profile_read_session(
-                        profile.home, profile.agent.generation,
+                        profile.home,
+                        profile.agent.generation,
                     ) as session:
                         transactions = session.transactions
                         checkpoint = transactions.phase_checkpoint(None)
-                        owner._initialize(profile, computer, memory, time.monotonic, roles.binding,
-                                          _storage_session=session, _readiness=readiness)
+                        owner._initialize(
+                            profile,
+                            computer,
+                            memory,
+                            time.monotonic,
+                            roles.binding,
+                            _storage_session=session,
+                            _readiness=readiness,
+                        )
                         initialized = True
                         with owner._entry():
                             owner._require_current(session, _readiness=readiness)
-                            states = owner._read_states(session.scoped_permissions, owner._requirements)
-                        if (_review_provider(profile, computer, memory, owner) is not provider
-                                or session.transactions is not transactions):
+                            states = owner._read_states(
+                                session.scoped_permissions, owner._requirements
+                            )
+                        if (
+                            _review_provider(profile, computer, memory, owner) is not provider
+                            or session.transactions is not transactions
+                        ):
                             raise ValueError("Profile grant review changed its owner.")
                         session.require_coherent_read()
                         transactions.require_phase_unchanged(None, checkpoint)
@@ -201,6 +245,7 @@ def _prepare_cli_grant_review(roles):
                     require_profile_readiness_after_read(profile, readiness)
                     with owner._entry():
                         return authority_module.publish_inspection(owner, states)
+
                 review = operation._run_while_active(inspect)
             return owner, review
         except BaseException:
@@ -268,13 +313,20 @@ def require_receipt(record, *, scope, key, digest):
 
     if (
         type(record) is not CommandIdempotencyRecord
-        or record.scope != scope or record.idempotency_key != key
+        or record.scope != scope
+        or record.idempotency_key != key
         or record.request_digest != digest
         or record.state is not CommandIdempotencyRecordState.COMPLETED
-        or any(value is not None for value in (
-            record.selected_provider_id, record.invocation_id,
-            record.trace_event_id, record.trace_event_sequence,
-            record.failure_category, record.failure_reason,
-        ))
+        or any(
+            value is not None
+            for value in (
+                record.selected_provider_id,
+                record.invocation_id,
+                record.trace_event_id,
+                record.trace_event_sequence,
+                record.failure_category,
+                record.failure_reason,
+            )
+        )
     ):
         raise ValueError("Profile grant receipt is invalid.")

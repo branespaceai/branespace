@@ -57,56 +57,78 @@ def _rows(dialect, source):
 def _inventory(dialect):
     payload = "later.payload_json"
     if dialect == "sqlite":
-        return (f"json_extract({payload},'$.tool_definition_digests')",
-                f"json_type({payload},'$.tool_definition_digests')='array'",
-                f"json_type({payload},'$.accepted_count')='integer'",
-                f"json_extract({payload},'$.accepted_count')")
+        return (
+            f"json_extract({payload},'$.tool_definition_digests')",
+            f"json_type({payload},'$.tool_definition_digests')='array'",
+            f"json_type({payload},'$.accepted_count')='integer'",
+            f"json_extract({payload},'$.accepted_count')",
+        )
     if dialect == "postgresql":
-        return (f"{payload}::jsonb->'tool_definition_digests'",
-                f"jsonb_typeof({payload}::jsonb->'tool_definition_digests')='array'",
-                f"({payload}::jsonb->'accepted_count')::text ~ '^(0|[1-9][0-9]{{0,2}})$'",
-                f"({payload}::jsonb->>'accepted_count')::integer")
+        return (
+            f"{payload}::jsonb->'tool_definition_digests'",
+            f"jsonb_typeof({payload}::jsonb->'tool_definition_digests')='array'",
+            f"({payload}::jsonb->'accepted_count')::text ~ '^(0|[1-9][0-9]{{0,2}})$'",
+            f"({payload}::jsonb->>'accepted_count')::integer",
+        )
     if dialect == "mysql":
-        return (f"JSON_EXTRACT({payload},'$.tool_definition_digests')",
-                f"JSON_TYPE(JSON_EXTRACT({payload},'$.tool_definition_digests')) COLLATE utf8mb4_0900_bin='ARRAY'",
-                f"JSON_TYPE(JSON_EXTRACT({payload},'$.accepted_count')) COLLATE utf8mb4_0900_bin='INTEGER'",
-                f"JSON_EXTRACT({payload},'$.accepted_count')")
+        return (
+            f"JSON_EXTRACT({payload},'$.tool_definition_digests')",
+            f"JSON_TYPE(JSON_EXTRACT({payload},'$.tool_definition_digests')) COLLATE utf8mb4_0900_bin='ARRAY'",
+            f"JSON_TYPE(JSON_EXTRACT({payload},'$.accepted_count')) COLLATE utf8mb4_0900_bin='INTEGER'",
+            f"JSON_EXTRACT({payload},'$.accepted_count')",
+        )
     if dialect == "oracle":
-        return (f"JSON_QUERY({payload},'$.tool_definition_digests' RETURNING CLOB)",
-                f"JSON_EXISTS({payload},'$.tool_definition_digests?(@.type() == \"array\")')",
-                (f"REGEXP_LIKE(JSON_QUERY({payload},'$.accepted_count' WITH WRAPPER),"
-                 "'^\\[(0|[1-9][0-9]{0,2})\\]$','c')"),
-                f"JSON_VALUE({payload},'$.accepted_count.numberOnly()' RETURNING NUMBER)")
-    return (f"JSON_QUERY({payload},'$.tool_definition_digests')",
-            f"LEFT(LTRIM(JSON_QUERY({payload},'$.tool_definition_digests')),1)='['",
-            (f"EXISTS (SELECT 1 FROM OPENJSON({payload}) v WHERE v.[key]='accepted_count' AND v.type=2 "
-             "AND v.value=CONVERT(varchar(4),TRY_CONVERT(int,v.value)))"),
-            f"TRY_CONVERT(int,JSON_VALUE({payload},'$.accepted_count'))")
+        return (
+            f"JSON_QUERY({payload},'$.tool_definition_digests' RETURNING CLOB)",
+            f"JSON_EXISTS({payload},'$.tool_definition_digests?(@.type() == \"array\")')",
+            (
+                f"REGEXP_LIKE(JSON_QUERY({payload},'$.accepted_count' WITH WRAPPER),"
+                "'^\\[(0|[1-9][0-9]{0,2})\\]$','c')"
+            ),
+            f"JSON_VALUE({payload},'$.accepted_count.numberOnly()' RETURNING NUMBER)",
+        )
+    return (
+        f"JSON_QUERY({payload},'$.tool_definition_digests')",
+        f"LEFT(LTRIM(JSON_QUERY({payload},'$.tool_definition_digests')),1)='['",
+        (
+            f"EXISTS (SELECT 1 FROM OPENJSON({payload}) v WHERE v.[key]='accepted_count' AND v.type=2 "
+            "AND v.value=CONVERT(varchar(4),TRY_CONVERT(int,v.value)))"
+        ),
+        f"TRY_CONVERT(int,JSON_VALUE({payload},'$.accepted_count'))",
+    )
 
 
 def _version(dialect, value):
     payload = "later.payload_json"
     if dialect == "sqlite":
-        return (f"json_type({payload},'$.schema_version')='integer' "
-                f"AND json_extract({payload},'$.schema_version')={value}")
+        return (
+            f"json_type({payload},'$.schema_version')='integer' "
+            f"AND json_extract({payload},'$.schema_version')={value}"
+        )
     if dialect == "postgresql":
         return f"({payload}::jsonb->'schema_version')::text='{value}'"
     if dialect == "mysql":
-        return (f"JSON_TYPE(JSON_EXTRACT({payload},'$.schema_version')) COLLATE utf8mb4_0900_bin='INTEGER' "
-                f"AND JSON_EXTRACT({payload},'$.schema_version')={value}")
+        return (
+            f"JSON_TYPE(JSON_EXTRACT({payload},'$.schema_version')) COLLATE utf8mb4_0900_bin='INTEGER' "
+            f"AND JSON_EXTRACT({payload},'$.schema_version')={value}"
+        )
     if dialect == "oracle":
         return f"JSON_QUERY({payload},'$.schema_version' WITH WRAPPER)='[{value}]'"
-    return (f"EXISTS (SELECT 1 FROM OPENJSON({payload}) v WHERE v.[key]='schema_version' "
-            f"AND v.type=2 AND v.value='{value}')")
+    return (
+        f"EXISTS (SELECT 1 FROM OPENJSON({payload}) v WHERE v.[key]='schema_version' "
+        f"AND v.type=2 AND v.value='{value}')"
+    )
 
 
 def selected_currentness_query(query, parameters, *, selected_definitions, dialect):
     """Add one bounded selected-set predicate to the existing lineage query."""
     if selected_definitions is None:
         return query, parameters
-    parameters = dict(parameters) if isinstance(parameters, dict) else {
-        str(index): value for index, value in enumerate(parameters, 1)
-    }
+    parameters = (
+        dict(parameters)
+        if isinstance(parameters, dict)
+        else {str(index): value for index, value in enumerate(parameters, 1)}
+    )
     selected = sorted({digest for _, digest in selected_definitions})
     if dialect == "oracle":
         bind, selected_parameters = oracle_json_parameter("sc_selected", selected)
@@ -134,7 +156,9 @@ def selected_currentness_query(query, parameters, *, selected_definitions, diale
     start = query.rfind("AND coalesce", 0, order)
     if start < 0:
         raise ValueError("Catalog currentness digest predicate is not the pinned shape.")
-    whole_catalog_changed = query[start + 4:order].strip()
-    predicate = (f"AND (CASE WHEN ({_version(dialect, 1)}) AND NOT ({whole_catalog_changed}) THEN 0 "
-                 f"WHEN {valid} THEN 0 ELSE 1 END)=1 ")
+    whole_catalog_changed = query[start + 4 : order].strip()
+    predicate = (
+        f"AND (CASE WHEN ({_version(dialect, 1)}) AND NOT ({whole_catalog_changed}) THEN 0 "
+        f"WHEN {valid} THEN 0 ELSE 1 END)=1 "
+    )
     return query[:start] + predicate + query[order:], parameters

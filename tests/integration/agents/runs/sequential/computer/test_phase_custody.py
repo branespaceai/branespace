@@ -47,19 +47,26 @@ class LogicalComputerApprovalPhaseTests(unittest.TestCase):
         return SequentialComputerOperationApprovalCeremony(
             identity=SequentialComputerOperationApprovalOwnerIdentity(
                 invocation_id=delegation.scope.invocation_id,
-                job_id=delegation.scope.job_id, run_id=delegation.scope.run_id,
-                delegation_id=delegation.delegation_id, worker_generation_id=fixtures._id(13),
+                job_id=delegation.scope.job_id,
+                run_id=delegation.scope.run_id,
+                delegation_id=delegation.delegation_id,
+                worker_generation_id=fixtures._id(13),
             ),
-            storage=self.storage, process_gates=fixtures._ProcessGate(),
+            storage=self.storage,
+            process_gates=fixtures._ProcessGate(),
             presenter=fixtures._Presenter(True, on_present=present),
             timestamp_now=fixtures._Clock("2026-07-26T12:01:00Z", "2026-07-26T12:02:00Z"),
-            new_uuid=lambda: fixtures._id(200), nonce_entropy=lambda count: b"a" * count,
+            new_uuid=lambda: fixtures._id(200),
+            nonce_entropy=lambda count: b"a" * count,
         )
 
     def _approved(self):
         return self._ceremony().approve_operation(
-            delegation=self.fixture.delegation, preparation=fixtures._Preparation(fixtures._id(101)),
-            request=fixtures._request(), callback_ordinal=1, predicate_ordinal=1,
+            delegation=self.fixture.delegation,
+            preparation=fixtures._Preparation(fixtures._id(101)),
+            request=fixtures._request(),
+            callback_ordinal=1,
+            predicate_ordinal=1,
         )
 
     def test_presenter_has_no_lease_and_t1_consumes_with_its_exact_phase(self):
@@ -67,18 +74,25 @@ class LogicalComputerApprovalPhaseTests(unittest.TestCase):
         self.assertEqual(self.owner.state().active, 0)
         delegation = self.fixture.delegation
         reserved = reserve_sequential_run_delegation_operation(
-            delegation, expected_revision=delegation.revision, operation_id=custody.operation_id,
+            delegation,
+            expected_revision=delegation.revision,
+            operation_id=custody.operation_id,
             transitioned_at="2026-07-26T12:03:00Z",
         )
         with self.storage.write("fixture_computer_t1") as phase:
             consumed = custody.consume_in_current_transaction(
-                scope=phase.scope, storage_phase=phase,
-                preparation=fixtures._Preparation(custody.operation_id), delegation=delegation,
-                request=fixtures._request(), transitioned_at="2026-07-26T12:03:00Z",
+                scope=phase.scope,
+                storage_phase=phase,
+                preparation=fixtures._Preparation(custody.operation_id),
+                delegation=delegation,
+                request=fixtures._request(),
+                transitioned_at="2026-07-26T12:03:00Z",
             )
             phase.session.sequential_delegations.compare_and_set(
-                scope=phase.scope, expected_revision=delegation.revision,
-                expected_state=delegation.state, replacement=reserved,
+                scope=phase.scope,
+                expected_revision=delegation.revision,
+                expected_state=delegation.state,
+                replacement=reserved,
             )
         self.assertIs(consumed.state, SequentialComputerOperationApprovalState.CONSUMED)
         self.assertEqual(self.owner.state().active, 0)
@@ -94,9 +108,11 @@ class LogicalComputerApprovalPhaseTests(unittest.TestCase):
         self.addCleanup(foreign.close)
         with foreign.write("fixture_foreign_t1") as phase, self.assertRaises(TransactionScopeError):
             custody.consume_in_current_transaction(
-                scope=phase.scope, storage_phase=phase,
+                scope=phase.scope,
+                storage_phase=phase,
                 preparation=fixtures._Preparation(custody.operation_id),
-                delegation=self.fixture.delegation, request=fixtures._request(),
+                delegation=self.fixture.delegation,
+                request=fixtures._request(),
                 transitioned_at="2026-07-26T12:03:00Z",
             )
         terminal = custody.invalidate_before_t1(

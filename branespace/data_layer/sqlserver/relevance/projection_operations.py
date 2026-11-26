@@ -651,8 +651,10 @@ def _same_operation_request(
 
 
 def _require_live_active(
-    connection: Connection, current: RelevanceHostProjectionCoordinationRecord,
-    *, observed_job=None,
+    connection: Connection,
+    current: RelevanceHostProjectionCoordinationRecord,
+    *,
+    observed_job=None,
 ) -> None:
     if current.lifecycle_state is not RelevanceHostProjectionLifecycleState.ACTIVE:
         raise RelevanceHostProjectionValidationError(

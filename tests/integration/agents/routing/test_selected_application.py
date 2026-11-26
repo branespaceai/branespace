@@ -152,7 +152,12 @@ class RoutingApplicationContract:
             self.assertEqual(reviewed.status_code, 200, reviewed.text)
             self.assertCountEqual(
                 [item["role"] for item in reviewed.json()["requirements"]],
-                ["routing_disclosure", "classifier_model", "context_compaction", "compaction_summary"],
+                [
+                    "routing_disclosure",
+                    "classifier_model",
+                    "context_compaction",
+                    "compaction_summary",
+                ],
             )
             granted = client.post(
                 path + "/authorize",
@@ -457,13 +462,20 @@ class PostgreSQLRoutingApplicationTests(RoutingApplicationContract, unittest.Tes
         self.routing_native.setUp()
         # Runtime catalog reads and later custody use the limited runtime role,
         # with identity/history captured before any mounted application work.
-        with self.routing_native.provider().session(readonly=True) as session, session.read_snapshot():
+        with (
+            self.routing_native.provider().session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
             self.catalog_history = session.history.current()
         identity = self.catalog_history.identity
-        self.catalog_revision = CoreStorageRevision(identity, 1, "1" * 64, identity.bootstrap_digest)
+        self.catalog_revision = CoreStorageRevision(
+            identity, 1, "1" * 64, identity.bootstrap_digest
+        )
         self.provider = self.reopen()
 
     def reopen(self):
         # Reopening preserves the original selection; it must not adopt drift.
-        return replace(self.routing_native.provider(self.catalog_history),
-                       expected_revision=self.catalog_revision)
+        return replace(
+            self.routing_native.provider(self.catalog_history),
+            expected_revision=self.catalog_revision,
+        )

@@ -46,8 +46,12 @@ class ProviderPreparationTests(unittest.TestCase):
         def measure(request, context):
             calls.append(request.payload)
             return prepared_native_model_request(
-                core_request=request.payload, native_request=request.payload, facts=facts,
-                input_tokens=42, kind="measured", method="fixture",
+                core_request=request.payload,
+                native_request=request.payload,
+                facts=facts,
+                input_tokens=42,
+                kind="measured",
+                method="fixture",
             )
 
         session, payload = self.measurement_session(measure, current, static=(facts, "fixture"))
@@ -76,13 +80,19 @@ class ProviderPreparationTests(unittest.TestCase):
 
         def native(request, context):
             return prepared_native_model_request(
-                core_request=request.payload, native_request=request.payload,
-                facts=facts, input_tokens=1, kind="measured", method=method,
+                core_request=request.payload,
+                native_request=request.payload,
+                facts=facts,
+                input_tokens=1,
+                kind="measured",
+                method=method,
             )
 
-        for facts, method in ((ModelContextFacts("changed"), "fixture"),
-                              (ModelContextFacts("capacity-unreported", 500), "fixture"),
-                              (declared, "different-counter")):
+        for facts, method in (
+            (ModelContextFacts("changed"), "fixture"),
+            (ModelContextFacts("capacity-unreported", 500), "fixture"),
+            (declared, "different-counter"),
+        ):
             with self.subTest(facts=facts, method=method):
                 session, payload = self.measurement_session(native, static=(declared, "fixture"))
                 session.discover_facts(payload)
@@ -99,8 +109,16 @@ class ProviderPreparationTests(unittest.TestCase):
 
         connection_type = "ai.example.provider.connection.account"
         default = ConnectionRecord(
-            "conn_" + "1" * 32, "First", connection_type, "ai.example.provider",
-            "sha256:" + "0" * 64, "active", {}, {}, "now", "now",
+            "conn_" + "1" * 32,
+            "First",
+            connection_type,
+            "ai.example.provider",
+            "sha256:" + "0" * 64,
+            "active",
+            {},
+            {},
+            "now",
+            "now",
         )
         facts = ModelContextFacts("fixed")
         resolve_in_preparer = False
@@ -113,12 +131,18 @@ class ProviderPreparationTests(unittest.TestCase):
             if resolve_in_preparer:
                 context.require_default_connection(connection_type)
             return prepared_native_model_request(
-                core_request=request.payload, native_request=request.payload,
-                facts=facts, input_tokens=5, kind="measured", method="fixture",
+                core_request=request.payload,
+                native_request=request.payload,
+                facts=facts,
+                input_tokens=5,
+                kind="measured",
+                method="fixture",
             )
 
         with patch.object(queries, "_resolve_default_connection", side_effect=resolve):
-            session, payload = self.measurement_session(native, static=(facts, "fixture"), connection=connection_type)
+            session, payload = self.measurement_session(
+                native, static=(facts, "fixture"), connection=connection_type
+            )
             session.discover_facts(payload)
             self.assertEqual(session.target.connection_id, default.connection_id)
             with self.assertRaisesRegex(ContextBudgetError, "did not bind its connection"):
@@ -136,16 +160,31 @@ class ProviderPreparationTests(unittest.TestCase):
         provider = "ai.example.provider.infer"
         facts = ModelContextFacts("fixed")
         with self.assertRaises(CapabilityRegistrationError):
-            registration.declare_static_model_context(provider_id=provider, facts=facts, accounting_method="test")
-        registration.provide_capability(provider_id=provider, capability_name="model.infer", risk_class="high",
-                                        handler=handler, model_request_preparer=prepare)
-        for dynamic in (ModelContextFacts("live", runtime_context_tokens=500),
-                        ModelContextFacts("unloaded", requires_runtime_allocation=True)):
+            registration.declare_static_model_context(
+                provider_id=provider, facts=facts, accounting_method="test"
+            )
+        registration.provide_capability(
+            provider_id=provider,
+            capability_name="model.infer",
+            risk_class="high",
+            handler=handler,
+            model_request_preparer=prepare,
+        )
+        for dynamic in (
+            ModelContextFacts("live", runtime_context_tokens=500),
+            ModelContextFacts("unloaded", requires_runtime_allocation=True),
+        ):
             with self.subTest(dynamic=dynamic), self.assertRaises(ValueError):
-                registration.declare_static_model_context(provider_id=provider, facts=dynamic, accounting_method="test")
-        registration.declare_static_model_context(provider_id=provider, facts=facts, accounting_method="test")
+                registration.declare_static_model_context(
+                    provider_id=provider, facts=dynamic, accounting_method="test"
+                )
+        registration.declare_static_model_context(
+            provider_id=provider, facts=facts, accounting_method="test"
+        )
         with self.assertRaises(CapabilityRegistrationError):
-            registration.declare_static_model_context(provider_id=provider, facts=facts, accounting_method="other")
+            registration.declare_static_model_context(
+                provider_id=provider, facts=facts, accounting_method="other"
+            )
 
     def test_fact_discovery_is_reused_but_every_new_payload_is_measured(self):
         from branespace.kernel.domain.model_context.budgets import (
@@ -159,16 +198,21 @@ class ProviderPreparationTests(unittest.TestCase):
         def native(request, context):
             calls.append(request.payload)
             return prepared_native_model_request(
-                core_request=request.payload, native_request=request.payload, facts=facts[0],
-                input_tokens=10, kind="estimated", method="fixture",
+                core_request=request.payload,
+                native_request=request.payload,
+                facts=facts[0],
+                input_tokens=10,
+                kind="estimated",
+                method="fixture",
             )
 
         def build():
             session, payload = self.measurement_session(native, current)
             session._discovery = discovery
             budget = NativeRequestBudget(session, payload)
-            policy = ContextBudgetPolicy("p", 1000, 100, 20, 70,
-                                        preparation_source_bytes=1048576, output_reserve_percent=50)
+            policy = ContextBudgetPolicy(
+                "p", 1000, 100, 20, 70, preparation_source_bytes=1048576, output_reserve_percent=50
+            )
             budget.configure(policy, resolve_context_budget(budget.target, budget.facts, policy))
             return session, payload, budget
 
@@ -200,10 +244,14 @@ class ProviderPreparationTests(unittest.TestCase):
         def native(request, context):
             calls.append(1)
             return prepared_native_model_request(
-                core_request=request.payload, native_request=request.payload,
-                facts=ModelContextFacts("live", runtime_context_tokens=800,
-                                        requires_runtime_allocation=True),
-                input_tokens=10, kind="estimated", method="fixture",
+                core_request=request.payload,
+                native_request=request.payload,
+                facts=ModelContextFacts(
+                    "live", runtime_context_tokens=800, requires_runtime_allocation=True
+                ),
+                input_tokens=10,
+                kind="estimated",
+                method="fixture",
             )
 
         for _ in range(2):
@@ -231,9 +279,12 @@ class ProviderPreparationTests(unittest.TestCase):
             if revoke_inside:
                 state["allowed"] = False
             return prepared_native_model_request(
-                core_request=request.payload, native_request=request.payload,
+                core_request=request.payload,
+                native_request=request.payload,
                 facts=ModelContextFacts("f1", context_window_tokens=1000),
-                input_tokens=10, kind="estimated", method="fixture",
+                input_tokens=10,
+                kind="estimated",
+                method="fixture",
             )
 
         session, payload = self.measurement_session(native, current)
@@ -244,10 +295,12 @@ class ProviderPreparationTests(unittest.TestCase):
         else:
             prepared = session.prepare(payload)
             session.require_prepared_identity(prepared)
-        self.assertEqual(calls, ["authority"] if denied_initially else
-                         ["authority", "native"])
+        self.assertEqual(calls, ["authority"] if denied_initially else ["authority", "native"])
         if revoke_inside:
-            for action in (lambda: session.require_dispatch(prepared), lambda: session.prepare(payload)):
+            for action in (
+                lambda: session.require_dispatch(prepared),
+                lambda: session.prepare(payload),
+            ):
                 with self.assertRaisesRegex(ContextBudgetError, "authority changed"):
                     action()
             self.assertEqual(calls.count("native"), 1)
@@ -276,9 +329,12 @@ class ProviderPreparationTests(unittest.TestCase):
 
         def prepare_native(request, context):
             return prepared_native_model_request(
-                core_request=request.payload, native_request=request.payload,
+                core_request=request.payload,
+                native_request=request.payload,
                 facts=ModelContextFacts("f1", context_window_tokens=1000),
-                input_tokens=10, kind="estimated", method="fixture",
+                input_tokens=10,
+                kind="estimated",
+                method="fixture",
             )
 
         session, payload = self.measurement_session(prepare_native, current)
@@ -341,13 +397,18 @@ class ProviderPreparationTests(unittest.TestCase):
 
         def native(request, context):
             return prepared_native_model_request(
-                core_request=request.payload, native_request=request.payload,
+                core_request=request.payload,
+                native_request=request.payload,
                 facts=ModelContextFacts("f1", context_window_tokens=1000),
-                input_tokens=10, kind="estimated", method="fixture",
+                input_tokens=10,
+                kind="estimated",
+                method="fixture",
             )
 
         session, payload = self.measurement_session(
-            native, require_dispatch_current=combined, dispatch_model_guard=parent,
+            native,
+            require_dispatch_current=combined,
+            dispatch_model_guard=parent,
         )
         prepared = session.prepare(payload)
         session.require_dispatch(prepared, model_guard=parent)
@@ -361,7 +422,9 @@ class ProviderPreparationTests(unittest.TestCase):
             session.require_dispatch(prepared, model_guard=parent)
         self.assertEqual(parent.call_count, 4)
 
-    def measurement_session(self, prepare_native, current=None, *, static=None, connection=None, **options):
+    def measurement_session(
+        self, prepare_native, current=None, *, static=None, connection=None, **options
+    ):
         registration = RuntimeRegistrationContext("ai.example.provider")
         registration.provide_capability(
             provider_id="ai.example.provider.infer",
@@ -372,7 +435,9 @@ class ProviderPreparationTests(unittest.TestCase):
         )
         if static is not None:
             registration.declare_static_model_context(
-                provider_id="ai.example.provider.infer", facts=static[0], accounting_method=static[1],
+                provider_id="ai.example.provider.infer",
+                facts=static[0],
+                accounting_method=static[1],
             )
         reference = rematerialize_provider_handler_reference(registration.provider_handlers[0])
         payload = {
@@ -465,36 +530,51 @@ class CompactionCurrentnessTests(unittest.TestCase):
         self.bound.home = Path("/tmp")
         self.bound.caller, self.bound.plugin_id = "engine", "compactor"
         self.bound._model_current, self.bound._settings = self.model, self.settings
-        self.bound.authority = SimpleNamespace(schema_id="scope", digest="sha256:" + "0" * 64, payload={})
+        self.bound.authority = SimpleNamespace(
+            schema_id="scope", digest="sha256:" + "0" * 64, payload={}
+        )
         self.bound._selection = SimpleNamespace(authority=self.bound.authority)
         self.bound.profile_record = "profile"
         self.bound.storage = SimpleNamespace(context_currentness_facts=self.acquire)
         self.bound._context_owner = SimpleNamespace(require_closed_facts=self.profile_current)
         cursor = object()
         self.publication = SimpleNamespace(
-            home=self.bound.home, storage_provider=self.bound.storage, cursor=cursor, history=object(),
+            home=self.bound.home,
+            storage_provider=self.bound.storage,
+            cursor=cursor,
+            history=object(),
         )
         self.bound.runtime = SimpleNamespace(
             _publication_metadata=self.publication,
             active_capabilities=SimpleNamespace(
-                has_plugin=lambda caller: True, plugin_requires=lambda caller, capability: True,
+                has_plugin=lambda caller: True,
+                plugin_requires=lambda caller, capability: True,
             ),
         )
-        selector = ScopedPermissionGrant("engine", "context.compact", RiskClass.HIGH, "scope", "sha256:" + "0" * 64)
+        selector = ScopedPermissionGrant(
+            "engine", "context.compact", RiskClass.HIGH, "scope", "sha256:" + "0" * 64
+        )
         self.request = _CompactionRequest(
-            acquisition_id="request", authority=SimpleNamespace(
-                runtime_cursors=(cursor,), settings_plugin_ids=("compactor",), scoped_grants=(selector,),
+            acquisition_id="request",
+            authority=SimpleNamespace(
+                runtime_cursors=(cursor,),
+                settings_plugin_ids=("compactor",),
+                scoped_grants=(selector,),
             ),
         )
         self.bound._context_request = lambda owner, **options: (self.publication, self.request)
-        self.enterContext(patch(
-            "branespace.app.services.models.context.provider.runtime_admission_unavailable_reason",
-            return_value=None,
-        ))
-        self.enterContext(patch(
-            "branespace.app.services.models.context.provider.compaction_selection_from_settings",
-            return_value=SimpleNamespace(authority=self.bound.authority),
-        ))
+        self.enterContext(
+            patch(
+                "branespace.app.services.models.context.provider.runtime_admission_unavailable_reason",
+                return_value=None,
+            )
+        )
+        self.enterContext(
+            patch(
+                "branespace.app.services.models.context.provider.compaction_selection_from_settings",
+                return_value=SimpleNamespace(authority=self.bound.authority),
+            )
+        )
 
     def acquire(self, request):
         from dataclasses import asdict
@@ -509,14 +589,26 @@ class CompactionCurrentnessTests(unittest.TestCase):
         captured = dict(self.state)
         self.after_capture()
         selector = request.authority.scoped_grants[0]
-        grant = (SimpleNamespace(**asdict(selector), status=ScopedPermissionGrantStatus.ACTIVE,
-                                 authority_scope={}) if captured["grant"] else None)
+        grant = (
+            SimpleNamespace(
+                **asdict(selector), status=ScopedPermissionGrantStatus.ACTIVE, authority_scope={}
+            )
+            if captured["grant"]
+            else None
+        )
         authority = RuntimeAuthorityFacts(
             request.authority,
-            (SimpleNamespace(cursor=self.publication.cursor,
-                             invalidate_all=not captured["runtime"], changed_keys=()),),
-            (("compactor", captured["settings"]),), (RuntimeScopedGrantFacts(selector, grant, 1),),
-            None, None,
+            (
+                SimpleNamespace(
+                    cursor=self.publication.cursor,
+                    invalidate_all=not captured["runtime"],
+                    changed_keys=(),
+                ),
+            ),
+            (("compactor", captured["settings"]),),
+            (RuntimeScopedGrantFacts(selector, grant, 1),),
+            None,
+            None,
         )
         return ContextCurrentnessFacts(request, authority, None, None, None, captured["profile"])
 
@@ -550,7 +642,9 @@ class CompactionCurrentnessTests(unittest.TestCase):
     def test_each_currentness_call_rejects_changed_settings_grant_profile_or_runtime(self):
         for field, value in (
             ("settings", SimpleNamespace(manifest_digest="manifest", settings={"changed": True})),
-            ("grant", False), ("profile", False), ("runtime", False),
+            ("grant", False),
+            ("profile", False),
+            ("runtime", False),
         ):
             with self.subTest(field=field):
                 self.assertTrue(self.bound.require_current())

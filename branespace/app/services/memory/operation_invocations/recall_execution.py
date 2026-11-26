@@ -473,11 +473,15 @@ def _run_memory_recall_profile_participant(
             vault=vault,
             outer_revalidation=revalidate_outer_flow,
             profile_revalidation=profile_revalidation,
-            embedding_inputs=(None if revalidate_outer_in_session is None or child is None else
-                lane_custody._embedding_operation_inputs(
+            embedding_inputs=(
+                None
+                if revalidate_outer_in_session is None or child is None
+                else lane_custody._embedding_operation_inputs(
                     _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=prepared_owner, outer_in_session=revalidate_outer_in_session,
-                )),
+                    prepared_owner=prepared_owner,
+                    outer_in_session=revalidate_outer_in_session,
+                )
+            ),
         )
         provider_context = _MemoryRecallProviderContext(
             controller=controller,

@@ -97,56 +97,119 @@ _FACT_WRITERS = {
 def runtime_authorizer(action, first, second, database, source):
     """Trusted same-user connection restriction, not an OS security boundary."""
     if first in {"event_type_heads", "job_event_heads"} and action in (
-        sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE,
+        sqlite3.SQLITE_INSERT,
+        sqlite3.SQLITE_UPDATE,
+        sqlite3.SQLITE_DELETE,
     ):
-        writers = ({"corpus_event_insert"} if first == "event_type_heads" else
-                   {"corpus_event_insert", "corpus_job_insert", "corpus_job_update", "corpus_job_delete"})
-        return sqlite3.SQLITE_OK if database == "main" and source in writers else sqlite3.SQLITE_DENY
+        writers = (
+            {"corpus_event_insert"}
+            if first == "event_type_heads"
+            else {
+                "corpus_event_insert",
+                "corpus_job_insert",
+                "corpus_job_update",
+                "corpus_job_delete",
+            }
+        )
+        return (
+            sqlite3.SQLITE_OK if database == "main" and source in writers else sqlite3.SQLITE_DENY
+        )
     if first == "agent_job_invocations" and action in (
-        sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE,
+        sqlite3.SQLITE_INSERT,
+        sqlite3.SQLITE_UPDATE,
+        sqlite3.SQLITE_DELETE,
     ):
-        writers = {"agent_job_invocation_insert", "agent_job_invocation_update", "agent_job_invocation_delete"}
-        return (sqlite3.SQLITE_OK if database == "main" and source in writers
-                and action != sqlite3.SQLITE_UPDATE else sqlite3.SQLITE_DENY)
+        writers = {
+            "agent_job_invocation_insert",
+            "agent_job_invocation_update",
+            "agent_job_invocation_delete",
+        }
+        return (
+            sqlite3.SQLITE_OK
+            if database == "main" and source in writers and action != sqlite3.SQLITE_UPDATE
+            else sqlite3.SQLITE_DENY
+        )
     if first == "agent_relation_targets" and action in (
-        sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE,
+        sqlite3.SQLITE_INSERT,
+        sqlite3.SQLITE_UPDATE,
+        sqlite3.SQLITE_DELETE,
     ):
-        return (sqlite3.SQLITE_OK if database == "main" and source == "agent_relation_target_insert"
-                and action == sqlite3.SQLITE_INSERT else sqlite3.SQLITE_DENY)
+        return (
+            sqlite3.SQLITE_OK
+            if database == "main"
+            and source == "agent_relation_target_insert"
+            and action == sqlite3.SQLITE_INSERT
+            else sqlite3.SQLITE_DENY
+        )
     if first == "context_summary_candidates" and action in (
-        sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE,
+        sqlite3.SQLITE_INSERT,
+        sqlite3.SQLITE_UPDATE,
+        sqlite3.SQLITE_DELETE,
     ):
-        return (sqlite3.SQLITE_OK if database == "main" and source == "context_summary_candidate_insert"
-                and action == sqlite3.SQLITE_INSERT else sqlite3.SQLITE_DENY)
+        return (
+            sqlite3.SQLITE_OK
+            if database == "main"
+            and source == "context_summary_candidate_insert"
+            and action == sqlite3.SQLITE_INSERT
+            else sqlite3.SQLITE_DENY
+        )
     if first == "worker_wake_state" and action in (
-        sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE,
+        sqlite3.SQLITE_INSERT,
+        sqlite3.SQLITE_UPDATE,
+        sqlite3.SQLITE_DELETE,
     ):
-        writers = {"worker_wake_event_insert", "turn_projection_changed_i",
-                   "turn_projection_changed_u", "turn_projection_changed_d",
-                   "input_projection_changed_i", "input_projection_changed_u", "input_projection_changed_d"}
-        return (sqlite3.SQLITE_OK if database == "main" and source in writers
-                and action == sqlite3.SQLITE_UPDATE else sqlite3.SQLITE_DENY)
+        writers = {
+            "worker_wake_event_insert",
+            "turn_projection_changed_i",
+            "turn_projection_changed_u",
+            "turn_projection_changed_d",
+            "input_projection_changed_i",
+            "input_projection_changed_u",
+            "input_projection_changed_d",
+        }
+        return (
+            sqlite3.SQLITE_OK
+            if database == "main" and source in writers and action == sqlite3.SQLITE_UPDATE
+            else sqlite3.SQLITE_DENY
+        )
     if first in {"turn_projection_changes", "input_projection_changes"} and action in (
-        sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE,
+        sqlite3.SQLITE_INSERT,
+        sqlite3.SQLITE_UPDATE,
+        sqlite3.SQLITE_DELETE,
     ):
         prefix = first.removesuffix("changes") + "changed_"
-        return (sqlite3.SQLITE_OK if database == "main"
-                and source in {prefix + operation for operation in ("i", "u", "d")}
-                and action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE) else sqlite3.SQLITE_DENY)
+        return (
+            sqlite3.SQLITE_OK
+            if database == "main"
+            and source in {prefix + operation for operation in ("i", "u", "d")}
+            and action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE)
+            else sqlite3.SQLITE_DENY
+        )
     if first == "conversation_turn_heads" and action in (
-        sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE,
+        sqlite3.SQLITE_INSERT,
+        sqlite3.SQLITE_UPDATE,
+        sqlite3.SQLITE_DELETE,
     ):
-        return (sqlite3.SQLITE_OK if database == "main" and source == "turn_head_event_insert"
-                and action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE) else sqlite3.SQLITE_DENY)
+        return (
+            sqlite3.SQLITE_OK
+            if database == "main"
+            and source == "turn_head_event_insert"
+            and action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE)
+            else sqlite3.SQLITE_DENY
+        )
     if first == "core_storage_changes" and action in (
-        sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE,
+        sqlite3.SQLITE_INSERT,
+        sqlite3.SQLITE_UPDATE,
+        sqlite3.SQLITE_DELETE,
     ):
         from branespace.data_layer.sqlite.transactions.change_tracking import authorized_trigger
 
         return (
             sqlite3.SQLITE_OK
-            if action == sqlite3.SQLITE_UPDATE and second == "revision"
-            and database == "main" and authorized_trigger(source)
+            if action == sqlite3.SQLITE_UPDATE
+            and second == "revision"
+            and database == "main"
+            and authorized_trigger(source)
             else sqlite3.SQLITE_DENY
         )
     if first == "conversation_intake_heads" and action in (

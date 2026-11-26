@@ -31,7 +31,9 @@ TOOL_SOURCE_FACT = "core.context.tool_source_fact"
 TOOL_SOURCE_SCHEMA = "core.context.tool_exchange.v1"
 CONTEXT_TOOL_SOURCE_RECORDED = "kernel.context.tool_source.recorded"
 
-CONTEXT_TERMINAL_PHASES = frozenset({"completed", "failed", "cancelled", "interrupted", "outcome_unknown"})
+CONTEXT_TERMINAL_PHASES = frozenset(
+    {"completed", "failed", "cancelled", "interrupted", "outcome_unknown"}
+)
 
 
 def context_operation_status(events, operation_id):
@@ -55,7 +57,10 @@ def context_progress_needs_append(previous, progress):
         raise ContextBudgetError("context operation is already terminal")
     if progress.phase is CompactionPhase.COMPLETED:
         raise ContextBudgetError("completion requires atomic generation publication")
-    if (previous is not None and previous.phase is CompactionPhase.COMPACTING
-            and progress.phase is CompactionPhase.MEASURING):
+    if (
+        previous is not None
+        and previous.phase is CompactionPhase.COMPACTING
+        and progress.phase is CompactionPhase.MEASURING
+    ):
         raise ContextBudgetError("context operation cannot move backwards")
     return True

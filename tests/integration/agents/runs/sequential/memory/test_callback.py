@@ -225,19 +225,25 @@ class SequentialAgentMemoryCallbackTests(unittest.TestCase):
                     self.assertIs(current, facts)
                     with self.assertRaises(SequentialMemoryRecallUnavailable):
                         owner.invoke_once(
-                            original_input=("premature disclosure",), move_id=move.id,
-                            intent_event_id=intent.intent_event_id, revalidate=revalidate,
+                            original_input=("premature disclosure",),
+                            move_id=move.id,
+                            intent_event_id=intent.intent_event_id,
+                            revalidate=revalidate,
                         )
                     with self.assertRaises(SequentialMemoryRecallUnavailable):
-                        acknowledge(current, move=move,
-                                    intent=replace(intent, intent_event_id=_INTENT_ID))
+                        acknowledge(
+                            current, move=move, intent=replace(intent, intent_event_id=_INTENT_ID)
+                        )
                     acknowledge(current, move=move, intent=intent)
                     with self.assertRaises(SequentialMemoryRecallUnavailable):
                         acknowledge(current, move=move, intent=intent)
                     acknowledgements.append(intent.intent_event_id)
 
-                with patch.object(SequentialMemoryRecallFacts, "acknowledge_intent_commit",
-                                  require_exact_committed_intent):
+                with patch.object(
+                    SequentialMemoryRecallFacts,
+                    "acknowledge_intent_commit",
+                    require_exact_committed_intent,
+                ):
                     result = callback.recall()
                 self.assertEqual(len(acknowledgements), 1)
 
@@ -510,22 +516,32 @@ class _Lifecycle:
         running = _move(MoveState.RUNNING, payload=move_metadata)
         with self.storage.write("fixture.recall.intent") as phase:
             intent = facts.append_memory_recall_intent_in_current_transaction(
-                scope=phase.scope, storage_phase=phase,
-                move=running, callback_ordinal=1,
+                scope=phase.scope,
+                storage_phase=phase,
+                move=running,
+                callback_ordinal=1,
             )
             facts.require_memory_recall_intent_readback(
-                move=running, evidence=intent, storage_phase=phase,
+                move=running,
+                evidence=intent,
+                storage_phase=phase,
             )
         facts.acknowledge_intent_commit(move=running, intent=intent)
         effect = execute_effect(move=running, intent=intent)
         closed = replace(running, state=effect.terminal_state)
         with self.storage.write("fixture.recall.terminal") as phase:
             terminal = facts.append_memory_recall_terminal_in_current_transaction(
-                scope=phase.scope, storage_phase=phase,
-                move=running, intent=intent, effect=effect,
+                scope=phase.scope,
+                storage_phase=phase,
+                move=running,
+                intent=intent,
+                effect=effect,
             )
             facts.require_memory_recall_terminal_readback(
-                move=closed, intent=intent, effect=effect, terminal=terminal,
+                move=closed,
+                intent=intent,
+                effect=effect,
+                terminal=terminal,
                 storage_phase=phase,
             )
         return SequentialMoveCallbackResult(
@@ -642,8 +658,11 @@ class _Owner:
         return self.draft
 
     def acknowledge_intent_commit(self, *, move_id, intent_event):
-        if (self.acknowledged_intent is not None or self.draft is None
-                or intent_event.payload != self.draft.payload):
+        if (
+            self.acknowledged_intent is not None
+            or self.draft is None
+            or intent_event.payload != self.draft.payload
+        ):
             raise AssertionError("Exact intent must be acknowledged only once")
         self.acknowledged_intent = (move_id, intent_event.id)
 
@@ -659,8 +678,12 @@ class _Owner:
         self.original_input = original_input
         if self.raise_during_effect:
             raise RuntimeError("private provider detail")
-        if (self.acknowledged_intent != (move_id, intent_event_id)
-                or move_id != _MOVE_ID or intent_event_id != _INTENT_ID or revalidate() is not None):
+        if (
+            self.acknowledged_intent != (move_id, intent_event_id)
+            or move_id != _MOVE_ID
+            or intent_event_id != _INTENT_ID
+            or revalidate() is not None
+        ):
             raise AssertionError("effect identity was not current")
         if self.draft is None:
             raise AssertionError("intent was not prepared")

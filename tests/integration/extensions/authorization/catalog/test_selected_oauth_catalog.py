@@ -147,16 +147,25 @@ class SelectedOAuthCatalogContract(CallbackRecoveryFixture):
             directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
             alias = directory / "readiness-home-alias"
             alias.symlink_to(self.home, target_is_directory=True)
-            args = dict(home=alias, plugin_source_roots=self.roots,
-                mounted_runtime=self.mounted, storage_provider=self.reopen(), selection=selection)
+            args = dict(
+                home=alias,
+                plugin_source_roots=self.roots,
+                mounted_runtime=self.mounted,
+                storage_provider=self.reopen(),
+                selection=selection,
+            )
             current = readiness.resolve_oauth_mcp_authorization(**args)
             self.assertEqual(current.snapshot.binding, self.authorization.binding)
             other = directory / "different-home"
             other.mkdir()
             alias.unlink()
             alias.symlink_to(other, target_is_directory=True)
-            with (patch.object(self.vault, "read_secret", side_effect=AssertionError("metadata egress")),
-                  self.assertRaises(ValueError)):
+            with (
+                patch.object(
+                    self.vault, "read_secret", side_effect=AssertionError("metadata egress")
+                ),
+                self.assertRaises(ValueError),
+            ):
                 readiness.resolve_oauth_mcp_authorization(**args)
 
     def discover(self):
@@ -413,12 +422,19 @@ class SelectedOAuthCatalogContract(CallbackRecoveryFixture):
                 value = read_secret(reference)
                 if not revoked:
                     revoked.append(True)
-                    catalog_grant_command(self.authority, action="revoke",
-                                          authority_requirement_id=self.review.authority_requirement_id)
+                    catalog_grant_command(
+                        self.authority,
+                        action="revoke",
+                        authority_requirement_id=self.review.authority_requirement_id,
+                    )
                 return value
 
-            with (patch.object(self.vault, "read_secret", read_then_revoke),
-                  fault_server(self.http, lambda body, _: reply(body, {"tools": [tool()]})) as requests):
+            with (
+                patch.object(self.vault, "read_secret", read_then_revoke),
+                fault_server(
+                    self.http, lambda body, _: reply(body, {"tools": [tool()]})
+                ) as requests,
+            ):
                 result = self.discover()
             self.assertEqual(revoked, [True])
             self.assertEqual((result.status, result.dispatch_status), ("rejected", "started"))
@@ -484,9 +500,13 @@ class SelectedOAuthCatalogContract(CallbackRecoveryFixture):
 
     def test_lost_dispatch_acknowledgement_releases_no_token_or_request(self):
         with self.authorized():
-            lost = self.enterContext(lose_catalog_writer_acknowledgement(
-                self.catalog, "dispatch_started", error_type=TransactionCommitOutcomeUnknownError,
-            ))
+            lost = self.enterContext(
+                lose_catalog_writer_acknowledgement(
+                    self.catalog,
+                    "dispatch_started",
+                    error_type=TransactionCommitOutcomeUnknownError,
+                )
+            )
             with (
                 patch.object(
                     self.vault,
@@ -507,9 +527,13 @@ class SelectedOAuthCatalogContract(CallbackRecoveryFixture):
 
     def test_lost_observation_acknowledgement_preserves_known_durable_fact(self):
         with self.authorized():
-            lost = self.enterContext(lose_catalog_writer_acknowledgement(
-                self.catalog, "observed", error_type=TransactionCommitOutcomeUnknownError,
-            ))
+            lost = self.enterContext(
+                lose_catalog_writer_acknowledgement(
+                    self.catalog,
+                    "observed",
+                    error_type=TransactionCommitOutcomeUnknownError,
+                )
+            )
             with fault_server(
                 self.http, lambda body, _: reply(body, {"tools": [tool()]})
             ) as requests:
@@ -628,20 +652,31 @@ class SQLiteSelectedOAuthCatalogTests(SelectedOAuthCatalogContract, unittest.Tes
         connection_id = self.connection.connection_id
         for source_id in (self.source_id, custom["source_id"]):
             for include_saved in (False, True):
-                with (self.subTest(source=source_id, saved=include_saved),
-                      self.provider.phase_session(readonly=True) as visit,
-                      visit.admitted_read() as (session, _)):
+                with (
+                    self.subTest(source=source_id, saved=include_saved),
+                    self.provider.phase_session(readonly=True) as visit,
+                    visit.admitted_read() as (session, _),
+                ):
                     timer = StageTimer(capture_statement_callsites=True)
-                    timer.watch(LeaseConnection._invoke_native, kind="statement", label="native_statement")
+                    timer.watch(
+                        LeaseConnection._invoke_native, kind="statement", label="native_statement"
+                    )
                     with timer:
                         session.catalog_operations.acquire_client_selection(
-                            source_id, connection_id, include_saved=include_saved)
-                        connection, _ = session.connections.get_active_with_event_revision(connection_id)
+                            source_id, connection_id, include_saved=include_saved
+                        )
+                        connection, _ = session.connections.get_active_with_event_revision(
+                            connection_id
+                        )
                         self.assertEqual(connection.connection_id, connection_id)
                         if source_id == custom["source_id"]:
-                            self.assertEqual(session.remote_sources.get(source_id).connection_id, connection_id)
+                            self.assertEqual(
+                                session.remote_sources.get(source_id).connection_id, connection_id
+                            )
                         if include_saved:
-                            selection_id = remote_client_selection_id(connection_id=connection_id, source_id=source_id)
+                            selection_id = remote_client_selection_id(
+                                connection_id=connection_id, source_id=source_id
+                            )
                             self.assertIsNone(session.remote_client_selections.get(selection_id))
                     self.assertEqual(statement_executions(timer.snapshot()), 1)
 
@@ -658,22 +693,43 @@ class SQLiteSelectedOAuthCatalogTests(SelectedOAuthCatalogContract, unittest.Tes
         _, custom, _ = self.custom()
         connection = self.connection.connection_id
         for source in (self.source_id, custom["source_id"]):
-            selector = SimpleNamespace(record=SimpleNamespace(payload={
-                "authority_scope": {"remote_source_id": source}, "connection_id": connection,
-            }))
-            with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            selector = SimpleNamespace(
+                record=SimpleNamespace(
+                    payload={
+                        "authority_scope": {"remote_source_id": source},
+                        "connection_id": connection,
+                    }
+                )
+            )
+            with (
+                self.provider.phase_session(readonly=True) as owner,
+                owner.admitted_read() as (session, _),
+            ):
                 expected = session.catalog_operations.saved_binding_guard(selector)
-            with (self.subTest(source=source), self.provider.phase_session(readonly=True) as owner,
-                  owner.admitted_read() as (session, _)):
+            with (
+                self.subTest(source=source),
+                self.provider.phase_session(readonly=True) as owner,
+                owner.admitted_read() as (session, _),
+            ):
                 timer = StageTimer(capture_statement_callsites=True)
-                timer.watch(LeaseConnection._invoke_native, kind="statement", label="native_statement")
+                timer.watch(
+                    LeaseConnection._invoke_native, kind="statement", label="native_statement"
+                )
                 with timer:
-                    self.assertIsNone(session.catalog_operations.acquire_saved_binding_inputs(source, connection))
-                    self.assertEqual(session.catalog_operations.saved_binding_guard(selector), expected)
-                    identity = remote_client_selection_id(source_id=source, connection_id=connection)
+                    self.assertIsNone(
+                        session.catalog_operations.acquire_saved_binding_inputs(source, connection)
+                    )
+                    self.assertEqual(
+                        session.catalog_operations.saved_binding_guard(selector), expected
+                    )
+                    identity = remote_client_selection_id(
+                        source_id=source, connection_id=connection
+                    )
                     self.assertIsNone(session.remote_client_selections.get(identity))
                     if source == custom["source_id"]:
-                        self.assertEqual(session.remote_sources.get(source).connection_id, connection)
+                        self.assertEqual(
+                            session.remote_sources.get(source).connection_id, connection
+                        )
                 self.assertEqual(statement_executions(timer.snapshot()), 1)
 
 

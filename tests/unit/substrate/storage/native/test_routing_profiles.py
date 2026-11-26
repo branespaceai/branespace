@@ -232,23 +232,33 @@ class NativeRoutingCurrentProjectionTests(unittest.TestCase):
 
         store = SQLiteRoutingProfileStore(self.database, transactions=self.transactions)
         created = self.mutate(store)
-        current = self.mutate(store, created, document=replace(self.document, display_name="Revised router"))
+        current = self.mutate(
+            store, created, document=replace(self.document, display_name="Revised router")
+        )
         for profile_id in (current.profile_id, new_preset_id()):
             sql, params, _ = query(dialect="sqlite", profile_id=profile_id)
             expected = [tuple(row) for row in self.database.execute(sql, params)]
             for dialect in ("sqlite", "oracle"):
                 with self.subTest(profile_id=profile_id, dialect=dialect):
-                    part, columns, maximum = query(dialect=dialect, profile_id=profile_id, joined=True)
+                    part, columns, maximum = query(
+                        dialect=dialect, profile_id=profile_id, joined=True
+                    )
                     joined, bindings = statement((part,), dialect=dialect, maximum_rows=maximum)
                     joined = self._sql(joined)
                     actual = [
-                        (row["record_role"].removeprefix("rp_"), row["record_key"], row["record_position"],
-                         *(row["rp_" + name] for name in columns))
+                        (
+                            row["record_role"].removeprefix("rp_"),
+                            row["record_key"],
+                            row["record_position"],
+                            *(row["rp_" + name] for name in columns),
+                        )
                         for row in self.database.execute(joined, bindings)
                     ]
                     self.assertCountEqual(expected, actual)
                     plan = self.database.execute("EXPLAIN QUERY PLAN " + joined, bindings)
-                    self.assertLessEqual(sum("SCAN routing_keys" in row["detail"] for row in plan), 1)
+                    self.assertLessEqual(
+                        sum("SCAN routing_keys" in row["detail"] for row in plan), 1
+                    )
 
     def test_missing_current_projection_or_head_fails_closed(self):
         for dialect, prefix in _ADAPTERS:

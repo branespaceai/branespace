@@ -83,16 +83,22 @@ class PostgreSQLRemoteSourceStore:
     def get(self, source_brane_id: str) -> CustomRemoteSource | None:
         require_correlation_id(source_brane_id)
         return read_prompt_source(
-            self, source_brane_id, lambda: self._read_current(source_brane_id),
-            implementations=_GRAPH_READERS, dependencies=_SOURCE_DEPENDENCIES, dialect="postgresql",
+            self,
+            source_brane_id,
+            lambda: self._read_current(source_brane_id),
+            implementations=_GRAPH_READERS,
+            dependencies=_SOURCE_DEPENDENCIES,
+            dialect="postgresql",
         )
 
     def _read_current(self, source_brane_id, *, _with_head=False):
         with self._read_boundary():
-            if (provenance_readers_match(_SOURCE_DEPENDENCIES)
-                    and source_graph_eligible(self, _GRAPH_READERS)):
-                return read_source_graph(self, source_brane_id,
-                    dialect="postgresql", event=_event, with_head=_with_head)
+            if provenance_readers_match(_SOURCE_DEPENDENCIES) and source_graph_eligible(
+                self, _GRAPH_READERS
+            ):
+                return read_source_graph(
+                    self, source_brane_id, dialect="postgresql", event=_event, with_head=_with_head
+                )
             if _with_head:
                 return NotImplemented
             row = self._connection.execute(
@@ -304,8 +310,9 @@ class PostgreSQLRemoteSourceStore:
             raise RemoteSourcePersistenceError("remote_source_connection_mismatch")
 
     def _require_brane(self, source, first, *, _facts=None):
-        brane = (self._branes.get_brane(source.source_brane_id)
-                 if _facts is None else _facts["brane"])
+        brane = (
+            self._branes.get_brane(source.source_brane_id) if _facts is None else _facts["brane"]
+        )
         if brane is None or (brane.brane_type, brane.source_event_id) != (
             CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
             first,
@@ -313,8 +320,11 @@ class PostgreSQLRemoteSourceStore:
             raise RemoteSourcePersistenceError("remote_source_brane_mismatch")
 
     def _require_relation(self, source, event_id, *, audit=False, _facts=None):
-        relation = (self._relations.get_relation(source.relation_id)
-                    if _facts is None else _facts["relation"])
+        relation = (
+            self._relations.get_relation(source.relation_id)
+            if _facts is None
+            else _facts["relation"]
+        )
         if audit:
             relations = tuple(
                 r
@@ -407,7 +417,9 @@ class PostgreSQLRemoteSourceStore:
                         discard_after_unconfirmed_rollback,
                     )
 
-                    discard_after_unconfirmed_rollback(self._connection, transactions=self._transactions)
+                    discard_after_unconfirmed_rollback(
+                        self._connection, transactions=self._transactions
+                    )
                     raise TransactionRollbackOutcomeUnknownError(
                         "remote_source_rollback_uncertain"
                     ) from None
@@ -415,7 +427,10 @@ class PostgreSQLRemoteSourceStore:
 
 
 _GRAPH_READERS = graph_reader_implementations(
-    PostgreSQLRemoteSourceStore, PostgreSQLEventStore, PostgreSQLBraneStore, PostgreSQLRelationStore,
+    PostgreSQLRemoteSourceStore,
+    PostgreSQLEventStore,
+    PostgreSQLBraneStore,
+    PostgreSQLRelationStore,
 )
 
 _SOURCE_DEPENDENCIES = source_dependencies(_GRAPH_READERS)

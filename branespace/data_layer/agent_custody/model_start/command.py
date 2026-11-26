@@ -51,8 +51,11 @@ def apply_model_move(session, command, *, scope, dialect, write_program=None):
     transactions = session.transactions
     admitted = transactions._storage_phase
     if (
-        type(admitted) is not StorageObservationPhase or admitted.session is not session
-        or scope is None or admitted.scope is not scope or transactions._scope is not scope
+        type(admitted) is not StorageObservationPhase
+        or admitted.session is not session
+        or scope is None
+        or admitted.scope is not scope
+        or transactions._scope is not scope
     ):
         raise TransactionScopeError("Model start requires its original admitted writer.")
     fixed = None
@@ -71,11 +74,16 @@ def apply_model_move(session, command, *, scope, dialect, write_program=None):
         # The same exact native participants already back model settlement.
         # Pin this start program too; a substituted fragment executes normally
         # but cannot preserve any prompt domain.
-        preserved = ("catalog", "authorization") if (
-            type(write_program) is ModelSettlementAdapter and write_program.dialect == dialect
-            and write_program.matches(session)
-            and command_implementations_current(_COMMAND_IMPLEMENTATIONS)
-        ) else ()
+        preserved = (
+            ("catalog", "authorization")
+            if (
+                type(write_program) is ModelSettlementAdapter
+                and write_program.dialect == dialect
+                and write_program.matches(session)
+                and command_implementations_current(_COMMAND_IMPLEMENTATIONS)
+            )
+            else ()
+        )
         with prompt_domain_command(transactions, preserved=preserved):
             result = _write(fixed, command)
         session._require_read_participants()
@@ -101,8 +109,16 @@ def _require_facts(admitted, command):
     """Reuse only this writer's exact preparation; no second database read."""
     facts = getattr(admitted, "_model_start_facts", None)
     if type(facts) is not FunctionToolModelStartFacts or not _same_facts(
-        facts, FunctionToolModelStartFacts(command.history, command.job, command.run,
-            command.delegation, command.prefix, command.captured_policy, command.current_policy),
+        facts,
+        FunctionToolModelStartFacts(
+            command.history,
+            command.job,
+            command.run,
+            command.delegation,
+            command.prefix,
+            command.captured_policy,
+            command.current_policy,
+        ),
     ):
         raise TransactionScopeError("Model start differs from its original writer facts.")
     admitted._model_start_facts = None
@@ -110,20 +126,35 @@ def _require_facts(admitted, command):
 
 def _write(phase, command):
     events = MoveStartEvents(phase)
-    move, *recorded = start_move(phase, command, AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
-                                 native=command_implementations_current(_COMMAND_IMPLEMENTATIONS))
+    move, *recorded = start_move(
+        phase,
+        command,
+        AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
+        native=command_implementations_current(_COMMAND_IMPLEMENTATIONS),
+    )
     if recorded:
         return FunctionToolModelStartResult(command, move, *recorded)
-    selection = events.append(event_type=SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE, actor_id=command.actor_id,
-        source=AGENT_RUN_EVENT_SOURCE, payload=command.selection_payload(move.id))
-    intent = events.append(event_type=AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
-        actor_id=command.actor_id, source=AGENT_RUN_EVENT_SOURCE,
-        payload=command.intent_payload(move.id, selection.id))
-    started = events.append(event_type=MODEL_INVOCATION_STARTED_EVENT_TYPE,
-        actor_id=command.actor_id, source=MODEL_INVOCATION_EVENT_SOURCE,
-        payload=command.started_payload())
+    selection = events.append(
+        event_type=SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
+        actor_id=command.actor_id,
+        source=AGENT_RUN_EVENT_SOURCE,
+        payload=command.selection_payload(move.id),
+    )
+    intent = events.append(
+        event_type=AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
+        actor_id=command.actor_id,
+        source=AGENT_RUN_EVENT_SOURCE,
+        payload=command.intent_payload(move.id, selection.id),
+    )
+    started = events.append(
+        event_type=MODEL_INVOCATION_STARTED_EVENT_TYPE,
+        actor_id=command.actor_id,
+        source=MODEL_INVOCATION_EVENT_SOURCE,
+        payload=command.started_payload(),
+    )
     return FunctionToolModelStartResult(command, move, selection, intent, started)
 
 
-_COMMAND_IMPLEMENTATIONS = (capture_command_implementations(globals())
-                            + capture_command_implementations(vars(_fragments)))
+_COMMAND_IMPLEMENTATIONS = capture_command_implementations(
+    globals()
+) + capture_command_implementations(vars(_fragments))

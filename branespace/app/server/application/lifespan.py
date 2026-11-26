@@ -358,7 +358,8 @@ class AppServerLifespan:
 
         if not self._agent_work_polling_stopped:
             _, step_cancellation = await _run_sync_to_settlement(
-                self._agent_work_polling.stop, task_name=f"agent-polling-{task_context}",
+                self._agent_work_polling.stop,
+                task_name=f"agent-polling-{task_context}",
             )
             cancellation = _first_cancellation(cancellation, step_cancellation)
             self._agent_work_polling_stopped = True

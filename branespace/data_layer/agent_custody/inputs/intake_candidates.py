@@ -53,9 +53,7 @@ def _candidate_parts(dialect, kind, table, key, session_key, terminal, bound):
         if dialect == "oracle"
         else f"p.{session_key}"
     )
-    projection_candidate = (
-        " AND p.intake_candidate=1" if dialect in {"mysql", "sqlserver"} else ""
-    )
+    projection_candidate = " AND p.intake_candidate=1" if dialect in {"mysql", "sqlserver"} else ""
     projection_state = (
         "1=1" if dialect in {"mysql", "sqlserver"} else f"p.state NOT IN ({terminal})"
     )
@@ -107,11 +105,13 @@ def _candidate_parts(dialect, kind, table, key, session_key, terminal, bound):
             f" AND {capture_id}))"
         )
     for column, index in (("session_id", session_index), ("origin_session_id", origin_index)):
-        branches += (f"""SELECT h.record_id,h.latest_event_id,h.event_sequence
+        branches += (
+            f"""SELECT h.record_id,h.latest_event_id,h.event_sequence
             FROM conversation_intake_heads h{index}
             WHERE h.kind='{kind}' AND h.candidate=1 AND h.{column}={conversation}
                 AND h.first_sequence<{boundary}
-                AND ({" OR ".join(invalid)})""",)
+                AND ({" OR ".join(invalid)})""",
+        )
 
     def limited(sql, maximum=bound + 1):
         if dialect == "sqlserver":
@@ -125,25 +125,59 @@ def _candidate_parts(dialect, kind, table, key, session_key, terminal, bound):
         f"SELECT * FROM ({limited(branch)}) branch_{i}" for i, branch in enumerate(branches)
     )
     name = "intake_" + kind
-    return (name + "_candidates(record_id,latest_event_id,event_sequence) AS (" + union + ")",
-            name + " AS (" + limited("SELECT * FROM " + name
-                                     + "_candidates ORDER BY event_sequence,record_id") + ")")
+    return (
+        name + "_candidates(record_id,latest_event_id,event_sequence) AS (" + union + ")",
+        name
+        + " AS ("
+        + limited("SELECT * FROM " + name + "_candidates ORDER BY event_sequence,record_id")
+        + ")",
+    )
 
 
 _EVENT = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
 _PROJECTIONS = (
-    ("attempt_id", "conversation_id", "request_key_digest", "state", "revision", "turn_id",
-     "latest_event_id", "payload_json"),
-    ("input_id", "session_id", "mode", "revision", "state", "position", "command_object_id", "request_digest",
-     "target_turn_id", "turn_id", "reason", "latest_event_id"),
-    ("occurrence_id", "definition_id", "revision", "due_at", "state", "session_id", "turn_id", "reason",
-     "latest_event_id"),
+    (
+        "attempt_id",
+        "conversation_id",
+        "request_key_digest",
+        "state",
+        "revision",
+        "turn_id",
+        "latest_event_id",
+        "payload_json",
+    ),
+    (
+        "input_id",
+        "session_id",
+        "mode",
+        "revision",
+        "state",
+        "position",
+        "command_object_id",
+        "request_digest",
+        "target_turn_id",
+        "turn_id",
+        "reason",
+        "latest_event_id",
+    ),
+    (
+        "occurrence_id",
+        "definition_id",
+        "revision",
+        "due_at",
+        "state",
+        "session_id",
+        "turn_id",
+        "reason",
+        "latest_event_id",
+    ),
 )
 
 
 @dataclass(slots=True)
 class IntakeCommand:
     """Inert command fields selected alongside the head that owns this input."""
+
     brane_id: str
     object_id: str
     rows: dict | None = None
@@ -151,8 +185,10 @@ class IntakeCommand:
 
 @lru_cache(maxsize=10)
 def _intake_query(dialect, with_command=False):
-    ctes = ["intake_boundary AS (SELECT COALESCE(MAX(sequence),0) AS boundary_seq FROM events "
-            "WHERE event_type='kernel.storage.history_transitioned.v1')"]
+    ctes = [
+        "intake_boundary AS (SELECT COALESCE(MAX(sequence),0) AS boundary_seq FROM events "
+        "WHERE event_type='kernel.storage.history_transitioned.v1')"
+    ]
     selectors, joins = [], []
     columns = ["k.family", "b.boundary_seq", *("e." + key + " AS event_" + key for key in _EVENT)]
     for index, family in enumerate(_FAMILIES):
@@ -166,10 +202,20 @@ def _intake_query(dialect, with_command=False):
             columns.append(f"{alias}.{field} AS {alias}_{name}")
     ctes.append("intake_members AS (" + " UNION ALL ".join(selectors) + ")")
     order = "k.family,e.sequence,k.record_id"
-    source = (" FROM intake_boundary b LEFT JOIN intake_members k ON 1=1 "
-              "LEFT JOIN events e ON e.id=k.latest_event_id " + " ".join(joins))
+    source = (
+        " FROM intake_boundary b LEFT JOIN intake_members k ON 1=1 "
+        "LEFT JOIN events e ON e.id=k.latest_event_id " + " ".join(joins)
+    )
     if not with_command:
-        return "WITH " + ",".join(ctes) + " SELECT " + ",".join(columns) + source + " ORDER BY " + order
+        return (
+            "WITH "
+            + ",".join(ctes)
+            + " SELECT "
+            + ",".join(columns)
+            + source
+            + " ORDER BY "
+            + order
+        )
 
     from .command_rowsets import _command_row_parts
 
@@ -178,9 +224,16 @@ def _intake_query(dialect, with_command=False):
     ctes.append("claimed_intake AS (SELECT " + ",".join(columns) + source + ")")
     # An input may compete with many other intake heads. Transfer its command
     # bytes only on the first row, including the empty-inventory sentinel.
-    attached = [f"CASE WHEN i.intake_position=1 THEN {sql} END AS cmd_{name}" for name, sql in fields]
-    return ("WITH " + ",".join((*ctes, *definitions)) + " SELECT i.*," + ",".join(attached)
-            + " FROM claimed_intake i ORDER BY i.intake_position")
+    attached = [
+        f"CASE WHEN i.intake_position=1 THEN {sql} END AS cmd_{name}" for name, sql in fields
+    ]
+    return (
+        "WITH "
+        + ",".join((*ctes, *definitions))
+        + " SELECT i.*,"
+        + ",".join(attached)
+        + " FROM claimed_intake i ORDER BY i.intake_position"
+    )
 
 
 def read_current_intake(read, conversation_id, *, dialect, claims=None, command=None):
@@ -190,11 +243,18 @@ def read_current_intake(read, conversation_id, *, dialect, claims=None, command=
     claims = {} if claims is None else claims
     if set(claims) - {"routing", "pending", "occurrence"}:
         raise ValueError("Unknown intake claim kind.")
-    parameters = {**{"claim_" + row[0]: claims.get(row[0]) for row in _FAMILIES}, "conversation": conversation_id}
+    parameters = {
+        **{"claim_" + row[0]: claims.get(row[0]) for row in _FAMILIES},
+        "conversation": conversation_id,
+    }
     if command is not None:
         from .command_rowsets import command_parameters
 
-        if type(command) is not IntakeCommand or command.brane_id != claims.get("pending") or command.rows is not None:
+        if (
+            type(command) is not IntakeCommand
+            or command.brane_id != claims.get("pending")
+            or command.rows is not None
+        ):
             raise PendingInputConflict("Captured command differs from the claimed intake.")
         parameters.update(command_parameters(command.brane_id, command.object_id))
     rows = read(_intake_query(dialect, command is not None), parameters)
@@ -219,5 +279,8 @@ def read_current_intake(read, conversation_id, *, dialect, claims=None, command=
         identity = row[prefix + names[0]]
         if identity is not None:
             projections[family][identity] = {key: row[prefix + key] for key in names}
-    return ([event for group in events for event in group.values()],
-            [list(group.values()) for group in projections], rows[0]["boundary_seq"])
+    return (
+        [event for group in events for event in group.values()],
+        [list(group.values()) for group in projections],
+        rows[0]["boundary_seq"],
+    )

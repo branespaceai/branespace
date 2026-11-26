@@ -549,17 +549,23 @@ class WebShellPresenterRegistryIntegrationTests(unittest.TestCase):
             return True
 
         registry = InMemoryWebShellPresenterRegistry(
-            host_generation_id=HOST_GENERATION_ID, shell_origin=SHELL_ORIGIN,
-            actor_id=ACTOR_ID, authority_scope=AUTHORITY_SCOPE,
-            create_initial_handoff=False, binding_authority_validator=validator,
+            host_generation_id=HOST_GENERATION_ID,
+            shell_origin=SHELL_ORIGIN,
+            actor_id=ACTOR_ID,
+            authority_scope=AUTHORITY_SCOPE,
+            create_initial_handoff=False,
+            binding_authority_validator=validator,
         )
         session = registry.issue_binding_session(
-            binding_id=BROWSER_BINDING_ID, page_instance_id=PAGE_INSTANCE_ID,
+            binding_id=BROWSER_BINDING_ID,
+            page_instance_id=PAGE_INSTANCE_ID,
         )
         surface = dict(
             presenter_session_id=session.presenter_session_id,
-            shell_origin=SHELL_ORIGIN, actor_id=ACTOR_ID,
-            authority_scope=AUTHORITY_SCOPE, host_generation_id=HOST_GENERATION_ID,
+            shell_origin=SHELL_ORIGIN,
+            actor_id=ACTOR_ID,
+            authority_scope=AUTHORITY_SCOPE,
+            host_generation_id=HOST_GENERATION_ID,
         )
 
         def resolve(label):
@@ -610,23 +616,30 @@ class WebShellPresenterRegistryIntegrationTests(unittest.TestCase):
             return True
 
         registry = InMemoryWebShellPresenterRegistry(
-            host_generation_id=HOST_GENERATION_ID, shell_origin=SHELL_ORIGIN,
-            actor_id=ACTOR_ID, authority_scope=AUTHORITY_SCOPE,
-            create_initial_handoff=False, binding_authority_validator=validator,
+            host_generation_id=HOST_GENERATION_ID,
+            shell_origin=SHELL_ORIGIN,
+            actor_id=ACTOR_ID,
+            authority_scope=AUTHORITY_SCOPE,
+            create_initial_handoff=False,
+            binding_authority_validator=validator,
             utc_now=clock,
         )
         session = registry.issue_binding_session(
-            binding_id=BROWSER_BINDING_ID, page_instance_id=PAGE_INSTANCE_ID,
+            binding_id=BROWSER_BINDING_ID,
+            page_instance_id=PAGE_INSTANCE_ID,
         )
 
         def resolve():
             try:
-                results.append(getattr(registry, method)(
-                    presenter_session_id=session.presenter_session_id,
-                    shell_origin=SHELL_ORIGIN, actor_id=ACTOR_ID,
-                    authority_scope=AUTHORITY_SCOPE,
-                    host_generation_id=HOST_GENERATION_ID,
-                ))
+                results.append(
+                    getattr(registry, method)(
+                        presenter_session_id=session.presenter_session_id,
+                        shell_origin=SHELL_ORIGIN,
+                        actor_id=ACTOR_ID,
+                        authority_scope=AUTHORITY_SCOPE,
+                        host_generation_id=HOST_GENERATION_ID,
+                    )
+                )
             except BaseException as error:
                 errors.append(error)
 
@@ -640,7 +653,8 @@ class WebShellPresenterRegistryIntegrationTests(unittest.TestCase):
                 registry.retire_binding(binding_id=BROWSER_BINDING_ID)
             elif change == "replace":
                 registry.issue_binding_session(
-                    binding_id=BROWSER_BINDING_ID, page_instance_id=PAGE_INSTANCE_ID,
+                    binding_id=BROWSER_BINDING_ID,
+                    page_instance_id=PAGE_INSTANCE_ID,
                 )
             else:
                 clock.value += timedelta(hours=8)

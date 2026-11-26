@@ -85,7 +85,10 @@ class _SQLiteSequentialInspectionRowsReader:
         move_chunk_validator: Callable[..., None] | None = None,
     ) -> SQLiteSequentialInspectionRows | None:
         """Read within a caller-owned transaction; the caller translates errors."""
-        if not isinstance(native_sqlite_connection(connection), sqlite3.Connection) or not connection.in_transaction:
+        if (
+            not isinstance(native_sqlite_connection(connection), sqlite3.Connection)
+            or not connection.in_transaction
+        ):
             raise SQLiteSequentialInspectionReadError(
                 "sequential inspection requires an active caller transaction."
             )

@@ -26,17 +26,27 @@ def _can_read_preliminary_review(owner, binding, delegated):
 
     from .operation_approval import _PENDING_FACTS_DISPATCH, FunctionToolOperationApprovals
 
-    if (delegated is not None or owner._remote is not None or owner._remember_context is None
-            or not _original_dispatch(owner, FunctionToolOperationApprovals, _PENDING_FACTS_DISPATCH)):
+    if (
+        delegated is not None
+        or owner._remote is not None
+        or owner._remember_context is None
+        or not _original_dispatch(owner, FunctionToolOperationApprovals, _PENDING_FACTS_DISPATCH)
+    ):
         return False
     remote = owner._admission._remote_tools.get(binding.digest)
-    return (_original_dispatch(remote, PreparedRemoteFunctionTool, _TRANSFER_IMPLEMENTATIONS)
-            and _original_source_pipeline(remote._catalog) and preparation_materializers_original())
-
+    return (
+        _original_dispatch(remote, PreparedRemoteFunctionTool, _TRANSFER_IMPLEMENTATIONS)
+        and _original_source_pipeline(remote._catalog)
+        and preparation_materializers_original()
+    )
 
 
 def preliminary_review_snapshot(owner, binding, delegated):
-    return owner._snapshot() if _can_read_preliminary_review(owner, binding, delegated) else nullcontext(None)
+    return (
+        owner._snapshot()
+        if _can_read_preliminary_review(owner, binding, delegated)
+        else nullcontext(None)
+    )
 
 
 @contextmanager
@@ -52,17 +62,27 @@ def proposal_read(owner, binding, delegated):
 
     registry, journal = owner._presenters, owner._journal
     clocks = FunctionToolInvocationJournal.__init__.__kwdefaults__
-    if (owner._presenter is None or owner._presenter_origin != "local.http"
-            or not _can_read_preliminary_review(owner, binding, delegated)
-            or not original_decision_writer(registry)
-            or journal._utc_now is not clocks["utc_now"] or journal._monotonic_now is not clocks["monotonic_now"]):
+    if (
+        owner._presenter is None
+        or owner._presenter_origin != "local.http"
+        or not _can_read_preliminary_review(owner, binding, delegated)
+        or not original_decision_writer(registry)
+        or journal._utc_now is not clocks["utc_now"]
+        or journal._monotonic_now is not clocks["monotonic_now"]
+    ):
         yield None, owner._resolve_presenter
         return
     with plugin_runtime_callback_gate(), registry._lock, owner._snapshot() as phase:
+
         def presenter():
             child = registry._tool_presenters._active_locked(
-                owner._presenter_id, owner._admission._job_id, registry._utc_snapshot(), storage_session=phase.session)
+                owner._presenter_id,
+                owner._admission._job_id,
+                registry._utc_snapshot(),
+                storage_session=phase.session,
+            )
             return owner._checked_presenter(None if child is None else child.binding)
+
         yield phase, presenter
 
 
@@ -83,9 +103,14 @@ def render_operation_review(owner, binding, arguments, ordinal, *, phase=None):
             owner._journal._require_storage(phase, scope=phase.scope)
         observation = remote._binding_observation(
             admitted_run=True,
-            **({} if phase is None else {
-                "_storage_session": phase.session, "_transaction_scope": phase.scope,
-            }),
+            **(
+                {}
+                if phase is None
+                else {
+                    "_storage_session": phase.session,
+                    "_transaction_scope": phase.scope,
+                }
+            ),
         )
         if phase is not None:
             owner._journal._require_storage(phase, scope=phase.scope)
@@ -103,7 +128,11 @@ def render_operation_review(owner, binding, arguments, ordinal, *, phase=None):
             else "Approve one typed read"
             if read_only
             else "Approve one typed tool call",
-            *(_connection_review(owner, binding, endpoint) if "request_connection" in remember_scopes else ()),
+            *(
+                _connection_review(owner, binding, endpoint)
+                if "request_connection" in remember_scopes
+                else ()
+            ),
             "Job: " + owner._admission._job_id,
             "Run: " + owner._journal._run_id,
             "Call: " + str(ordinal),
@@ -118,9 +147,14 @@ def render_operation_review(owner, binding, arguments, ordinal, *, phase=None):
                 (
                     "Profile: " + _quoted(owner._remember_context["profile_id"]),
                     "Conversation: " + _quoted(owner._remember_context["conversation_id"]),
-                    *(("Allow for this request covers this tool and source until the current prompt "
-                       "finishes. Later calls can use different arguments and perform actions this tool permits.",)
-                      if "request" in remember_scopes else ()),
+                    *(
+                        (
+                            "Allow for this request covers this tool and source until the current prompt "
+                            "finishes. Later calls can use different arguments and perform actions this tool permits.",
+                        )
+                        if "request" in remember_scopes
+                        else ()
+                    ),
                     "Allow once approves only this request. Always allow for this conversation or "
                     "Remember for this Profile also permits future arguments to this exact "
                     "MCP tool and connection until revoked."

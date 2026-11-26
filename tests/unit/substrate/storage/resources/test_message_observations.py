@@ -43,9 +43,13 @@ class RelatedRecordObservationTests(unittest.TestCase):
         first = records.read_many(("one", "absent"), read)
         first[0]["key"] = "caller mutation"
         self.assertEqual(records.read_many(("absent", "two"), read), (None, {"key": "two"}))
-        self.assertEqual(records.read_many(("two", "one", "absent"), read),
-                         ({"key": "two"}, {"key": "one"}, None))
-        self.assertEqual(records.read("one", lambda: self.fail("cached scalar reread")), {"key": "one"})
+        self.assertEqual(
+            records.read_many(("two", "one", "absent"), read),
+            ({"key": "two"}, {"key": "one"}, None),
+        )
+        self.assertEqual(
+            records.read("one", lambda: self.fail("cached scalar reread")), {"key": "one"}
+        )
         self.assertEqual(requested, [("one", "absent"), ("two",)])
 
     def test_changed_cut_cannot_combine_old_cached_rows_with_new_missing_rows(self):
@@ -68,8 +72,10 @@ class RelatedRecordObservationTests(unittest.TestCase):
         records = TransactionObservations(lambda: token[0])
         records.read_many(("one", "two"), lambda keys: tuple("before" for _ in keys))
         token[0] += 1
-        self.assertEqual(records.read_many(("one", "two"), lambda keys: tuple("after" for _ in keys)),
-                         ("after", "after"))
+        self.assertEqual(
+            records.read_many(("one", "two"), lambda keys: tuple("after" for _ in keys)),
+            ("after", "after"),
+        )
         with self.assertRaises(ValueError):
             records.read_many(("one", "other"), lambda _: ())
         self.assertEqual(records._values, {})
@@ -128,9 +134,15 @@ class ForeignProcessGrantObservationTests(unittest.TestCase):
         fixture.setUp()
         request = fixture.request_facts()
         with fixture.storage.read("fixture_before_foreign_grant_revoke") as phase:
-            before = phase.session.scoped_permissions.get_current_set_with_event_revisions(grants=request.grants)
-            self.assertEqual(phase.session.scoped_permissions.get_current_set_with_event_revisions(
-                grants=request.grants), before)
+            before = phase.session.scoped_permissions.get_current_set_with_event_revisions(
+                grants=request.grants
+            )
+            self.assertEqual(
+                phase.session.scoped_permissions.get_current_set_with_event_revisions(
+                    grants=request.grants
+                ),
+                before,
+            )
         grant = request.grants[0]
         code = """
 import sys
@@ -146,12 +158,27 @@ with selected.conversation_storage().session() as writer:
         authority_scope_digest=sys.argv[6], actor_id="fixture.foreign")
 selected.close()
 """
-        result = subprocess.run([sys.executable, "-c", code, str(fixture.home), grant.caller_plugin_id,
-            grant.capability_name, grant.risk_class.value, grant.authority_scope_schema_id,
-            grant.authority_scope_digest], capture_output=True, text=True, timeout=10)
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                code,
+                str(fixture.home),
+                grant.caller_plugin_id,
+                grant.capability_name,
+                grant.risk_class.value,
+                grant.authority_scope_schema_id,
+                grant.authority_scope_digest,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         with fixture.storage.read("fixture_after_foreign_grant_revoke") as phase:
-            after = phase.session.scoped_permissions.get_current_set_with_event_revisions(grants=request.grants)
+            after = phase.session.scoped_permissions.get_current_set_with_event_revisions(
+                grants=request.grants
+            )
             self.assertEqual(after[0][0].status.value, "revoked")
             self.assertGreater(after[0][1], before[0][1])
             with self.assertRaises(FunctionToolSessionUnavailable):
@@ -189,16 +216,26 @@ class MessageSourceObservationTests(unittest.TestCase):
         from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
         from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
-        self.db.executescript("CREATE TABLE events(event_type TEXT); "
-                              "CREATE TABLE core_history_deletion_exclusions(conversation_id TEXT);")
-        transactions = SimpleNamespace(_connection=self.db, _closed_writer_lifetime=None,
-                                       witness_revision=0)
+        self.db.executescript(
+            "CREATE TABLE events(event_type TEXT); "
+            "CREATE TABLE core_history_deletion_exclusions(conversation_id TEXT);"
+        )
+        transactions = SimpleNamespace(
+            _connection=self.db, _closed_writer_lifetime=None, witness_revision=0
+        )
         reader = SQLiteHistoryReader(self.db, transactions)
         statements = []
         self.db.set_trace_callback(statements.append)
-        with patch.object(SQLiteHistoryReader, "current", return_value=SimpleNamespace(
-            transition_event_id=None,
-        )), observation(reader) as phase:
+        with (
+            patch.object(
+                SQLiteHistoryReader,
+                "current",
+                return_value=SimpleNamespace(
+                    transition_event_id=None,
+                ),
+            ),
+            observation(reader) as phase,
+        ):
             phase.session.history = reader
             self.assertEqual(current_exclusions(self.db, transactions), ())
             self.assertEqual(current_exclusions(self.db, transactions), ())
@@ -211,9 +248,16 @@ class MessageSourceObservationTests(unittest.TestCase):
             with self.assertRaises(TransactionScopeError):
                 phase.finish()
         # Another phase starts with a real read and must also reject the orphan.
-        with patch.object(SQLiteHistoryReader, "current", return_value=SimpleNamespace(
-            transition_event_id=None,
-        )), observation(reader) as phase:
+        with (
+            patch.object(
+                SQLiteHistoryReader,
+                "current",
+                return_value=SimpleNamespace(
+                    transition_event_id=None,
+                ),
+            ),
+            observation(reader) as phase,
+        ):
             phase.session.history = reader
             with self.assertRaises(CoreStorageUnavailable):
                 current_exclusions(self.db, transactions)
@@ -232,14 +276,34 @@ class MessageSourceObservationTests(unittest.TestCase):
         class Record:
             values: object
 
-        values = [None, False, True, 0, 1, 0.0, -0.0, 1.0, 1e-20, "1", "é", [], {},
-                  {"a": [True, 1, 1.0]}, {"b": 2, "a": 1}, {"a": 1, "b": 2},
-                  MappingProxyType({"a": 1}), (1, 2), [1, 2], Record((1, 2))]
+        values = [
+            None,
+            False,
+            True,
+            0,
+            1,
+            0.0,
+            -0.0,
+            1.0,
+            1e-20,
+            "1",
+            "é",
+            [],
+            {},
+            {"a": [True, 1, 1.0]},
+            {"b": 2, "a": 1},
+            {"a": 1, "b": 2},
+            MappingProxyType({"a": 1}),
+            (1, 2),
+            [1, 2],
+            Record((1, 2)),
+        ]
         for left in values:
             for right in values:
                 with self.subTest(left=repr(left), right=repr(right)):
-                    expected = (json.dumps(_fact_value(left), sort_keys=True, allow_nan=False)
-                                == json.dumps(_fact_value(right), sort_keys=True, allow_nan=False))
+                    expected = json.dumps(
+                        _fact_value(left), sort_keys=True, allow_nan=False
+                    ) == json.dumps(_fact_value(right), sort_keys=True, allow_nan=False)
                     self.assertEqual(same_canonical_facts(left, right), expected)
         for bad in (float("nan"), float("inf"), {1: "non-string key"}, object()):
             for left, right in (([0, bad], [1]), ([1], [0, bad])):
@@ -262,13 +326,17 @@ class MessageSourceObservationTests(unittest.TestCase):
         self.db.executescript(migration.read_text())
         self.counts = Counter()
         self.db.set_trace_callback(self.record)
-        self.transactions = SimpleNamespace(_connection=self.db, _storage_phase=None, witness_revision=0)
+        self.transactions = SimpleNamespace(
+            _connection=self.db, _storage_phase=None, witness_revision=0
+        )
         self.source = SQLiteMessageRelevanceSource(self.db, transactions=self.transactions)
 
     def record(self, statement):
         if statement.startswith("SELECT"):
             self.counts["facts"] += 1
-        elif statement.startswith(("INSERT", "UPDATE", "DELETE", "ROLLBACK", "SAVEPOINT", "RELEASE")):
+        elif statement.startswith(
+            ("INSERT", "UPDATE", "DELETE", "ROLLBACK", "SAVEPOINT", "RELEASE")
+        ):
             # Model the native mutation witness, including reverted writes.
             self.transactions.witness_revision += 1
 
@@ -454,8 +522,11 @@ class WriterStageFactsTests(unittest.TestCase):
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
         phase, reader, _scope, current, acquire = self.stage()
+
         def read():
-            return read_observed_record(reader, participant="local_identity", key="current", read=acquire)
+            return read_observed_record(
+                reader, participant="local_identity", key="current", read=acquire
+            )
 
         self.assertEqual(read(), read())
         self.assertEqual(current["reads"], 2)
@@ -474,8 +545,12 @@ class WriterStageFactsTests(unittest.TestCase):
 
         phase, reader, scope, current, acquire = self.stage()
         phase._observe = Mock(side_effect=lambda: current["revision"])
+
         def read():
-            return read_observed_record(reader, participant="local_identity", key="current", read=acquire)
+            return read_observed_record(
+                reader, participant="local_identity", key="current", read=acquire
+            )
+
         read()
         checkpoint = phase.checkpoint(scope)
         read()

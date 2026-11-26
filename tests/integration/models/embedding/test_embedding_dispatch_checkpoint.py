@@ -163,7 +163,10 @@ class MountedEmbeddingDispatchTests(unittest.TestCase):
             path = write_provider(root, **arguments)
             payload = json.loads(path.read_text())
             payload["settings_schema"] = {
-                "type": "object", "properties": {}, "required": [], "additionalProperties": False,
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": False,
             }
             path.write_text(json.dumps(payload))
             return path
@@ -236,7 +239,14 @@ class MountedEmbeddingDispatchTests(unittest.TestCase):
         lease = ConnectionOwner.lease
         metadata_code = inspect.unwrap(resolver.resolver).__code__
         handler_code = inspect.unwrap(handler.handler).__code__
-        metadata_calls, handler_calls, checkpoints, inspections, results, owners = [], [], [], [], [], set()
+        metadata_calls, handler_calls, checkpoints, inspections, results, owners = (
+            [],
+            [],
+            [],
+            [],
+            [],
+            set(),
+        )
         inspect_child = bound_invocations._inspect_current_embedding_child
         invoke_typed = bound_invocations._invoke_typed_model_embedding_provider
         parent = Mock(return_value=None)
@@ -265,18 +275,23 @@ class MountedEmbeddingDispatchTests(unittest.TestCase):
 
         def checkpoint():
             self.assertEqual(active_leases(), 0)
-            self.assertEqual(embedding_event_types(self.fixture), (MODEL_EMBEDDING_STARTED_EVENT_TYPE,))
+            self.assertEqual(
+                embedding_event_types(self.fixture), (MODEL_EMBEDDING_STARTED_EVENT_TYPE,)
+            )
             self.assertEqual(handler_calls, [])
             checkpoints.append(True)
             if change in {"handler", "resolver"}:
                 name, references, selected = (
-                    ("provider_handlers", handlers, handler) if change == "handler"
+                    ("provider_handlers", handlers, handler)
+                    if change == "handler"
                     else ("model_provider_option_resolvers", resolvers, resolver)
                 )
                 replacement = replace(selected)
-                object.__setattr__(runtime, name, tuple(
-                    replacement if value is selected else value for value in references
-                ))
+                object.__setattr__(
+                    runtime,
+                    name,
+                    tuple(replacement if value is selected else value for value in references),
+                )
             elif change == "grant":
                 revoke_embedding_authority(self.fixture)
             elif change == "mount":
@@ -288,8 +303,12 @@ class MountedEmbeddingDispatchTests(unittest.TestCase):
             sys.setprofile(observed)
             with (
                 patch.object(ConnectionOwner, "lease", owned),
-                patch.object(_BoundEmbeddingOperation, "claim", side_effect=AssertionError("owned path")),
-                patch.object(bound_invocations, "_inspect_current_embedding_child", inspect_current),
+                patch.object(
+                    _BoundEmbeddingOperation, "claim", side_effect=AssertionError("owned path")
+                ),
+                patch.object(
+                    bound_invocations, "_inspect_current_embedding_child", inspect_current
+                ),
                 patch.object(bound_invocations, "_invoke_typed_model_embedding_provider", typed),
             ):
                 result = self.invoke(revalidate=parent, checkpoint=checkpoint)
@@ -309,13 +328,26 @@ class MountedEmbeddingDispatchTests(unittest.TestCase):
         if callback_state is not None:
             self.assertEqual(inspections.count(True), 0)
             self.assertEqual(results[0].invocation_state, "admission_denied")
-            self.assertEqual(results[0].invocation_reason, "pre-handler authority revalidation denied.")
-        terminal = () if change == "mount" else (
-            "kernel.model.embedding.completed" if succeeded else "kernel.model.embedding.failed",
+            self.assertEqual(
+                results[0].invocation_reason, "pre-handler authority revalidation denied."
+            )
+        terminal = (
+            ()
+            if change == "mount"
+            else (
+                "kernel.model.embedding.completed"
+                if succeeded
+                else "kernel.model.embedding.failed",
+            )
         )
-        self.assertEqual(embedding_event_types(self.fixture), (MODEL_EMBEDDING_STARTED_EVENT_TYPE, *terminal))
-        traces = tuple(event for event in all_events(self.fixture)
-                       if event.event_type == "kernel.capability.invocation.traced")
+        self.assertEqual(
+            embedding_event_types(self.fixture), (MODEL_EMBEDDING_STARTED_EVENT_TYPE, *terminal)
+        )
+        traces = tuple(
+            event
+            for event in all_events(self.fixture)
+            if event.event_type == "kernel.capability.invocation.traced"
+        )
         # Retiring the mount already withholds terminal/trace publication on the
         # original path; it must now also withhold the model handler itself.
         self.assertEqual(len(traces), 0 if change == "mount" else 1)
@@ -531,13 +563,18 @@ class MountedEmbeddingDispatchTests(unittest.TestCase):
         changed, checkpoint = [], Mock(return_value=None)
 
         def change_configuration():
-            changed.append(replace_plugin_settings(
-                home=self.fixture.app_home,
-                plugin_source_roots=(self.fixture.plugin_source_root,),
-                plugin_id=fixture_module.FIXTURE_PROVIDER_PLUGIN_ID,
-                settings={}, expected_revision=None, command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                runtime_snapshot=runtime, storage_provider=provider,
-            ).revision)
+            changed.append(
+                replace_plugin_settings(
+                    home=self.fixture.app_home,
+                    plugin_source_roots=(self.fixture.plugin_source_root,),
+                    plugin_id=fixture_module.FIXTURE_PROVIDER_PLUGIN_ID,
+                    settings={},
+                    expected_revision=None,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    runtime_snapshot=runtime,
+                    storage_provider=provider,
+                ).revision
+            )
 
         result = self.invoke(revalidate=change_configuration, checkpoint=checkpoint)
         self.assertEqual(len(changed), 1)
@@ -582,8 +619,10 @@ class MountedEmbeddingDispatchTests(unittest.TestCase):
         prepared, checkpoint = [], Mock(return_value=None)
         writer = Mock(side_effect=AssertionError("Custom preparation entered a claim writer"))
         parent = replace(
-            self.parent_read(), before_read=lambda: prepared.append(True),
-            acquire_writer=writer, bracket_before_dispatch=True,
+            self.parent_read(),
+            before_read=lambda: prepared.append(True),
+            acquire_writer=writer,
+            bracket_before_dispatch=True,
         )
         with patch.object(_BoundEmbeddingOperation, "claim") as claim:
             result = self.invoke(revalidate=parent, checkpoint=checkpoint)
@@ -625,10 +664,13 @@ class MultimodalParentFallbackTests(unittest.TestCase):
         child = resolve_child(fixture)
         grant_child(fixture, child)
         runtime = load_plugin_runtime_providers(
-            home=fixture.app_home, plugin_source_roots=(fixture.plugin_source_root,),
+            home=fixture.app_home,
+            plugin_source_roots=(fixture.plugin_source_root,),
         )
         mounted = mount_plugin_runtime(
-            home=fixture.app_home, source_roots=(fixture.plugin_source_root,), loading_result=runtime,
+            home=fixture.app_home,
+            source_roots=(fixture.plugin_source_root,),
+            loading_result=runtime,
         )
         self.addCleanup(lambda: asyncio.run(mounted.stop()))
         provider, history = bound_storage.embedding_storage_binding(fixture.app_home, runtime)
@@ -650,20 +692,31 @@ class MultimodalParentFallbackTests(unittest.TestCase):
         def checkpoint():
             self.assertEqual(active, [])
             self.assertEqual(fixture.provider_call_count, 0)
-            self.assertEqual(sum(event.event_type == "kernel.model.embedding.multimodal.started"
-                                 for event in all_events(fixture)), 1)
+            self.assertEqual(
+                sum(
+                    event.event_type == "kernel.model.embedding.multimodal.started"
+                    for event in all_events(fixture)
+                ),
+                1,
+            )
             boundaries.append("checkpoint")
 
         writer = Mock(side_effect=AssertionError("Multimodal entered the text claim writer"))
         parent = bound_storage._EmbeddingParentRead(
-            acquire, acquire_writer=writer, bracket_before_dispatch=True,
+            acquire,
+            acquire_writer=writer,
+            bracket_before_dispatch=True,
         )
         with patch.object(_BoundEmbeddingOperation, "claim") as claim:
             result = bound_invocations._invoke_presealed_model_embedding(
-                app_home=fixture.app_home, plugin_source_roots=(fixture.plugin_source_root,),
-                child=child, material_inputs=(image_material(),),
+                app_home=fixture.app_home,
+                plugin_source_roots=(fixture.plugin_source_root,),
+                child=child,
+                material_inputs=(image_material(),),
                 command_origin=INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
-                vault=None, pre_provider_revalidation=parent, before_provider_dispatch=checkpoint,
+                vault=None,
+                pre_provider_revalidation=parent,
+                before_provider_dispatch=checkpoint,
                 _mounted_runtime=mounted,
             )
         self.assertEqual(result.invocation_state, "succeeded")
@@ -671,7 +724,7 @@ class MultimodalParentFallbackTests(unittest.TestCase):
         claim.assert_not_called()
         checkpoint_index = boundaries.index("checkpoint")
         self.assertIn("parent_closed", boundaries[:checkpoint_index])
-        self.assertIn("parent_closed", boundaries[checkpoint_index + 1:])
+        self.assertIn("parent_closed", boundaries[checkpoint_index + 1 :])
         self.assertEqual(fixture.provider_call_count, 1)
 
 
@@ -712,18 +765,23 @@ class UnsealedEmbeddingDispatchTests(unittest.TestCase):
 
         mounted = None
         if route.startswith("multimodal"):
-            with patch.object(fixture_module, "_write_caller_plugin", executable_caller
-                              if route == "multimodal_mounted" else write_caller):
+            with patch.object(
+                fixture_module,
+                "_write_caller_plugin",
+                executable_caller if route == "multimodal_mounted" else write_caller,
+            ):
                 fixture = build_multimodal_fixture(root)
             child = resolve_child(fixture)
             grant_child(fixture, child)
             inputs = {"material_inputs": (image_material(),)}
             if route == "multimodal_mounted":
                 runtime = load_plugin_runtime_providers(
-                    home=fixture.app_home, plugin_source_roots=(fixture.plugin_source_root,),
+                    home=fixture.app_home,
+                    plugin_source_roots=(fixture.plugin_source_root,),
                 )
                 mounted = mount_plugin_runtime(
-                    home=fixture.app_home, source_roots=(fixture.plugin_source_root,),
+                    home=fixture.app_home,
+                    source_roots=(fixture.plugin_source_root,),
                     loading_result=runtime,
                 )
                 self.addCleanup(lambda: asyncio.run(mounted.stop()))
@@ -734,7 +792,14 @@ class UnsealedEmbeddingDispatchTests(unittest.TestCase):
             inputs = {"text_inputs": ("synthetic unsealed dispatch",)}
 
         owners, ready, selected, metadata, handlers, callbacks, mutations, cleanup = (
-            set(), [], {}, [], [], [], [], [],
+            set(),
+            [],
+            {},
+            [],
+            [],
+            [],
+            [],
+            [],
         )
         parent = Mock(return_value=None)
         lease = ConnectionOwner.lease
@@ -753,33 +818,50 @@ class UnsealedEmbeddingDispatchTests(unittest.TestCase):
             mutations.append(True)
             runtime = selected["runtime"]
             if change.startswith(("handler", "resolver")):
-                name = ("provider_handlers" if change.startswith("handler")
-                        else "model_provider_option_resolvers")
+                name = (
+                    "provider_handlers"
+                    if change.startswith("handler")
+                    else "model_provider_option_resolvers"
+                )
                 entries = getattr(runtime, name)
-                entry = next(item for item in entries if item.provider_id == child.binding.provider_id)
+                entry = next(
+                    item for item in entries if item.provider_id == child.binding.provider_id
+                )
                 if change.endswith("callable"):
-                    object.__setattr__(entry, "handler" if name == "provider_handlers" else "resolver",
-                                       lambda *_: None)
+                    object.__setattr__(
+                        entry,
+                        "handler" if name == "provider_handlers" else "resolver",
+                        lambda *_: None,
+                    )
                 else:
                     replacement = replace(entry)
-                    object.__setattr__(runtime, name, entries + (replacement,)
-                                       if change.endswith("duplicate") else tuple(
-                                           replacement if item is entry else item for item in entries
-                                       ))
+                    object.__setattr__(
+                        runtime,
+                        name,
+                        entries + (replacement,)
+                        if change.endswith("duplicate")
+                        else tuple(replacement if item is entry else item for item in entries),
+                    )
             elif change == "grant":
-                provider, history = bound_storage.embedding_storage_binding(fixture.app_home, runtime)
+                provider, history = bound_storage.embedding_storage_binding(
+                    fixture.app_home, runtime
+                )
                 with (
                     provider.phase_session(expected_history=history) as owner,
                     owner.transaction() as (session, scope),
                 ):
                     ScopedPermissionGrantService(
-                        grants=session.scoped_permissions, events=session.events,
+                        grants=session.scoped_permissions,
+                        events=session.events,
                         transactions=session,
                     ).revoke_in_current_transaction(
-                        scope=scope, caller_plugin_id=child.binding.caller_plugin_id,
-                        capability_name="model.embed", risk_class=RiskClass.HIGH,
+                        scope=scope,
+                        caller_plugin_id=child.binding.caller_plugin_id,
+                        capability_name="model.embed",
+                        risk_class=RiskClass.HIGH,
                         authority_scope_schema_id=child.authority_scope.schema_id,
-                        authority_scope_digest=child.authority_scope.digest, actor_id="test-user",
+                        authority_scope_digest=child.authority_scope.digest,
+                        actor_id="test-user",
                     )
             elif change == "mount":
                 asyncio.run(mounted.stop())
@@ -789,8 +871,10 @@ class UnsealedEmbeddingDispatchTests(unittest.TestCase):
         def profile(frame, event, argument):
             if event == "call" and frame.f_code.co_name == "resolve_model_provider_options":
                 metadata.append(active())
-                if selected and not mutations and (
-                    phase == "guard" or phase == "metadata" and callbacks
+                if (
+                    selected
+                    and not mutations
+                    and (phase == "guard" or phase == "metadata" and callbacks)
                 ):
                     mutate()
             if event == "call" and frame.f_code.co_name == "handle_model_embed":
@@ -813,7 +897,8 @@ class UnsealedEmbeddingDispatchTests(unittest.TestCase):
             if not callbacks or not change.startswith("cleanup"):
                 return read_grant(**options)
             provider, _ = bound_storage.embedding_storage_binding(
-                fixture.app_home, options["runtime_snapshot"],
+                fixture.app_home,
+                options["runtime_snapshot"],
             )
             original = type(provider).phase_session
 
@@ -833,14 +918,19 @@ class UnsealedEmbeddingDispatchTests(unittest.TestCase):
             callbacks.append(active())
             self.assertEqual(handlers, [])
             provider, history = bound_storage.embedding_storage_binding(
-                fixture.app_home, selected["runtime"],
+                fixture.app_home,
+                selected["runtime"],
             )
             with (
                 provider.phase_session(expected_history=history) as owner,
                 owner.transaction() as (session, _),
             ):
-                session.events.append(event_type="tests.embedding.dispatch.bookkept",
-                                      actor_id=None, source="tests.embedding.dispatch", payload={})
+                session.events.append(
+                    event_type="tests.embedding.dispatch.bookkept",
+                    actor_id=None,
+                    source="tests.embedding.dispatch",
+                    payload={},
+                )
             if phase == "checkpoint" and change not in {"none", "denial"}:
                 mutate()
             return "authority_denied" if change == "denial" else None
@@ -849,18 +939,24 @@ class UnsealedEmbeddingDispatchTests(unittest.TestCase):
         try:
             with (
                 patch.object(ConnectionOwner, "lease", leased),
-                patch.object(_BoundEmbeddingOperation, "claim", side_effect=AssertionError("owned path")),
+                patch.object(
+                    _BoundEmbeddingOperation, "claim", side_effect=AssertionError("owned path")
+                ),
                 patch.object(bound_invocations, "_inspect_current_embedding_child", inspect),
                 patch.object(bound_invocations, "_invoke_typed_model_embedding_provider", typed),
                 patch.object(bound_storage, "read_exact_embedding_grant", checked_grant),
             ):
                 sys.setprofile(profile)
                 result = bound_invocations._invoke_presealed_model_embedding(
-                    app_home=fixture.app_home, plugin_source_roots=(fixture.plugin_source_root,),
-                    child=child, **inputs,
+                    app_home=fixture.app_home,
+                    plugin_source_roots=(fixture.plugin_source_root,),
+                    child=child,
+                    **inputs,
                     command_origin=INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
-                    vault=None, pre_provider_revalidation=parent,
-                    before_provider_dispatch=bookkeep if checkpoint else None, _mounted_runtime=mounted,
+                    vault=None,
+                    pre_provider_revalidation=parent,
+                    before_provider_dispatch=bookkeep if checkpoint else None,
+                    _mounted_runtime=mounted,
                 )
         finally:
             sys.setprofile(previous_profile)
@@ -872,25 +968,40 @@ class UnsealedEmbeddingDispatchTests(unittest.TestCase):
         called = checkpoint and phase != "guard"
         self.assertEqual(callbacks, [0] if called else [])
         self.assertEqual(active(), 0)
-        expected_metadata = 3 if not checkpoint else 5 if (
-            phase == "metadata" or change in {"none", "grant", "cleanup", "cleanup_unknown"}
-        ) else 4
+        expected_metadata = (
+            3
+            if not checkpoint
+            else 5
+            if (phase == "metadata" or change in {"none", "grant", "cleanup", "cleanup_unknown"})
+            else 4
+        )
         self.assertEqual(metadata, [0] * expected_metadata)
         if change.startswith("cleanup"):
             self.assertEqual(cleanup, [True])
         if change == "denial":
             self.assertEqual(selected["result"].invocation_state, "admission_denied")
-            self.assertEqual(selected["result"].invocation_reason,
-                             "pre-handler authority revalidation denied.")
+            self.assertEqual(
+                selected["result"].invocation_reason, "pre-handler authority revalidation denied."
+            )
         events = all_events(fixture)
-        self.assertEqual(sum(event.event_type == "tests.embedding.dispatch.bookkept"
-                             for event in events), int(called))
-        embedding = [event for event in events if event.event_type.startswith("kernel.model.embedding.")]
-        prefix = "kernel.model.embedding." + ("multimodal." if route.startswith("multimodal") else "")
-        self.assertEqual([event.event_type for event in embedding], [prefix + "started"] + (
-            [] if change == "mount" else [prefix + ("completed" if succeeded else "failed")]
-        ))
-        traces = [event for event in events if event.event_type == "kernel.capability.invocation.traced"]
+        self.assertEqual(
+            sum(event.event_type == "tests.embedding.dispatch.bookkept" for event in events),
+            int(called),
+        )
+        embedding = [
+            event for event in events if event.event_type.startswith("kernel.model.embedding.")
+        ]
+        prefix = "kernel.model.embedding." + (
+            "multimodal." if route.startswith("multimodal") else ""
+        )
+        self.assertEqual(
+            [event.event_type for event in embedding],
+            [prefix + "started"]
+            + ([] if change == "mount" else [prefix + ("completed" if succeeded else "failed")]),
+        )
+        traces = [
+            event for event in events if event.event_type == "kernel.capability.invocation.traced"
+        ]
         self.assertEqual(len(traces), 0 if change == "mount" else 1)
         if traces:
             self.assertEqual(traces[0].payload["invocation_state"], result.invocation_state)
@@ -922,7 +1033,12 @@ class UnsealedEmbeddingDispatchTests(unittest.TestCase):
                     self.exercise(route, checkpoint=checkpoint)
 
     def test_unsealed_dispatch_refuses_callable_and_cardinality_drift(self):
-        for change in ("handler_callable", "resolver_callable", "handler_duplicate", "resolver_duplicate"):
+        for change in (
+            "handler_callable",
+            "resolver_callable",
+            "handler_duplicate",
+            "resolver_duplicate",
+        ):
             with self.subTest(change=change):
                 self.exercise("text_unmounted", change)
 

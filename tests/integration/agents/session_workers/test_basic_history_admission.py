@@ -106,8 +106,14 @@ class BasicConversationHistoryAdmissionTests(unittest.TestCase):
                 actor_id="local.node.operator",
             ).preset
             save_preference(
-                app_home, "model-only", preset.preset_id, preset.revision, None, "high",
-                actor="local.node.operator", command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                app_home,
+                "model-only",
+                preset.preset_id,
+                preset.revision,
+                None,
+                "high",
+                actor="local.node.operator",
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             )
             service = AgentSessionService(
                 app_home=app_home,

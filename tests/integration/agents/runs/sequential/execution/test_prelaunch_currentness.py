@@ -84,39 +84,70 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
         from branespace.app.services.agents.runs.sequential.execution.currentness.currentness import (
             capture_sequential_agent_execution_currentness_custody,
         )
-        with tempfile.TemporaryDirectory() as temporary, sequential_runtime_fixture(
-            Path(temporary),
-            handler_source="def handle(request, context): return {'schema_version': 1, 'output': []}\n",
-        ) as fixture:
+
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            sequential_runtime_fixture(
+                Path(temporary),
+                handler_source="def handle(request, context): return {'schema_version': 1, 'output': []}\n",
+            ) as fixture,
+        ):
             prepared = fixture.custody._prepared
             claim, current = prepared.session, prepared.currentness
             provider_type = type(claim._storage_provider)
             with (
                 closing(RunStorage(claim._storage_provider, claim._history)) as storage,
                 storage.read("fixture.borrowed_currentness") as phase,
-                patch.object(provider_type, "session", side_effect=AssertionError("helper acquisition")),
-                patch.object(provider_type, "phase_session", side_effect=AssertionError("helper phase")),
-                patch.object(type(fixture.mounted_runtime.computer_resources), "prepare_resource",
-                             side_effect=AssertionError("resource callback in phase")),
-                patch.object(type(fixture.mounted_runtime.computer_resources), "inspect_bound_resource",
-                             side_effect=AssertionError("resource inspection in phase")),
+                patch.object(
+                    provider_type, "session", side_effect=AssertionError("helper acquisition")
+                ),
+                patch.object(
+                    provider_type, "phase_session", side_effect=AssertionError("helper phase")
+                ),
+                patch.object(
+                    type(fixture.mounted_runtime.computer_resources),
+                    "prepare_resource",
+                    side_effect=AssertionError("resource callback in phase"),
+                ),
+                patch.object(
+                    type(fixture.mounted_runtime.computer_resources),
+                    "inspect_bound_resource",
+                    side_effect=AssertionError("resource inspection in phase"),
+                ),
             ):
                 captured = capture_sequential_agent_execution_currentness_custody(
-                    app_home=fixture.app_home, plugin_source_roots=(fixture.source_root,),
-                    mounted_runtime=fixture.mounted_runtime, runtime_scope=fixture.runtime_scope,
-                    mounted_host_generation_id=current.host_generation_id, session=claim,
-                    worker_recipe=fixture.worker_recipe, worker_generation_id=current.worker_generation_id,
-                    model_child=fixture.model_child, memory_currentness=None,
+                    app_home=fixture.app_home,
+                    plugin_source_roots=(fixture.source_root,),
+                    mounted_runtime=fixture.mounted_runtime,
+                    runtime_scope=fixture.runtime_scope,
+                    mounted_host_generation_id=current.host_generation_id,
+                    session=claim,
+                    worker_recipe=fixture.worker_recipe,
+                    worker_generation_id=current.worker_generation_id,
+                    model_child=fixture.model_child,
+                    memory_currentness=None,
                     fixture_computer_currentness=current._computer_currentness,
                 )
-                self.assertIs(captured.inspect_lifecycle_currentness(
+                self.assertIs(
+                    captured.inspect_lifecycle_currentness(
+                        phase=SequentialExecutionLifecycleCurrentnessPhase.INITIALIZATION,
+                        job=claim.job,
+                        run=claim.run,
+                        delegation=claim.delegation,
+                        storage_phase=phase,
+                    ),
+                    SEQUENTIAL_EXECUTION_CURRENT,
+                )
+            self.assertIs(
+                captured.inspect_lifecycle_currentness(
                     phase=SequentialExecutionLifecycleCurrentnessPhase.INITIALIZATION,
-                    job=claim.job, run=claim.run, delegation=claim.delegation, storage_phase=phase,
-                ), SEQUENTIAL_EXECUTION_CURRENT)
-            self.assertIs(captured.inspect_lifecycle_currentness(
-                phase=SequentialExecutionLifecycleCurrentnessPhase.INITIALIZATION,
-                job=claim.job, run=claim.run, delegation=claim.delegation, storage_phase=phase,
-            ), SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE)
+                    job=claim.job,
+                    run=claim.run,
+                    delegation=claim.delegation,
+                    storage_phase=phase,
+                ),
+                SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
+            )
 
     def test_committed_model_revocation_before_worker_disclosure_blocks_execution(self):
         from branespace.app.runtime.agent_worker import session as worker_session
@@ -128,26 +159,37 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
             ScopedPermissionGrantService,
         )
 
-        with tempfile.TemporaryDirectory() as temporary, sequential_runtime_fixture(
-            Path(temporary),
-            handler_source="def handle(request, context): return {'schema_version': 1, 'output': []}\n",
-        ) as fixture:
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            sequential_runtime_fixture(
+                Path(temporary),
+                handler_source="def handle(request, context): return {'schema_version': 1, 'output': []}\n",
+            ) as fixture,
+        ):
             prepared = fixture.custody._prepared
             child, claim = fixture.model_child, prepared.session
             with claim._storage_provider.session() as writer:
                 revoked = ScopedPermissionGrantService(
-                    grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+                    grants=writer.scoped_permissions,
+                    events=writer.events,
+                    transactions=writer,
                 ).revoke(
                     caller_plugin_id=child.caller_activation.plugin_id,
-                    capability_name="model.infer", risk_class=RiskClass.HIGH,
+                    capability_name="model.infer",
+                    risk_class=RiskClass.HIGH,
                     authority_scope_schema_id=child.authority_scope.schema_id,
-                    authority_scope_digest=child.authority_scope.digest, actor_id="fixture.operator",
+                    authority_scope_digest=child.authority_scope.digest,
+                    actor_id="fixture.operator",
                 )
             self.assertTrue(revoked.grant_found)
-            with patch.object(worker_session, "_send_semantic_start", side_effect=AssertionError("disclosed")) as send:
+            with patch.object(
+                worker_session, "_send_semantic_start", side_effect=AssertionError("disclosed")
+            ) as send:
                 result = SequentialAgentRunCoordinator().run(fixture.custody)
             send.assert_not_called()
-            self.assertEqual((result.state, result.reason_code), ("failed", "binding_or_authority_changed"))
+            self.assertEqual(
+                (result.state, result.reason_code), ("failed", "binding_or_authority_changed")
+            )
 
     def test_published_agent_survives_source_edit_but_not_stage_tamper_or_disable(self) -> None:
         with (
@@ -180,7 +222,8 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                         binding=fixture.binding,
                         recipe=fixture.worker_recipe,
                         model_child=fixture.model_child,
-                        storage_session=phase.session, transaction_scope=phase.scope,
+                        storage_session=phase.session,
+                        transaction_scope=phase.scope,
                     )
 
             self.assertIs(inspect(), SEQUENTIAL_EXECUTION_CURRENT)
@@ -259,7 +302,8 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                     binding=harness.claim.binding,
                     recipe=harness.worker_recipe,
                     model_child=harness.model_child,
-                    storage_session=phase.session, transaction_scope=phase.scope,
+                    storage_session=phase.session,
+                    transaction_scope=phase.scope,
                 )
                 self.assertIs(result, SEQUENTIAL_EXECUTION_CURRENT)
 
@@ -278,7 +322,8 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                             binding=harness.claim.binding,
                             recipe=harness.worker_recipe,
                             model_child=harness.model_child,
-                            storage_session=phase.session, transaction_scope=phase.scope,
+                            storage_session=phase.session,
+                            transaction_scope=phase.scope,
                         )
                     )
                 self.assertIs(drift, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
@@ -304,7 +349,8 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                     source_roots=(harness.source_root.resolve(),),
                     binding=harness.claim.binding,
                     child=harness.model_child,
-                    storage_session=phase.session, transaction_scope=phase.scope,
+                    storage_session=phase.session,
+                    transaction_scope=phase.scope,
                 )
             self.assertIs(result, SEQUENTIAL_EXECUTION_CURRENT)
 
@@ -319,7 +365,8 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                     source_roots=(harness.source_root.resolve(),),
                     binding=harness.claim.binding,
                     child=harness.model_child,
-                    storage_session=phase.session, transaction_scope=phase.scope,
+                    storage_session=phase.session,
+                    transaction_scope=phase.scope,
                 )
             self.assertIs(denied, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
 
@@ -339,7 +386,8 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                 source_roots=(harness.source_root.resolve(),),
                 binding=harness.claim.binding,
                 child=harness.model_child,
-                storage_session=phase.session, transaction_scope=phase.scope,
+                storage_session=phase.session,
+                transaction_scope=phase.scope,
             )
         self.assertIs(result, SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE)
 
@@ -391,7 +439,8 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                             binding=harness.claim.binding,
                             recipe=harness.worker_recipe,
                             model_child=harness.model_child,
-                            storage_session=phase.session, transaction_scope=phase.scope,
+                            storage_session=phase.session,
+                            transaction_scope=phase.scope,
                         )
                     self.assertIs(result, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
 
@@ -426,7 +475,8 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                             binding=harness.claim.binding,
                             recipe=substituted_recipe,
                             model_child=harness.model_child,
-                            storage_session=phase.session, transaction_scope=phase.scope,
+                            storage_session=phase.session,
+                            transaction_scope=phase.scope,
                         )
                     )
                 self.assertIs(recipe_drift, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
@@ -517,7 +567,8 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
         with _currentness_harness() as harness:
             catalog_type = type(harness.mounted_runtime.computer_resources)
             with patch.object(catalog_type, "prepare_resource", return_value=object()) as resolve:
-                result = harness.observe(harness.custody.inspect_lifecycle_currentness,
+                result = harness.observe(
+                    harness.custody.inspect_lifecycle_currentness,
                     phase=(SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION),
                     job=harness.claim.job,
                     run=harness.claim.run,
@@ -528,7 +579,8 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     harness.custody.prepare_computer_operation(
                         storage=harness.storage,
-                        delegation=harness.claim.delegation, run_id=harness.claim.run.id,
+                        delegation=harness.claim.delegation,
+                        run_id=harness.claim.run.id,
                         operation_id="20000000-0000-4000-8000-000000000009",
                     )
                 resolve.assert_called_once()
@@ -569,7 +621,8 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
             with self.assertRaisesRegex(TypeError, "noncopyable"):
                 copy.copy(custody)
 
-            current = harness.observe(custody.inspect_worker_launch_failure_currentness,
+            current = harness.observe(
+                custody.inspect_worker_launch_failure_currentness,
                 phase=SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION,
                 reason_code=WORKER_LAUNCH_FAILED_REASON_CODE,
                 job=harness.claim.job,
@@ -578,7 +631,8 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
             )
             self.assertIs(current, SEQUENTIAL_EXECUTION_CURRENT)
 
-            wrong_reason = harness.observe(custody.inspect_worker_launch_failure_currentness,
+            wrong_reason = harness.observe(
+                custody.inspect_worker_launch_failure_currentness,
                 phase=SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION,
                 reason_code="worker_protocol_failed",
                 job=harness.claim.job,
@@ -587,7 +641,8 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
             )
             self.assertIs(wrong_reason, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
 
-            wrong_phase = harness.observe(custody.inspect_worker_launch_failure_currentness,
+            wrong_phase = harness.observe(
+                custody.inspect_worker_launch_failure_currentness,
                 phase=(SequentialExecutionLifecycleCurrentnessPhase.CANCELLATION_TRANSACTION),
                 reason_code=WORKER_LAUNCH_FAILED_REASON_CODE,
                 job=harness.claim.job,

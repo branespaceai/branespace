@@ -47,8 +47,11 @@ def execute_relevance_query_command(provider, command, *, dialect):
     history = read_history_pin(provider.expected_history, command.expected_history)
     attribute = {"mysql": "resources", "sqlserver": "connections"}.get(dialect, "connection_owner")
     selected = getattr(provider, attribute)
-    common = (installed_fact_components(dialect) if selected is None else
-        selected.fact_retention.components(dialect, lambda: installed_fact_components(dialect)))
+    common = (
+        installed_fact_components(dialect)
+        if selected is None
+        else selected.fact_retention.components(dialect, lambda: installed_fact_components(dialect))
+    )
     components = QueryCommandComponents(dialect, common=common)
     committed = False
     try:
@@ -57,7 +60,9 @@ def execute_relevance_query_command(provider, command, *, dialect):
             committed = True
         cleanup = getattr(owner._session, "_fact_cleanup_receipt", None)
         if cleanup is None or cleanup.confirmed is not True:
-            raise TransactionOutcomeUnknownError("Query command physical completion is unconfirmed.")
+            raise TransactionOutcomeUnknownError(
+                "Query command physical completion is unconfirmed."
+            )
         # Receipt facts were validated under the writer's mutation witness.
         # Only acknowledged commit and confirmed cleanup release them. Later
         # query dispatch/disclosure still admits its own current authority.
@@ -66,7 +71,9 @@ def execute_relevance_query_command(provider, command, *, dialect):
         raise
     except Exception as error:
         if committed:
-            raise TransactionOutcomeUnknownError("Query audit acknowledgement is uncertain.") from error
+            raise TransactionOutcomeUnknownError(
+                "Query audit acknowledgement is uncertain."
+            ) from error
         raise
 
 
@@ -94,10 +101,15 @@ def _execute(owner, command, components):
                 if result != facts.record and (
                     type(event) is not Event or event.sequence <= observation.cursor.sequence
                 ):
-                    raise RelevanceQueryOperationConflict("Query append did not advance its canonical prefix.")
+                    raise RelevanceQueryOperationConflict(
+                        "Query append did not advance its canonical prefix."
+                    )
                 original = phase.witness()
                 _, receipt = components.read(
-                    session, command, receipt=True, expected_event=event,
+                    session,
+                    command,
+                    receipt=True,
+                    expected_event=event,
                 )
                 if event not in receipt.events or receipt.record != result:
                     raise RelevanceQueryOperationConflict("Query audit receipt is unavailable.")
@@ -137,13 +149,28 @@ def _apply(session, command, facts):
     store = session.relevance_queries
     record = command.record
     if type(command) is QueryOperationCreation:
-        values = {field.name: getattr(record, field.name) for field in fields(record)
-            if field.name not in {"authority_scope_digest", "state", "failure_code", "created_at",
-                "updated_at", "nonce_consumed_at", "terminal_at", "availability_proven"}}
+        values = {
+            field.name: getattr(record, field.name)
+            for field in fields(record)
+            if field.name
+            not in {
+                "authority_scope_digest",
+                "state",
+                "failure_code",
+                "created_at",
+                "updated_at",
+                "nonce_consumed_at",
+                "terminal_at",
+                "availability_proven",
+            }
+        }
         method = type(store).create.__wrapped__
     else:
-        values = dict(operation_id=record.operation_id, operation_nonce=record.operation_nonce,
-            authority_scope_digest=command.authority_scope_digest)
+        values = dict(
+            operation_id=record.operation_id,
+            operation_nonce=record.operation_nonce,
+            authority_scope_digest=command.authority_scope_digest,
+        )
         method = type(store).bind_authority_scope.__wrapped__
         if type(command) is QueryNonceConsumption:
             method = type(store).consume_nonce.__wrapped__
@@ -156,14 +183,23 @@ def _apply(session, command, facts):
     if result == facts.record:
         return result, facts.head
     require_query_transition(facts.record, result)
-    event = session.events.append(event_type=QUERY_OPERATION_EVENT, source=QUERY_OPERATION_SOURCE,
+    event = session.events.append(
+        event_type=QUERY_OPERATION_EVENT,
+        source=QUERY_OPERATION_SOURCE,
         actor_id=result.caller_plugin_id,
-        payload=query_fact_payload(result, None if facts.head is None else facts.head.id))
-    if (type(event) is not Event or event.event_type != QUERY_OPERATION_EVENT
-            or event.source != QUERY_OPERATION_SOURCE or event.actor_id != result.caller_plugin_id
-            or event.payload != query_fact_payload(result, None if facts.head is None else facts.head.id)):
+        payload=query_fact_payload(result, None if facts.head is None else facts.head.id),
+    )
+    if (
+        type(event) is not Event
+        or event.event_type != QUERY_OPERATION_EVENT
+        or event.source != QUERY_OPERATION_SOURCE
+        or event.actor_id != result.caller_plugin_id
+        or event.payload
+        != query_fact_payload(result, None if facts.head is None else facts.head.id)
+    ):
         raise RelevanceQueryOperationConflict("Query command returned a different canonical event.")
     if facts.head is None:
-        session.branes.create_brane(brane_id=result.operation_id,
-            brane_type=QUERY_OPERATION_BRANE, source_event_id=event.id)
+        session.branes.create_brane(
+            brane_id=result.operation_id, brane_type=QUERY_OPERATION_BRANE, source_event_id=event.id
+        )
     return result, event

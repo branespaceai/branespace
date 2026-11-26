@@ -42,7 +42,9 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
     if not isinstance(path, Path) or not path.is_absolute():
         raise CoreStorageUnavailable("SQLite requires an explicit absolute database path.")
     owner = SQLiteConnectionOwner(
-        path, expected_identity=revision.identity, expected_revision=revision,
+        path,
+        expected_identity=revision.identity,
+        expected_revision=revision,
         expected_history=context.history,
     )
     arguments = dict(
@@ -61,7 +63,10 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
         browser_bindings=SQLiteLocalShellBrowserBindingStore(path, **arguments),
         probe_initialization=lambda: None,
         require_revision=partial(
-            require_current_selection, path, revision, expected_history=context.history,
+            require_current_selection,
+            path,
+            revision,
+            expected_history=context.history,
             connection_owner=owner,
         ),
         migration_digest=migration_manifest_digest,

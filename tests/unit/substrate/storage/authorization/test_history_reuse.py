@@ -65,8 +65,11 @@ class CeremonyEntityRecordTests(unittest.TestCase):
         code = self.memo.decode.decode_entities.__code__
         calls = []
         previous = sys.getprofile()
-        sys.setprofile(lambda frame, event, arg: calls.append(1)
-                       if event == "call" and frame.f_code is code else None)
+        sys.setprofile(
+            lambda frame, event, arg: (
+                calls.append(1) if event == "call" and frame.f_code is code else None
+            )
+        )
         try:
             actual = self.decode()
         finally:
@@ -84,18 +87,27 @@ class CeremonyEntityRecordTests(unittest.TestCase):
         first = next(iter(self.events.values()))
         original = self.memo._key(self.rows, self.events, self.auth)
         for field, value in (
-            ("sequence", first.sequence + 1), ("id", "different"),
-            ("event_type", "different"), ("source", "different"),
-            ("actor_id", "different"), ("created_at", "different"),
-            ("payload", {"number": True}), ("payload", {"number": 1}),
+            ("sequence", first.sequence + 1),
+            ("id", "different"),
+            ("event_type", "different"),
+            ("source", "different"),
+            ("actor_id", "different"),
+            ("created_at", "different"),
+            ("payload", {"number": True}),
+            ("payload", {"number": 1}),
             ("payload", {"number": 1.0}),
         ):
             with self.subTest(field=field, kind=type(value)):
                 changed = self.events | {first.id: replace(first, **{field: value})}
                 self.assertNotEqual(original, self.memo._key(self.rows, changed, self.auth))
-        keys = [self.memo._key(self.rows, self.events | {
-            first.id: replace(first, payload={"number": value})
-        }, self.auth) for value in (True, 1, 1.0)]
+        keys = [
+            self.memo._key(
+                self.rows,
+                self.events | {first.id: replace(first, payload={"number": value})},
+                self.auth,
+            )
+            for value in (True, 1, 1.0)
+        ]
         self.assertEqual(len(set(keys)), 3)
 
     def test_changed_row_and_same_id_envelope_cannot_reuse_a_warm_parse(self):
@@ -148,8 +160,10 @@ class CeremonyEntityRecordTests(unittest.TestCase):
         from collections import UserDict
 
         self.decode()
-        with (patch.object(self.memo.decode, "decode_entities", side_effect=LookupError),
-              self.assertRaises(LookupError)):
+        with (
+            patch.object(self.memo.decode, "decode_entities", side_effect=LookupError),
+            self.assertRaises(LookupError),
+        ):
             self.decode()
         self.assertIsNone(self.memo._key(UserDict(self.rows), self.events, self.auth))
 
@@ -175,7 +189,8 @@ class CeremonyEntityRecordTests(unittest.TestCase):
     def current(self):
         operation = next(iter(self.events.values())).payload["operation_record"]
         return self.f.store.get_current_for_connection(
-            operation["connection_id"], operation["authorization_profile_id"],
+            operation["connection_id"],
+            operation["authorization_profile_id"],
         )
 
     def test_warm_entities_do_not_hide_fresh_graph_corruption(self):

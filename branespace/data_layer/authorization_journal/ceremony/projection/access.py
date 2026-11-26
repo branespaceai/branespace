@@ -65,6 +65,7 @@ class ProjectionAccess:
 
 _NATIVE_ACCESS = (ProjectionAccess.read, ProjectionAccess.bind, ProjectionAccess.write)
 
+
 def native_access_current():
     return (ProjectionAccess.read, ProjectionAccess.bind, ProjectionAccess.write) == _NATIVE_ACCESS
 
@@ -172,33 +173,56 @@ def current_records(projection, authorization_id, operation_id, **selectors):
     from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
     def read():
-        return current.load(authorization_id, operation_id,
-            read=projection._read, event=projection._event, bind=projection._bind,
-            dialect=projection._dialect, **selectors)
+        return current.load(
+            authorization_id,
+            operation_id,
+            read=projection._read,
+            event=projection._event,
+            bind=projection._bind,
+            dialect=projection._dialect,
+            **selectors,
+        )
 
-    if any(value is not None and type(value) is not str
-           for value in (authorization_id, operation_id, *selectors.values())):
+    if any(
+        value is not None and type(value) is not str
+        for value in (authorization_id, operation_id, *selectors.values())
+    ):
         # Invalid public selectors must reach the original validator, not a
         # dictionary-key error or a permissive Python equality comparison.
         return read()
     journal = projection._journal
     phase = journal._transactions._storage_phase
     if type(phase) is not StorageObservationPhase or not ordinary_projection(
-        journal, dialect=projection._dialect, event=projection._event,
+        journal,
+        dialect=projection._dialect,
+        event=projection._event,
     ):
         return read()
-    if (phase.session.transactions is not journal._transactions
-            or phase.session._connection is not journal._db):
+    if (
+        phase.session.transactions is not journal._transactions
+        or phase.session._connection is not journal._db
+    ):
         raise TransactionScopeError("Ceremony rows belong to another storage owner.")
     phase.require_scope(phase.scope)
     records = phase_record_observations(phase)
     if records is None:
         return read()
-    return records.read(("ceremony_current_rows", projection._dialect,
-        projection._event, authorization_id, operation_id, tuple(sorted(selectors.items()))), read)
+    return records.read(
+        (
+            "ceremony_current_rows",
+            projection._dialect,
+            projection._event,
+            authorization_id,
+            operation_id,
+            tuple(sorted(selectors.items())),
+        ),
+        read,
+    )
 
 
-def prompt_current(projection, authorization_id, operation_id, *, resource_source=False, **selectors):
+def prompt_current(
+    projection, authorization_id, operation_id, *, resource_source=False, **selectors
+):
     """Use only an explicitly bound prompt owner and the original native readers."""
     from branespace.data_layer.authorization_journal.ceremony.acquisition.reuse import (
         ordinary_decoders,
@@ -209,12 +233,19 @@ def prompt_current(projection, authorization_id, operation_id, *, resource_sourc
 
     journal = projection._journal
     phase = journal._transactions._storage_phase
-    if ((type(phase) is not StorageObservationPhase
-            and eligible_fixed_observation(journal._transactions) is None) or not ordinary_decoders()
-            or not journal._ordinary_reader()
-            or not ordinary_projection(journal, dialect=projection._dialect, event=projection._event)
-            or any(value is not None and type(value) is not str
-                   for value in (authorization_id, operation_id, *selectors.values()))):
+    if (
+        (
+            type(phase) is not StorageObservationPhase
+            and eligible_fixed_observation(journal._transactions) is None
+        )
+        or not ordinary_decoders()
+        or not journal._ordinary_reader()
+        or not ordinary_projection(journal, dialect=projection._dialect, event=projection._event)
+        or any(
+            value is not None and type(value) is not str
+            for value in (authorization_id, operation_id, *selectors.values())
+        )
+    ):
         return False, None
     session = phase.session
     observations = getattr(session, "_prompt_observations", None)
@@ -223,8 +254,15 @@ def prompt_current(projection, authorization_id, operation_id, *, resource_sourc
     if session.transactions is not journal._transactions or session._connection is not journal._db:
         raise AuthorizationCeremonyUnavailable
     phase.require_scope(phase.scope)
-    return True, read_prompt_current(projection, session, observations, authorization_id, operation_id,
-                                     selectors, resource_source=resource_source)
+    return True, read_prompt_current(
+        projection,
+        session,
+        observations,
+        authorization_id,
+        operation_id,
+        selectors,
+        resource_source=resource_source,
+    )
 
 
 def read_source_inputs(projection, roots, catalog_coordinate):
@@ -243,35 +281,57 @@ def read_source_inputs(projection, roots, catalog_coordinate):
     from branespace.data_layer.transactions.phase import StorageObservationPhase
 
     journal = projection._journal
-    options = dict(event=projection._event, bind=projection._bind, dialect=projection._dialect,
-                   catalog_coordinate=catalog_coordinate)
-    if (catalog_coordinate is None
-            or getattr(projection._read, "__func__", None) is not ProjectionAccess.read
-            or not ordinary_projection(journal, dialect=projection._dialect, event=projection._event)):
+    options = dict(
+        event=projection._event,
+        bind=projection._bind,
+        dialect=projection._dialect,
+        catalog_coordinate=catalog_coordinate,
+    )
+    if (
+        catalog_coordinate is None
+        or getattr(projection._read, "__func__", None) is not ProjectionAccess.read
+        or not ordinary_projection(journal, dialect=projection._dialect, event=projection._event)
+    ):
         return load_current_inputs(roots, read=projection._read, **options)
 
     transactions = journal._transactions
+
     def read(statement, parameters, maximum):
         key = catalog_rows_key(projection._dialect, statement, parameters, maximum)
-        return read_phase_authority(transactions, journal._db, key,
-            lambda: catalog_source_rows(projection._read(statement, parameters, maximum)))
+        return read_phase_authority(
+            transactions,
+            journal._db,
+            key,
+            lambda: catalog_source_rows(projection._read(statement, parameters, maximum)),
+        )
 
     phase = getattr(transactions, "_storage_phase", None)
-    if (phase is None or type(phase) is not StorageObservationPhase
-            and eligible_fixed_observation(transactions) is not phase
-            or phase.session._connection is not journal._db or phase.session.transactions is not transactions
-            or phase.scope is not None and not fixed_writer_reads_excluded(phase.session)):
+    if (
+        phase is None
+        or type(phase) is not StorageObservationPhase
+        and eligible_fixed_observation(transactions) is not phase
+        or phase.session._connection is not journal._db
+        or phase.session.transactions is not transactions
+        or phase.scope is not None
+        and not fixed_writer_reads_excluded(phase.session)
+    ):
         return load_current_inputs(roots, read=read, **options)
 
     cut = phase.read_checkpoint(phase.scope)
     recipient_rows = []
     decoder = catalog_input_decoder(phase.session) if journal._ordinary_reader() else None
-    value = load_current_inputs(roots, read=read, recipient_rows=recipient_rows, decoder=decoder, **options)
+    value = load_current_inputs(
+        roots, read=read, recipient_rows=recipient_rows, decoder=decoder, **options
+    )
     if recipient_rows:
         phase.require_read_unchanged(phase.scope, cut)
         binding, row = recipient_rows[0]
-        observed = read_phase_authority(transactions, journal._db,
-            ("oauth_recipient_rejection", projection._dialect, binding), lambda: row)
+        observed = read_phase_authority(
+            transactions,
+            journal._db,
+            ("oauth_recipient_rejection", projection._dialect, binding),
+            lambda: row,
+        )
         if observed != row:
             raise AuthorizationCeremonyUnavailable
     return value

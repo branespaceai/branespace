@@ -98,9 +98,11 @@ class OperationalFallbackTests(unittest.TestCase):
             caller_plugin_id=request.caller_plugin_id,
             capability_name=CAPABILITY,
             requested_provider_id=PLUGIN,
-            preflight=SimpleNamespace(runtime_loading_result=SimpleNamespace(
-                _publication_metadata=SimpleNamespace(history=history),
-            )),
+            preflight=SimpleNamespace(
+                runtime_loading_result=SimpleNamespace(
+                    _publication_metadata=SimpleNamespace(history=history),
+                )
+            ),
         )
         return _invoke_provider_handler_membrane(
             storage_provider=self.provider,
@@ -119,7 +121,9 @@ class OperationalFallbackTests(unittest.TestCase):
         provider_type = type(self.provider)
         with (
             patch.object(provider_type, "session", side_effect=AssertionError("reporter read")),
-            patch.object(provider_type, "phase_session", side_effect=AssertionError("reporter phase")),
+            patch.object(
+                provider_type, "phase_session", side_effect=AssertionError("reporter phase")
+            ),
         ):
             result = self.invoke(lambda request: {"ok": True}, history=history)
         self.assertEqual(result.invocation_state, "succeeded")
@@ -128,8 +132,10 @@ class OperationalFallbackTests(unittest.TestCase):
     def test_invocation_failure_still_admits_the_captured_reporting_history(self):
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             history = session.history.require_current(session.admitted_history)
+
         def failure(request):
             return CapabilityProviderFailure(CapabilityProviderFailureCode.TIMEOUT)
+
         result = self.invoke(failure, history=history)
         self.assertEqual(result.invocation_state, "provider_failed")
         self.assertEqual(len(self.active()), 1)
@@ -210,8 +216,13 @@ class OperationalFallbackTests(unittest.TestCase):
         self.assertTrue(all(failure.previous_failure_id is None for failure in self.active()))
 
     def model_report(
-        self, *, schema="model.infer.request.v1", runtime_revision="a", binding_revision="c",
-        published_history=False, owned_capture=False,
+        self,
+        *,
+        schema="model.infer.request.v1",
+        runtime_revision="a",
+        binding_revision="c",
+        published_history=False,
+        owned_capture=False,
     ):
         from branespace.app.services.models.inference.invocation_events import (
             ModelInvocationEventContext,
@@ -275,12 +286,15 @@ class OperationalFallbackTests(unittest.TestCase):
                 capture_bound_invocation,
             )
 
-            with (self.provider.phase_session(expected_history=history) as owner,
-                  owner.admitted_transaction() as (session, _, _),
-                  patch.object(type(self.provider), "phase_session", side_effect=AssertionError),
-                  patch.object(type(self.provider), "session", side_effect=AssertionError)):
+            with (
+                self.provider.phase_session(expected_history=history) as owner,
+                owner.admitted_transaction() as (session, _, _),
+                patch.object(type(self.provider), "phase_session", side_effect=AssertionError),
+                patch.object(type(self.provider), "session", side_effect=AssertionError),
+            ):
                 report = capture_bound_invocation(
-                    prepared, storage_session=session,
+                    prepared,
+                    storage_session=session,
                     operation_scope_digest="sha256:" + binding_revision * 64,
                     resolvable_diagnostics=frozenset({"response_invalid", "timeout"}),
                 )
@@ -351,9 +365,13 @@ class OperationalFallbackTests(unittest.TestCase):
             history = session.history.current()
         with (
             patch.object(type(self.provider), "phase_session", side_effect=RuntimeError("busy")),
-            patch.object(type(self.provider), "session", side_effect=AssertionError("extra admission")),
+            patch.object(
+                type(self.provider), "session", side_effect=AssertionError("extra admission")
+            ),
         ):
-            self.assertEqual(_capture_prior_in_history(self.provider, history, "problem"), (history, None))
+            self.assertEqual(
+                _capture_prior_in_history(self.provider, history, "problem"), (history, None)
+            )
         require_reporting_complete(self.home)
         with patch.object(type(self.provider), "phase_session", side_effect=RuntimeError("busy")):
             report = self.model_report(published_history=True)
@@ -379,12 +397,21 @@ class OperationalFallbackTests(unittest.TestCase):
         self.assertEqual(destination, foreign)
         self.assertIsNone(prior)
         require_reporting_complete(self.home)
-        self.assertIsNone(record_observation(
-            self.home,
-            FailureObservation("foreign", PLUGIN, "model.infer", "scope", "timeout",
-                               (FailureEvidence("object", "invocation:foreign"),)),
-            storage_provider=self.provider, expected_history=destination,
-        ))
+        self.assertIsNone(
+            record_observation(
+                self.home,
+                FailureObservation(
+                    "foreign",
+                    PLUGIN,
+                    "model.infer",
+                    "scope",
+                    "timeout",
+                    (FailureEvidence("object", "invocation:foreign"),),
+                ),
+                storage_provider=self.provider,
+                expected_history=destination,
+            )
+        )
         self.assertEqual(self.active(), ())
         with self.assertRaises(OperationalStatusUnavailable):
             require_reporting_complete(self.home)

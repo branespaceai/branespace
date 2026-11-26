@@ -40,19 +40,20 @@ _KEY = (
 
 PROFILE_EVENT_MATCH = (
     "((CASE (JSON_TYPE(JSON_EXTRACT(payload_json, '$.preset_id')) COLLATE "
-        "utf8mb4_0900_bin) WHEN 'INTEGER' THEN 'number' WHEN 'DOUBLE' THEN 'number' WHEN "
-        "'DECIMAL' THEN 'number' ELSE LOWER((JSON_TYPE(JSON_EXTRACT(payload_json, "
-        "'$.preset_id')) COLLATE utf8mb4_0900_bin)) END)='string' AND "
-        "(JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.preset_id')) COLLATE utf8mb4_0900_bin) "
-        'COLLATE utf8mb4_0900_bin = w.preset_id)'
+    "utf8mb4_0900_bin) WHEN 'INTEGER' THEN 'number' WHEN 'DOUBLE' THEN 'number' WHEN "
+    "'DECIMAL' THEN 'number' ELSE LOWER((JSON_TYPE(JSON_EXTRACT(payload_json, "
+    "'$.preset_id')) COLLATE utf8mb4_0900_bin)) END)='string' AND "
+    "(JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.preset_id')) COLLATE utf8mb4_0900_bin) "
+    "COLLATE utf8mb4_0900_bin = w.preset_id)"
 )
 
 
 def _currents(store, identities):
     return iter_current_profiles(
-        store, identities, dialect='mysql', event_match=(
-            PROFILE_EVENT_MATCH
-        ),
+        store,
+        identities,
+        dialect="mysql",
+        event_match=(PROFILE_EVENT_MATCH),
         event_decoder=_event,
     )
 

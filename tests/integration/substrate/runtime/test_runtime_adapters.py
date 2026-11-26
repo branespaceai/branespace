@@ -69,17 +69,33 @@ class RuntimeAdapterContract:
         read = self.agent_job_reader()
         identity, kind = "Invocation-É", "fixture.job.correlation"
         with self.transactions.transaction():
-            for value in (identity.lower(), identity + " ", None, True, 123,
-                          [identity], {"nested": identity}):
+            for value in (
+                identity.lower(),
+                identity + " ",
+                None,
+                True,
+                123,
+                [identity],
+                {"nested": identity},
+            ):
                 self.runtime.create_job(job_type=kind, payload={"agent_run_invocation_id": value})
             for _ in range(3):
-                self.runtime.create_job(job_type=kind, payload={"agent_run_invocation_id": identity})
-            self.runtime.create_job(job_type=kind + ".other",
-                                    payload={"agent_run_invocation_id": identity})
-            expected = tuple(job for job in self.runtime.list_jobs()
-                if job.job_type == kind and job.payload.get("agent_run_invocation_id") == identity)
-            actual = tuple(job for offset in range(3) for job in read(job_type=kind,
-                           invocation_id=identity, limit=1, offset=offset))
+                self.runtime.create_job(
+                    job_type=kind, payload={"agent_run_invocation_id": identity}
+                )
+            self.runtime.create_job(
+                job_type=kind + ".other", payload={"agent_run_invocation_id": identity}
+            )
+            expected = tuple(
+                job
+                for job in self.runtime.list_jobs()
+                if job.job_type == kind and job.payload.get("agent_run_invocation_id") == identity
+            )
+            actual = tuple(
+                job
+                for offset in range(3)
+                for job in read(job_type=kind, invocation_id=identity, limit=1, offset=offset)
+            )
             self.assertEqual(actual, expected)
             self.assertEqual(read(job_type=kind, invocation_id=identity, limit=1, offset=3), ())
 
@@ -98,11 +114,18 @@ class RuntimeAdapterContract:
             job = self.runtime.create_job(job_type="fixture", payload={})
             with closing(self.connection.cursor()) as cursor:
                 for first, second in (("chosen", "other"), ("other", "chosen")):
-                    payload = ('{"agent_run_invocation_id":"' + first +
-                               '","agent_run_invocation_id":"' + second + '"}')
+                    payload = (
+                        '{"agent_run_invocation_id":"'
+                        + first
+                        + '","agent_run_invocation_id":"'
+                        + second
+                        + '"}'
+                    )
                     query = "UPDATE jobs SET payload_json=:payload WHERE id=:job_id"
                     if type(self.runtime).__name__ == "PostgreSQLRuntimeStore":
-                        query = query.replace(":payload", "%(payload)s").replace(":job_id", "%(job_id)s")
+                        query = query.replace(":payload", "%(payload)s").replace(
+                            ":job_id", "%(job_id)s"
+                        )
                     cursor.execute(query, {"payload": payload, "job_id": job.id})
                     with self.subTest(first=first), self.assertRaises(RuntimeReadError):
                         read(job_type="fixture", invocation_id="chosen", limit=1)
@@ -315,8 +338,13 @@ class RuntimeAdapterContract:
         with self.transactions.transaction():
             job = self.runtime.create_job(job_type="test", payload={"title": "inspection"})
             run = self.runtime.create_run(job_id=job.id)
-            self.assertEqual(self.runtime.read_inspection_prefix(job.id), RunInspectionPrefix(job, run, ()))
-            moves = tuple(self.runtime.create_move(run_id=run.id, move_type="test", payload={"i": i}) for i in range(100))
+            self.assertEqual(
+                self.runtime.read_inspection_prefix(job.id), RunInspectionPrefix(job, run, ())
+            )
+            moves = tuple(
+                self.runtime.create_move(run_id=run.id, move_type="test", payload={"i": i})
+                for i in range(100)
+            )
             meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
             with meter.enabled(), meter.measure("inspection"):
                 actual = self.runtime.read_inspection_prefix(job.id)

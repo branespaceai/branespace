@@ -132,14 +132,20 @@ class FunctionToolOperationPresenterTests(unittest.TestCase):
 
         storage, admission = self.f.h.run_storage, self.f.h.admission
         refresh, refreshed, waited = self.f.owner.refresh, [], []
-        with PreparationObservations(provider=storage.provider, history=storage.history,
-                                     require_local=lambda: None) as observed:
+        with PreparationObservations(
+            provider=storage.provider, history=storage.history, require_local=lambda: None
+        ) as observed:
+
             def refresh_and_read():
                 result = refresh()
                 with storage.read("fixture_wait_observation") as phase:
                     self.assertIs(phase.session._prompt_observations, observed)
-                    observed.read_in_session(phase.session, "fixture-wait-catalog",
-                        phase.session.connections.list_records, dependency="catalog")
+                    observed.read_in_session(
+                        phase.session,
+                        "fixture-wait-catalog",
+                        phase.session.connections.list_records,
+                        dependency="catalog",
+                    )
                 self.assertIn("fixture-wait-catalog", observed._prompt_answers)
                 refreshed.append(True)
                 return result
@@ -154,9 +160,11 @@ class FunctionToolOperationPresenterTests(unittest.TestCase):
             with storage.observe_prompt(observed):
                 admission._prompt_observations = admission._history_observations = observed
                 try:
-                    with (patch.object(self.f.owner, "refresh", refresh_and_read),
-                          patch.object(self.presenter._wake, "wait", wait),
-                          self.assertRaisesRegex(RuntimeError, "fixture stopped")):
+                    with (
+                        patch.object(self.f.owner, "refresh", refresh_and_read),
+                        patch.object(self.presenter._wake, "wait", wait),
+                        self.assertRaisesRegex(RuntimeError, "fixture stopped"),
+                    ):
                         self.presenter.present(**self.f.command)
                 finally:
                     admission._prompt_observations = admission._history_observations = None

@@ -445,7 +445,6 @@ class SelectedActualRebuildTests(unittest.TestCase):
         self.assertEqual(state.state, "promoted")
         self.assertEqual(snapshot.generation, state.target)
 
-
     def _probe_checkpoint_readback(self, work):
         from branespace.app.services.memory.revectorizations.execution import runner
         from branespace.app.services.memory.revectorizations.provider import checkpoints
@@ -471,7 +470,6 @@ class SelectedActualRebuildTests(unittest.TestCase):
             driver.recover_startup()
         self.assertEqual(invoked, [True])
         self.assertEqual(self.model_calls(), 0)
-
 
     def test_checkpoint_rejects_raw_acknowledged_and_rolled_back_mutations(self):
         from importlib import import_module
@@ -502,35 +500,47 @@ class SelectedActualRebuildTests(unittest.TestCase):
                                     ).execute(session._connection, statement)
 
                             if kind == "savepoint_rollback":
-                                execute("SAVE TRANSACTION checkpoint_test" if adapter == "sqlserver"
-                                        else "SAVEPOINT checkpoint_test")
+                                execute(
+                                    "SAVE TRANSACTION checkpoint_test"
+                                    if adapter == "sqlserver"
+                                    else "SAVEPOINT checkpoint_test"
+                                )
                             session.events.append(
                                 event_type="fixture.memory.checkpoint.mutation",
-                                source="fixture.test", actor_id=None, payload={"schema_version": 1},
+                                source="fixture.test",
+                                actor_id=None,
+                                payload={"schema_version": 1},
                             )
                             touched.append(True)
                             if kind == "acknowledged":
                                 session.transactions.accept_phase_owned_writes(scope)
                             if kind == "savepoint_rollback":
-                                execute("ROLLBACK TRANSACTION checkpoint_test" if adapter == "sqlserver"
-                                        else "ROLLBACK TO checkpoint_test")
+                                execute(
+                                    "ROLLBACK TRANSACTION checkpoint_test"
+                                    if adapter == "sqlserver"
+                                    else "ROLLBACK TO checkpoint_test"
+                                )
                                 if adapter not in {"oracle", "sqlserver"}:
                                     execute("RELEASE SAVEPOINT checkpoint_test")
 
                     with (
-                        patch.object(DeferredStorageSession, "admitted_readback_transaction", injected),
+                        patch.object(
+                            DeferredStorageSession, "admitted_readback_transaction", injected
+                        ),
                         self.assertRaises(checkpoints._MemoryRevectorizationCheckpointUnavailable),
                     ):
                         original(**kwargs)
                     self.assertEqual(touched, [True])
                     with self.reopen().session(readonly=True) as session, session.read_snapshot():
-                        self.assertEqual(session.events.list_events_by_type(
-                            event_types=("fixture.memory.checkpoint.mutation",),
-                        ), ())
+                        self.assertEqual(
+                            session.events.list_events_by_type(
+                                event_types=("fixture.memory.checkpoint.mutation",),
+                            ),
+                            (),
+                        )
                     self.assertEqual(original(**kwargs), expected)
 
         self._probe_checkpoint_readback(work)
-
 
     def test_checkpoint_withholds_false_cleanup_and_preserves_body_interrupt(self):
         from types import SimpleNamespace
@@ -570,9 +580,6 @@ class SelectedActualRebuildTests(unittest.TestCase):
             self.assertIs(raised.exception, primary)
 
         self._probe_checkpoint_readback(work)
-
-
-
 
 
 @unittest.skipUnless(

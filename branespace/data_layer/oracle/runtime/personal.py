@@ -715,7 +715,11 @@ def restore_recovery_grants(connection, catalog, runtime, require_current):
             require_current()
             execute(
                 connection,
-                ("GRANT SELECT,INSERT ON " if obj["family"] == "message-space" else "GRANT SELECT,INSERT,DELETE ON ")
+                (
+                    "GRANT SELECT,INSERT ON "
+                    if obj["family"] == "message-space"
+                    else "GRANT SELECT,INSERT,DELETE ON "
+                )
                 + identifier(obj["table"])
                 + " TO "
                 + identifier(runtime.user),

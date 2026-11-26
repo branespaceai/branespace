@@ -29,12 +29,17 @@ from ..maintenance.planner_protocol import RelevanceHostProjectionPlannerPhase
 
 
 @contextmanager
-def planner_configuration(resolver, *, current_request=None, planning_request=None,
-                          selected_storage=None):
+def planner_configuration(
+    resolver, *, current_request=None, planning_request=None, selected_storage=None
+):
     """Share exact dependencies only inside one live, coherent host observation."""
-    boundary = (nullcontext(selected_storage) if selected_storage is not None else
-                resolver._storage.read() if current_request is None else
-                resolver._storage.read_operation(current_request))
+    boundary = (
+        nullcontext(selected_storage)
+        if selected_storage is not None
+        else resolver._storage.read()
+        if current_request is None
+        else resolver._storage.read_operation(current_request)
+    )
     with boundary as storage:
         session, thread, active = storage.source.session, get_ident(), True
         lifecycle, statuses, settings = {}, {}, {}
@@ -46,11 +51,16 @@ def planner_configuration(resolver, *, current_request=None, planning_request=No
             fixed = storage.acquire_planning_fixed(planning_request)
             if fixed is not NotImplemented:
                 lifecycle.update(dict.fromkeys(fixed.request.activation_plugin_ids))
-                lifecycle.update((value.lifecycle.plugin_id, value.lifecycle) for value in fixed.activations)
-                statuses.update(activation_statuses_from_events(
-                    value.activation_event for value in fixed.activations
-                    if value.activation_event is not None
-                ))
+                lifecycle.update(
+                    (value.lifecycle.plugin_id, value.lifecycle) for value in fixed.activations
+                )
+                statuses.update(
+                    activation_statuses_from_events(
+                        value.activation_event
+                        for value in fixed.activations
+                        if value.activation_event is not None
+                    )
+                )
                 settings.update(fixed.authority.settings)
 
         def require_live():
@@ -188,7 +198,9 @@ def revalidate_retained_provider_plan(
     try:
         descriptor = None
         with planner_configuration(
-            resolver, current_request=current_request, planning_request=planning_request,
+            resolver,
+            current_request=current_request,
+            planning_request=planning_request,
         ) as configuration:
             authorization = read_authorization(configuration)
             if authorization is None:
@@ -312,7 +324,9 @@ class _DetachedPlanningConfiguration:
         wanted = frozenset(plugin_ids)
         if not wanted <= set(self.fixed.request.activation_plugin_ids):
             raise ValueError("Detached planner omitted an activation selector.")
-        facts = tuple(value for value in self.fixed.activations if value.lifecycle.plugin_id in wanted)
+        facts = tuple(
+            value for value in self.fixed.activations if value.lifecycle.plugin_id in wanted
+        )
         return (
             tuple(value.lifecycle for value in facts),
             activation_statuses_from_events(
@@ -340,8 +354,11 @@ def require_configuration_embedding_grant(*, configuration, storage, **identity)
         return require_embedding_grant(storage=storage, selected=configuration.storage, **identity)
     scope = identity["authority_scope"]
     grant = ScopedPermissionGrant(
-        identity["caller_plugin_id"], MODEL_EMBED_CAPABILITY_NAME,
-        MODEL_EMBED_REQUIRED_RISK_CLASS, scope.schema_id, scope.digest,
+        identity["caller_plugin_id"],
+        MODEL_EMBED_CAPABILITY_NAME,
+        MODEL_EMBED_REQUIRED_RISK_CLASS,
+        scope.schema_id,
+        scope.digest,
     )
     values = tuple(
         value for value in configuration.fixed.authority.scoped_grants if value.selector == grant
@@ -349,7 +366,9 @@ def require_configuration_embedding_grant(*, configuration, storage, **identity)
     if len(values) != 1:
         raise ValueError("Detached planner omitted the embedding authority selector.")
     return require_embedding_grant_record(
-        record=values[0].record, grant=grant, authority_scope=scope,
+        record=values[0].record,
+        grant=grant,
+        authority_scope=scope,
         binding_digest=identity["binding_digest"],
     )
 
@@ -391,7 +410,8 @@ def owned_planning_request(planner, record, prepared, current_request):
     resolver = method.__self__
     if (
         type(resolver) is not _ProductionRelevanceResolver
-        or getattr_static(type(resolver), "revalidate_provider_plan") is not _ORIGINAL_PLAN_REVALIDATOR
+        or getattr_static(type(resolver), "revalidate_provider_plan")
+        is not _ORIGINAL_PLAN_REVALIDATOR
     ):
         return None
     if prepared is None and current_request is None:
@@ -411,17 +431,24 @@ def owned_planning_request(planner, record, prepared, current_request):
         )
 
         bindings = getattr_static(resolver, "_embedding_bindings", None)
-        if (type(bindings) is not ProjectionEmbeddingPlanBindings
-                or any(getattr_static(bindings, name, None) is not original
-                       for name, original in _PLANNING_SELECTOR_PROGRAMS)):
+        if type(bindings) is not ProjectionEmbeddingPlanBindings or any(
+            getattr_static(bindings, name, None) is not original
+            for name, original in _PLANNING_SELECTOR_PROGRAMS
+        ):
             return None
         selected = bindings.planning_selection()
         payload = record.authorization.payload
-        if (type(selected) is not _SelectedEmbedding
-                or selected.compatible_promoted_generation is not None
-                or selected.binding.connection_type_id is not None
-                or (payload["source_plugin_id"], payload["source_authority_id"], payload["source_corpus_id"])
-                != (MESSAGE_SOURCE_PLUGIN_ID, MESSAGE_SOURCE_AUTHORITY_ID, MESSAGE_SOURCE_CORPUS_ID)):
+        if (
+            type(selected) is not _SelectedEmbedding
+            or selected.compatible_promoted_generation is not None
+            or selected.binding.connection_type_id is not None
+            or (
+                payload["source_plugin_id"],
+                payload["source_authority_id"],
+                payload["source_corpus_id"],
+            )
+            != (MESSAGE_SOURCE_PLUGIN_ID, MESSAGE_SOURCE_AUTHORITY_ID, MESSAGE_SOURCE_CORPUS_ID)
+        ):
             return None
         binding, scope = selected.binding, selected.authority_scope
         source_plugin_id = payload["source_plugin_id"]
@@ -429,10 +456,14 @@ def owned_planning_request(planner, record, prepared, current_request):
             authority_scope_digest=payload["maintenance_authority_scope_digest"],
         )
     else:
-        if (current_request is None or type(prepared) is not PreparedRelevanceHostProjection
-                or not is_message_source(prepared.source)
-                or prepared.embedding_preplan.compatible_promoted_generation is not None
-                or prepared.provider_plan.document_embedding_child.binding.connection_type_id is not None):
+        if (
+            current_request is None
+            or type(prepared) is not PreparedRelevanceHostProjection
+            or not is_message_source(prepared.source)
+            or prepared.embedding_preplan.compatible_promoted_generation is not None
+            or prepared.provider_plan.document_embedding_child.binding.connection_type_id
+            is not None
+        ):
             return None
         child = prepared.provider_plan.document_embedding_child
         binding, scope = child.binding, child.authority_scope
@@ -441,12 +472,20 @@ def owned_planning_request(planner, record, prepared, current_request):
     discovery = discover_source_plugins(planner._plugin_source_roots)
     candidates = discover_activation_manifest_candidates(discovery)
     declaring_ids = {
-        value.plugin_id for value in candidates if value.manifest is not None
+        value.plugin_id
+        for value in candidates
+        if value.manifest is not None
         and (value.manifest.semantic_facets or value.manifest.domain_record_types)
     }
-    settings_ids = tuple(sorted({
-        source_plugin_id, binding.caller_plugin_id, binding.provider_plugin_id,
-    }))
+    settings_ids = tuple(
+        sorted(
+            {
+                source_plugin_id,
+                binding.caller_plugin_id,
+                binding.provider_plugin_id,
+            }
+        )
+    )
     activation_ids = tuple(sorted(declaring_ids | set(settings_ids)))
     if len(activation_ids) > MAX_ACTIVATED_RELEVANCE_SOURCES + 3:
         return None  # Optional finite composition must not bound the inert source catalog.
@@ -454,25 +493,52 @@ def owned_planning_request(planner, record, prepared, current_request):
     if publication is None:
         return None
     return ProjectionPlanningCurrentRequest(
-        planner._storage.history, planner._storage.principal, record,
+        planner._storage.history,
+        planner._storage.principal,
+        record,
         RuntimeAuthorityRequest(
-            planner._storage.history, (publication.cursor,), settings_ids,
-            (maintenance_grant, ScopedPermissionGrant(
-                binding.caller_plugin_id, MODEL_EMBED_CAPABILITY_NAME,
-                MODEL_EMBED_REQUIRED_RISK_CLASS, scope.schema_id, scope.digest,
-            )), include_identity=True,
+            planner._storage.history,
+            (publication.cursor,),
+            settings_ids,
+            (
+                maintenance_grant,
+                ScopedPermissionGrant(
+                    binding.caller_plugin_id,
+                    MODEL_EMBED_CAPABILITY_NAME,
+                    MODEL_EMBED_REQUIRED_RISK_CLASS,
+                    scope.schema_id,
+                    scope.digest,
+                ),
+            ),
+            include_identity=True,
         ),
-        activation_ids, operation=current_request,
+        activation_ids,
+        operation=current_request,
     )
 
 
 def try_revalidate_text_operation(
-    planner, *, record, prepared, operation, require_exact_target, items=(), tombstones=(),
+    planner,
+    *,
+    record,
+    prepared,
+    operation,
+    require_exact_target,
+    items=(),
+    tombstones=(),
 ):
-    return _try_revalidate_text_plan(
-        planner, record=record, prepared=prepared, operation=operation,
-        require_exact_target=require_exact_target, items=items, tombstones=tombstones,
-    ) is not None
+    return (
+        _try_revalidate_text_plan(
+            planner,
+            record=record,
+            prepared=prepared,
+            operation=operation,
+            require_exact_target=require_exact_target,
+            items=items,
+            tombstones=tombstones,
+        )
+        is not None
+    )
 
 
 def try_revalidate_settled_text(planner, *, record, prepared, require_maintenance_authorization):
@@ -483,7 +549,8 @@ def try_revalidate_settled_text(planner, *, record, prepared, require_maintenanc
     owner = getattr(method, "__self__", None)
     if (
         type(owner) is not RelevanceHostProjectionMaintenanceService
-        or getattr(method, "__func__", None) is not RelevanceHostProjectionMaintenanceService._require_authorization
+        or getattr(method, "__func__", None)
+        is not RelevanceHostProjectionMaintenanceService._require_authorization
         or owner._planner is not planner
     ):
         return None
@@ -491,8 +558,14 @@ def try_revalidate_settled_text(planner, *, record, prepared, require_maintenanc
 
 
 def _try_revalidate_text_plan(
-    planner, *, record, prepared, operation=None, require_exact_target=False,
-    items=(), tombstones=(),
+    planner,
+    *,
+    record,
+    prepared,
+    operation=None,
+    require_exact_target=False,
+    items=(),
+    tombstones=(),
 ):
     """Closed candidate for known pure planning and ordinary live text evidence.
 
@@ -529,7 +602,8 @@ def _try_revalidate_text_plan(
     if (
         type(planner) is not RelevanceHostProjectionPlanner
         or type(resolver) is not _ProductionRelevanceResolver
-        or getattr(method, "__func__", None) is not _ProductionRelevanceResolver.revalidate_provider_plan
+        or getattr(method, "__func__", None)
+        is not _ProductionRelevanceResolver.revalidate_provider_plan
         or type(prepared) is not PreparedRelevanceHostProjection
         or not is_message_source(prepared.source)
         or any(
@@ -546,13 +620,20 @@ def _try_revalidate_text_plan(
     discovery = discover_source_plugins(planner._plugin_source_roots)
     candidates = discover_activation_manifest_candidates(discovery)
     declaring_ids = {
-        value.plugin_id for value in candidates if value.manifest is not None
+        value.plugin_id
+        for value in candidates
+        if value.manifest is not None
         and (value.manifest.semantic_facets or value.manifest.domain_record_types)
     }
-    settings_ids = tuple(sorted({
-        prepared.source.source_plugin_id, child.binding.caller_plugin_id,
-        child.binding.provider_plugin_id,
-    }))
+    settings_ids = tuple(
+        sorted(
+            {
+                prepared.source.source_plugin_id,
+                child.binding.caller_plugin_id,
+                child.binding.provider_plugin_id,
+            }
+        )
+    )
     activation_ids = tuple(sorted(declaring_ids | set(settings_ids)))
     if len(activation_ids) > MAX_ACTIVATED_RELEVANCE_SOURCES + 3:
         return None  # Keep the ordinary post-settlement planner for a larger inert catalog.
@@ -560,20 +641,30 @@ def _try_revalidate_text_plan(
     if publication is None:
         raise ValueError("Detached planner runtime publication is unavailable.")
     grant = ScopedPermissionGrant(
-        child.binding.caller_plugin_id, MODEL_EMBED_CAPABILITY_NAME,
-        MODEL_EMBED_REQUIRED_RISK_CLASS, child.authority_scope.schema_id, child.authority_scope.digest,
+        child.binding.caller_plugin_id,
+        MODEL_EMBED_CAPABILITY_NAME,
+        MODEL_EMBED_REQUIRED_RISK_CLASS,
+        child.authority_scope.schema_id,
+        child.authority_scope.digest,
     )
     request = ProjectionPlanningCurrentRequest(
-        planner._storage.history, planner._storage._principal, record,
+        planner._storage.history,
+        planner._storage._principal,
+        record,
         RuntimeAuthorityRequest(
-            planner._storage.history, (publication.cursor,), settings_ids,
-            (prepared.maintenance_authority_scope.grant, grant), include_identity=True,
+            planner._storage.history,
+            (publication.cursor,),
+            settings_ids,
+            (prepared.maintenance_authority_scope.grant, grant),
+            include_identity=True,
         ),
         activation_ids,
         operation=None if operation is None else current_operation_request(record),
         messages=ProjectionPlanningMessageRequest(
             tuple(sorted({item["target"]["brane_id"] for item in items})),
-            operation.target_corpus_revision if operation is not None and require_exact_target else None,
+            operation.target_corpus_revision
+            if operation is not None and require_exact_target
+            else None,
         ),
     )
     attempt = resolver._embedding_bindings._active_attempt()
@@ -582,34 +673,62 @@ def _try_revalidate_text_plan(
         expected = None
     # An old raw DTO is only comparison input. Rerun policy before counting,
     # then require complete equality in the source acquisition's own snapshot.
-    if expected is not None and _validate_closed_planning_fixed(
-        planner, resolver, expected, discovery, record, prepared, operation,
-    ) is None:
+    if (
+        expected is not None
+        and _validate_closed_planning_fixed(
+            planner,
+            resolver,
+            expected,
+            discovery,
+            record,
+            prepared,
+            operation,
+        )
+        is None
+    ):
         return None
     for _ in range(2):
         observed = planner._storage.provider.projection_planning_currentness_facts(
-            request, expected_fixed=expected,
+            request,
+            expected_fixed=expected,
         )
-        if type(observed) is not ProjectionPlanningCurrentFacts or observed.fixed.request != request:
+        if (
+            type(observed) is not ProjectionPlanningCurrentFacts
+            or observed.fixed.request != request
+        ):
             raise ValueError("Detached planner returned foreign acquisition evidence.")
         selected = _validate_closed_planning_fixed(
-            planner, resolver, observed.fixed, discovery, record, prepared, operation,
+            planner,
+            resolver,
+            observed.fixed,
+            discovery,
+            record,
+            prepared,
+            operation,
         )
         if selected is None:
             return None
         expected = observed.fixed
         if observed.source is not None:
             if operation is not None:
-                _validate_closed_text_source(observed.source, request, operation, require_exact_target)
-            current = _validate_closed_ranking(planner, resolver, record, prepared, selected, observed.source)
+                _validate_closed_text_source(
+                    observed.source, request, operation, require_exact_target
+                )
+            current = _validate_closed_ranking(
+                planner, resolver, record, prepared, selected, observed.source
+            )
             if current is None:
                 return None
             attempt.planning_fixed = expected
             return current
-    raise RelevanceHostProjectionMaintenanceUnavailable("Relevance planning changed during validation.")
+    raise RelevanceHostProjectionMaintenanceUnavailable(
+        "Relevance planning changed during validation."
+    )
 
 
-def _validate_closed_planning_fixed(planner, resolver, fixed, discovery, record, prepared, operation):
+def _validate_closed_planning_fixed(
+    planner, resolver, fixed, discovery, record, prepared, operation
+):
     from branespace.app.services.extensions.domain_records.catalog import (
         domain_record_types_from_activated,
     )
@@ -636,39 +755,63 @@ def _validate_closed_planning_fixed(planner, resolver, fixed, discovery, record,
         raise RelevanceHostProjectionRouteDrifted("Personal source authority changed.")
     configuration = _DetachedPlanningConfiguration(fixed)
     candidates, records, statuses = read_relevance_catalog_configuration(
-        discovery, None, configuration.read_configuration,
+        discovery,
+        None,
+        configuration.read_configuration,
     )
     activated = currently_activated_plugin_manifests(
-        lifecycle_records=records, activation_candidates=candidates, activation_statuses=statuses,
+        lifecycle_records=records,
+        activation_candidates=candidates,
+        activation_statuses=statuses,
     )
     sources = relevance_sources_from_activated(activated, statuses)
     declarations = domain_record_types_from_activated(activated)
-    source = next((value for value in sources if value.source_plugin_id == prepared.source.source_plugin_id), None)
+    source = next(
+        (value for value in sources if value.source_plugin_id == prepared.source.source_plugin_id),
+        None,
+    )
     if source != prepared.source or any(
         value.declaring_plugin_id == source.source_plugin_id for value in declarations
     ):
         raise RelevanceHostProjectionRouteDrifted("Canonical text source declaration changed.")
     authority = resolve_canonical_source_authority(
-        app_home=planner._app_home, source=source, records=(),
+        app_home=planner._app_home,
+        source=source,
+        records=(),
     )
     selection = planner._provider_selection(
-        selected_kind=authority.mode.kind, route_kind=RelevanceRouteKind.HOST_LOCAL_PROJECTION,
+        selected_kind=authority.mode.kind,
+        route_kind=RelevanceRouteKind.HOST_LOCAL_PROJECTION,
     )
     route = resolve_relevance_route(
-        source=source, selected_authority=authority, mounted_runtime=planner._mounted_runtime,
+        source=source,
+        selected_authority=authority,
+        mounted_runtime=planner._mounted_runtime,
         provider_selection=selection,
     )
-    if route.state is not RelevanceRouteResolutionState.RESOLVED or route.sealed_route != prepared.sealed_route:
+    if (
+        route.state is not RelevanceRouteResolutionState.RESOLVED
+        or route.sealed_route != prepared.sealed_route
+    ):
         raise RelevanceHostProjectionRouteDrifted("Canonical text route changed.")
     coordinate = build_core_local_relevance_source_coordinate(
-        source=source, selected_authority=authority, sealed_route=route.sealed_route,
+        source=source,
+        selected_authority=authority,
+        sealed_route=route.sealed_route,
         corpus_revision=prepared.source_coordinate.corpus_revision,
     )
     authorization = planner._authorization_from_inputs(
-        source=source, records=(), inputs=(
-            authority, route.sealed_route, coordinate,
-            record.authorization.target_generation.generation, fixed.promoted, None,
-        ), embedding_preplan=prepared.embedding_preplan,
+        source=source,
+        records=(),
+        inputs=(
+            authority,
+            route.sealed_route,
+            coordinate,
+            record.authorization.target_generation.generation,
+            fixed.promoted,
+            None,
+        ),
+        embedding_preplan=prepared.embedding_preplan,
     )
     if authorization.maintenance_authority_scope != prepared.maintenance_authority_scope:
         raise RelevanceHostProjectionRouteDrifted("Canonical maintenance authority changed.")
@@ -682,17 +825,31 @@ def _validate_closed_planning_fixed(planner, resolver, fixed, discovery, record,
     )
     if operation is not None:
         require_projection_operation_current(
-            record=record, operation=operation, durable=fixed.durable, frozen=fixed.frozen,
-            job=fixed.job, abandoned=fixed.abandoned, retirement=False, recovery=False,
+            record=record,
+            operation=operation,
+            durable=fixed.durable,
+            frozen=fixed.frozen,
+            job=fixed.job,
+            abandoned=fixed.abandoned,
+            retirement=False,
+            recovery=False,
         )
-    if not resolver._embedding_bindings.has_retained_binding() and resolver._select_embedding(
-        sealed_route=route.sealed_route, source_coordinate=authorization.source_coordinate,
-        generation=authorization.generation, configuration=configuration,
-    ) is None:
+    if (
+        not resolver._embedding_bindings.has_retained_binding()
+        and resolver._select_embedding(
+            sealed_route=route.sealed_route,
+            source_coordinate=authorization.source_coordinate,
+            generation=authorization.generation,
+            configuration=configuration,
+        )
+        is None
+    ):
         return None
     selected = resolver._revalidate_embedding_preplan(
-        sealed_route=route.sealed_route, source_coordinate=authorization.source_coordinate,
-        generation=authorization.generation, embedding_preplan=prepared.embedding_preplan,
+        sealed_route=route.sealed_route,
+        source_coordinate=authorization.source_coordinate,
+        generation=authorization.generation,
+        embedding_preplan=prepared.embedding_preplan,
         configuration=configuration,
     )
     return None if selected is None else (selected, authorization)
@@ -702,23 +859,30 @@ def _validate_closed_text_source(source, request, operation, require_exact_targe
     target, current = operation.target_corpus_revision, source.corpus_revision
     growth = (
         request.messages.growth_after_revision == target
-        and current > target and len(source.growth) == current - target
+        and current > target
+        and len(source.growth) == current - target
         and all(
-            value.corpus_revision == target + index and value.source.eligible
+            value.corpus_revision == target + index
+            and value.source.eligible
             and value.event_sequence == value.source.source_event_sequence
             and value.source.changed_event_sequence == value.source.source_event_sequence
             for index, value in enumerate(source.growth, 1)
         )
     )
     if current < target or require_exact_target and current != target and not growth:
-        raise RelevanceHostProjectionMaintenanceUnavailable("Relevance source target is no longer exact.")
+        raise RelevanceHostProjectionMaintenanceUnavailable(
+            "Relevance source target is no longer exact."
+        )
     conversations = dict(source.conversations)
     if any(
-        message is None or not message.eligible
+        message is None
+        or not message.eligible
         or conversations.get(message.conversation_id) is None
         for _, message in source.messages
     ):
-        raise RelevanceHostProjectionMaintenanceUnavailable("Personal relevance message is unavailable.")
+        raise RelevanceHostProjectionMaintenanceUnavailable(
+            "Personal relevance message is unavailable."
+        )
 
 
 def _validate_closed_ranking(planner, resolver, record, prepared, selection, source):
@@ -733,34 +897,54 @@ def _validate_closed_ranking(planner, resolver, record, prepared, selection, sou
     )
 
     selected, authorization = selection
-    authorization = replace(authorization, source_coordinate=replace(
-        authorization.source_coordinate, corpus_revision=source.corpus_revision,
-    ))
-    capabilities = source.index_capabilities if (
-        resolver._native_vector_layouts is not None
-        and supports_message_text_layout(prepared.source_coordinate.facet_set)
-    ) else ()
-    supported = tuple(value for value in capabilities if value.supports(selected.binding.vector_space))
+    authorization = replace(
+        authorization,
+        source_coordinate=replace(
+            authorization.source_coordinate,
+            corpus_revision=source.corpus_revision,
+        ),
+    )
+    capabilities = (
+        source.index_capabilities
+        if (
+            resolver._native_vector_layouts is not None
+            and supports_message_text_layout(prepared.source_coordinate.facet_set)
+        )
+        else ()
+    )
+    supported = tuple(
+        value for value in capabilities if value.supports(selected.binding.vector_space)
+    )
     if capabilities and not supported:
         raise RelevanceHostProjectionMaintenanceUnavailable("Storage index profile changed.")
     request = resolver._base_request(
         phase=RelevanceHostProjectionPlannerPhase.DESCRIBE_RANKING,
-        sealed_route=prepared.sealed_route, source_coordinate=authorization.source_coordinate,
-        generation=prepared.provider_plan.ranking_descriptor.index_generation, facts=selected.facts,
-        selection_digest=selected.selection_digest, selected_embedding_target=selected.target,
-        embedding_binding_digest=selected.binding.digest, vector_space=selected.binding.vector_space,
+        sealed_route=prepared.sealed_route,
+        source_coordinate=authorization.source_coordinate,
+        generation=prepared.provider_plan.ranking_descriptor.index_generation,
+        facts=selected.facts,
+        selection_digest=selected.selection_digest,
+        selected_embedding_target=selected.target,
+        embedding_binding_digest=selected.binding.digest,
+        vector_space=selected.binding.vector_space,
         storage_index_capabilities=supported,
         source_item_upper_bound=source.counts[0] * len(prepared.source.semantic_facets),
-        expected_ranking_descriptor=None, retained_vector_space_digest=None,
+        expected_ranking_descriptor=None,
+        retained_vector_space_digest=None,
     )
     descriptor = resolver._embedding_bindings.retained_ranking(
-        resolver=resolver, facts=selected.facts, request=request,
+        resolver=resolver,
+        facts=selected.facts,
+        request=request,
     )
     if descriptor is None:
         return None
     current = planner._prepare_from_provider_plan(
-        authorization, provider_plan(selected, prepared.embedding_preplan, descriptor),
+        authorization,
+        provider_plan(selected, prepared.embedding_preplan, descriptor),
     )
-    if not record_matches_prepared(record, current) or not same_prepared_execution(prepared, current):
+    if not record_matches_prepared(record, current) or not same_prepared_execution(
+        prepared, current
+    ):
         raise RelevanceHostProjectionRouteDrifted("Relevance projection execution facts drifted.")
     return current

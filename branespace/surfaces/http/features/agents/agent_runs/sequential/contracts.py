@@ -193,7 +193,12 @@ class SequentialComputerOperationApprovalQueryProjection:
             raise ValueError("computer-operation approval query projection is invalid.")
         if not pending and any(
             value is not None
-            for value in (self.approval_id, self.packet_payload, self.computer_contract_id, self.folder)
+            for value in (
+                self.approval_id,
+                self.packet_payload,
+                self.computer_contract_id,
+                self.folder,
+            )
         ):
             raise ValueError("non-pending approval query exposes packet material.")
 

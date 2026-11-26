@@ -142,10 +142,7 @@ class _CanonicalSettingStore:
             "SELECT current_setting('transaction_isolation') AS isolation, "
             "current_setting('transaction_read_only') AS read_only"
         ).fetchone()
-        if (
-            mode["isolation"] != "repeatable read"
-            or mode["read_only"] != "on"
-        ):
+        if mode["isolation"] != "repeatable read" or mode["read_only"] != "on":
             raise ValueError("canonical_setting_snapshot_required")
 
     def _current(self, coordinate=None):
@@ -153,8 +150,14 @@ class _CanonicalSettingStore:
         coordinate = self._coordinate if coordinate is None else coordinate
         from branespace.data_layer.transactions.setting_facts import current_setting
 
-        observed = current_setting(self, coordinate, dialect="postgresql", decode_setting=_setting,
-                                   decode_event=_event, encode=encode)
+        observed = current_setting(
+            self,
+            coordinate,
+            dialect="postgresql",
+            decode_setting=_setting,
+            decode_event=_event,
+            encode=encode,
+        )
         if observed is not NotImplemented:
             return observed
         row = self._connection.execute(
@@ -281,7 +284,10 @@ class PostgreSQLAgentRunPolicyStore(_CanonicalPolicySetting):
     def read_captured(self, *, run_id, require_capture=False) -> AgentRunPolicySnapshot:
         self._snapshot_required()
         return read_captured_policy(
-            self._connection, run_id=run_id, require_capture=require_capture, dialect="postgresql",
+            self._connection,
+            run_id=run_id,
+            require_capture=require_capture,
+            dialect="postgresql",
         )
 
     def replace_policy(self, *, expected_revision, policy, scope=None) -> AgentRunPolicySnapshot:

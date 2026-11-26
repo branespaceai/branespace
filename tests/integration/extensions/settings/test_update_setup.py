@@ -528,22 +528,34 @@ class UpdateSetupInspectionTests(unittest.TestCase):
         self.plugin(UNRELATED)
         self.upgrade(MODEL)
         route = SimpleNamespace(kind=RelevanceRouteKind.HOST_LOCAL_PROJECTION)
-        sources = [SimpleNamespace(source_plugin_id=pid, authority=object(), relevance_routes=(route,))
-                   for pid in (MODEL, UNRELATED)]
+        sources = [
+            SimpleNamespace(source_plugin_id=pid, authority=object(), relevance_routes=(route,))
+            for pid in (MODEL, UNRELATED)
+        ]
         maintenance = Mock()
         maintenance.inspect.return_value = SimpleNamespace(routes=())
         query = Mock()
-        query.inspect_authorization.return_value = SimpleNamespace(routes=(
-            SimpleNamespace(source_plugin_id=MODEL, state=SimpleNamespace(value="unavailable")),
-        ))
+        query.inspect_authorization.return_value = SimpleNamespace(
+            routes=(
+                SimpleNamespace(source_plugin_id=MODEL, state=SimpleNamespace(value="unavailable")),
+            )
+        )
         inspection = UpdateSetupInspection(
-            home=self.home, storage_provider=self.provider, plugin_source_roots=(self.sources,),
-            maintenance_authorization=maintenance, relevance_query=query,
+            home=self.home,
+            storage_provider=self.provider,
+            plugin_source_roots=(self.sources,),
+            maintenance_authorization=maintenance,
+            relevance_query=query,
         )
         before = self.events()
-        with patch("branespace.app.services.extensions.management.update_setup.relevance."
-                   "list_activated_relevance_sources", return_value=sources):
-            values = inspection.inspect(updated_plugin_ids=(MODEL, UNRELATED), focus_session_id="focus")
+        with patch(
+            "branespace.app.services.extensions.management.update_setup.relevance."
+            "list_activated_relevance_sources",
+            return_value=sources,
+        ):
+            values = inspection.inspect(
+                updated_plugin_ids=(MODEL, UNRELATED), focus_session_id="focus"
+            )
         rows = {(row.owner_kind, row.owner_id): row for row in values.items}
         self.assertEqual(rows["plugin_settings", MODEL].reason_codes, ("settings_release_changed",))
         for kind in ("semantic_indexing", "conversation_relevance"):
@@ -704,7 +716,9 @@ class UpdateSetupInspectionTests(unittest.TestCase):
         basic.assert_called_once_with(target)
         routing.assert_not_called()
         rows = {row.owner_id: row for row in snapshot.items}
-        self.assertEqual(set(rows), {target.preset_id, local.preset_id, router.profile_id, UNRELATED})
+        self.assertEqual(
+            set(rows), {target.preset_id, local.preset_id, router.profile_id, UNRELATED}
+        )
         for key in (local.preset_id, router.profile_id):
             self.assertEqual(rows[key].reason_codes, ("settings_review_required",))
         self.assertEqual(rows[UNRELATED].state, "settings_review")

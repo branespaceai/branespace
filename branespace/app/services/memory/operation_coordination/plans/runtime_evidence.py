@@ -827,6 +827,7 @@ def _static_profile_identity(value: object, fields: tuple[str, ...]) -> tuple[st
         identity.append(field_value)
     return tuple(identity)
 
+
 def _runtime_publications(custodies):
     from branespace.app.services.models.embedding.currentness import (
         _ProfileScopedModelEmbeddingRouteCurrentness,
@@ -842,4 +843,3 @@ def _runtime_publications(custodies):
                 raise _plan_unavailable()
             publications.append(seal._route._publication)
     return tuple(publications)
-

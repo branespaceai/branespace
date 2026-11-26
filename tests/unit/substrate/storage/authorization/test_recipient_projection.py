@@ -60,7 +60,10 @@ class RecipientProjectionTests(unittest.TestCase):
 
     def test_denial_is_durable_and_exactly_scoped(self):
         self.reserve()
-        self.append(CATALOG_EVENTS[1], catalog_dispatch_fact(self.reserved, dispatched_at_epoch_ms=1_000_001))
+        self.append(
+            CATALOG_EVENTS[1],
+            catalog_dispatch_fact(self.reserved, dispatched_at_epoch_ms=1_000_001),
+        )
         self.append(CATALOG_EVENTS[3], self.rejected)
         with self.assertRaises(OAuthResourceUseUnavailable):
             require_recipient_current(self.database, None, self.binding)
@@ -143,17 +146,27 @@ class RecipientProjectionTests(unittest.TestCase):
         for kind, payload in facts:
             old.execute(
                 "INSERT INTO events(id,event_type,actor_id,source,payload_json) VALUES(?,?,?,?,?)",
-                (str(uuid4()), kind, "local.node.operator", "kernel.agent_tools",
-                 json.dumps(to_json_compatible(payload))),
+                (
+                    str(uuid4()),
+                    kind,
+                    "local.node.operator",
+                    "kernel.agent_tools",
+                    json.dumps(to_json_compatible(payload)),
+                ),
             )
         return old
 
     def test_migration_backfills_old_negative_facts_without_changing_events(self):
-        old = self.legacy_database((
-            (CATALOG_EVENTS[0], catalog_reservation_fact(self.reserved.record)),
-            (CATALOG_EVENTS[1], catalog_dispatch_fact(self.reserved, dispatched_at_epoch_ms=1_000_001)),
-            (CATALOG_EVENTS[3], self.rejected),
-        ))
+        old = self.legacy_database(
+            (
+                (CATALOG_EVENTS[0], catalog_reservation_fact(self.reserved.record)),
+                (
+                    CATALOG_EVENTS[1],
+                    catalog_dispatch_fact(self.reserved, dispatched_at_epoch_ms=1_000_001),
+                ),
+                (CATALOG_EVENTS[3], self.rejected),
+            )
+        )
         before = SQLiteEventStore(old).list_events()
         run_migrations(old, load_migrations())
         self.assertEqual(SQLiteEventStore(old).list_events(), before)
@@ -162,10 +175,14 @@ class RecipientProjectionTests(unittest.TestCase):
 
     def test_malformed_old_denial_blocks_its_binding_and_refuses_full_replay(self):
         binding = "sha256:" + "b" * 64
-        old = self.legacy_database(((
-            "kernel.agent_tool.recipient_acceptance.invalidated",
-            {"authorization_binding_digest": binding},
-        ),))
+        old = self.legacy_database(
+            (
+                (
+                    "kernel.agent_tool.recipient_acceptance.invalidated",
+                    {"authorization_binding_digest": binding},
+                ),
+            )
+        )
         before = SQLiteEventStore(old).list_events()
         migrations = load_migrations()
         run_migrations(old, tuple(m for m in migrations if int(m.version) <= 15))

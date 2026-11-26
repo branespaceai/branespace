@@ -46,8 +46,9 @@ from tests.support.substrate.database import mutate_native_from_process
 
 class SelectedComputerCancellationContract(SelectedComputerOperationFixture):
     def quarantine_owner(self):
-        return PreparationObservations(provider=self.storage, history=self.history,
-                                       require_local=lambda: None)
+        return PreparationObservations(
+            provider=self.storage, history=self.history, require_local=lambda: None
+        )
 
     def prompt_quarantine(self, owner):
         with owner.stage() as stage:
@@ -61,6 +62,7 @@ class SelectedComputerCancellationContract(SelectedComputerOperationFixture):
             from branespace.data_layer.sqlite.computer_executions.evidence import (
                 _SQLiteComputerExecutionEvidence,
             )
+
             reader_type = _SQLiteComputerExecutionEvidence
         else:
             reader_type = type(session.computer_quarantine)
@@ -96,8 +98,11 @@ class SelectedComputerCancellationContract(SelectedComputerOperationFixture):
 
     def corrupt_quarantine_job(self, writer):
         table = "[__core__].jobs" if self.quarantine_dialect == "sqlserver" else "jobs"
-        write_graph_fixture(writer, f"UPDATE {table} SET job_type=? WHERE id=?",
-                            ("fixture.changed.quarantine.job", self.claim.job.id))
+        write_graph_fixture(
+            writer,
+            f"UPDATE {table} SET job_type=? WHERE id=?",
+            ("fixture.changed.quarantine.job", self.claim.job.id),
+        )
 
     def test_prompt_quarantine_reuses_only_unchanged_prompt_inventory(self):
         self.reserve()
@@ -114,9 +119,12 @@ class SelectedComputerCancellationContract(SelectedComputerOperationFixture):
     def test_prompt_quarantine_discard_inside_same_live_phase_reacquires(self):
         self.reserve()
         expected = (self.lock_id,)
-        with (self.quarantine_owner() as observed,
-              self.storage.phase_session(readonly=True, expected_history=self.history) as owner,
-              owner.admitted_read() as (session, history), observed.bind_session(session)):
+        with (
+            self.quarantine_owner() as observed,
+            self.storage.phase_session(readonly=True, expected_history=self.history) as owner,
+            owner.admitted_read() as (session, history),
+            observed.bind_session(session),
+        ):
             self.assertEqual(history, self.history)
             self.assertEqual(self.quarantine_in_session(session)[:2], (expected, 1))
             warm = self.quarantine_in_session(session)
@@ -131,8 +139,10 @@ class SelectedComputerCancellationContract(SelectedComputerOperationFixture):
 
         self.reserve()
         expected = (self.lock_id,)
-        with (self.storage.phase_session(expected_history=self.history) as owner,
-              owner.admitted_transaction() as (session, _, _)):
+        with (
+            self.storage.phase_session(expected_history=self.history) as owner,
+            owner.admitted_transaction() as (session, _, _),
+        ):
             self.assertIsNone(getattr(session, "_prompt_observations", None))
             excluded = fixed_writer_reads_excluded(session)
             first = self.quarantine_in_session(session, observe=False)
@@ -169,16 +179,28 @@ with sqlite3.connect(path) as database:
  database.execute('UPDATE jobs SET job_type=? WHERE id=?',
                   ('fixture.changed.quarantine.job',identity))
 """
-                subprocess.run([sys.executable, "-c", script], input=json.dumps(
-                    [str(self.storage.path), self.claim.job.id]), text=True,
-                    capture_output=True, check=True, timeout=10)
+                subprocess.run(
+                    [sys.executable, "-c", script],
+                    input=json.dumps([str(self.storage.path), self.claim.job.id]),
+                    text=True,
+                    capture_output=True,
+                    check=True,
+                    timeout=10,
+                )
             else:
                 table = "[__core__].jobs" if self.quarantine_dialect == "sqlserver" else "jobs"
-                marker = (lambda name: ":" + name) if self.quarantine_dialect == "oracle" else (
-                    lambda name: "%(" + name + ")s")
-                mutate_native_from_process(self, self.storage, dialect=self.quarantine_dialect,
+                marker = (
+                    (lambda name: ":" + name)
+                    if self.quarantine_dialect == "oracle"
+                    else (lambda name: "%(" + name + ")s")
+                )
+                mutate_native_from_process(
+                    self,
+                    self.storage,
+                    dialect=self.quarantine_dialect,
                     statement=f"UPDATE {table} SET job_type={marker('kind')} WHERE id={marker('id')}",
-                    parameters={"kind": "fixture.changed.quarantine.job", "id": self.claim.job.id})
+                    parameters={"kind": "fixture.changed.quarantine.job", "id": self.claim.job.id},
+                )
             if changes is not None:
                 self.assertEqual(changes.prompt_generation, generation)
             self.assertEqual(self.prompt_quarantine(owner)[:2], ((self.lock_id,), 1))
@@ -190,8 +212,11 @@ with sqlite3.connect(path) as database:
             with self.subTest(mutate=mutate), self.quarantine_owner() as owner:
                 self.assertEqual(self.prompt_quarantine(owner)[:2], ((), 1))
                 self.assert_warm_quarantine(owner, ())
-                with (self.assertRaisesRegex(RuntimeError, "fixture rollback"),
-                      self.storage.session() as writer, writer.transaction()):
+                with (
+                    self.assertRaisesRegex(RuntimeError, "fixture rollback"),
+                    self.storage.session() as writer,
+                    writer.transaction(),
+                ):
                     if mutate:
                         self.corrupt_quarantine_job(writer)
                     raise RuntimeError("fixture rollback")
@@ -200,9 +225,12 @@ with sqlite3.connect(path) as database:
     def test_prompt_quarantine_duplicate_terminal_never_reuses_released_lock(self):
         self.reserve()
         self.settle()
-        terminal = next(event for event in self.events()
+        terminal = next(
+            event
+            for event in self.events()
             if event.event_type == SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE
-            and event.payload.get("operation_id") == self.operation_id)
+            and event.payload.get("operation_id") == self.operation_id
+        )
         with self.quarantine_owner() as owner:
             self.assertEqual(self.prompt_quarantine(owner)[:2], ((), 1))
             self.assert_warm_quarantine(owner, ())
@@ -217,26 +245,44 @@ with sqlite3.connect(path) as database:
             scenario = ComputerExecutionScenario()
             scenario.assertEqual = self.assertEqual
             scenario.store, scenario.transactions, scenario.events = (
-                session.computer_executions, session, session.events)
+                session.computer_executions,
+                session,
+                session.events,
+            )
             prepared = scenario._prepare(facts._prepared_challenge(931))
             approved = scenario._approve(prepared, now=facts.ONE_MINUTE_LATER)
-            _, _, operation, intent = scenario._record_intent(approved,
-                authority_id=facts._uuid(931001), operation_id=facts._uuid(931002),
-                recorded_at=facts.ONE_MINUTE_LATER)
-            terminal, _ = scenario._terminalize(operation, intent, recorded_at=facts.TWO_MINUTES_LATER)
+            _, _, operation, intent = scenario._record_intent(
+                approved,
+                authority_id=facts._uuid(931001),
+                operation_id=facts._uuid(931002),
+                recorded_at=facts.ONE_MINUTE_LATER,
+            )
+            terminal, _ = scenario._terminalize(
+                operation, intent, recorded_at=facts.TWO_MINUTES_LATER
+            )
         self.assertEqual(terminal.state.value, "terminal_recorded")
         with self.quarantine_owner() as owner:
             self.assertEqual(self.prompt_quarantine(owner)[:2], ((), 1))
             self.assert_warm_quarantine(owner, ())
             with self.storage.session() as writer, writer.transaction():
-                unrelated = writer.events.append(event_type="fixture.quarantine.unrelated",
-                    source="fixture", actor_id=None, payload={})
-                table = ("[__core__].computer_execution_operations"
-                         if self.quarantine_dialect == "sqlserver" else "computer_execution_operations")
+                unrelated = writer.events.append(
+                    event_type="fixture.quarantine.unrelated",
+                    source="fixture",
+                    actor_id=None,
+                    payload={},
+                )
+                table = (
+                    "[__core__].computer_execution_operations"
+                    if self.quarantine_dialect == "sqlserver"
+                    else "computer_execution_operations"
+                )
                 # Keep the event FK valid while removing this terminal projection's
                 # canonical intent. State alone must not exempt it from inspection.
-                write_graph_fixture(writer, f"UPDATE {table} SET intent_event_id=? WHERE operation_id=?",
-                                    (unrelated.id, terminal.operation_id))
+                write_graph_fixture(
+                    writer,
+                    f"UPDATE {table} SET intent_event_id=? WHERE operation_id=?",
+                    (unrelated.id, terminal.operation_id),
+                )
             with self.assertRaises(ComputerExecutionPersistenceError):
                 self.prompt_quarantine(owner)
 
@@ -245,9 +291,14 @@ with sqlite3.connect(path) as database:
         with self.quarantine_owner() as owner:
             self.assertEqual(self.prompt_quarantine(owner)[:2], ((self.lock_id,), 1))
             self.assert_warm_quarantine(owner, (self.lock_id,))
-            with (patch.object(self.quarantine_reader_type, "_raise_for_orphan_operation_projection",
-                               side_effect=ComputerExecutionPersistenceError("fixture refusal")),
-                  self.assertRaises(ComputerExecutionPersistenceError)):
+            with (
+                patch.object(
+                    self.quarantine_reader_type,
+                    "_raise_for_orphan_operation_projection",
+                    side_effect=ComputerExecutionPersistenceError("fixture refusal"),
+                ),
+                self.assertRaises(ComputerExecutionPersistenceError),
+            ):
                 self.prompt_quarantine(owner)
 
     def test_run_operation_read_keeps_exact_run_and_exclusive_cursor(self):
@@ -297,10 +348,13 @@ with sqlite3.connect(path) as database:
 
     def snapshot(self, *, delegation=None):
         current = delegation or self.delegation()
-        with (self.storage.phase_session(expected_history=self.history) as owner,
-              owner.admitted_read() as (session, _)):
+        with (
+            self.storage.phase_session(expected_history=self.history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             return SequentialComputerCurrentnessProof._cancellation_quarantine_snapshot(
-                self.view, storage_session=session,
+                self.view,
+                storage_session=session,
                 delegation=current,
                 run_id=self.run_id,
                 operation_id=self.operation_id,
@@ -487,7 +541,10 @@ class PostgreSQLSelectedComputerCancellationTests(
         super().setUp()
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         self.storage = select_initialized_native_provider(
-            self, self.provider(), engine="postgresql", identity=self.identity,
+            self,
+            self.provider(),
+            engine="postgresql",
+            identity=self.identity,
         )
         self.arrange_cancellation()
 
@@ -568,18 +625,24 @@ class _NativeCancellationSetup:
 
 
 class MySQLSelectedComputerCancellationTests(
-    SelectedComputerCancellationContract, _NativeCancellationSetup, MySQLRestoreFixture,
+    SelectedComputerCancellationContract,
+    _NativeCancellationSetup,
+    MySQLRestoreFixture,
 ):
     fixture_type = MySQLRestoreFixture
 
 
 class OracleSelectedComputerCancellationTests(
-    SelectedComputerCancellationContract, _NativeCancellationSetup, OracleRestoreFixture,
+    SelectedComputerCancellationContract,
+    _NativeCancellationSetup,
+    OracleRestoreFixture,
 ):
     fixture_type = OracleRestoreFixture
 
 
 class SQLServerSelectedComputerCancellationTests(
-    SelectedComputerCancellationContract, _NativeCancellationSetup, SQLServerRestoreFixture,
+    SelectedComputerCancellationContract,
+    _NativeCancellationSetup,
+    SQLServerRestoreFixture,
 ):
     fixture_type = SQLServerRestoreFixture

@@ -42,10 +42,15 @@ class SequentialAgentMemoryCurrentnessTests(unittest.TestCase):
         recall, observe = case._selections()
         selections = ((recall,), (observe,))
         claims = fixture._begin_sequential_memory_profile_caller_construction_pair(
-            outer_prebinding=outer, recall_selections=selections[0], observe_selections=selections[1],
+            outer_prebinding=outer,
+            recall_selections=selections[0],
+            observe_selections=selections[1],
         )
-        with patch.object(fixture.outer_module, "_resolve_sequential_outer_evidence",
-                          wraps=fixture.outer_module._resolve_sequential_outer_evidence) as resolve:
+        with patch.object(
+            fixture.outer_module,
+            "_resolve_sequential_outer_evidence",
+            wraps=fixture.outer_module._resolve_sequential_outer_evidence,
+        ) as resolve:
             for claim, selected in zip(claims, selections, strict=True):
                 claim._revalidate_construction_evidence(outer_prebinding=outer, selections=selected)
         self.assertEqual(resolve.call_count, 2)
@@ -54,7 +59,9 @@ class SequentialAgentMemoryCurrentnessTests(unittest.TestCase):
         try:
             object.__setattr__(requirement, "_digest", fixture._CHANGED_DIGEST)
             with self.assertRaises(fixture._MemoryProfileScopedCallerUnavailable):
-                claims[0]._revalidate_construction_evidence(outer_prebinding=outer, selections=selections[0])
+                claims[0]._revalidate_construction_evidence(
+                    outer_prebinding=outer, selections=selections[0]
+                )
         finally:
             object.__setattr__(requirement, "_digest", original)
 
@@ -62,7 +69,8 @@ class SequentialAgentMemoryCurrentnessTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as temporary,
             sequential_runtime_fixture(
-                Path(temporary), memory_mode="bound",
+                Path(temporary),
+                memory_mode="bound",
                 handler_source="def handle(request, context):\n    return {'schema_version': 1, 'output': []}\n",
             ) as arranged,
             patch(
@@ -72,7 +80,8 @@ class SequentialAgentMemoryCurrentnessTests(unittest.TestCase):
         ):
             with self.assertRaises(SequentialMemoryRecallUnavailable):
                 arranged.memory_owners.recall_owner.prepare_intent(
-                    parent_operation_id=str(uuid4()), storage_phase=None,
+                    parent_operation_id=str(uuid4()),
+                    storage_phase=None,
                 )
             observe.assert_not_called()
 
@@ -80,9 +89,12 @@ class SequentialAgentMemoryCurrentnessTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as temporary,
             sequential_runtime_fixture(
-                Path(temporary), memory_mode="bound",
-                handler_source=("def handle(request, context):\n"
-                                "    return {'schema_version': 1, 'output': []}\n"),
+                Path(temporary),
+                memory_mode="bound",
+                handler_source=(
+                    "def handle(request, context):\n"
+                    "    return {'schema_version': 1, 'output': []}\n"
+                ),
             ) as arranged,
         ):
             owner = arranged.memory_owners.recall_owner
@@ -90,8 +102,11 @@ class SequentialAgentMemoryCurrentnessTests(unittest.TestCase):
             with (
                 closing(RunStorage(metadata.storage_provider, metadata.history)) as storage,
                 closing(RunStorage(metadata.storage_provider, metadata.history)) as foreign,
-                patch.object(type(metadata.storage_provider), "phase_session",
-                             side_effect=AssertionError("local binding opened storage")),
+                patch.object(
+                    type(metadata.storage_provider),
+                    "phase_session",
+                    side_effect=AssertionError("local binding opened storage"),
+                ),
             ):
                 owner._bind_run_storage(storage)
                 owner._bind_run_storage(storage)
@@ -165,12 +180,9 @@ class SequentialAgentMemoryCurrentnessTests(unittest.TestCase):
                 snapshot = coordinator._plan_snapshot()
                 detached = snapshot._materialize()
                 self.assertEqual(detached.participants[0].selection, original_selection)
-                object.__setattr__(
-                    detached.participants[0], "selection", participant.selection
-                )
+                object.__setattr__(detached.participants[0], "selection", participant.selection)
                 self.assertEqual(
-                    coordinator._participant_snapshot(participant)
-                    ._materialize().selection,
+                    coordinator._participant_snapshot(participant)._materialize().selection,
                     original_selection,
                 )
                 with self.assertRaises(ValueError):

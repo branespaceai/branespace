@@ -38,16 +38,32 @@ _ABSENT = object()
 
 
 def _fields(owner, names):
-    return all((value := getattr_static(type(owner), name, _ABSENT)) is _ABSENT
-               or value is None or type(value) is MemberDescriptorType for name in names)
+    return all(
+        (value := getattr_static(type(owner), name, _ABSENT)) is _ABSENT
+        or value is None
+        or type(value) is MemberDescriptorType
+        for name in names
+    )
 
 
 def _readers(*classes):
     # Session read dispatch may be inherited; pin its original descriptors at
     # adapter definition, including the PostgreSQL relevance mixin.
-    return tuple((kind, tuple((name, value) for name, value in {
-        name: value for base in reversed(kind.__mro__) for name, value in vars(base).items()
-    }.items() if type(value) in (FunctionType, staticmethod, classmethod, property))) for kind in classes)
+    return tuple(
+        (
+            kind,
+            tuple(
+                (name, value)
+                for name, value in {
+                    name: value
+                    for base in reversed(kind.__mro__)
+                    for name, value in vars(base).items()
+                }.items()
+                if type(value) in (FunctionType, staticmethod, classmethod, property)
+            ),
+        )
+        for kind in classes
+    )
 
 
 class PendingReviewAdapter:
@@ -56,22 +72,46 @@ class PendingReviewAdapter:
     def __init__(self, dialect, session, transactions, runtime, grants, preparation, invocations):
         self.dialect = dialect
         self.readers = _readers(
-            session, transactions, runtime, grants, preparation, invocations,
+            session,
+            transactions,
+            runtime,
+            grants,
+            preparation,
+            invocations,
         )
         self.history = vars(invocations)["available_call_ordinal"].__globals__
         native = vars(grants)["get_current_set_with_event_revisions"].__globals__
-        self.rows = None if "PermissionRows" not in native else (
-            _readers(native["PermissionRows"])[0], native["SCOPED_KEYS"],
+        self.rows = (
+            None
+            if "PermissionRows" not in native
+            else (
+                _readers(native["PermissionRows"])[0],
+                native["SCOPED_KEYS"],
+            )
         )
 
     def original(self, session):
-        if not _original(session, self.readers[0]) or not _fields(session, (
-            "transactions", "runtime", "scoped_permissions", "preparation_changes",
-            "tool_invocations", "_connection", "_preparation_snapshot_active",
-        )):
+        if not _original(session, self.readers[0]) or not _fields(
+            session,
+            (
+                "transactions",
+                "runtime",
+                "scoped_permissions",
+                "preparation_changes",
+                "tool_invocations",
+                "_connection",
+                "_preparation_snapshot_active",
+            ),
+        ):
             return False
-        owners = (session, session.transactions, session.runtime, session.scoped_permissions,
-                  session.preparation_changes, session.tool_invocations)
+        owners = (
+            session,
+            session.transactions,
+            session.runtime,
+            session.scoped_permissions,
+            session.preparation_changes,
+            session.tool_invocations,
+        )
         if any(not _original(owner, pin) for owner, pin in zip(owners, self.readers, strict=True)):
             return False
         if any(not _fields(owner, ("_connection", "_transactions")) for owner in owners[1:]):
@@ -83,20 +123,27 @@ class PendingReviewAdapter:
             return False
         callback = vars(reader).get("_is_snapshot_active")
         original = dict(self.readers[0][1])["_preparation_snapshot_current"]
-        if (type(callback) is not MethodType or callback.__self__ is not session
-                or callback.__func__ is not original or type(session._preparation_snapshot_active) is not bool):
+        if (
+            type(callback) is not MethodType
+            or callback.__self__ is not session
+            or callback.__func__ is not original
+            or type(session._preparation_snapshot_active) is not bool
+        ):
             return False
         if self.rows is not None:
             store = session.scoped_permissions
             if not _fields(store, ("_rows",)):
                 return False
             rows = store._rows
-            if (not _original(rows, self.rows[0])
-                    or not _fields(rows, ("connection", "transactions", "keys", "table"))
-                    or rows.connection is not session._connection
-                    or rows.transactions is not session.transactions
-                    or rows.keys is not self.rows[1]
-                    or type(rows.table) is not str or rows.table != "scoped_permission_grants"):
+            if (
+                not _original(rows, self.rows[0])
+                or not _fields(rows, ("connection", "transactions", "keys", "table"))
+                or rows.connection is not session._connection
+                or rows.transactions is not session.transactions
+                or rows.keys is not self.rows[1]
+                or type(rows.table) is not str
+                or rows.table != "scoped_permission_grants"
+            ):
                 return False
         return _eligible(session.tool_invocations, self.history["_PENDING_HISTORY_READERS"])
 
@@ -106,26 +153,38 @@ class PendingReviewAdapter:
             yield None
             return
         phase = session.transactions._storage_phase
-        if (type(phase) is not StorageObservationPhase or phase.scope is not scope
-                or phase.session is not session or scope is not None and not fixed_writer_reads_excluded(session)):
+        if (
+            type(phase) is not StorageObservationPhase
+            or phase.scope is not scope
+            or phase.session is not session
+            or scope is not None
+            and not fixed_writer_reads_excluded(session)
+        ):
             yield None
             return
-        if (type(grants) is not tuple or not 1 <= len(grants) <= 16
-                or any(type(grant) is not ScopedPermissionGrant for grant in grants)
-                or len(set(grants)) != len(grants)
-                or any(type(cursor) is not ProfilePreparationChangeCursor
-                       for cursor in (profile_cursor, runtime_cursor))
-                or any(type(value) is not str for value in (job_id, run_id))):
+        if (
+            type(grants) is not tuple
+            or not 1 <= len(grants) <= 16
+            or any(type(grant) is not ScopedPermissionGrant for grant in grants)
+            or len(set(grants)) != len(grants)
+            or any(
+                type(cursor) is not ProfilePreparationChangeCursor
+                for cursor in (profile_cursor, runtime_cursor)
+            )
+            or any(type(value) is not str for value in (job_id, run_id))
+        ):
             raise ValueError("Pending review input selectors are invalid.")
         for cursor in (profile_cursor, runtime_cursor):
             if (cursor.store_id, cursor.history_id) != (
-                phase.observation.history.identity.store_id, phase.observation.history.history_id,
+                phase.observation.history.identity.store_id,
+                phase.observation.history.history_id,
             ):
                 raise ValueError("Pending review inputs belong to another history.")
         if getattr(phase, "_pending_review_inputs", None) is not None:
             raise TransactionScopeError("Pending review inputs cannot be reentered.")
-        program = _PendingReviewInputs(self, session, phase, job_id, run_id,
-                                       profile_cursor, runtime_cursor, grants)
+        program = _PendingReviewInputs(
+            self, session, phase, job_id, run_id, profile_cursor, runtime_cursor, grants
+        )
         phase._pending_review_inputs = program
         try:
             yield program
@@ -137,7 +196,9 @@ class PendingReviewAdapter:
 
 
 class _PendingReviewInputs:
-    def __init__(self, adapter, session, phase, job_id, run_id, profile_cursor, runtime_cursor, grants):
+    def __init__(
+        self, adapter, session, phase, job_id, run_id, profile_cursor, runtime_cursor, grants
+    ):
         self.adapter, self.session, self.phase = adapter, session, phase
         self.job_id, self.run_id, self.grants = job_id, run_id, grants
         self.frontiers = ((profile_cursor, False), (runtime_cursor, True))
@@ -146,15 +207,21 @@ class _PendingReviewInputs:
         self.binding, self.known = None, ()
         self.checkpoint = phase.checkpoint(phase.scope)
         self.history = _PendingHistoryInputs(
-            session.tool_invocations, phase, adapter.dialect,
-            adapter.history["_PENDING_HISTORY_READERS"], adapter.history["_PENDING_RESERVATIONS_QUERY"],
+            session.tool_invocations,
+            phase,
+            adapter.dialect,
+            adapter.history["_PENDING_HISTORY_READERS"],
+            adapter.history["_PENDING_RESERVATIONS_QUERY"],
             review=self,
         )
 
     def require(self):
-        if (self.closed or self.session.transactions._storage_phase is not self.phase
-                or getattr(self.phase, "_pending_review_inputs", None) is not self
-                or not self.adapter.original(self.session)):
+        if (
+            self.closed
+            or self.session.transactions._storage_phase is not self.phase
+            or getattr(self.phase, "_pending_review_inputs", None) is not self
+            or not self.adapter.original(self.session)
+        ):
             raise TransactionScopeError("Pending review inputs lost their original owner.")
         self.phase.require_scope(self.phase.scope)
         self.phase.require_read_unchanged(self.phase.scope, self.checkpoint)
@@ -178,17 +245,32 @@ class _PendingReviewInputs:
         self.require()
         if self.rows is not None:
             raise TransactionScopeError("Pending review metadata was already acquired.")
-        parts = tuple(preparation_frontier_part(
-            cursor, index, runtime_only=runtime_only, dialect=self.adapter.dialect, namespace="pending_review",
-        ) for index, (cursor, runtime_only) in enumerate(self.frontiers))
+        parts = tuple(
+            preparation_frontier_part(
+                cursor,
+                index,
+                runtime_only=runtime_only,
+                dialect=self.adapter.dialect,
+                namespace="pending_review",
+            )
+            for index, (cursor, runtime_only) in enumerate(self.frontiers)
+        )
         self.binding = _snapshot_bound(self.session.scoped_permissions)
-        scope, components = ((None, installed_fact_components(self.adapter.dialect))
-                             if self.binding is None else self.binding)
+        scope, components = (
+            (None, installed_fact_components(self.adapter.dialect))
+            if self.binding is None
+            else self.binding
+        )
         self.known = tuple(None if scope is None else scope.known(grant) for grant in self.grants)
         parts += grant_parts(components, self.grants, protected=scope is not None, known=self.known)
-        records = admitted_records(components, history=self.session._expected_history, parts=(*parts, *history_parts),
+        records = admitted_records(
+            components,
+            history=self.session._expected_history,
+            parts=(*parts, *history_parts),
             read=lambda sql, values: components.read(self.session._connection, sql, values),
-            maximum_rows=MAX_FACT_ROWS, independent_owners=True)
+            maximum_rows=MAX_FACT_ROWS,
+            independent_owners=True,
+        )
         admission, metadata, history = [], [], []
         for row in records:
             role = row["record_role"]
@@ -216,13 +298,22 @@ class _PendingReviewInputs:
         observation = components.storage_decode(self.admission_rows, **decode)
         for row in rows:
             if row["record_role"].startswith(prefix):
-                result.append({
-                    (key.replace(prefix, "confirmed_preparation_0_", 1) if key.startswith(prefix) else key):
-                    (value.replace(prefix, "confirmed_preparation_0_", 1)
-                     if key == "record_role" else value)
-                    for key, value in row.items()
-                    if key.startswith(prefix) or key in ("record_role", "record_key", "record_position")
-                })
+                result.append(
+                    {
+                        (
+                            key.replace(prefix, "confirmed_preparation_0_", 1)
+                            if key.startswith(prefix)
+                            else key
+                        ): (
+                            value.replace(prefix, "confirmed_preparation_0_", 1)
+                            if key == "record_role"
+                            else value
+                        )
+                        for key, value in row.items()
+                        if key.startswith(prefix)
+                        or key in ("record_role", "record_key", "record_position")
+                    }
+                )
         return observation, tuple(result)
 
     def grant_set(self, store, grants, dialect):
@@ -232,12 +323,16 @@ class _PendingReviewInputs:
         if any(grant not in self.grants for grant in grants):
             return NotImplemented
         rows = self._metadata()
-        scope, components = (None, installed_fact_components(dialect)) if self.binding is None else self.binding
+        scope, components = (
+            (None, installed_fact_components(dialect)) if self.binding is None else self.binding
+        )
         result = []
         for grant in grants:
             index = self.grants.index(grant)
             selected = selected_grant_rows(rows, index)
-            result.append(decode_grant(selected, grant, components, scope=scope, known=self.known[index]))
+            result.append(
+                decode_grant(selected, grant, components, scope=scope, known=self.known[index])
+            )
         return tuple(result)
 
 
@@ -264,7 +359,11 @@ def frontier_inputs(reader, cursor, runtime_only, decode):
     if reader is None:
         return NotImplemented
     program = for_reader(reader)
-    return NotImplemented if program is None else program.frontier(reader, cursor, runtime_only, decode)
+    return (
+        NotImplemented
+        if program is None
+        else program.frontier(reader, cursor, runtime_only, decode)
+    )
 
 
 def parent_input(store, kind, identity):

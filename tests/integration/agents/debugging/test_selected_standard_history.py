@@ -65,8 +65,14 @@ class SelectedStandardDebuggerContract(SelectedStandardAgentFixture):
             links.append(True)
             return lineage(owner, *args, **kwargs)
 
-        with (patch.object(SequentialModelMoveFacts, "append_model_inference_terminal_in_current_transaction", settle),
-              patch.object(ContextJournal, "record_model_use_in_session", linked)):
+        with (
+            patch.object(
+                SequentialModelMoveFacts,
+                "append_model_inference_terminal_in_current_transaction",
+                settle,
+            ),
+            patch.object(ContextJournal, "record_model_use_in_session", linked),
+        ):
             result, model, _ = self.execute_model()
         self.assertEqual(result.state, "succeeded", result)
         self.assertEqual(model.server.retention_calls, 1)
@@ -106,8 +112,14 @@ class SelectedStandardDebuggerContract(SelectedStandardAgentFixture):
                 attempts.append(operation)
                 raise TransactionCommitOutcomeUnknownError("lost model settlement acknowledgement")
 
-        with (patch.object(RunStorage, "write", lost_ack),
-              patch.object(SequentialModelMoveFacts, "append_model_inference_terminal_in_current_transaction", settle)):
+        with (
+            patch.object(RunStorage, "write", lost_ack),
+            patch.object(
+                SequentialModelMoveFacts,
+                "append_model_inference_terminal_in_current_transaction",
+                settle,
+            ),
+        ):
             result, model, _ = self.execute_model()
         self.assertEqual(result.state, "outcome_unknown", result)
         self.assertEqual(model.server.retention_calls, 0)
@@ -116,7 +128,8 @@ class SelectedStandardDebuggerContract(SelectedStandardAgentFixture):
 
     def execute_model(self):
         with patch.object(
-            model_facts, "_invoke_typed_model_inference_provider",
+            model_facts,
+            "_invoke_typed_model_inference_provider",
             wraps=model_facts._invoke_typed_model_inference_provider,
         ) as invoke:
             result = self.execute_standard()
@@ -125,10 +138,13 @@ class SelectedStandardDebuggerContract(SelectedStandardAgentFixture):
 
     def assert_model_settlement(self, result, *, committed):
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+
             def child_events(kind):
                 return tuple(
-                    event for event in reader.events.list_events_by_type(event_types=(kind,))
-                    if event.payload["caller_plugin_id"] == self.standard.document.agent_provider_plugin_id
+                    event
+                    for event in reader.events.list_events_by_type(event_types=(kind,))
+                    if event.payload["caller_plugin_id"]
+                    == self.standard.document.agent_provider_plugin_id
                 )
 
             starts = child_events(MODEL_INVOCATION_STARTED_EVENT_TYPE)
@@ -138,15 +154,18 @@ class SelectedStandardDebuggerContract(SelectedStandardAgentFixture):
             self.assertEqual(len(terminal), int(committed))
             self.assertEqual(len(uses), int(committed))
             (move,) = (
-                move for move in reader.runtime.list_moves_for_run(result.run_id)
+                move
+                for move in reader.runtime.list_moves_for_run(result.run_id)
                 if move.move_type == AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE
             )
             self.assertIs(move.state, MoveState.COMPLETED if committed else MoveState.RUNNING)
             if committed:
                 self.assertEqual(uses[0].payload["terminal_event_id"], terminal[0].id)
                 links = reader.relations.read_adjacency_window(
-                    anchor_target_type="event", anchor_target_id=terminal[0].id,
-                    relation_type=GENERATION_MODEL_INPUT, limit=2,
+                    anchor_target_type="event",
+                    anchor_target_id=terminal[0].id,
+                    relation_type=GENERATION_MODEL_INPUT,
+                    limit=2,
                 )
                 self.assertEqual(len(links), 1)
 
@@ -242,9 +261,13 @@ class _NativeStandardFixture:
         return self.native.provider()
 
 
-class MySQLStandardDebuggerTests(_NativeStandardFixture, SelectedStandardDebuggerContract, MySQLRestoreFixture):
+class MySQLStandardDebuggerTests(
+    _NativeStandardFixture, SelectedStandardDebuggerContract, MySQLRestoreFixture
+):
     fixture_type = MySQLRestoreFixture
 
 
-class OracleStandardDebuggerTests(_NativeStandardFixture, SelectedStandardDebuggerContract, OracleRestoreFixture):
+class OracleStandardDebuggerTests(
+    _NativeStandardFixture, SelectedStandardDebuggerContract, OracleRestoreFixture
+):
     fixture_type = OracleRestoreFixture

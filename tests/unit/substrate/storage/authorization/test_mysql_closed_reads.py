@@ -25,9 +25,16 @@ class MySQLSingleMemoryProgramTests(unittest.TestCase):
         self.components = FactComponents("mysql")
         self.connection = SimpleNamespace(thread_id=Mock(return_value=7))
         self.destination = SimpleNamespace(database="selected", user="runtime", account_host="%")
-        self.record = dict(single_connection=7, single_database="selected",
-            single_principal="runtime@%", single_roles="NONE", single_autocommit=1,
-            single_isolation="REPEATABLE-READ", single_maintenance=None, payload="raw")
+        self.record = dict(
+            single_connection=7,
+            single_database="selected",
+            single_principal="runtime@%",
+            single_roles="NONE",
+            single_autocommit=1,
+            single_isolation="REPEATABLE-READ",
+            single_maintenance=None,
+            payload="raw",
+        )
         self.components.read = Mock(return_value=(self.record,))
 
     def program(self):
@@ -37,8 +44,10 @@ class MySQLSingleMemoryProgramTests(unittest.TestCase):
 
     def test_one_program_keeps_context_in_same_result_and_cannot_dispatch_twice(self):
         program = self.program()
-        self.assertEqual(program.read(self.connection, "WITH fixed AS (SELECT 1) SELECT * FROM fixed", {}),
-            ({"payload": "raw"},))
+        self.assertEqual(
+            program.read(self.connection, "WITH fixed AS (SELECT 1) SELECT * FROM fixed", {}),
+            ({"payload": "raw"},),
+        )
         statement = self.components.read.call_args.args[1]
         self.assertTrue(statement.startswith("SELECT fact.*, CONNECTION_ID()"))
         self.assertIn("IS_USED_LOCK", statement)
@@ -88,13 +97,22 @@ class MySQLSingleMemoryProgramTests(unittest.TestCase):
         from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
         del self.components.read
-        with (patch.object(self.components.statements, "rows",
-                return_value=(self.record,) * (MAX_FACT_ROWS + 1)),
-                self.assertRaises(ValueError)):
+        with (
+            patch.object(
+                self.components.statements,
+                "rows",
+                return_value=(self.record,) * (MAX_FACT_ROWS + 1),
+            ),
+            self.assertRaises(ValueError),
+        ):
             self.program().read(self.connection, "SELECT 1", {})
-        with (patch("branespace.data_layer.mysql.runtime.privileges.rows",
-                return_value=({"grant": "GRANT `role`@`%` TO `runtime`@`%`"},)),
-                self.assertRaises(CoreStorageUnavailable)):
+        with (
+            patch(
+                "branespace.data_layer.mysql.runtime.privileges.rows",
+                return_value=({"grant": "GRANT `role`@`%` TO `runtime`@`%`"},),
+            ),
+            self.assertRaises(CoreStorageUnavailable),
+        ):
             tuple(_grants(self.connection))
 
     def test_only_exact_selected_owner_routes_and_failure_never_falls_back(self):
@@ -111,25 +129,40 @@ class MySQLSingleMemoryProgramTests(unittest.TestCase):
         identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "0" * 64)
         revision = CoreStorageRevision(identity, 1, "1" * 64, identity.bootstrap_digest)
         resources = object.__new__(MySQLRuntimeConnections)
-        selected = MySQLConversationProofProvider(self.destination, identity.store_id,
-            expected_revision=revision, resources=resources)
+        selected = MySQLConversationProofProvider(
+            self.destination, identity.store_id, expected_revision=revision, resources=resources
+        )
         fallback = Mock(return_value="generic")
-        with patch("branespace.data_layer.agent_custody.memory_currentness.read."
-                "acquire_memory_participant_facts", fallback), patch.object(
-                    memory_reads, "acquire", side_effect=TransactionScopeError("closed failure")) as fixed:
+        with (
+            patch(
+                "branespace.data_layer.agent_custody.memory_currentness.read."
+                "acquire_memory_participant_facts",
+                fallback,
+            ),
+            patch.object(
+                memory_reads, "acquire", side_effect=TransactionScopeError("closed failure")
+            ) as fixed,
+        ):
             with self.assertRaises(TransactionScopeError):
                 selected.memory_participant_facts(object())
             fixed.assert_called_once()
             fallback.assert_not_called()
-            for options in ({"resources": None}, {"resources": object()}, {"expected_revision": None}):
+            for options in (
+                {"resources": None},
+                {"resources": object()},
+                {"expected_revision": None},
+            ):
                 from dataclasses import replace
 
                 candidate = replace(selected, **options)
                 self.assertEqual(candidate.memory_participant_facts(object()), "generic")
+
             class CustomProvider(MySQLConversationProofProvider):
                 pass
-            custom = CustomProvider(self.destination, identity.store_id,
-                expected_revision=revision, resources=resources)
+
+            custom = CustomProvider(
+                self.destination, identity.store_id, expected_revision=revision, resources=resources
+            )
             self.assertEqual(custom.memory_participant_facts(object()), "generic")
             self.assertEqual(fallback.call_count, 4)
 

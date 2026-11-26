@@ -46,10 +46,18 @@ class SelectedViewFixture:
             return result
         with personal_storage_maintenance(self.home.resolve()) as custody:
             prepare_record_schema_under_maintenance(
-                home=self.home, plugin_id=plugin_id, plugin_source_roots=roots, custody=custody,
+                home=self.home,
+                plugin_id=plugin_id,
+                plugin_source_roots=roots,
+                custody=custody,
             )
-        return activate_plugin(home=self.home, plugin_id=plugin_id, plugin_source_roots=roots,
-            command_origin="local.cli", storage_provider=self.provider)
+        return activate_plugin(
+            home=self.home,
+            plugin_id=plugin_id,
+            plugin_source_roots=roots,
+            command_origin="local.cli",
+            storage_provider=self.provider,
+        )
 
     def postgres_setup(self):
         persistence.PostgreSQLConversationStorageTests.setUp(self)

@@ -238,14 +238,16 @@ class RemoteToolDecisionTests(unittest.TestCase):
             self.remote._wake.signal("observation_retry")
             return wait(version, deadline)
 
-        with (self.phone(after=lambda: fail_next.__setitem__(0, True)),
-              patch.object(self.remote, "require_current", side_effect=require),
-              patch.object(self.remote._wake, "wait", side_effect=wake) as parked):
+        with (
+            self.phone(after=lambda: fail_next.__setitem__(0, True)),
+            patch.object(self.remote, "require_current", side_effect=require),
+            patch.object(self.remote._wake, "wait", side_effect=wake) as parked,
+        ):
             approved = self.approve()
         self.assertEqual(approved.payload["state"], "approved")
         self.assertEqual(len(self.texts), 1)
         self.assertEqual(parked.call_count, 1)
-        self.assertIn("read", observed[observed.index("failed") + 1:])
+        self.assertIn("read", observed[observed.index("failed") + 1 :])
 
     def test_exact_phone_reply_consumes_original_approval_for_one_real_tool_call(self):
         with self.phone():

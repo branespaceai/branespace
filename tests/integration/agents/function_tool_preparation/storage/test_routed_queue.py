@@ -194,18 +194,27 @@ class RefusedPromptWriterContract:
         self.assertIsNotNone(before)
         wakes = []
         self.addCleanup(changes.subscribe(lambda: wakes.append(True)))
-        observed = self.enterContext(PreparationObservations(
-            provider=self.storage, history=self.history, require_local=lambda: None,
-        ))
+        observed = self.enterContext(
+            PreparationObservations(
+                provider=self.storage,
+                history=self.history,
+                require_local=lambda: None,
+            )
+        )
 
         def poll():
-            with (self.storage.phase_session(wait_for_locks=False) as owner,
-                  self.assertRaises(TransactionAdmissionBusy),
-                  owner.admitted_transaction(defer_unstarted=True)):
+            with (
+                self.storage.phase_session(wait_for_locks=False) as owner,
+                self.assertRaises(TransactionAdmissionBusy),
+                owner.admitted_transaction(defer_unstarted=True),
+            ):
                 self.fail("A refused queue poll entered its write body")
 
-        with (ThreadPoolExecutor(max_workers=1) as workers, self.storage.phase_session() as owner,
-              owner.admitted_transaction() as (session, _, _)):
+        with (
+            ThreadPoolExecutor(max_workers=1) as workers,
+            self.storage.phase_session() as owner,
+            owner.admitted_transaction() as (session, _, _),
+        ):
             head = session.events.head_sequence()
 
             def read_history():
@@ -214,12 +223,21 @@ class RefusedPromptWriterContract:
                 self.assertEqual(wakes, [])
                 return session.events.head_sequence()
 
-            self.assertEqual(observed.read_in_session(
-                session, ("history", "refused-queue-writer"), read_history, dependency="history",
-            ), head)
+            self.assertEqual(
+                observed.read_in_session(
+                    session,
+                    ("history", "refused-queue-writer"),
+                    read_history,
+                    dependency="history",
+                ),
+                head,
+            )
         self.assertFalse(changes.current(before, publishing=True))
         self.assertTrue(changes.current(changes.capture(()), publishing=True))
-        with self.storage.phase_session() as owner, owner.admitted_transaction(defer_unstarted=True):
+        with (
+            self.storage.phase_session() as owner,
+            owner.admitted_transaction(defer_unstarted=True),
+        ):
             pass
 
 
@@ -230,34 +248,58 @@ class SQLiteRefusedWriterTests(RefusedPromptWriterContract, unittest.TestCase):
         selected = select_core_storage(home)
         self.addCleanup(selected.close)
         self.storage = selected.conversation_storage()
-        with self.storage.phase_session(readonly=True) as owner, owner.admitted_read() as (_, history):
+        with (
+            self.storage.phase_session(readonly=True) as owner,
+            owner.admitted_read() as (_, history),
+        ):
             self.history = history
 
 
-class PostgreSQLRefusedWriterTests(RefusedPromptWriterContract, selected_records.SelectedPostgreSQLRecordFixture):
+class PostgreSQLRefusedWriterTests(
+    RefusedPromptWriterContract, selected_records.SelectedPostgreSQLRecordFixture
+):
     pass
 
 
-class MySQLRefusedWriterTests(RefusedPromptWriterContract, selected_records.SelectedMySQLRecordFixture):
+class MySQLRefusedWriterTests(
+    RefusedPromptWriterContract, selected_records.SelectedMySQLRecordFixture
+):
     pass
 
 
-class OracleRefusedWriterTests(RefusedPromptWriterContract, selected_records.SelectedOracleRecordFixture):
+class OracleRefusedWriterTests(
+    RefusedPromptWriterContract, selected_records.SelectedOracleRecordFixture
+):
     def test_selected_writer_enters_once_and_releases_the_native_row_at_rollback(self):
         from branespace.data_layer.oracle.database.locks import begin_selected_writer
         from tests.support.agents.performance.timer import StageTimer
 
         timer = StageTimer()
         timer.watch(begin_selected_writer, kind="count", label="selected_entry")
-        with (timer, self.assertRaisesRegex(ValueError, "rollback selected writer"),
-              self.storage.phase_session() as owner, owner.admitted_transaction() as (session, _, _)):
+        with (
+            timer,
+            self.assertRaisesRegex(ValueError, "rollback selected writer"),
+            self.storage.phase_session() as owner,
+            owner.admitted_transaction() as (session, _, _),
+        ):
             self.assertTrue(session._connection.transaction_in_progress)
             raise ValueError("rollback selected writer")
-        self.assertEqual(sum(call["calls"] for call in timer.snapshot()["calls"]
-                             if call["boundary"] == "selected_entry"), 1)
-        with self.storage.phase_session() as owner, owner.admitted_transaction(defer_unstarted=True):
+        self.assertEqual(
+            sum(
+                call["calls"]
+                for call in timer.snapshot()["calls"]
+                if call["boundary"] == "selected_entry"
+            ),
+            1,
+        )
+        with (
+            self.storage.phase_session() as owner,
+            owner.admitted_transaction(defer_unstarted=True),
+        ):
             pass
 
 
-class SQLServerRefusedWriterTests(RefusedPromptWriterContract, selected_records.SelectedSQLServerRecordFixture):
+class SQLServerRefusedWriterTests(
+    RefusedPromptWriterContract, selected_records.SelectedSQLServerRecordFixture
+):
     pass

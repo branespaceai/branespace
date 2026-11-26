@@ -48,7 +48,11 @@ class OwnershipObservationContract:
         self.initialize()
 
     def delete_projection(self, session, resource_id):
-        table = "[__core__].[resource_ownerships]" if self.dialect == "sqlserver" else "resource_ownerships"
+        table = (
+            "[__core__].[resource_ownerships]"
+            if self.dialect == "sqlserver"
+            else "resource_ownerships"
+        )
         bind = ":resource_id" if self.dialect in ("sqlite", "oracle") else "%(resource_id)s"
         sql = f"DELETE FROM {table} WHERE resource_id={bind}"
         if self.dialect in ("sqlite", "postgresql"):
@@ -65,7 +69,9 @@ class OwnershipObservationContract:
             store = session.personal_inputs.bound(self.principal, scope)
             self.assertEqual(store._recovery_owner(turn.conversation_id), self.principal)
             bind = ":event" if self.dialect in ("sqlite", "oracle") else "%(event)s"
-            sql = f"SELECT {recovery_locator(self.dialect)} AS candidate FROM events WHERE id={bind}"
+            sql = (
+                f"SELECT {recovery_locator(self.dialect)} AS candidate FROM events WHERE id={bind}"
+            )
             if self.dialect in ("sqlite", "postgresql"):
                 row = session._connection.execute(sql, {"event": original.id}).fetchone()
             else:
@@ -73,8 +79,12 @@ class OwnershipObservationContract:
                 row = module.row(session._connection, sql, {"event": original.id})
             self.assertEqual(row["candidate"], turn.conversation_id)
         for shape in ("duplicate", "second_resource", "extra_resource_after_null", "reordered"):
-            with (self.subTest(shape=shape), self.assertRaises(_RollbackFixture),
-                  self.storage.session() as session, session.transaction() as scope):
+            with (
+                self.subTest(shape=shape),
+                self.assertRaises(_RollbackFixture),
+                self.storage.session() as session,
+                session.transaction() as scope,
+            ):
                 payload = to_json_compatible(original.payload)
                 payload["relation_id"] = str(uuid4())
                 resource = dict(payload["participants"][0])
@@ -86,10 +96,16 @@ class OwnershipObservationContract:
                     payload["participants"].extend((None, resource))
                 elif shape == "reordered":
                     payload["participants"].reverse()
-                session.events.append(event_type=original.event_type, source=original.source,
-                    actor_id=original.actor_id, payload=payload)
+                session.events.append(
+                    event_type=original.event_type,
+                    source=original.source,
+                    actor_id=original.actor_id,
+                    payload=payload,
+                )
                 with self.assertRaises(PendingInputConflict):
-                    session.personal_inputs.bound(self.principal, scope)._recovery_owner(turn.conversation_id)
+                    session.personal_inputs.bound(self.principal, scope)._recovery_owner(
+                        turn.conversation_id
+                    )
                 raise _RollbackFixture
 
     def test_scalar_ownership_acquires_projection_and_canonical_graph_together(self):
@@ -98,27 +114,36 @@ class OwnershipObservationContract:
             history = session.history.current()
             expected = session.ownership.get_owned(turn.conversation_id, self.principal)
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-        with (self.storage.phase_session(readonly=True, expected_history=history) as owner,
-              owner.admitted_read() as (session, _)):
+        with (
+            self.storage.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             with meter.enabled(), meter.measure("scalar_owner"):
                 actual = session.ownership.get_owned(
-                    turn.conversation_id, self.principal, brane_type="core.conversation",
+                    turn.conversation_id,
+                    self.principal,
+                    brane_type="core.conversation",
                 )
             self.assertEqual(actual, expected)
             resource = session.ownership._require_ownership_fact(actual)
             self.assertEqual(resource, session.branes.get_brane(turn.conversation_id))
             self.assertIsNone(session.ownership.get_owned(str(uuid4()), self.principal))
-            self.assertIsNone(session.ownership.get_owned(
-                turn.conversation_id, PrincipalScope(str(uuid4()), str(uuid4())),
-            ))
+            self.assertIsNone(
+                session.ownership.get_owned(
+                    turn.conversation_id,
+                    PrincipalScope(str(uuid4()), str(uuid4())),
+                )
+            )
             # Model a missing canonical brane without disabling native foreign
             # keys: the projection must still reach the original refusal path.
             module = import_module(type(session.ownership).__module__)
             query = module._OWNED_RESOURCE_QUERY
             omitted = query.replace("n.id=o.resource_id", "n.id=o.resource_id AND 1=0")
             self.assertNotEqual(omitted, query)
-            with (patch.object(module, "_OWNED_RESOURCE_QUERY", omitted),
-                  self.assertRaises(ResourceAuthorityError)):
+            with (
+                patch.object(module, "_OWNED_RESOURCE_QUERY", omitted),
+                self.assertRaises(ResourceAuthorityError),
+            ):
                 session.ownership._get_owned(turn.conversation_id, self.principal)
         report = meter.report()
         self.assertTrue(report["valid"])
@@ -130,24 +155,37 @@ class OwnershipObservationContract:
         turn = self.create()
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             history = session.history.current()
-        with (self.storage.phase_session(readonly=True, expected_history=history) as owner,
-              owner.admitted_read() as (session, _)):
+        with (
+            self.storage.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             phase = session.transactions._storage_phase
             with patch.object(phase, "checkpoint", wraps=phase.checkpoint) as checked:
                 expected = session.ownership.get_owned_many((turn.conversation_id,), self.principal)
                 self.assertEqual(len(expected), 1)
                 checked.assert_not_called()
-                with patch.object(session.ownership, "_require_ownership_facts",
-                                  wraps=session.ownership._require_ownership_facts):
+                with patch.object(
+                    session.ownership,
+                    "_require_ownership_facts",
+                    wraps=session.ownership._require_ownership_facts,
+                ):
                     self.assertEqual(
-                        session.ownership.get_owned_many((turn.conversation_id,), self.principal), expected)
+                        session.ownership.get_owned_many((turn.conversation_id,), self.principal),
+                        expected,
+                    )
                 self.assertEqual(checked.call_count, 2)
                 if self.dialect in ("oracle", "mysql", "sqlserver"):
-                    native = import_module(f"branespace.data_layer.{self.dialect}.database.statements")
+                    native = import_module(
+                        f"branespace.data_layer.{self.dialect}.database.statements"
+                    )
                     checked.reset_mock()
                     with patch.object(native, "rows", wraps=native.rows):
-                        self.assertEqual(session.ownership.get_owned_many(
-                            (turn.conversation_id,), self.principal), expected)
+                        self.assertEqual(
+                            session.ownership.get_owned_many(
+                                (turn.conversation_id,), self.principal
+                            ),
+                            expected,
+                        )
                     self.assertEqual(checked.call_count, 2)
 
     def test_private_session_reuses_only_its_unchanged_visit(self):
@@ -156,8 +194,10 @@ class OwnershipObservationContract:
             history = session.history.current()
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
         for _ in range(2):
-            with (self.storage.phase_session(readonly=True, expected_history=history) as owner,
-                  owner.admitted_read() as (session, _)):
+            with (
+                self.storage.phase_session(readonly=True, expected_history=history) as owner,
+                owner.admitted_read() as (session, _),
+            ):
                 store = session.conversations
                 first = store.get_private_session(turn.conversation_id, self.principal)
                 self.assertIsNotNone(first)
@@ -169,11 +209,18 @@ class OwnershipObservationContract:
                 self.assertIsNone(store.get_private_session(str(uuid4()), self.principal))
                 with self.assertRaises(ResourceAuthorityError):
                     store.get_private_session(
-                        turn.conversation_id, PrincipalScope(str(uuid4()), str(uuid4())),
+                        turn.conversation_id,
+                        PrincipalScope(str(uuid4()), str(uuid4())),
                     )
         report = meter.report()
         self.assertTrue(report["valid"])
-        self.assertEqual(report["windows"].get("unchanged_private_session", {}).get("product", {}).get("execute", 0), 0)
+        self.assertEqual(
+            report["windows"]
+            .get("unchanged_private_session", {})
+            .get("product", {})
+            .get("execute", 0),
+            0,
+        )
 
     def test_private_session_substituted_record_and_ownership_validators_refuse_first_read(self):
         from branespace.kernel.domain.agents.sessions import session_turns
@@ -182,22 +229,38 @@ class OwnershipObservationContract:
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             history = session.history.current()
         for target_name, method in (
-            ('metadata', '_get_private_session'), ('metadata', '_private_record'),
-            ('ownership', 'require_private_scope'), ('ownership', '_require_ownership_fact'),
-            ('ownership', '_require_ownership_records'), ('record', '__post_init__'),
-            ('validator', 'validate_uuid'), ('identity', 'read'),
+            ("metadata", "_get_private_session"),
+            ("metadata", "_private_record"),
+            ("ownership", "require_private_scope"),
+            ("ownership", "_require_ownership_fact"),
+            ("ownership", "_require_ownership_records"),
+            ("record", "__post_init__"),
+            ("validator", "validate_uuid"),
+            ("identity", "read"),
         ):
-            with (self.subTest(target=target_name, method=method),
-                  self.storage.phase_session(readonly=True, expected_history=history) as owner,
-                  owner.admitted_read() as (session, _)):
+            with (
+                self.subTest(target=target_name, method=method),
+                self.storage.phase_session(readonly=True, expected_history=history) as owner,
+                owner.admitted_read() as (session, _),
+            ):
                 store = session.conversations
-                self.assertIsNotNone(store.get_private_session(turn.conversation_id, self.principal))
-                target = {'metadata': store, 'ownership': store._ownership,
-                          'record': session_turns.AgentSessionRecord, 'validator': session_turns,
-                          'identity': store._ownership._local_identity}[target_name]
+                self.assertIsNotNone(
+                    store.get_private_session(turn.conversation_id, self.principal)
+                )
+                target = {
+                    "metadata": store,
+                    "ownership": store._ownership,
+                    "record": session_turns.AgentSessionRecord,
+                    "validator": session_turns,
+                    "identity": store._ownership._local_identity,
+                }[target_name]
                 released = []
-                with (patch.object(target, method, side_effect=ResourceAuthorityError('substituted')) as changed,
-                      self.assertRaisesRegex(ResourceAuthorityError, 'substituted')):
+                with (
+                    patch.object(
+                        target, method, side_effect=ResourceAuthorityError("substituted")
+                    ) as changed,
+                    self.assertRaisesRegex(ResourceAuthorityError, "substituted"),
+                ):
                     released.append(store.get_private_session(turn.conversation_id, self.principal))
                 self.assertEqual(released, [])
                 changed.assert_called_once()
@@ -206,21 +269,33 @@ class OwnershipObservationContract:
         turn = self.create()
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             history = session.history.current()
-        with (self.assertRaises(TransactionScopeError),
-              self.storage.phase_session(expected_history=history) as owner,
-              owner.admitted_transaction() as (session, _, _)):
-            self.assertIsNotNone(session.conversations.get_private_session(turn.conversation_id, self.principal))
+        with (
+            self.assertRaises(TransactionScopeError),
+            self.storage.phase_session(expected_history=history) as owner,
+            owner.admitted_transaction() as (session, _, _),
+        ):
+            self.assertIsNotNone(
+                session.conversations.get_private_session(turn.conversation_id, self.principal)
+            )
             self.delete_projection(session, turn.conversation_id)
             # A fixed read may keep its entry facts until the next native
             # checkpoint. No value crosses the phase's checked exit.
-        with (self.storage.phase_session(readonly=True, expected_history=history) as owner,
-              owner.admitted_read() as (session, _)):
-            self.assertIsNotNone(session.conversations.get_private_session(turn.conversation_id, self.principal))
+        with (
+            self.storage.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
+            self.assertIsNotNone(
+                session.conversations.get_private_session(turn.conversation_id, self.principal)
+            )
         with self.storage.session() as session, session.transaction():
             self.delete_projection(session, turn.conversation_id)
-        with (self.storage.phase_session(readonly=True, expected_history=history) as owner,
-              owner.admitted_read() as (session, _)):
-            self.assertIsNone(session.conversations.get_private_session(turn.conversation_id, self.principal))
+        with (
+            self.storage.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
+            self.assertIsNone(
+                session.conversations.get_private_session(turn.conversation_id, self.principal)
+            )
 
     def test_exact_ownership_set_preserves_alignment_and_original_native_owner(self):
         turns = (self.create(), self.create())
@@ -230,46 +305,84 @@ class OwnershipObservationContract:
             history = session.history.current()
             foreign_connection, foreign_transactions = session._connection, session.transactions
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-        with (self.storage.phase_session(readonly=True, expected_history=history) as owner,
-                owner.admitted_read() as (session, _)):
+        with (
+            self.storage.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             store = session.ownership
             with meter.enabled(), meter.measure("pure_selectors"):
                 self.assertEqual(store.get_owned_many((), self.principal), ())
-                for value in ([identities[0]], identities * 2, (True,), tuple(str(uuid4()) for _ in range(101))):
+                for value in (
+                    [identities[0]],
+                    identities * 2,
+                    (True,),
+                    tuple(str(uuid4()) for _ in range(101)),
+                ):
                     with self.assertRaises(ResourceAuthorityError):
                         store.get_owned_many(value, self.principal)
-                for attribute, value in (("_connection", foreign_connection),
-                                         ("_transactions", foreign_transactions)):
-                    with patch.object(store, attribute, value), self.assertRaises(TransactionScopeError):
+                for attribute, value in (
+                    ("_connection", foreign_connection),
+                    ("_transactions", foreign_transactions),
+                ):
+                    with (
+                        patch.object(store, attribute, value),
+                        self.assertRaises(TransactionScopeError),
+                    ):
                         store.get_owned_many(identities, self.principal)
             missing = str(uuid4())
             selected = (identities[1], missing, identities[0])
             expected = tuple(store.get_owned(identity, self.principal) for identity in selected)
             self.assertEqual(store.get_owned_many(selected, self.principal), expected)
-            self.assertEqual(store.get_owned_many(selected, PrincipalScope(str(uuid4()), str(uuid4()))), (None,) * 3)
+            self.assertEqual(
+                store.get_owned_many(selected, PrincipalScope(str(uuid4()), str(uuid4()))),
+                (None,) * 3,
+            )
             exclusions = import_module(f"branespace.data_layer.{self.dialect}.runtime.exclusions")
-            with patch.object(exclusions, "excluded_conversation_ids", return_value=(identities[1],)):
-                self.assertEqual(store.get_owned_many(selected, self.principal), (None, None, expected[2]))
+            with patch.object(
+                exclusions, "excluded_conversation_ids", return_value=(identities[1],)
+            ):
+                self.assertEqual(
+                    store.get_owned_many(selected, self.principal), (None, None, expected[2])
+                )
         self.assertTrue(meter.report()["valid"])
-        self.assertEqual(meter.report()["windows"].get("pure_selectors", {}).get("product", {}).get("execute", 0), 0)
+        self.assertEqual(
+            meter.report()["windows"]
+            .get("pure_selectors", {})
+            .get("product", {})
+            .get("execute", 0),
+            0,
+        )
 
-        with (self.assertRaises(TransactionScopeError),
-                self.storage.phase_session(expected_history=history) as owner,
-                owner.admitted_transaction() as (session, _, _)):
+        with (
+            self.assertRaises(TransactionScopeError),
+            self.storage.phase_session(expected_history=history) as owner,
+            owner.admitted_transaction() as (session, _, _),
+        ):
             store = session.ownership
             original = store._require_ownership_facts
+
             def mutate_after_graph(facts):
                 original(facts)
-                session.events.append(event_type="fixture.ownership.set.unowned", source="fixture.test",
-                    actor_id="fixture.actor", payload={"schema_version": 1})
+                session.events.append(
+                    event_type="fixture.ownership.set.unowned",
+                    source="fixture.test",
+                    actor_id="fixture.actor",
+                    payload={"schema_version": 1},
+                )
+
             with patch.object(store, "_require_ownership_facts", mutate_after_graph):
                 store.get_owned_many(identities, self.principal)
         with self.storage.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(session.events.list_events_by_type(
-                event_types=("fixture.ownership.set.unowned",)), ())
+            self.assertEqual(
+                session.events.list_events_by_type(event_types=("fixture.ownership.set.unowned",)),
+                (),
+            )
 
-        with (self.assertRaises(_RollbackFixture), self.storage.session() as session,
-                session.transaction()):
+        with (
+            self.assertRaises(_RollbackFixture),
+            self.storage.session() as session,
+            session.transaction(),
+        ):
             table = "[__core__].[branes]" if self.dialect == "sqlserver" else "branes"
             bind = ":resource_id" if self.dialect in ("sqlite", "oracle") else "%(resource_id)s"
             sql = f"UPDATE {table} SET brane_type='fixture.other' WHERE id={bind}"
@@ -277,7 +390,8 @@ class OwnershipObservationContract:
                 session._connection.execute(sql, {"resource_id": identities[1]}).close()
             else:
                 import_module(f"branespace.data_layer.{self.dialect}.database.statements").execute(
-                    session._connection, sql, {"resource_id": identities[1]})
+                    session._connection, sql, {"resource_id": identities[1]}
+                )
             with self.assertRaises(ResourceAuthorityError):
                 session.ownership.get_owned_many(identities, self.principal)
             raise _RollbackFixture
@@ -288,38 +402,82 @@ class OwnershipObservationContract:
 
         turn, other = self.create(), self.create()
         with self.storage.session() as session, session.transaction() as scope:
-            graph = BraneRegistryService(branes=session.branes, relations=session.relations,
-                                         events=session.events, transactions=session.transactions)
+            graph = BraneRegistryService(
+                branes=session.branes,
+                relations=session.relations,
+                events=session.events,
+                transactions=session.transactions,
+            )
             unrelated = graph.create_relation_in_current_transaction(
-                scope=scope, relation_type="fixture.unrelated",
-                participants=(RelationParticipant("resource", "brane", turn.conversation_id, 1),
-                              RelationParticipant("other", "brane", self.principal.principal_id, 2)),
+                scope=scope,
+                relation_type="fixture.unrelated",
+                participants=(
+                    RelationParticipant("resource", "brane", turn.conversation_id, 1),
+                    RelationParticipant("other", "brane", self.principal.principal_id, 2),
+                ),
                 actor_id="fixture.actor",
             )
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             ownership = session.ownership.get_owned(turn.conversation_id, self.principal)
             foreign = session.ownership.get_owned(other.conversation_id, self.principal)
-        bind = (lambda name: ":" + name) if self.dialect in ("sqlite", "oracle") else (
-            lambda name: f"%({name})s"
+        bind = (
+            (lambda name: ":" + name)
+            if self.dialect in ("sqlite", "oracle")
+            else (lambda name: f"%({name})s")
         )
+
         def table(name):
             return f"[__core__].[{name}]" if self.dialect == "sqlserver" else name
+
         cases = (
-            ("resource_ownerships", "UPDATE {table} SET ownership_relation_id=" + bind("value")
-             + " WHERE resource_id=" + bind("id"), turn.conversation_id, unrelated.id),
-            ("resource_ownerships", "UPDATE {table} SET source_event_id=" + bind("value")
-             + " WHERE resource_id=" + bind("id"), turn.conversation_id, unrelated.source_event_id),
-            ("branes", "UPDATE {table} SET source_event_id=" + bind("value")
-             + " WHERE id=" + bind("id"), turn.conversation_id, foreign.source_event_id),
-            ("relation_participants", "DELETE FROM {table} WHERE relation_id=" + bind("id")
-             + " AND role='owner'", ownership.ownership_relation_id, None),
-            ("relation_participants", "UPDATE {table} SET target_id=" + bind("value")
-             + " WHERE relation_id=" + bind("id") + " AND role='resource'",
-             foreign.ownership_relation_id, turn.conversation_id),
+            (
+                "resource_ownerships",
+                "UPDATE {table} SET ownership_relation_id="
+                + bind("value")
+                + " WHERE resource_id="
+                + bind("id"),
+                turn.conversation_id,
+                unrelated.id,
+            ),
+            (
+                "resource_ownerships",
+                "UPDATE {table} SET source_event_id="
+                + bind("value")
+                + " WHERE resource_id="
+                + bind("id"),
+                turn.conversation_id,
+                unrelated.source_event_id,
+            ),
+            (
+                "branes",
+                "UPDATE {table} SET source_event_id=" + bind("value") + " WHERE id=" + bind("id"),
+                turn.conversation_id,
+                foreign.source_event_id,
+            ),
+            (
+                "relation_participants",
+                "DELETE FROM {table} WHERE relation_id=" + bind("id") + " AND role='owner'",
+                ownership.ownership_relation_id,
+                None,
+            ),
+            (
+                "relation_participants",
+                "UPDATE {table} SET target_id="
+                + bind("value")
+                + " WHERE relation_id="
+                + bind("id")
+                + " AND role='resource'",
+                foreign.ownership_relation_id,
+                turn.conversation_id,
+            ),
         )
         for name, query, identity, value in cases:
-            with (self.subTest(table=name, query=query), self.assertRaises(_RollbackFixture),
-                  self.storage.session() as session, session.transaction()):
+            with (
+                self.subTest(table=name, query=query),
+                self.assertRaises(_RollbackFixture),
+                self.storage.session() as session,
+                session.transaction(),
+            ):
                 sql = query.format(table=table(name))
                 parameters = {"id": identity}
                 if value is not None:
@@ -327,8 +485,12 @@ class OwnershipObservationContract:
                 if self.dialect in ("sqlite", "postgresql"):
                     session._connection.execute(sql, parameters).close()
                 else:
-                    import_module(f"branespace.data_layer.{self.dialect}.database.statements").execute(
-                        session._connection, sql, parameters,
+                    import_module(
+                        f"branespace.data_layer.{self.dialect}.database.statements"
+                    ).execute(
+                        session._connection,
+                        sql,
+                        parameters,
                     )
                 with self.assertRaises(ResourceAuthorityError):
                     session.ownership.get_owned(turn.conversation_id, self.principal)
@@ -338,29 +500,43 @@ class OwnershipObservationContract:
         turn = self.create()
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             history = session.history.current()
-        with (self.assertRaises(TransactionScopeError),
-              self.storage.phase_session(expected_history=history) as owner,
-              owner.admitted_transaction() as (session, _, _)):
+        with (
+            self.assertRaises(TransactionScopeError),
+            self.storage.phase_session(expected_history=history) as owner,
+            owner.admitted_transaction() as (session, _, _),
+        ):
             store = session.ownership
             original = store._require_ownership_records
+
             def mutate(ownership, records):
                 resource = original(ownership, records)
-                session.events.append(event_type="fixture.ownership.scalar.unowned", source="fixture.test",
-                                      actor_id="fixture.actor", payload={"schema_version": 1})
+                session.events.append(
+                    event_type="fixture.ownership.scalar.unowned",
+                    source="fixture.test",
+                    actor_id="fixture.actor",
+                    payload={"schema_version": 1},
+                )
                 return resource
+
             with patch.object(store, "_require_ownership_records", mutate):
                 store.get_owned(turn.conversation_id, self.principal)
         with self.storage.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(session.events.list_events_by_type(
-                event_types=("fixture.ownership.scalar.unowned",)), ())
+            self.assertEqual(
+                session.events.list_events_by_type(
+                    event_types=("fixture.ownership.scalar.unowned",)
+                ),
+                (),
+            )
 
     def test_detached_ownership_is_not_reused_by_writers_or_later_read_phases(self):
         turn = self.create()
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             history = session.history.current()
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-        with (self.storage.phase_session(readonly=True, expected_history=history) as owner,
-                owner.admitted_read() as (session, _)):
+        with (
+            self.storage.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             first = session.ownership.get_owned(turn.conversation_id, self.principal)
             self.assertIsNotNone(first)
             expected_event = first.source_event_id
@@ -371,29 +547,39 @@ class OwnershipObservationContract:
             self.assertIsNot(again, first)
             foreign = PrincipalScope(str(uuid4()), str(uuid4()))
             self.assertIsNone(session.ownership.get_owned(turn.conversation_id, foreign))
+
             class SimilarString(str):
                 pass
+
             with self.assertRaises(ResourceAuthorityError):
                 session.ownership.get_owned(SimilarString(turn.conversation_id), self.principal)
         report = meter.report()
         self.assertTrue(report["valid"])
-        self.assertEqual(report["windows"].get("same_phase", {}).get("product", {}).get("execute", 0), 0)
+        self.assertEqual(
+            report["windows"].get("same_phase", {}).get("product", {}).get("execute", 0), 0
+        )
 
-        with (self.assertRaises(TransactionScopeError),
-                self.storage.phase_session(expected_history=history) as owner,
-                owner.admitted_transaction() as (session, _, _)):
+        with (
+            self.assertRaises(TransactionScopeError),
+            self.storage.phase_session(expected_history=history) as owner,
+            owner.admitted_transaction() as (session, _, _),
+        ):
             self.assertIsNotNone(session.ownership.get_owned(turn.conversation_id, self.principal))
             self.delete_projection(session, turn.conversation_id)
             # Fixed getters borrow this read segment. The next callback/exit
             # checkpoint rejects an unowned mutation before any value releases.
             session.transactions._storage_phase.finish()
-        with (self.storage.phase_session(readonly=True, expected_history=history) as owner,
-                owner.admitted_read() as (session, _)):
+        with (
+            self.storage.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             self.assertIsNotNone(session.ownership.get_owned(turn.conversation_id, self.principal))
         with self.storage.session() as session, session.transaction():
             self.delete_projection(session, turn.conversation_id)
-        with (self.storage.phase_session(readonly=True, expected_history=history) as owner,
-                owner.admitted_read() as (session, _)):
+        with (
+            self.storage.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             self.assertIsNone(session.ownership.get_owned(turn.conversation_id, self.principal))
 
     def test_owned_type_uses_the_same_canonical_graph_and_rejects_projection_tamper(self):
@@ -401,16 +587,22 @@ class OwnershipObservationContract:
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             history = session.history.current()
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-        with (self.storage.phase_session(readonly=True, expected_history=history) as owner,
-                owner.admitted_read() as (session, _)):
+        with (
+            self.storage.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             untyped = session.ownership.get_owned(turn.conversation_id, self.principal)
             with meter.enabled(), meter.measure("typed_after_untyped"):
                 typed = session.ownership.get_owned(
-                    turn.conversation_id, self.principal, brane_type="core.conversation",
+                    turn.conversation_id,
+                    self.principal,
+                    brane_type="core.conversation",
                 )
                 with self.assertRaises(ResourceAuthorityError):
                     session.ownership.get_owned(
-                        turn.conversation_id, self.principal, brane_type="fixture.other",
+                        turn.conversation_id,
+                        self.principal,
+                        brane_type="fixture.other",
                     )
                 again = session.ownership.get_owned(turn.conversation_id, self.principal)
             self.assertEqual(typed, untyped)
@@ -419,10 +611,15 @@ class OwnershipObservationContract:
                 session.ownership.get_owned(turn.conversation_id, self.principal, brane_type=True)
         report = meter.report()
         self.assertTrue(report["valid"])
-        self.assertEqual(report["windows"].get("typed_after_untyped", {}).get("product", {}).get("execute", 0), 0)
+        self.assertEqual(
+            report["windows"].get("typed_after_untyped", {}).get("product", {}).get("execute", 0), 0
+        )
 
-        with (self.assertRaises(_RollbackFixture), self.storage.session() as session,
-                session.transaction()):
+        with (
+            self.assertRaises(_RollbackFixture),
+            self.storage.session() as session,
+            session.transaction(),
+        ):
             table = "[__core__].[branes]" if self.dialect == "sqlserver" else "branes"
             bind = ":resource_id" if self.dialect in ("sqlite", "oracle") else "%(resource_id)s"
             sql = f"UPDATE {table} SET brane_type='fixture.other' WHERE id={bind}"
@@ -434,14 +631,23 @@ class OwnershipObservationContract:
             # Matching an unchecked projection type cannot bypass its creation event.
             with self.assertRaises(ResourceAuthorityError):
                 session.ownership.get_owned(
-                    turn.conversation_id, self.principal, brane_type="fixture.other",
+                    turn.conversation_id,
+                    self.principal,
+                    brane_type="fixture.other",
                 )
             raise _RollbackFixture
-        with (self.storage.phase_session(readonly=True, expected_history=history) as owner,
-                owner.admitted_read() as (session, _)):
-            self.assertEqual(session.ownership.get_owned(
-                turn.conversation_id, self.principal, brane_type="core.conversation",
-            ), untyped)
+        with (
+            self.storage.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
+            self.assertEqual(
+                session.ownership.get_owned(
+                    turn.conversation_id,
+                    self.principal,
+                    brane_type="core.conversation",
+                ),
+                untyped,
+            )
 
 
 class SQLiteOwnershipObservationTests(OwnershipObservationContract, TestCase):
@@ -477,8 +683,12 @@ class SQLiteOwnershipObservationTests(OwnershipObservationContract, TestCase):
                 for _ in range(count):
                     payload["relation_id"] = str(uuid4())
                     payload["participants"][0]["target_id"] = str(uuid4())
-                    session.events.append(event_type=original.event_type, source=original.source,
-                        actor_id=original.actor_id, payload=payload)
+                    session.events.append(
+                        event_type=original.event_type,
+                        source=original.source,
+                        actor_id=original.actor_id,
+                        payload=payload,
+                    )
                 if count == 100:
                     before = measure()
             after = measure()
@@ -510,8 +720,13 @@ class OracleOwnershipObservationTests(OwnershipObservationContract, OracleRestor
             store = session.personal_inputs.bound(self.principal, scope)
             self.assertEqual(store._recovery_owner(turn.conversation_id), self.principal)
             session.ownership.get_owned(turn.conversation_id, self.principal)
-            sql, values = statement(private_ownership_parts(turn.conversation_id,
-                dialect="oracle", ownership_columns=_FACT_COLUMNS), dialect="oracle", maximum_rows=20)
+            sql, values = statement(
+                private_ownership_parts(
+                    turn.conversation_id, dialect="oracle", ownership_columns=_FACT_COLUMNS
+                ),
+                dialect="oracle",
+                maximum_rows=20,
+            )
             self.assertTrue(rows(session._connection, sql, values))
         with self.native.admin() as connection, connection.cursor() as cursor:
             cursor.execute(
@@ -519,33 +734,55 @@ class OracleOwnershipObservationTests(OwnershipObservationContract, OracleRestor
                 "ON p.sql_id=s.sql_id AND p.child_number=s.child_number "
                 "WHERE s.parsing_schema_name=:owner AND (s.sql_text LIKE :recovery "
                 "OR s.sql_text LIKE :scalar OR s.sql_text LIKE :private)",
-                owner=self.operator.namespace, recovery="SELECT /*+ INDEX(events events_ownership_resource)%",
-                scalar="WITH ownership_candidates AS (%", private="WITH iv_ownership AS (%",
+                owner=self.operator.namespace,
+                recovery="SELECT /*+ INDEX(events events_ownership_resource)%",
+                scalar="WITH ownership_candidates AS (%",
+                private="WITH iv_ownership AS (%",
             )
             plan = cursor.fetchall()
         self.assertTrue(any(name == "EVENTS_OWNERSHIP_RESOURCE" for _, _, name in plan), plan)
-        self.assertFalse(any("FULL" in (options or "") and name in {
-            "EVENTS", "BRANES", "RELATIONS", "EVENTS_OWNERSHIP_RESOURCE", "RELATION_PARTICIPANTS_TARGET_IDX"
-        } for _, options, name in plan), plan)
+        self.assertFalse(
+            any(
+                "FULL" in (options or "")
+                and name
+                in {
+                    "EVENTS",
+                    "BRANES",
+                    "RELATIONS",
+                    "EVENTS_OWNERSHIP_RESOURCE",
+                    "RELATION_PARTICIPANTS_TARGET_IDX",
+                }
+                for _, options, name in plan
+            ),
+            plan,
+        )
 
     def test_bounded_ownership_batch_seeks_graph_rows(self):
         turns = (self.create(), self.create())
         with self.storage.session(readonly=True) as session, session.read_snapshot():
-            owners = tuple(session.ownership.get_owned(turn.conversation_id, self.principal)
-                           for turn in turns)
+            owners = tuple(
+                session.ownership.get_owned(turn.conversation_id, self.principal) for turn in turns
+            )
             session.ownership._require_ownership_facts(owners)
         with self.native.admin() as connection, connection.cursor() as cursor:
             cursor.execute(
                 "SELECT p.operation,p.options,p.object_name FROM v$sql s JOIN v$sql_plan p "
                 "ON p.sql_id=s.sql_id AND p.child_number=s.child_number "
                 "WHERE s.parsing_schema_name=:owner AND s.sql_text LIKE :prefix",
-                owner=self.operator.namespace, prefix="WITH wanted AS (%",
+                owner=self.operator.namespace,
+                prefix="WITH wanted AS (%",
             )
             plan = cursor.fetchall()
         self.assertTrue(plan)
-        self.assertFalse(any(operation == "TABLE ACCESS" and options == "FULL"
-                             and name in {"BRANES", "EVENTS", "RELATIONS"}
-                             for operation, options, name in plan), plan)
+        self.assertFalse(
+            any(
+                operation == "TABLE ACCESS"
+                and options == "FULL"
+                and name in {"BRANES", "EVENTS", "RELATIONS"}
+                for operation, options, name in plan
+            ),
+            plan,
+        )
 
 
 class SQLServerOwnershipObservationTests(OwnershipObservationContract, SQLServerRestoreFixture):
@@ -563,7 +800,9 @@ class PhysicalSchemaContract:
             return
         prefix = f"branespace.data_layer.{engine}.database."
         with ExitStack() as stack:
-            connection = stack.enter_context(import_module(prefix + "connection").open_connection(self.operator))
+            connection = stack.enter_context(
+                import_module(prefix + "connection").open_connection(self.operator)
+            )
             if engine == "postgresql":
                 schema = import_module(prefix + "schema")
                 stack.enter_context(schema._initialization_lock(connection, self.runtime.namespace))
@@ -575,22 +814,32 @@ class PhysicalSchemaContract:
             lock = import_module(prefix + "locks").session_lock
             for purpose in ("initialization", "managed:barrier"):
                 stack.enter_context(lock(connection, namespace, purpose))
-            table = "[__core__].core_schema_current" if engine == "sqlserver" else "core_schema_current"
-            import_module(prefix + "statements").execute(connection, f"UPDATE {table} SET revision=revision+1")
+            table = (
+                "[__core__].core_schema_current" if engine == "sqlserver" else "core_schema_current"
+            )
+            import_module(prefix + "statements").execute(
+                connection, f"UPDATE {table} SET revision=revision+1"
+            )
             if engine == "oracle":
                 connection.commit()
 
     def test_foreign_revision_retires_the_ordinary_lease_and_reaches_joined_admission(self):
-        slot = {"mysql": "resources", "sqlserver": "connections"}.get(self.record_engine, "connection_owner")
+        slot = {"mysql": "resources", "sqlserver": "connections"}.get(
+            self.record_engine, "connection_owner"
+        )
         owner = getattr(self.storage, slot)
-        with patch.object(owner, "require_structure_revision", wraps=owner.require_structure_revision) as checked:
+        with patch.object(
+            owner, "require_structure_revision", wraps=owner.require_structure_revision
+        ) as checked:
             with self.storage.session(readonly=True) as session:
                 original_history = session.admitted_history
             previous = checked.call_args.args[1]
             self.assertIs(type(previous), int)
             self.advance_foreign_revision()
-            with (self.assertRaises((TransactionScopeError, CoreStorageUnavailable)),
-                  self.storage.session(readonly=True)):
+            with (
+                self.assertRaises((TransactionScopeError, CoreStorageUnavailable)),
+                self.storage.session(readonly=True),
+            ):
                 self.fail("The consumer received the old physical profile")
             self.assertEqual(checked.call_args.args[1], previous + 1)
             with self.storage.session(readonly=True) as session:

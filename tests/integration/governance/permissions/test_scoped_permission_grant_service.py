@@ -94,34 +94,54 @@ class ScopedPermissionGrantServiceTests(unittest.TestCase):
     def check_prior_status(self, canonical):
         store = FakeScopedPermissionGrantStore()
         events, transactions = FakeEventAppender(), FakeTransactionManager()
-        service = ScopedPermissionGrantService(grants=store, events=events, transactions=transactions)
+        service = ScopedPermissionGrantService(
+            grants=store, events=events, transactions=transactions
+        )
         grant = ScopedPermissionGrant(
-            "core.agent", "model.infer", RiskClass.HIGH, "model.infer.authority_scope.v1",
+            "core.agent",
+            "model.infer",
+            RiskClass.HIGH,
+            "model.infer.authority_scope.v1",
             scoped_authority_scope_digest(SCOPE),
         )
         request = ScopedPermissionGrantRequest(grant, SCOPE)
         get = store.get
         with (
             patch.object(store, "get", wraps=get) as projected,
-            patch.object(store, "get_current_with_event_revision", create=True,
-                         side_effect=lambda **key: (get(**key), None)) as verified,
+            patch.object(
+                store,
+                "get_current_with_event_revision",
+                create=True,
+                side_effect=lambda **key: (get(**key), None),
+            ) as verified,
             transactions.transaction() as scope,
         ):
+
             def apply():
                 return service.grant_with_prior_status_in_current_transaction(
-                    scope=scope, request=request, actor_id=None, verify_event_revision=canonical,
+                    scope=scope,
+                    request=request,
+                    actor_id=None,
+                    verify_event_revision=canonical,
                 )
 
             record, prior = apply()
             self.assertIsNone(prior)
             self.assertEqual(apply(), (record, ScopedPermissionGrantStatus.ACTIVE))
-            store.revoke(caller_plugin_id=grant.caller_plugin_id, capability_name=grant.capability_name,
-                         risk_class=grant.risk_class, authority_scope_schema_id=grant.authority_scope_schema_id,
-                         authority_scope_digest=grant.authority_scope_digest, revoked_by=None)
+            store.revoke(
+                caller_plugin_id=grant.caller_plugin_id,
+                capability_name=grant.capability_name,
+                risk_class=grant.risk_class,
+                authority_scope_schema_id=grant.authority_scope_schema_id,
+                authority_scope_digest=grant.authority_scope_digest,
+                revoked_by=None,
+            )
             reactivated, prior = apply()
             self.assertIs(reactivated.status, ScopedPermissionGrantStatus.ACTIVE)
             self.assertIs(prior, ScopedPermissionGrantStatus.REVOKED)
-            self.assertEqual((verified.call_count, projected.call_count), (3, 0) if canonical else (0, 3))
+            self.assertEqual(
+                (verified.call_count, projected.call_count), (3, 0) if canonical else (0, 3)
+            )
             self.assertEqual(len(events.appended), 2)
 
     def test_grant_many_ensures_active_leaf_and_history_in_one_transaction(self) -> None:

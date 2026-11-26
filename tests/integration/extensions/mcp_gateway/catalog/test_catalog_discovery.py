@@ -51,7 +51,9 @@ class CatalogDiscoveryTests(unittest.TestCase):
             self.addCleanup(self.temp.cleanup)
             self.root = Path(self.temp.name).resolve()
             self.runtime, handlers = load_gateway(
-                self.root, include_sources=True, include_catalog_caller=True,
+                self.root,
+                include_sources=True,
+                include_catalog_caller=True,
             )
             self.gateway = handlers["mcp.catalog.read"].__wrapped__.__globals__
             self.http = self.gateway["http"]
@@ -65,7 +67,8 @@ class CatalogDiscoveryTests(unittest.TestCase):
         self.addCleanup(lambda: asyncio.run(self.mounted.stop()))
         self.authority = RemoteCatalogAuthority(
             storage_provider=sqlite_storage_provider(
-                self.home, expected_history=self.runtime._publication_metadata.history,
+                self.home,
+                expected_history=self.runtime._publication_metadata.history,
             ),
             home=self.home,
             plugin_source_roots=self.roots,
@@ -128,8 +131,9 @@ class CatalogDiscoveryTests(unittest.TestCase):
             # including the six-argument call used by the Oracle driver.
             native = ("127.0.0.1", 1521, socket.AF_UNSPEC, socket.SOCK_STREAM, 0, 0)
             self.assertEqual(socket.getaddrinfo(*native), database_dns(*native))
-            self.assertEqual(self.http.socket.getaddrinfo("mcp.example", 443),
-                             public_dns("mcp.example", 443))
+            self.assertEqual(
+                self.http.socket.getaddrinfo("mcp.example", 443), public_dns("mcp.example", 443)
+            )
             result = self.discover()
         self.assertEqual(result.status, "observed", result)
         self.assertEqual(result.dispatch_status, "started")
@@ -237,23 +241,41 @@ home = Path(sys.argv[1])
 disable_connection(home=home, connection_id=sys.argv[2], command_origin="local.cli",
                    storage_provider=sqlite_storage_provider(home))
 """
-                    subprocess.run([sys.executable, "-c", script, str(self.home),
-                                    self.connection.connection_id], check=True, capture_output=True,
-                                   text=True, timeout=20)
+                    subprocess.run(
+                        [
+                            sys.executable,
+                            "-c",
+                            script,
+                            str(self.home),
+                            self.connection.connection_id,
+                        ],
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                        timeout=20,
+                    )
                 else:
-                    disable_connection(home=self.home, connection_id=self.connection.connection_id,
+                    disable_connection(
+                        home=self.home,
+                        connection_id=self.connection.connection_id,
                         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        storage_provider=sqlite_storage_provider(self.home))
+                        storage_provider=sqlite_storage_provider(self.home),
+                    )
             return original(current_method, **fields)
 
-        with (patch.object(self.discovery, "_write", write),
-              fault_server(self.http, lambda body, _: reply(body, {"tools": [tool()]})) as requests):
+        with (
+            patch.object(self.discovery, "_write", write),
+            fault_server(self.http, lambda body, _: reply(body, {"tools": [tool()]})) as requests,
+        ):
             result = self.discover()
         self.assertEqual(changes, [method])
         self.assertNotEqual(result.status, "observed")
         self.assertIsNone(result.response)
         self.assertEqual(len(requests), 0 if method == "mark_dispatch_started" else 1)
-        self.assertEqual(result.dispatch_status, "not_started" if method == "mark_dispatch_started" else "started")
+        self.assertEqual(
+            result.dispatch_status,
+            "not_started" if method == "mark_dispatch_started" else "started",
+        )
 
     def test_dispatch_writer_rechecks_a_local_connection_change(self):
         self._disable_at_catalog_writer("mark_dispatch_started", foreign=False)

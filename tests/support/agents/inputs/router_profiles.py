@@ -180,7 +180,10 @@ class RouterProfileContract:
                 )
             with self.assertRaises(ValueError), session.transaction():
                 event = session.events.append(
-                    event_type="fixture.unrelated", source="test", actor_id=None, payload={},
+                    event_type="fixture.unrelated",
+                    source="test",
+                    actor_id=None,
+                    payload={},
                 )
                 self.native_update(
                     session,

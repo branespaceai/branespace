@@ -52,6 +52,7 @@ class StructuredContentStore(Protocol):
     ) -> bytes | None:
         """Exact referenced content; None means it exceeds the caller's bound."""
         ...
+
     def inspect_reference(
         self, *, brane_id: str, schema_id: str, object_id: ObjectId
     ) -> StoredObject:

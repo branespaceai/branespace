@@ -62,7 +62,8 @@ class ComputerArtifactApprovalPresenter:
         self._owner, self._thread = owner, current_thread()
         self._condition = Condition()
         self._wake = ReviewWake(
-            self._condition, changes=getattr(owner._storage.provider, "local_changes", None),
+            self._condition,
+            changes=getattr(owner._storage.provider, "local_changes", None),
         )
         self._wake.observe_retirement(owner._presenters, owner._presenter_id)
         self._snapshot = ComputerArtifactApprovalSnapshot(0, "idle", None)
@@ -179,7 +180,9 @@ class ComputerArtifactApprovalPresenter:
             while True:
                 observed = self._wake.version()
                 try:
-                    snapshot = self._owner._active(lambda: self._read(after_revision), preliminary=True)
+                    snapshot = self._owner._active(
+                        lambda: self._read(after_revision), preliminary=True
+                    )
                 except ComputerArtifactApprovalUnavailable:
                     with self._condition:
                         if not admitted or self._closed_receipt is None:

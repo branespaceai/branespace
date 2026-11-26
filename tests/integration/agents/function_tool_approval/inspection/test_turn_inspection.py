@@ -80,20 +80,23 @@ class FunctionToolTurnInspectionTests(unittest.TestCase):
     def launch_turn(self, **options):
         # The public conversation owner publishes the worker's actual outcome.
         # Do not synthesize a terminal turn around an unrelated fixture Run.
-        with patch.object(remote_launch, "execute_function_tool_cli_launch",
-                          execute_function_tool_cli_turn):
+        with patch.object(
+            remote_launch, "execute_function_tool_cli_launch", execute_function_tool_cli_turn
+        ):
             self.turn, seen = self.f.launch_remote(**options)
         return seen
 
     def test_terminal_uncertain_turn_classifies_only_its_unclosed_dispatch(self):
-        seen = self.launch_turn(response=lambda body, _: reply(body, {"isError": True, "content": []}))
+        seen = self.launch_turn(
+            response=lambda body, _: reply(body, {"isError": True, "content": []})
+        )
         self.assertEqual(len(seen), 1)
         self.assertEqual(len(self.f.source.requests()), 1)
         self.assertIs(self.turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
-        binding, = self.f.profile.record.document.function_tool_bindings.bindings
+        (binding,) = self.f.profile.record.document.function_tool_bindings.bindings
         self.assertEqual(
             self.turn.reason,
-            f'“{binding.payload["public_name"]}” returned an error. Branespace stopped because '
+            f"“{binding.payload['public_name']}” returned an error. Branespace stopped because "
             "the service may have completed part of the request. Review tool activity before trying again.",
         )
         with self.f.reopen().session(readonly=True) as reader, reader.read_snapshot():
@@ -126,8 +129,10 @@ class FunctionToolTurnInspectionTests(unittest.TestCase):
         self.require_corrupt_turn_copies_rejected()
 
     def test_prior_success_is_preserved_when_another_tool_loses_its_response(self):
-        catalog = [tool("docs_lookup") | {"title": "Docs Lookup"},
-                   tool("spec_lookup") | {"title": "Spec Lookup"}]
+        catalog = [
+            tool("docs_lookup") | {"title": "Docs Lookup"},
+            tool("spec_lookup") | {"title": "Spec Lookup"},
+        ]
         calls = []
 
         def respond(body, _headers):
@@ -135,13 +140,16 @@ class FunctionToolTurnInspectionTests(unittest.TestCase):
             if len(calls) == 2:
                 return None, None, None, []
             _, second = self.f.profile.record.document.function_tool_bindings.bindings
-            self.f.source.set_response({
-                "schema_version": 1, "response_kind": "tool_proposal",
-                "proposal": {
-                    "tool_alias": second.definition.payload["tool_alias"],
-                    "arguments_json": '{"message":"second lookup"}',
-                },
-            })
+            self.f.source.set_response(
+                {
+                    "schema_version": 1,
+                    "response_kind": "tool_proposal",
+                    "proposal": {
+                        "tool_alias": second.definition.payload["tool_alias"],
+                        "arguments_json": '{"message":"second lookup"}',
+                    },
+                }
+            )
             return reply(body, {"content": [{"type": "text", "text": "fixture lookup result"}]})
 
         self.launch_turn(response=respond, catalog_tools=catalog, expected_reviews=2)
@@ -152,9 +160,11 @@ class FunctionToolTurnInspectionTests(unittest.TestCase):
         self.assertNotIn(first.payload["public_name"], self.turn.reason)
         self.assertIn("couldn’t confirm the result", self.turn.reason)
         page = self.read_receipts()
-        receipt, = page["items"]
-        self.assertEqual((receipt["display_name"], receipt["settlement"]),
-                         (first.payload["public_name"], "succeeded"))
+        (receipt,) = page["items"]
+        self.assertEqual(
+            (receipt["display_name"], receipt["settlement"]),
+            (first.payload["public_name"], "succeeded"),
+        )
         self.assertEqual((page["known_attempt_count"], page["known_unsuccessful_count"]), (1, 0))
         self.assertEqual(len(self.f.source.requests()), 2)
         self.assertIsNone(self.turn.output_message_id)
@@ -164,8 +174,9 @@ class FunctionToolTurnInspectionTests(unittest.TestCase):
         denied = []
 
         def deny_network(executor, **options):
-            with patch.object(executor._network, "require_current",
-                              side_effect=RemoteNetworkPolicyUnavailable) as check:
+            with patch.object(
+                executor._network, "require_current", side_effect=RemoteNetworkPolicyUnavailable
+            ) as check:
                 result = invoke(executor, **options)
             check.assert_called()
             denied.append(True)
@@ -179,7 +190,9 @@ class FunctionToolTurnInspectionTests(unittest.TestCase):
         self.assertEqual(len(self.f.source.requests()), 2)
         self.assertIs(self.turn.state, AgentSessionTurnState.COMPLETED)
         result = inspect_function_tool_run(
-            storage_provider=self.f.reopen(), home=self.f.home, job_id=self.turn.job_id,
+            storage_provider=self.f.reopen(),
+            home=self.f.home,
+            job_id=self.turn.job_id,
         )
         self.assertEqual(result["classification"], "completed")
         page = self.read_receipts(page_limit=1)
@@ -303,8 +316,10 @@ print(canonical_json_bytes({'run': run, 'page': page}).decode())
                 home = Path(directory)
                 path = database_path(home)
                 path.parent.mkdir(parents=True, exist_ok=True)
-                with (closing(connect_existing_database(database_path(self.f.home))) as original,
-                      closing(sqlite3.connect(path)) as target):
+                with (
+                    closing(connect_existing_database(database_path(self.f.home))) as original,
+                    closing(sqlite3.connect(path)) as target,
+                ):
                     target.row_factory = sqlite3.Row
                     original.backup(target)
                     if kind == "run_mismatch":
@@ -341,7 +356,6 @@ print(canonical_json_bytes({'run': run, 'page': page}).decode())
                     FunctionToolReceiptsUnavailable, "^function_tool_turn_receipts_unavailable$"
                 ):
                     self.read_receipts(home=home, storage_provider=provider)
-
 
 
 def queued_and_running_turn(

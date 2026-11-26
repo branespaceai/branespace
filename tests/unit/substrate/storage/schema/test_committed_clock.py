@@ -36,7 +36,11 @@ class SQLiteCommittedClockTests(unittest.TestCase):
         self.writer.commit()
         after = self.reader.execute("PRAGMA main.data_version").fetchone()[0]
         self.assertGreater(after, before)
-        for sql in ("PRAGMA data_version=1", "PRAGMA schema_version=1", "PRAGMA writable_schema=ON"):
+        for sql in (
+            "PRAGMA data_version=1",
+            "PRAGMA schema_version=1",
+            "PRAGMA writable_schema=ON",
+        ):
             with self.subTest(sql=sql), self.assertRaises(sqlite3.DatabaseError):
                 self.reader.execute(sql)
 
@@ -55,7 +59,9 @@ class SQLiteCommittedClockTests(unittest.TestCase):
     def test_physical_audit_rejects_missing_and_replaced_clock_trigger(self):
         self.assertTrue(change_tracking_eligible(self.reader))
         name = trigger_name("events", "INSERT")
-        original = self.writer.execute("SELECT sql FROM sqlite_master WHERE name=?", (name,)).fetchone()[0]
+        original = self.writer.execute(
+            "SELECT sql FROM sqlite_master WHERE name=?", (name,)
+        ).fetchone()[0]
         self.writer.execute(f'DROP TRIGGER "{name}"')
         self.assertFalse(change_tracking_eligible(self.reader))
         self.writer.execute(f'CREATE TRIGGER "{name}" BEFORE INSERT ON events BEGIN SELECT 1; END')
@@ -70,10 +76,19 @@ class SQLiteCommittedClockTests(unittest.TestCase):
         from branespace.data_layer.transactions.phase import StorageObservationPhase
 
         unit = SQLiteUnitOfWork(self.reader)
-        session = SimpleNamespace(transactions=unit, _connection=self.reader,
-            _fact_components=FactComponents("sqlite"), require_coherent_read=lambda: None)
-        phase = StorageObservationPhase(session=session, scope=None, observation=None,
-            observe=lambda: self.reader.total_changes, active=lambda: True)
+        session = SimpleNamespace(
+            transactions=unit,
+            _connection=self.reader,
+            _fact_components=FactComponents("sqlite"),
+            require_coherent_read=lambda: None,
+        )
+        phase = StorageObservationPhase(
+            session=session,
+            scope=None,
+            observation=None,
+            observe=lambda: self.reader.total_changes,
+            active=lambda: True,
+        )
         unit._storage_phase = phase
         self.addCleanup(phase.close)
         return session, phase
@@ -86,8 +101,10 @@ class SQLiteCommittedClockTests(unittest.TestCase):
         self.reader.set_trace_callback(statements.append)
         first = read_committed_revision(session, dialect="sqlite")
         self.assertEqual(read_committed_revision(session, dialect="sqlite"), first)
+
         def counter_reads():
             return sum("JOIN core_storage_changes c" in sql for sql in statements)
+
         self.assertEqual(counter_reads(), 1)
         with patch.object(phase, "_observe", wraps=phase._observe) as native:
             checkpoint = phase.checkpoint(None)
@@ -96,7 +113,9 @@ class SQLiteCommittedClockTests(unittest.TestCase):
         self.assertEqual(read_committed_revision(session, dialect="sqlite"), first)
         self.assertEqual(counter_reads(), 1)
         checkpoint = phase.checkpoint(None)
-        self.reader.execute("UPDATE native_stat_metrics SET label=label WHERE metric_id='ai.tokens.input'")
+        self.reader.execute(
+            "UPDATE native_stat_metrics SET label=label WHERE metric_id='ai.tokens.input'"
+        )
         with self.assertRaises(TransactionScopeError):
             phase.require_unchanged(None, checkpoint)
         self.assertNotEqual(read_committed_revision(session, dialect="sqlite"), first)
@@ -114,7 +133,9 @@ class SQLiteCommittedClockTests(unittest.TestCase):
 
         def replaced(connection, sql, parameters):
             records = original(connection, sql, parameters)
-            connection.execute("UPDATE native_stat_metrics SET label=label WHERE metric_id='ai.tokens.input'")
+            connection.execute(
+                "UPDATE native_stat_metrics SET label=label WHERE metric_id='ai.tokens.input'"
+            )
             return records
 
         session._fact_components.read = replaced
@@ -126,10 +147,15 @@ class SQLiteCommittedClockTests(unittest.TestCase):
 
         session, phase = self._clock_phase()
         self.assertIsNotNone(fact_readers.read_committed_revision(session, dialect="sqlite"))
-        with (patch.object(fact_readers, "cursor_records",
-                           side_effect=TransactionScopeError("substituted extractor veto")) as extractor,
-              patch.object(phase, "_observe", wraps=phase._observe) as native,
-              self.assertRaisesRegex(TransactionScopeError, "substituted extractor veto")):
+        with (
+            patch.object(
+                fact_readers,
+                "cursor_records",
+                side_effect=TransactionScopeError("substituted extractor veto"),
+            ) as extractor,
+            patch.object(phase, "_observe", wraps=phase._observe) as native,
+            self.assertRaisesRegex(TransactionScopeError, "substituted extractor veto"),
+        ):
             fact_readers.read_committed_revision(session, dialect="sqlite")
         extractor.assert_called_once()
         self.assertGreater(native.call_count, 0)
@@ -147,7 +173,9 @@ class SQLiteCommittedClockTests(unittest.TestCase):
                 records = original_read(connection, sql, parameters)
             finally:
                 foreign.statements = SimpleNamespace(rows=mutating_read)
-            connection.execute("UPDATE native_stat_metrics SET label=label WHERE metric_id='ai.tokens.input'")
+            connection.execute(
+                "UPDATE native_stat_metrics SET label=label WHERE metric_id='ai.tokens.input'"
+            )
             return records
 
         foreign.statements = SimpleNamespace(rows=mutating_read)
@@ -159,10 +187,15 @@ class SQLiteCommittedClockTests(unittest.TestCase):
         original_statement = fact_readers.statement
 
         def mutating_statement(*args, **kwargs):
-            self.reader.execute("UPDATE native_stat_metrics SET label=label WHERE metric_id='ai.tokens.input'")
+            self.reader.execute(
+                "UPDATE native_stat_metrics SET label=label WHERE metric_id='ai.tokens.input'"
+            )
             return original_statement(*args, **kwargs)
 
-        with patch.object(fact_readers, "statement", mutating_statement), self.assertRaises(TransactionScopeError):
+        with (
+            patch.object(fact_readers, "statement", mutating_statement),
+            self.assertRaises(TransactionScopeError),
+        ):
             fact_readers.read_committed_revision(session, dialect="sqlite")
 
     def test_every_final_application_table_has_all_three_exact_triggers(self):
@@ -282,7 +315,8 @@ class SQLiteCommittedClockTests(unittest.TestCase):
 
         migrations = tuple(load_migrations())
         clock_index = next(
-            index for index, migration in enumerate(migrations)
+            index
+            for index, migration in enumerate(migrations)
             if migration.name == "storage_change_clock"
         )
         with closing(sqlite3.connect(":memory:", isolation_level=None)) as connection:

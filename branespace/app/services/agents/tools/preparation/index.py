@@ -247,7 +247,8 @@ class ProfilePreparationIndex:
             or lease not in self._leases
             or not lease._published
             or lease._invalid
-            or configuration is not None and lease._configuration is not configuration
+            or configuration is not None
+            and lease._configuration is not configuration
         ):
             raise ProfilePreparationStale("profile_preparation_stale")
 
@@ -293,13 +294,13 @@ class ProfilePreparationIndex:
                 prior, current, shared = observation.cursor, changes.cursor, self._cursor
                 if (
                     type(current) is not ProfilePreparationChangeCursor
-                    or (current.store_id, current.history_id)
-                    != (prior.store_id, prior.history_id)
-                    or (shared.store_id, shared.history_id)
-                    != (prior.store_id, prior.history_id)
+                    or (current.store_id, current.history_id) != (prior.store_id, prior.history_id)
+                    or (shared.store_id, shared.history_id) != (prior.store_id, prior.history_id)
                     or current.sequence < prior.sequence
-                    or current.sequence == prior.sequence and current != prior
-                    or current.sequence == shared.sequence and current != shared
+                    or current.sequence == prior.sequence
+                    and current != prior
+                    or current.sequence == shared.sequence
+                    and current != shared
                 ):
                     raise ValueError
                 affected = changes.affects(observation.dependency_keys)
@@ -334,7 +335,10 @@ class ProfilePreparationIndex:
                     current, changes = self._tracker.acquire_snapshot(), None
                 else:
                     changes = self._tracker.changes_since(previous)
-                    if type(changes) is not ProfilePreparationChanges or type(changes.changed_keys) is not frozenset:
+                    if (
+                        type(changes) is not ProfilePreparationChanges
+                        or type(changes.changed_keys) is not frozenset
+                    ):
                         raise ValueError("profile_preparation_changes_invalid")
                     changes.affects(changes.changed_keys)
                     current = changes.cursor
@@ -342,9 +346,11 @@ class ProfilePreparationIndex:
                     raise ValueError("profile_preparation_changes_invalid")
                 # A build may predate a different caller's fresh observation.
                 # Validate the entire build without reapplying historical changes to newer leases.
-                build_changes = (self._tracker.changes_since(build_frontier)
-                                 if build_frontier is not None and build_frontier != previous
-                                 else changes)
+                build_changes = (
+                    self._tracker.changes_since(build_frontier)
+                    if build_frontier is not None and build_frontier != previous
+                    else changes
+                )
             except TransactionAdmissionBusy:
                 # Admission refused this reader before it acquired a snapshot.
                 # Its caller still owes a fresh check on every later use.
@@ -394,8 +400,14 @@ class ProfilePreparationIndex:
 
 
 _GENERATION_DISPATCH = tuple(
-    (owner, tuple((name, value) for name, value in owner.__dict__.items()
-                  if type(value) is FunctionType or isinstance(value, property)))
+    (
+        owner,
+        tuple(
+            (name, value)
+            for name, value in owner.__dict__.items()
+            if type(value) is FunctionType or isinstance(value, property)
+        ),
+    )
     for owner in (ProfilePreparationLease, ProfilePreparationIndex)
 )
 
@@ -417,21 +429,29 @@ def original_generation_lease(configuration, mounted, generation):
     )
 
     lease = configuration.lease
-    if (not _original_dispatch(lease, ProfilePreparationLease, _GENERATION_DISPATCH[0][1])
-            or not _plain_fields(lease, ("_owner", "_publication_cursor"))):
+    if not _original_dispatch(
+        lease, ProfilePreparationLease, _GENERATION_DISPATCH[0][1]
+    ) or not _plain_fields(lease, ("_owner", "_publication_cursor")):
         return False
     index = lease._owner
-    if (not _original_dispatch(index, ProfilePreparationIndex, _GENERATION_DISPATCH[1][1])
-            or not _original_dispatch(mounted, MountedPluginRuntime, _PROFILE_GENERATION_DISPATCH)
-            or not _plain_fields(index, ("_is_current", "_condition"))
-            or not _plain_fields(mounted, ("_profile_preparations", "_host_identity"))):
+    if (
+        not _original_dispatch(index, ProfilePreparationIndex, _GENERATION_DISPATCH[1][1])
+        or not _original_dispatch(mounted, MountedPluginRuntime, _PROFILE_GENERATION_DISPATCH)
+        or not _plain_fields(index, ("_is_current", "_condition"))
+        or not _plain_fields(mounted, ("_profile_preparations", "_host_identity"))
+    ):
         return False
     retained = getattr_static(mounted, "_profile_preparations", None)
     callback = getattr_static(index, "_is_current", None)
     return (
-        type(retained) is tuple and len(retained) == 2
-        and retained[0] is generation and retained[1] is index
-        and type(callback) is partial and callback.func is _PROFILE_GENERATION_CURRENT
-        and len(callback.args) == 2 and callback.args[0] is mounted
-        and callback.args[1] is generation and not callback.keywords
+        type(retained) is tuple
+        and len(retained) == 2
+        and retained[0] is generation
+        and retained[1] is index
+        and type(callback) is partial
+        and callback.func is _PROFILE_GENERATION_CURRENT
+        and len(callback.args) == 2
+        and callback.args[0] is mounted
+        and callback.args[1] is generation
+        and not callback.keywords
     )

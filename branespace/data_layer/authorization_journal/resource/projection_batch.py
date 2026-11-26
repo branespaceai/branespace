@@ -2,14 +2,26 @@
 
 import json
 
-from branespace.data_layer.authorization_journal.ceremony.projection.access import native_access_current
+from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+    native_access_current,
+)
 
 from .current_facts import CURRENT_COLUMNS
-from .current_projection import BINDING_COLUMNS, BINDINGS, CURRENT, GLOBAL, _change_statement, _persist
+from .current_projection import (
+    BINDING_COLUMNS,
+    BINDINGS,
+    CURRENT,
+    GLOBAL,
+    _change_statement,
+    _persist,
+)
 from .resource_custody import OAuthResourceUseUnavailable
 
-_COLUMNS = ((CURRENT, CURRENT_COLUMNS), (BINDINGS, BINDING_COLUMNS),
-            (GLOBAL, ("singleton", "last_event_id", "last_sequence")))
+_COLUMNS = (
+    (CURRENT, CURRENT_COLUMNS),
+    (BINDINGS, BINDING_COLUMNS),
+    (GLOBAL, ("singleton", "last_event_id", "last_sequence")),
+)
 
 
 def persist_resource_event(access, changes):
@@ -32,11 +44,18 @@ def _write_native(access, changes):
             if table != expected:
                 raise OAuthResourceUseUnavailable
             for row in (before, after):
-                documents.append(None if row is None else json.dumps([row[key] for key in fields], separators=(",", ":")))
+                documents.append(
+                    None
+                    if row is None
+                    else json.dumps([row[key] for key in fields], separators=(",", ":"))
+                )
         parameters = {"r" + str(index): value for index, value in enumerate(documents)}
         bindings = ",".join(map(access.bind, parameters))
-        sql = ("INSERT INTO oauth_resource_projection_commands VALUES (" if access.dialect == "sqlite"
-               else "CALL core_project_oauth_resource_event(")
+        sql = (
+            "INSERT INTO oauth_resource_projection_commands VALUES ("
+            if access.dialect == "sqlite"
+            else "CALL core_project_oauth_resource_event("
+        )
         access.write(sql + bindings + ")", parameters)
         return
 
@@ -60,7 +79,9 @@ def _write_native(access, changes):
         return
     if access.dialect == "sqlserver":
         check = "; IF @@ROWCOUNT<>1 THROW 50001,'Resource projection changed',1;"
-        applied = access.read(" ".join(sql + check for sql in statements) + " SELECT 1 AS applied", parameters, 1)
+        applied = access.read(
+            " ".join(sql + check for sql in statements) + " SELECT 1 AS applied", parameters, 1
+        )
         if len(applied) != 1 or applied[0]["applied"] != 1:
             raise OAuthResourceUseUnavailable
         return

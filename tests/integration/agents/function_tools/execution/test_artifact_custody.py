@@ -499,7 +499,9 @@ class DynamicArtifactModelTests(unittest.TestCase):
                 actor_id=identity.agent_provider_plugin_id,
             ),
             initial_artifacts=(),
-            require_current=lambda *_, **__: self.fail("Empty artifact disclosure opened authority"),
+            require_current=lambda *_, **__: self.fail(
+                "Empty artifact disclosure opened authority"
+            ),
             require_acquisition=lambda *_, **__: self.fail("Unexpected acquisition"),
             require_disclosure=lambda *_, **__: self.fail("Unexpected disclosure"),
             require_artifact_authority=lambda phase: private_artifact_authority(phase.session),
@@ -566,7 +568,9 @@ class DynamicArtifactModelTests(unittest.TestCase):
             reopen = test_profile.SQLiteProfileTests.reopen
 
             def setUp(self):
-                SelectedContextualContract.setup_contextual(self, test_profile.SQLiteProfileTests.setUp)
+                SelectedContextualContract.setup_contextual(
+                    self, test_profile.SQLiteProfileTests.setUp
+                )
                 self.arrange()
 
         harness = ArtifactModelFixture()

@@ -126,7 +126,10 @@ class PostgreSQLToolOperationApprovalStore:
             else postgresql_read_snapshot(self._connection),
         ):
             acquired = read_approval_snapshot(
-                self, approval_id, dialect="postgresql", implementations=_APPROVAL_READERS,
+                self,
+                approval_id,
+                dialect="postgresql",
+                implementations=_APPROVAL_READERS,
                 lineage_sql=_APPROVAL_LINEAGE_SQL,
             )
             if acquired is not NotImplemented:
@@ -406,8 +409,13 @@ class PostgreSQLToolOperationApprovalStore:
         return canonical_json_bytes(approval.payload).decode("utf-8")
 
     def _readback(self, expected: ToolOperationApproval) -> ToolOperationApproval:
-        persisted = final_approval_snapshot(self, expected, dialect="postgresql", implementations=_APPROVAL_READERS,
-                                            lineage_sql=_APPROVAL_LINEAGE_SQL)
+        persisted = final_approval_snapshot(
+            self,
+            expected,
+            dialect="postgresql",
+            implementations=_APPROVAL_READERS,
+            lineage_sql=_APPROVAL_LINEAGE_SQL,
+        )
         if persisted is None or persisted.payload != expected.payload:
             raise ToolApprovalPersistenceError("approval_readback_uncertain")
         return persisted
@@ -779,9 +787,9 @@ class PostgreSQLToolDelegationStore:
 
     def _require_parent(self, publication):
         value, allowance = publication.payload, publication.allowance.payload
-        challenge = PostgreSQLSequentialRunChallengeStore(self._db, transactions=self._transactions).get(
-            value["initial_challenge_id"]
-        )
+        challenge = PostgreSQLSequentialRunChallengeStore(
+            self._db, transactions=self._transactions
+        ).get(value["initial_challenge_id"])
         if challenge is None:
             raise ToolDelegationPersistenceError("tool_allowance_challenge_missing")
         parent = challenge.payload
@@ -815,7 +823,9 @@ class PostgreSQLToolDelegationStore:
                     self._db.execute("ROLLBACK TO SAVEPOINT agent_tool_delegation")
                     self._db.execute("RELEASE SAVEPOINT agent_tool_delegation")
                 except Error:
-                    raise ToolDelegationPersistenceError("tool_allowance_rollback_uncertain") from None
+                    raise ToolDelegationPersistenceError(
+                        "tool_allowance_rollback_uncertain"
+                    ) from None
                 raise
 
 
@@ -824,4 +834,6 @@ _APPROVAL_LINEAGE_SQL = (
     "event_type = 'kernel.agent_tool.operation_approval.transitioned'\n               AND "
     "(payload_json::jsonb ->> 'approval_id') = %s ORDER BY sequence LIMIT 4"
 )
-_APPROVAL_READERS = graph_reader_implementations(PostgreSQLToolOperationApprovalStore, PostgreSQLBraneStore)
+_APPROVAL_READERS = graph_reader_implementations(
+    PostgreSQLToolOperationApprovalStore, PostgreSQLBraneStore
+)

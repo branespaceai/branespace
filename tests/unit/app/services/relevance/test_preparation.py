@@ -307,7 +307,9 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
                     source_plugin_ids=("example.records",),
                 )
             self.assertEqual(prepare.call_count, 1)
-            discover.assert_called_once_with(resolve_grants=True, source_plugin_ids=("example.records",))
+            discover.assert_called_once_with(
+                resolve_grants=True, source_plugin_ids=("example.records",)
+            )
             self.assertIs(prepare.call_args.args[0], discovered)
             self.assertEqual(len(narrowed.lanes), 1)
             self.assertEqual(narrowed.lanes[0].source_plugin_id, "example.records")

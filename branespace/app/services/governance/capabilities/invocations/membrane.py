@@ -78,7 +78,8 @@ def _invoke_provider_handler_membrane(
     model_reasoning_effort=None,
     native_stats_repository=None,
     _entry_observation=None,
-    _provider_context_scope: Callable[[ProviderInvocationContext], AbstractContextManager] | None = None,
+    _provider_context_scope: Callable[[ProviderInvocationContext], AbstractContextManager]
+    | None = None,
 ) -> CapabilityProviderInvocationResult:
     if any(
         isinstance(candidate, str)
@@ -119,11 +120,14 @@ def _invoke_provider_handler_membrane(
             def operation_authority_guard():
                 return native_model_request.require_authority(original_authority_guard)
 
-            if (type(connection_record_validator) is _ConnectionValidationAuthority
-                    and _same_authority_guard(connection_record_validator.authority_guard,
-                                              original_authority_guard)):
+            if type(
+                connection_record_validator
+            ) is _ConnectionValidationAuthority and _same_authority_guard(
+                connection_record_validator.authority_guard, original_authority_guard
+            ):
                 connection_record_validator = replace(
-                    connection_record_validator, authority_guard=operation_authority_guard,
+                    connection_record_validator,
+                    authority_guard=operation_authority_guard,
                 )
     if _entry_observation is not None:
         if type(_entry_observation) is not _ProviderEntryObservation:
@@ -164,7 +168,8 @@ def _invoke_provider_handler_membrane(
                     # Finish host context setup before the last check can record dispatch.
                     context_scope = (
                         nullcontext(context)
-                        if _provider_context_scope is None else _provider_context_scope(context)
+                        if _provider_context_scope is None
+                        else _provider_context_scope(context)
                     )
                     with context_scope as provider_context:
                         pre_handler_result = _pre_handler_revalidation_result(
@@ -206,12 +211,17 @@ def _invoke_provider_handler_membrane(
         if _entry_observation is not None:
             _entry_observation.failed = True
         activity_guard.discard()
-        if (phase == "provider_handler" and native_model_request is not None
-                and native_model_request.authority_denied and not native_model_request.consumed):
+        if (
+            phase == "provider_handler"
+            and native_model_request is not None
+            and native_model_request.authority_denied
+            and not native_model_request.consumed
+        ):
             # The host refused release of this exact request. Entering provider
             # code is not evidence that this unreleased model request was sent.
             return _pre_handler_revalidation_result(
-                preparation=preparation, request_envelope=request_envelope,
+                preparation=preparation,
+                request_envelope=request_envelope,
                 pre_handler_check=lambda: "authority_denied",
             )
         state = (

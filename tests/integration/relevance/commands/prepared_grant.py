@@ -26,8 +26,13 @@ def assert_prepared_grant_revocation(test):
         changed.append(operation.operation_id)
         return prepared, operation
 
-    with patch.object(owner, "_prepare_query_lane", replace_grant), patch.object(
-        owner, "_matching_active_grant", grant,
+    with (
+        patch.object(owner, "_prepare_query_lane", replace_grant),
+        patch.object(
+            owner,
+            "_matching_active_grant",
+            grant,
+        ),
     ):
         response = test.query()
     test.assertEqual(response.status_code, 503, response.text)

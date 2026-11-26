@@ -65,8 +65,11 @@ class RuntimeLoadingSymbolReferenceTests(unittest.TestCase):
 
     def test_storage_exception_keeps_unknown_or_escaping_targets_forbidden(self) -> None:
         expressions = (
-            "plugin_name", "cls.__module__", "classes[0].__module__",
-            "'example_plugin'", "'.relative', 'branespace.data_layer'",
+            "plugin_name",
+            "cls.__module__",
+            "classes[0].__module__",
+            "'example_plugin'",
+            "'.relative', 'branespace.data_layer'",
             "name='branespace.data_layer.sqlite.store'",
             "f'{root}.branespace.data_layer.sqlite.store'",
             "'branespace.data_layer_fake.store'",
@@ -97,12 +100,9 @@ class RuntimeLoadingSymbolReferenceTests(unittest.TestCase):
             "match provider:\n    case {**root}:\n        import_module(root)",
             "root = 'branespace.data_layer.'\n"
             "try:\n    load()\nexcept Exception as root:\n    import_module(root)",
-            "root = 'branespace.data_layer.'\n"
-            "def f(root):\n    import_module(root)",
-            "root = 'branespace.data_layer.'\n"
-            "def f():\n    global root\n    import_module(root)",
-            "root = 'branespace.data_layer.'\n"
-            "def f():\n    import_module(root)",
+            "root = 'branespace.data_layer.'\ndef f(root):\n    import_module(root)",
+            "root = 'branespace.data_layer.'\ndef f():\n    global root\n    import_module(root)",
+            "root = 'branespace.data_layer.'\ndef f():\n    import_module(root)",
             "def f(root):\n    root = 'branespace.data_layer.'\n    import_module(root)",
             "root, other = ('branespace.data_layer.', plugin_name)\nimport_module(root)",
             "root = other\nother = root\nimport_module(root)",

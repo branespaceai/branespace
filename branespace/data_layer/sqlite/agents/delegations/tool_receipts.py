@@ -173,6 +173,9 @@ class SQLiteFunctionToolReceiptReader:
     def read_in_transaction(self, connection, job_id):
         """Retain the complete SQLite reader inside a selected session snapshot."""
         require_correlation_id(job_id)
-        if not isinstance(native_sqlite_connection(connection), sqlite3.Connection) or not connection.in_transaction:
+        if (
+            not isinstance(native_sqlite_connection(connection), sqlite3.Connection)
+            or not connection.in_transaction
+        ):
             raise FunctionToolReceiptReadError("function_tool_receipt_snapshot_required")
         return self._read(connection, job_id)

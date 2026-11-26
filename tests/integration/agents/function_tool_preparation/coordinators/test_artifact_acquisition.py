@@ -76,7 +76,9 @@ def _proof(session, approval, decision):
     os.environ.get(PLUGIN_ROOT_ENV), "Explicit supported computer plugin root required"
 )
 class ComputerArtifactHostedHttpTests(unittest.TestCase):
-    def arrange(self, *, actual_engine=False, profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE, folder=False):
+    def arrange(
+        self, *, actual_engine=False, profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE, folder=False
+    ):
         temporary = tempfile.TemporaryDirectory(prefix="branespace-artifact-http-")
         self.addCleanup(temporary.cleanup)
         self.path = Path(temporary.name).resolve() / "synthetic.txt"
@@ -242,7 +244,9 @@ def handle(request, context):
             },
         )
         self.assertEqual(receipt["approval_id"], pending["approval_id"])
-        self.assertIn(receipt["state"], ("pending", "approved" if decision == "approve" else "denied"))
+        self.assertIn(
+            receipt["state"], ("pending", "approved" if decision == "approve" else "denied")
+        )
         return receipt
 
     def observe_folder_review(self, fixture):

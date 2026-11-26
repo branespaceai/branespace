@@ -26,9 +26,7 @@ def selected_readers(catalog, connect):
             with ExitStack() as cleanup:
                 # Only this owner's session creation uses the concrete fixture.
                 # Provider callbacks and unrelated readers keep their own composition.
-                with patch.object(
-                    manager, "connect_readonly_database", connect
-                ):
+                with patch.object(manager, "connect_readonly_database", connect):
                     session = cleanup.enter_context(provider.session(**kwargs))
                 yield session
 

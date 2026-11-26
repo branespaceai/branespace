@@ -71,9 +71,22 @@ class OracleSteeringInputContentStore:
 
     def _insert(self, values):
         insert(
-            self._connection, "personal_steering_commands",
-            dict(zip(('object_id', 'command_text', 'surface_present', 'authority_scope',
-                      'shell_origin', 'presenter_session_id'), values, strict=True)),
+            self._connection,
+            "personal_steering_commands",
+            dict(
+                zip(
+                    (
+                        "object_id",
+                        "command_text",
+                        "surface_present",
+                        "authority_scope",
+                        "shell_origin",
+                        "presenter_session_id",
+                    ),
+                    values,
+                    strict=True,
+                )
+            ),
             clob_parameters=("command_text",),
         )
 

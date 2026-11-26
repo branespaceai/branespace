@@ -99,7 +99,7 @@ class OAuthWriterOwner:
                     time.sleep(min(remaining, 0.01))
             self._windows_context, self._windows_directory = context, directory
             self._require_windows_current()
-        except (OSError, CoreStorageUnavailable):
+        except OSError, CoreStorageUnavailable:
             self.close()
             raise OAuthWriterUnavailable from None
         except BaseException:
@@ -121,14 +121,15 @@ class OAuthWriterOwner:
                 facts = api.facts(named)
                 api.no_named_streams(named, facts)
                 if (
-                    facts.directory or facts.size != 0
+                    facts.directory
+                    or facts.size != 0
                     or api.security.inspect(named) != "mutable"
                     or self._windows_identity is not None
                     and facts.identity != self._windows_identity
                 ):
                     raise OAuthWriterUnavailable
                 self._windows_identity = facts.identity
-        except (OSError, CoreStorageUnavailable):
+        except OSError, CoreStorageUnavailable:
             raise OAuthWriterUnavailable from None
 
     def close(self):

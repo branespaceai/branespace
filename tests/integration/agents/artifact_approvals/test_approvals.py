@@ -214,7 +214,9 @@ class ArtifactApprovalTests(unittest.TestCase):
 
     def test_unchanged_refresh_opens_no_writer_and_decision_rechecks_changed_facts(self):
         review = self.prepare()
-        with patch.object(type(self.run_storage), "write", side_effect=AssertionError("refresh wrote")):
+        with patch.object(
+            type(self.run_storage), "write", side_effect=AssertionError("refresh wrote")
+        ):
             self.assertEqual(self.owner.refresh(), review.approval)
         self.current = False
         result = self.owner.decide(self.proof(review))
@@ -228,8 +230,12 @@ class ArtifactApprovalTests(unittest.TestCase):
         from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
         review = self.prepare()
-        with (patch.object(type(self.run_storage), "read", side_effect=CoreStorageUnavailable("fixture")),
-              self.assertRaises(ComputerArtifactApprovalObservationUnavailable)):
+        with (
+            patch.object(
+                type(self.run_storage), "read", side_effect=CoreStorageUnavailable("fixture")
+            ),
+            self.assertRaises(ComputerArtifactApprovalObservationUnavailable),
+        ):
             self.owner.refresh()
         self.assertFalse(self.owner._closed.is_set())
         self.assertEqual(self.owner.refresh(), review.approval)
@@ -451,6 +457,7 @@ class ArtifactApprovalTests(unittest.TestCase):
         review = self.prepare()
         manager_type = type(self.transactions)
         original = manager_type.transaction
+
         @contextmanager
         def uncertain(manager, **options):
             with original(manager, **options) as scope:
@@ -626,16 +633,28 @@ class ArtifactApprovalTests(unittest.TestCase):
                         self.assertIn(receipt["state"], {"pending", "approved"})
                         observed = client.get(
                             f"/api/v1/agent-runs/{self.job_id}/computer-artifact-approval",
-                            headers=headers, params={"tool_presenter_session_id": self.session.presenter_session_id,
-                                                     "after_revision": revision, "wait_ms": 2000},
+                            headers=headers,
+                            params={
+                                "tool_presenter_session_id": self.session.presenter_session_id,
+                                "after_revision": revision,
+                                "wait_ms": 2000,
+                            },
                         )
                         self.assertEqual(observed.status_code, 200, observed.text)
                         status = observed.json()
-                        self.assertEqual((status["state"], status["approval_id"]), ("approved", snapshot.approval_id))
-                        receipt = receipt | {"state": status["state"], "approval_revision": status["approval_revision"]}
+                        self.assertEqual(
+                            (status["state"], status["approval_id"]),
+                            ("approved", snapshot.approval_id),
+                        )
+                        receipt = receipt | {
+                            "state": status["state"],
+                            "approval_revision": status["approval_revision"],
+                        }
                     else:
                         self.assertEqual(receipt["state"], "approved")
-                    repeated = client.post(path, headers=signed_headers, json=body | {"wait_ms": 2000})
+                    repeated = client.post(
+                        path, headers=signed_headers, json=body | {"wait_ms": 2000}
+                    )
                     self.assertEqual(repeated.status_code, 200, repeated.text)
                     self.assertEqual(repeated.json(), receipt)
                     revision = receipt["approval_revision"]

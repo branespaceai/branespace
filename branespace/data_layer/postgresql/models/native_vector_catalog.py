@@ -158,9 +158,11 @@ def inspect_layout(connection, request, *, allow_index=False):
         and index["indpred"] is None
     )
     require_table_trigger(connection, relation_oid=relation["oid"])
-    _require(not connection.execute(
-        "SELECT 1 FROM pg_rewrite WHERE ev_class=%s", (relation["oid"],)
-    ).fetchall())
+    _require(
+        not connection.execute(
+            "SELECT 1 FROM pg_rewrite WHERE ev_class=%s", (relation["oid"],)
+        ).fetchall()
+    )
     return True
 
 
@@ -258,9 +260,11 @@ def inspect_definition(
         and index["indpred"] is None
     )
     require_table_trigger(connection, relation_oid=relation["oid"])
-    _require(not connection.execute(
-        "SELECT 1 FROM pg_rewrite WHERE ev_class=%s", (relation["oid"],)
-    ).fetchall())
+    _require(
+        not connection.execute(
+            "SELECT 1 FROM pg_rewrite WHERE ev_class=%s", (relation["oid"],)
+        ).fetchall()
+    )
     return True
 
 

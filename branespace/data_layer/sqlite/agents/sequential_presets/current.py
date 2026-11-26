@@ -29,21 +29,22 @@ _DEFAULT_TYPES = (
 
 def _snapshot(store):
     connection = store._connection
-    return nullcontext() if connection.in_transaction else sqlite_read_snapshot(
-        connection, transactions=store._transactions
+    return (
+        nullcontext()
+        if connection.in_transaction
+        else sqlite_read_snapshot(connection, transactions=store._transactions)
     )
 
 
-PROFILE_EVENT_MATCH = (
-    "json_extract(payload_json,'$.preset_id') = w.preset_id"
-)
+PROFILE_EVENT_MATCH = "json_extract(payload_json,'$.preset_id') = w.preset_id"
 
 
 def _currents(store, identities):
     return iter_current_profiles(
-        store, identities, dialect='sqlite', event_match=(
-            PROFILE_EVENT_MATCH
-        ),
+        store,
+        identities,
+        dialect="sqlite",
+        event_match=(PROFILE_EVENT_MATCH),
         event_decoder=event_from_row,
     )
 

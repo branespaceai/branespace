@@ -433,16 +433,27 @@ def resolve_oauth_source_registration(
         _observed_history=_observed_history,
     )
     registration, _ = read_oauth_source_registration(
-        origin=origin, database=database, storage_session=storage_session,
-        roots=plugin_source_roots, callback_uri=callback_uri,
-        observation=_source_observation, _current_inputs=_current_inputs,
+        origin=origin,
+        database=database,
+        storage_session=storage_session,
+        roots=plugin_source_roots,
+        callback_uri=callback_uri,
+        observation=_source_observation,
+        _current_inputs=_current_inputs,
     )
     return origin, registration
 
 
 def read_oauth_source_registration(
-    *, origin, database, storage_session, roots, callback_uri,
-    observation=None, _current_inputs=None, selections=None,
+    *,
+    origin,
+    database,
+    storage_session,
+    roots,
+    callback_uri,
+    observation=None,
+    _current_inputs=None,
+    selections=None,
 ):
     """Acquire current registration and optional selection in one native cut.
 
@@ -465,8 +476,14 @@ def read_oauth_source_registration(
         "connection.authorization.oauth.client_registration.slot.v1",
         {"origin_class": "local_operator", "remote_source_brane_id": source_id},
     )
-    registration, selection = _current_registration_pair(slot, origin=origin, database=database,
-        storage_session=storage_session, inputs=_current_inputs, selections=selections)
+    registration, selection = _current_registration_pair(
+        slot,
+        origin=origin,
+        database=database,
+        storage_session=storage_session,
+        inputs=_current_inputs,
+        selections=selections,
+    )
     if registration is None:
         raise OAuthSourceRegistrationRequired
     if (
@@ -523,10 +540,14 @@ def _current_registration_pair(slot, *, origin, database, storage_session, input
     registrations = _registration_store(database, storage_session)
     if selections is None:
         return registrations.get_current(slot), None
-    selection_slot = registration_selection_slot({
-        "consumer_class": origin.consumer_class, "connection_id": origin.connection_id,
-        "consumer_binding": origin.consumer_binding, **origin.source_metadata,
-    })
+    selection_slot = registration_selection_slot(
+        {
+            "consumer_class": origin.consumer_class,
+            "connection_id": origin.connection_id,
+            "consumer_binding": origin.consumer_binding,
+            **origin.source_metadata,
+        }
+    )
     paired = getattr(selections, "get_current_with_registration", None)
     if paired is not None:
         return paired(registration_slot_digest=slot, selection_slot_digest=selection_slot)
@@ -593,8 +614,14 @@ def _plugin_registration(
         raise OAuthSourceUnavailable
     # The source commits only inert declaration provenance, never the derived catalog record.
     slot = plugin_registration_slot(manifest, declaration)
-    registration, selection = _current_registration_pair(slot, origin=origin, database=database,
-        storage_session=storage_session, inputs=_current_inputs, selections=selections)
+    registration, selection = _current_registration_pair(
+        slot,
+        origin=origin,
+        database=database,
+        storage_session=storage_session,
+        inputs=_current_inputs,
+        selections=selections,
+    )
     if (
         type(registration) is not OAuthClientRegistration
         or registration.payload["slot_digest"] != slot

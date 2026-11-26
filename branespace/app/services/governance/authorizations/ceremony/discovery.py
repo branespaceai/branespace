@@ -317,6 +317,7 @@ class _DiscoveryAttempt:
 
     def _require_custody_active(self, route):
         """Local protocol checks only; effect and vault callbacks admit durable authority."""
+
         def inspect():
             if self._closed or self._uncertain or self._owner is None:
                 raise OAuthDiscoveryUnavailable
@@ -336,9 +337,11 @@ class _DiscoveryAttempt:
             remaining = self._invocation.payload["deadline_epoch_ms"] - time.time_ns() // 1_000_000
             if not 0 < remaining <= maximum:
                 raise OAuthDiscoveryUnavailable
-            _POLICY.require_allowed(CommandRequest(
-                _COMMAND, self._invocation.payload["initiator"]["origin"], "local.node.operator"
-            ))
+            _POLICY.require_allowed(
+                CommandRequest(
+                    _COMMAND, self._invocation.payload["initiator"]["origin"], "local.node.operator"
+                )
+            )
 
         self._runtime_scope._run_while_active(inspect)
 
@@ -538,7 +541,8 @@ class _DiscoveryAttempt:
 
         operation, approved = read_browser_preparation(self)
         material, self._pending = OAuthPendingSecrets.prepare(
-            operation=operation, approval=approved,
+            operation=operation,
+            approval=approved,
             generation=self._review.options.snapshot["authorization_generation"],
         )
         self._pending_monotonic_end = (
@@ -759,8 +763,11 @@ class _DiscoveryAttempt:
 
         # The immediate publication continuation may use its committed inventory
         # for the next CAS. The actual vault boundaries still read fresh facts.
-        item = (self._reader(held, live=False) if published is None else
-                selected(self._current_facts(published)[0]))
+        item = (
+            self._reader(held, live=False)
+            if published is None
+            else selected(self._current_facts(published)[0])
+        )
         if item is None or item.state.status == "proven_deleted":
             return
         if item.state.status != "deletion_pending":
@@ -878,6 +885,11 @@ class _DiscoveryAttempt:
         self._writer(cancel, live=False)
 
 
-_CURRENTNESS_FACT_METHODS = tuple((name, getattr(_DiscoveryAttempt, name)) for name in (
-    "_current_facts", "_require_discovery_budget", "_require_resource_document",
-))
+_CURRENTNESS_FACT_METHODS = tuple(
+    (name, getattr(_DiscoveryAttempt, name))
+    for name in (
+        "_current_facts",
+        "_require_discovery_budget",
+        "_require_resource_document",
+    )
+)

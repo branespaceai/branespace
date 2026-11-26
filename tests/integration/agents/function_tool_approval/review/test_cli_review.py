@@ -122,17 +122,16 @@ class FunctionToolCliReviewTests(unittest.TestCase):
         class SuppliedBoundary:
             @property
             def __self__(self):
-                calls.append('descriptor_entered')
-                raise RuntimeError('supplied boundary descriptor entered before history')
+                calls.append("descriptor_entered")
+                raise RuntimeError("supplied boundary descriptor entered before history")
 
             def __call__(self, *args, **kwargs):
-                calls.append('ordinary_callback')
-                raise RuntimeError('ordinary supplied refusal')
+                calls.append("ordinary_callback")
+                raise RuntimeError("ordinary supplied refusal")
 
         self.owner._admission._read_current_boundary = SuppliedBoundary()
         self.assertIsNone(_capture(self.owner, None))
         self.assertEqual(calls, [])
-
 
     def test_denial_is_recorded_before_a_known_no_move_observation(self):
         with self.terminal(False):
@@ -160,9 +159,16 @@ class FunctionToolCliReviewTests(unittest.TestCase):
         )
 
         storage = self.h.run_storage
-        owners = tuple(self.enterContext(PreparationObservations(
-            provider=storage.provider, history=storage.history, require_local=lambda: None,
-        )) for _ in range(2))
+        owners = tuple(
+            self.enterContext(
+                PreparationObservations(
+                    provider=storage.provider,
+                    history=storage.history,
+                    require_local=lambda: None,
+                )
+            )
+            for _ in range(2)
+        )
         self.enterContext(storage.observe_prompt(owners[0]))
         self.enterContext(patch.object(self.h.admission, "_prompt_observations", owners[0]))
         self.enterContext(patch.object(self.h.admission, "_history_observations", owners[1]))
@@ -170,10 +176,16 @@ class FunctionToolCliReviewTests(unittest.TestCase):
 
         def warmed_refresh():
             result = refresh()
-            with (storage.provider.phase_session(readonly=True, expected_history=storage.history) as native,
-                  native.admitted_read() as (session, _)):
+            with (
+                storage.provider.phase_session(
+                    readonly=True, expected_history=storage.history
+                ) as native,
+                native.admitted_read() as (session, _),
+            ):
                 for owner, domain in zip(owners, ("catalog", "history"), strict=True):
-                    owner.read_in_session(session, domain, session.connections.list_records, dependency=domain)
+                    owner.read_in_session(
+                        session, domain, session.connections.list_records, dependency=domain
+                    )
                     self.assertTrue(owner._prompt_answers)
             return result
 
@@ -185,9 +197,14 @@ class FunctionToolCliReviewTests(unittest.TestCase):
             entered.append(True)
             return False
 
-        with (patch.object(self.owner, "_refresh", warmed_refresh),
-              patch("branespace.app.services.agents.runs.function_tools.execution.cli_presenter."
-                    "_confirm_exact_cli_review", terminal)):
+        with (
+            patch.object(self.owner, "_refresh", warmed_refresh),
+            patch(
+                "branespace.app.services.agents.runs.function_tools.execution.cli_presenter."
+                "_confirm_exact_cli_review",
+                terminal,
+            ),
+        ):
             result = self.presenter.present(**self.command)
         self.assertEqual(entered, [True])
         self.assertEqual(result.observation.payload["diagnostic_code"], "approval_denied")

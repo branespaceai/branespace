@@ -46,8 +46,10 @@ class SelectedTerminalOwnerContract:
             with patch.object(session, "read_function_tool_invocation_currentness", read):
                 status, rows = inspect(owner, live, **values)
             self.assertEqual(len(facts), 1)
-            self.assertEqual((facts[0].job, facts[0].run, facts[0].delegation),
-                             (values["job"], values["run"], values["delegation"]))
+            self.assertEqual(
+                (facts[0].job, facts[0].run, facts[0].delegation),
+                (values["job"], values["run"], values["delegation"]),
+            )
             self.assertEqual(rows, facts[0].turn)
             self.assertEqual(rows.turn, facts[0].private_turn)
             observations.append((values["storage_phase"].operation, facts[0]))
@@ -56,8 +58,7 @@ class SelectedTerminalOwnerContract:
         with patch.object(SelectedFunctionToolCurrentness, "lifecycle", observed):
             result = self.launch()
         self.assertEqual(result.state, "succeeded", result.reason_code)
-        self.assertEqual(tuple(name for name, _ in observations),
-                         ("run_terminal_commit",))
+        self.assertEqual(tuple(name for name, _ in observations), ("run_terminal_commit",))
         self.assertIs(observations[0][1].run.state, RunState.RUNNING)
         self.assertEqual(len(self.source.requests()), 1)
 
@@ -76,9 +77,13 @@ class SelectedTerminalOwnerContract:
             def read(*args, **kwargs):
                 facts = acquire(*args, **kwargs)
                 observed.append(facts)
-                return replace(facts, conversation_ownership=replace(
-                    facts.conversation_ownership, principal_id=str(uuid4()),
-                ))
+                return replace(
+                    facts,
+                    conversation_ownership=replace(
+                        facts.conversation_ownership,
+                        principal_id=str(uuid4()),
+                    ),
+                )
 
             with patch.object(session, "read_function_tool_invocation_currentness", read):
                 return inspect(owner, live, **values)
@@ -109,20 +114,32 @@ class SelectedTerminalOwnerContract:
             run = reader.runtime.get_run(result.run_id)
             job = reader.runtime.get_job(run.job_id)
             delegation = reader.sequential_delegations.get(job.payload["delegation_id"])
-            self.assertEqual((run.state.value, job.state.value, delegation.state.value),
-                             ("completed", "completed", "closed"))
-            events = reader.events.list_events_by_type(event_types=(
-                CAPABILITY_INVOCATION_TRACED_EVENT_TYPE, RUN_STATE_CHANGED_EVENT_TYPE,
-                JOB_STATE_CHANGED_EVENT_TYPE,
-            ))
-            terminal = [event for event in events if
-                        event.payload.get("invocation_id") == job.payload["invocation_id"] or
-                        event.payload.get("to_state") == "completed" and (
-                            event.payload.get("run_id") == run.id or event.payload.get("job_id") == job.id)]
-            self.assertEqual(tuple(event.event_type for event in terminal), (
-                CAPABILITY_INVOCATION_TRACED_EVENT_TYPE, RUN_STATE_CHANGED_EVENT_TYPE,
-                JOB_STATE_CHANGED_EVENT_TYPE,
-            ))
+            self.assertEqual(
+                (run.state.value, job.state.value, delegation.state.value),
+                ("completed", "completed", "closed"),
+            )
+            events = reader.events.list_events_by_type(
+                event_types=(
+                    CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+                    RUN_STATE_CHANGED_EVENT_TYPE,
+                    JOB_STATE_CHANGED_EVENT_TYPE,
+                )
+            )
+            terminal = [
+                event
+                for event in events
+                if event.payload.get("invocation_id") == job.payload["invocation_id"]
+                or event.payload.get("to_state") == "completed"
+                and (event.payload.get("run_id") == run.id or event.payload.get("job_id") == job.id)
+            ]
+            self.assertEqual(
+                tuple(event.event_type for event in terminal),
+                (
+                    CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+                    RUN_STATE_CHANGED_EVENT_TYPE,
+                    JOB_STATE_CHANGED_EVENT_TYPE,
+                ),
+            )
 
     def test_fixed_terminal_command_caught_partial_fragment_aborts_whole_owner(self):
         from branespace.data_layer.agent_custody.terminal.command import _TerminalWrites
@@ -147,16 +164,20 @@ class SelectedTerminalOwnerContract:
                 caught.append(command)
                 return None
 
-        with (patch.object(runtime_type, "update_run_state", fail_after_write),
-              patch.object(_TerminalWrites, "apply", catch_fragment)):
+        with (
+            patch.object(runtime_type, "update_run_state", fail_after_write),
+            patch.object(_TerminalWrites, "apply", catch_fragment),
+        ):
             result = execute_function_tool_cli_launch(custody)
         self.assertNotEqual(result.state, "succeeded")
         self.assertEqual((len(inserted), len(caught), len(self.source.requests())), (1, 1, 1))
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertEqual(reader.runtime.get_run(caught[0].run.id), caught[0].run)
             self.assertEqual(reader.runtime.get_job(caught[0].job.id), caught[0].job)
-            self.assertEqual(reader.sequential_delegations.get(caught[0].delegation.delegation_id),
-                             caught[0].delegation)
+            self.assertEqual(
+                reader.sequential_delegations.get(caught[0].delegation.delegation_id),
+                caught[0].delegation,
+            )
 
     def test_fixed_terminal_command_refuses_acknowledged_callback_mutation(self):
         from branespace.app.services.agents.runs.sequential.execution.terminal.integrity import (
@@ -164,20 +185,28 @@ class SelectedTerminalOwnerContract:
         )
 
         custody = self.consume()
-        original = SequentialAgentRunTerminalIntegrityFence.require_terminalizable_in_current_transaction
+        original = (
+            SequentialAgentRunTerminalIntegrityFence.require_terminalizable_in_current_transaction
+        )
         inserted, parents = [], []
 
         def callback(fence, **values):
             original(fence, **values)
             parents.append(values["run"])
-            inserted.append(fence._events.append_in_current_transaction(
-                scope=values["scope"], event_type="fixture.terminal_callback_write",
-                actor_id=None, source="fixture", payload={},
-            ))
+            inserted.append(
+                fence._events.append_in_current_transaction(
+                    scope=values["scope"],
+                    event_type="fixture.terminal_callback_write",
+                    actor_id=None,
+                    source="fixture",
+                    payload={},
+                )
+            )
 
         with patch.object(
             SequentialAgentRunTerminalIntegrityFence,
-            "require_terminalizable_in_current_transaction", callback,
+            "require_terminalizable_in_current_transaction",
+            callback,
         ):
             result = execute_function_tool_cli_launch(custody)
         self.assertNotEqual(result.state, "succeeded")
@@ -205,11 +234,14 @@ class SelectedTerminalOwnerContract:
                 with session.transaction():
                     admitted.set()
                     session.events.append(
-                        event_type="fixture.concurrent_terminal_readback", source="fixture",
-                        actor_id=None, payload={},
+                        event_type="fixture.concurrent_terminal_readback",
+                        source="fixture",
+                        actor_id=None,
+                        payload={},
                     )
 
         with ThreadPoolExecutor(max_workers=1) as executor:
+
             def read(fence, **values):
                 fence._transactions.require_active(values["scope"])
                 futures.append(executor.submit(waiting_writer))
@@ -220,7 +252,9 @@ class SelectedTerminalOwnerContract:
                 return exact(fence, **values)
 
             with patch.object(
-                SequentialAgentRunTerminalIntegrityFence, "require_terminal_readback", read,
+                SequentialAgentRunTerminalIntegrityFence,
+                "require_terminal_readback",
+                read,
             ):
                 result = execute_function_tool_cli_launch(custody)
             for future in futures:
@@ -267,27 +301,38 @@ class SelectedTerminalOwnerContract:
                     if adapter in {"sqlite", "postgresql"}:
                         session._connection.execute(statement).close()
                     else:
-                        import_module(f"branespace.data_layer.{adapter}.database.statements").execute(
-                            session._connection, statement,
+                        import_module(
+                            f"branespace.data_layer.{adapter}.database.statements"
+                        ).execute(
+                            session._connection,
+                            statement,
                         )
 
-                execute("SAVE TRANSACTION readback_guard" if adapter == "sqlserver" else "SAVEPOINT readback_guard")
+                execute(
+                    "SAVE TRANSACTION readback_guard"
+                    if adapter == "sqlserver"
+                    else "SAVEPOINT readback_guard"
+                )
                 execute("UPDATE branes SET brane_type=brane_type")
                 execute(
                     "ROLLBACK TRANSACTION readback_guard"
-                    if adapter == "sqlserver" else "ROLLBACK TO readback_guard"
+                    if adapter == "sqlserver"
+                    else "ROLLBACK TO readback_guard"
                 )
                 if adapter not in {"oracle", "sqlserver"}:
                     execute("RELEASE SAVEPOINT readback_guard")
                 return
             try:
                 fields = dict(
-                    event_type="fixture.unowned_terminal_readback", source="fixture",
-                    actor_id=None, payload={},
+                    event_type="fixture.unowned_terminal_readback",
+                    source="fixture",
+                    actor_id=None,
+                    payload={},
                 )
                 event = (
                     fence._events.append_in_current_transaction(scope=values["scope"], **fields)
-                    if fault == "owned" else fence._events.append(**fields)
+                    if fault == "owned"
+                    else fence._events.append(**fields)
                 )
                 inserted.append(event.id)
                 raise RuntimeError("Synthetic caught callback write.")
@@ -295,7 +340,9 @@ class SelectedTerminalOwnerContract:
                 pass
 
         with patch.object(
-            SequentialAgentRunTerminalIntegrityFence, "require_terminal_readback", mutate,
+            SequentialAgentRunTerminalIntegrityFence,
+            "require_terminal_readback",
+            mutate,
         ):
             result = execute_function_tool_cli_launch(custody)
         self.assertEqual(reached, [fault])
@@ -461,8 +508,14 @@ class SelectedTerminalContract(SelectedHostFixture):
         @contextmanager
         def guarded(owner):
             self.assertIs(owner, self.storage)
-            with writer() as phase, patch.object(type(phase.session.sequential_computer_approvals),
-                              "get_nonterminal_for_run", unavailable):
+            with (
+                writer() as phase,
+                patch.object(
+                    type(phase.session.sequential_computer_approvals),
+                    "get_nonterminal_for_run",
+                    unavailable,
+                ),
+            ):
                 yield phase
 
         with patch.object(RunStorage, "terminal_commit_writer", guarded):
@@ -505,7 +558,9 @@ class SelectedTerminalContract(SelectedHostFixture):
             reached.append(values["run"].id)
             raise RuntimeError("synthetic provisional terminal readback loss")
 
-        with patch.object(SequentialAgentRunTerminalIntegrityFence, "require_terminal_readback", unavailable):
+        with patch.object(
+            SequentialAgentRunTerminalIntegrityFence, "require_terminal_readback", unavailable
+        ):
             result = self.run_terminal()
         self.assertEqual(reached, [self.claim.run.id])
         self.assert_rejected_before_terminal_commit(result)
@@ -513,7 +568,9 @@ class SelectedTerminalContract(SelectedHostFixture):
     def test_changed_history_at_terminal_writer_prevents_commit(self):
         self.arrange_host()
         writer = self.storage.terminal_commit_writer
-        foreign = replace(self.history, identity=replace(self.history.identity, store_id=str(uuid4())))
+        foreign = replace(
+            self.history, identity=replace(self.history.identity, store_id=str(uuid4()))
+        )
         reached = []
 
         @contextmanager

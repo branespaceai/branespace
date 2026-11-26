@@ -107,7 +107,9 @@ class PostgreSQLToolProposalRejectionStore:
                         payload=value,
                     )
                     if self._read(run.id) != prior + (event,):
-                        raise ToolProposalRejectionPersistenceError("tool_rejection_readback_invalid")
+                        raise ToolProposalRejectionPersistenceError(
+                            "tool_rejection_readback_invalid"
+                        )
                     self._connection.execute("RELEASE SAVEPOINT tool_proposal_rejection")
                     return event
                 except BaseException:
@@ -116,7 +118,9 @@ class PostgreSQLToolProposalRejectionStore:
                     raise
 
     def _read(self, run_id):
-        current = read_rejection_ledger(self, run_id, dialect="postgresql", readers=_REJECTION_READERS)
+        current = read_rejection_ledger(
+            self, run_id, dialect="postgresql", readers=_REJECTION_READERS
+        )
         if current is not NotImplemented:
             return current
         _, _, metadata = self._root(run_id)
@@ -130,7 +134,9 @@ class PostgreSQLToolProposalRejectionStore:
         ).fetchall()
         if len(rows) > MAX_PROPOSALS:
             raise ToolProposalRejectionPersistenceError("tool_rejection_limit_invalid")
-        return replay_rejections(self, run_id, metadata, (self._events.get_event(row["id"]) for row in rows))
+        return replay_rejections(
+            self, run_id, metadata, (self._events.get_event(row["id"]) for row in rows)
+        )
 
     def _root(self, run_id):
         run = self._runtime.get_run(run_id)
@@ -197,5 +203,7 @@ class PostgreSQLToolProposalRejectionStore:
 
 
 _REJECTION_READERS = graph_reader_implementations(
-    PostgreSQLToolProposalRejectionStore, PostgreSQLRuntimeStore, PostgreSQLEventStore,
+    PostgreSQLToolProposalRejectionStore,
+    PostgreSQLRuntimeStore,
+    PostgreSQLEventStore,
 )

@@ -116,8 +116,11 @@ class FunctionToolImplicitWebInitialOwnerTests(unittest.TestCase):
         with (
             patch(initial_fixture._PRESENTER) as terminal,
             patch.object(owner_module, "_apply_verified_web_initial_challenge_decision") as signed,
-            patch.object(fixture.owner, "_read_current",
-                         side_effect=AssertionError("challenge access must join its writer")),
+            patch.object(
+                fixture.owner,
+                "_read_current",
+                side_effect=AssertionError("challenge access must join its writer"),
+            ),
         ):
             result = fixture.owner.consume_web_without_effect_delegation()
             terminal.assert_not_called()
@@ -308,24 +311,41 @@ class FunctionToolConcurrentInitialAdmissionTests(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         observed = fixture.roles._observations
-        self.assertIs(fixture.prepared.conversation_source.context_owner.prompt_observations, observed)
+        self.assertIs(
+            fixture.prepared.conversation_source.context_owner.prompt_observations, observed
+        )
         supplied = fixture.inputs()
         command = SimpleNamespace(
             packet=replace(supplied["challenge_packet"], challenge_id=str(uuid4())),
-            decision=supplied["decision"], proof=supplied["presenter_proof"], reply=Future())
-        host = SimpleNamespace(_stop=Event(), _condition=Condition(), _pending=command,
-            _deciding=False, _require_initial_wait_current=lambda owner: owner._require_ready())
+            decision=supplied["decision"],
+            proof=supplied["presenter_proof"],
+            reply=Future(),
+        )
+        host = SimpleNamespace(
+            _stop=Event(),
+            _condition=Condition(),
+            _pending=command,
+            _deciding=False,
+            _require_initial_wait_current=lambda owner: owner._require_ready(),
+        )
         decide, rejected, waits = fixture.owner.decide_web_and_consume, [], []
 
         def reject_and_read(**kwargs):
             try:
                 return decide(**kwargs)
             except owner_module.FunctionToolInitialWebDecisionRejected:
-                with (observed.provider.phase_session(readonly=True,
-                      expected_history=observed.history) as owner,
-                      owner.admitted_read() as (session, _)):
-                    observed.read_in_session(session, "fixture-rejected-initial",
-                        session.connections.list_records, dependency="catalog")
+                with (
+                    observed.provider.phase_session(
+                        readonly=True, expected_history=observed.history
+                    ) as owner,
+                    owner.admitted_read() as (session, _),
+                ):
+                    observed.read_in_session(
+                        session,
+                        "fixture-rejected-initial",
+                        session.connections.list_records,
+                        dependency="catalog",
+                    )
                 self.assertIn("fixture-rejected-initial", observed._prompt_answers)
                 rejected.append(True)
                 raise
@@ -339,9 +359,11 @@ class FunctionToolConcurrentInitialAdmissionTests(unittest.TestCase):
             raise RuntimeError("fixture stopped at the next human wait")
 
         wake = SimpleNamespace(checkpoint=lambda: 0, wait=wait)
-        with (patch.object(fixture.owner, "decide_web_and_consume", reject_and_read),
-              patch.object(function_tool_wait, "_settle_cancellation", return_value=None),
-              self.assertRaisesRegex(RuntimeError, "fixture stopped")):
+        with (
+            patch.object(fixture.owner, "decide_web_and_consume", reject_and_read),
+            patch.object(function_tool_wait, "_settle_cancellation", return_value=None),
+            self.assertRaisesRegex(RuntimeError, "fixture stopped"),
+        ):
             function_tool_wait._await(host, fixture.owner, fixture.f.sessions, fixture.turn, wake)
         self.assertEqual(waits, [True])
         self.assertEqual(fixture.read(), fixture.initial)
@@ -384,11 +406,18 @@ class FunctionToolConcurrentInitialAdmissionTests(unittest.TestCase):
             if mode == "error":
                 raise RuntimeError("fixture_initial_preparation_failed")
             if mode == "human_wait":
-                with (observed.provider.phase_session(readonly=True,
-                      expected_history=observed.history) as current,
-                      current.admitted_read() as (session, _)):
-                    observed.read_in_session(session, "fixture-first-initial-wait",
-                        session.connections.list_records, dependency="catalog")
+                with (
+                    observed.provider.phase_session(
+                        readonly=True, expected_history=observed.history
+                    ) as current,
+                    current.admitted_read() as (session, _),
+                ):
+                    observed.read_in_session(
+                        session,
+                        "fixture-first-initial-wait",
+                        session.connections.list_records,
+                        dependency="catalog",
+                    )
                 self.assertIn("fixture-first-initial-wait", observed._prompt_answers)
                 return False
             turn = owner.prepare_result.plan.payload["request"]["metadata"][

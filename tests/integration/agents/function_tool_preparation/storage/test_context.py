@@ -30,7 +30,8 @@ def _context_computer_predicates(execution_profile, descriptor):
     predicates = values.payloads(execution_profile)[1]["computer_predicates"]
     if descriptor["platform_family"] == "windows":
         executable = next(
-            shell["executable"] for shell in descriptor["shell_profiles"]
+            shell["executable"]
+            for shell in descriptor["shell_profiles"]
             if shell["shell_profile_id"] == "shell.windows.cmd.v1"
         )
         return [dict(predicate, executable=executable) for predicate in predicates]
@@ -50,7 +51,8 @@ class ContextContract(fixture.ProfileFixture):
             computer=self.computer,
             claimed=self.turn,
             computer_predicates=_context_computer_predicates(
-                self.document.execution_profile, self.computer.safe_resource_descriptor,
+                self.document.execution_profile,
+                self.computer.safe_resource_descriptor,
             ),
         )
 
@@ -93,10 +95,14 @@ class ContextContract(fixture.ProfileFixture):
         )
 
         source = self.consent.conversation_source
-        self.assertEqual(metadata["branespace.conversation_context.v2"], conversation_context(source))
+        self.assertEqual(
+            metadata["branespace.conversation_context.v2"], conversation_context(source)
+        )
         self.assertEqual([message.role for message in source.messages], ["user"])
-        self.assertEqual(source.messages[0].text_metadata,
-                         (len(earlier[0]), len(earlier[0].encode()), sha256(earlier[0].encode()).hexdigest()))
+        self.assertEqual(
+            source.messages[0].text_metadata,
+            (len(earlier[0]), len(earlier[0].encode()), sha256(earlier[0].encode()).hexdigest()),
+        )
         captured = capture_function_tool_initial_authority(self.consent)
         self.approve()
         self.assertEqual(self.consume(captured).state, "initialized")

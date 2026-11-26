@@ -72,21 +72,36 @@ class SQLServerCatalogTests(unittest.TestCase):
         from branespace.data_layer.sqlserver.database.catalog import read_catalog
         from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
-        column = dict.fromkeys((
-            "is_rowguidcol", "is_filestream", "is_sparse", "is_column_set",
-            "generated_always_type",
-        ), False)
-        column.update(data_type="varchar", encryption_type=None,
-                      collation_name="Latin1_General_100_BIN2_UTF8")
+        column = dict.fromkeys(
+            (
+                "is_rowguidcol",
+                "is_filestream",
+                "is_sparse",
+                "is_column_set",
+                "generated_always_type",
+            ),
+            False,
+        )
+        column.update(
+            data_type="varchar", encryption_type=None, collation_name="Latin1_General_100_BIN2_UTF8"
+        )
         # The packaged raster-evidence digest is VARCHAR(71). Inspecting it
         # must reach the next catalog query, without accepting another collation.
         for collation in ("Latin1_General_100_BIN2_UTF8", "SQL_Latin1_General_CP1_CI_AS"):
-            with self.subTest(collation=collation), patch(
-                "branespace.data_layer.sqlserver.database.catalog.rows",
-                side_effect=[[], [column | {"collation_name": collation}],
-                             LookupError("next catalog query")],
+            with (
+                self.subTest(collation=collation),
+                patch(
+                    "branespace.data_layer.sqlserver.database.catalog.rows",
+                    side_effect=[
+                        [],
+                        [column | {"collation_name": collation}],
+                        LookupError("next catalog query"),
+                    ],
+                ),
             ):
-                expected = LookupError if collation == column["collation_name"] else CoreStorageUnavailable
+                expected = (
+                    LookupError if collation == column["collation_name"] else CoreStorageUnavailable
+                )
                 with self.assertRaises(expected):
                     read_catalog(object(), tables=())
 

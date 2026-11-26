@@ -717,7 +717,9 @@ class PostgreSQLManagedService:
             session.require_participants(scope)
         else:
             session._require_read_participants()
-            session.transactions.require_active_for_connection(scope, connection=session._connection)
+            session.transactions.require_active_for_connection(
+                scope, connection=session._connection
+            )
         self._require_owner()
         current, phase = self._admission_state(session, acquisition)
         require_admission(current=current, expected=self.stamp, phase=phase)

@@ -40,20 +40,35 @@ _HEADER_SQL = (
 )
 _HEADER_CHECKSUM = hashlib.sha256("\n".join(_HEADER_SQL).encode()).hexdigest()
 _HEADER_FIELDS = (
-    "singleton", "store_id", "history_id", "initialization_id", "bootstrap_digest", "schema_checksum",
+    "singleton",
+    "store_id",
+    "history_id",
+    "initialization_id",
+    "bootstrap_digest",
+    "schema_checksum",
 )
 _IDENTITY_EVENT_FIELDS = (
-    "sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at",
+    "sequence",
+    "id",
+    "event_type",
+    "actor_id",
+    "source",
+    "payload_json",
+    "created_at",
 )
-_IDENTITY_OBSERVATION_COLUMNS = ",".join((
-    "(SELECT COUNT(*) FROM identity_headers) AS identity_header_count",
-    "(SELECT COUNT(*) FROM identity_initializations) AS identity_confirmation_count",
-    *(f"ih.{name} AS identity_header_{name}" for name in _HEADER_FIELDS),
-    *(f"ii.{name} AS identity_{name}" for name in _IDENTITY_EVENT_FIELDS),
-    "ib.id AS identity_brane_id", "ib.brane_type AS identity_brane_type",
-    "ib.source_event_id AS identity_source_event_id", "ib.created_at AS identity_brane_created_at",
-    *(f"ic.{name} AS identity_creation_{name}" for name in _IDENTITY_EVENT_FIELDS),
-))
+_IDENTITY_OBSERVATION_COLUMNS = ",".join(
+    (
+        "(SELECT COUNT(*) FROM identity_headers) AS identity_header_count",
+        "(SELECT COUNT(*) FROM identity_initializations) AS identity_confirmation_count",
+        *(f"ih.{name} AS identity_header_{name}" for name in _HEADER_FIELDS),
+        *(f"ii.{name} AS identity_{name}" for name in _IDENTITY_EVENT_FIELDS),
+        "ib.id AS identity_brane_id",
+        "ib.brane_type AS identity_brane_type",
+        "ib.source_event_id AS identity_source_event_id",
+        "ib.created_at AS identity_brane_created_at",
+        *(f"ic.{name} AS identity_creation_{name}" for name in _IDENTITY_EVENT_FIELDS),
+    )
+)
 
 
 def _identity_from_headers(rows):
@@ -70,13 +85,20 @@ def _identity_from_observation(row):
     row = dict(row)
     headers = (
         ({name: row["identity_header_" + name] for name in _HEADER_FIELDS},)
-        if row["identity_header_count"] == 1 else ()
+        if row["identity_header_count"] == 1
+        else ()
     )
     identity = _identity_from_headers(headers)
     confirmations = (
-        ({name.removeprefix("identity_"): row[name] for name in row
-          if name.startswith("identity_")},)
-        if row["identity_confirmation_count"] == 1 else ()
+        (
+            {
+                name.removeprefix("identity_"): row[name]
+                for name in row
+                if name.startswith("identity_")
+            },
+        )
+        if row["identity_confirmation_count"] == 1
+        else ()
     )
     SQLiteCoreStorageBootstrap._require_canonical_identity_rows(confirmations, identity)
     return identity

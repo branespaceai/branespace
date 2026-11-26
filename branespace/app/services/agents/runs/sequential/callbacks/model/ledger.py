@@ -61,8 +61,11 @@ class SequentialAgentModelFactLedgerAdapter:
     ) -> Event:
         self._require_live()
         return self._events.append_in_current_transaction(
-            scope=self._phase.scope, event_type=event_type, actor_id=actor_id,
-            source=source, payload=payload,
+            scope=self._phase.scope,
+            event_type=event_type,
+            actor_id=actor_id,
+            source=source,
+            payload=payload,
         )
 
     def get_event(self, event_id: str) -> Event | None:

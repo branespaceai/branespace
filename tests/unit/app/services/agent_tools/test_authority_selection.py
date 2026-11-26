@@ -121,12 +121,19 @@ class ScopedGrantSetCompositionTests(unittest.TestCase):
         )
 
         scope = {"provider_id": "fixture.model"}
-        self.records = tuple(ScopedPermissionGrantRecord(
-            caller_plugin_id="fixture.agent", capability_name=capability, risk_class="high",
-            authority_scope_schema_id="fixture.scope.v1", authority_scope=scope,
-            authority_scope_digest=scoped_authority_scope_digest(scope), granted_by="fixture.operator",
-            granted_at="2026-01-01T00:00:00.000Z",
-        ) for capability in ("model.infer", "fixture.invoke"))
+        self.records = tuple(
+            ScopedPermissionGrantRecord(
+                caller_plugin_id="fixture.agent",
+                capability_name=capability,
+                risk_class="high",
+                authority_scope_schema_id="fixture.scope.v1",
+                authority_scope=scope,
+                authority_scope_digest=scoped_authority_scope_digest(scope),
+                granted_by="fixture.operator",
+                granted_at="2026-01-01T00:00:00.000Z",
+            )
+            for capability in ("model.infer", "fixture.invoke")
+        )
         self.grants = tuple(record.to_grant() for record in self.records)
         self.values = tuple((record, index + 1) for index, record in enumerate(self.records))
 
@@ -138,7 +145,9 @@ class ScopedGrantSetCompositionTests(unittest.TestCase):
         reader = Mock(side_effect=self.values)
         provider = SimpleNamespace(get_current_with_event_revision=reader)
         self.assertEqual(read_current_grant_set(provider, self.grants), self.values)
-        self.assertEqual([call.kwargs for call in reader.call_args_list], [asdict(key) for key in self.grants])
+        self.assertEqual(
+            [call.kwargs for call in reader.call_args_list], [asdict(key) for key in self.grants]
+        )
 
     def test_optional_set_reader_cannot_omit_reorder_or_invent_revisions(self):
         from dataclasses import replace
@@ -146,21 +155,33 @@ class ScopedGrantSetCompositionTests(unittest.TestCase):
         from branespace.app.services.agents.tools.authority.grants import read_current_grant_set
         from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
 
-        provider = SimpleNamespace(get_current_set_with_event_revisions=Mock(return_value=self.values))
+        provider = SimpleNamespace(
+            get_current_set_with_event_revisions=Mock(return_value=self.values)
+        )
         self.assertEqual(read_current_grant_set(provider, self.grants), self.values)
         provider.get_current_set_with_event_revisions.assert_called_once_with(grants=self.grants)
         # Revocation is a valid raw fact. The authority owner decides denial.
-        revoked = replace(self.records[0], status="revoked", revoked_by="fixture.operator",
-                          revoked_at="2026-01-01T00:01:00.000Z")
+        revoked = replace(
+            self.records[0],
+            status="revoked",
+            revoked_by="fixture.operator",
+            revoked_at="2026-01-01T00:01:00.000Z",
+        )
         current = ((revoked, 3), (None, None))
         provider.get_current_set_with_event_revisions.return_value = current
         self.assertEqual(read_current_grant_set(provider, self.grants), current)
         for invalid in (
-            self.values[:1], self.values[::-1], list(self.values),
-            ((None, 1), self.values[1]), ((self.records[0], True), self.values[1]),
+            self.values[:1],
+            self.values[::-1],
+            list(self.values),
+            ((None, 1), self.values[1]),
+            ((self.records[0], True), self.values[1]),
         ):
             provider.get_current_set_with_event_revisions.return_value = invalid
-            with self.subTest(result=type(invalid).__name__), self.assertRaises(ScopedPermissionGrantReadError):
+            with (
+                self.subTest(result=type(invalid).__name__),
+                self.assertRaises(ScopedPermissionGrantReadError),
+            ):
                 read_current_grant_set(provider, self.grants)
 
     def test_overlapping_authorities_share_one_read_and_preserve_caller_order(self):
@@ -168,22 +189,36 @@ class ScopedGrantSetCompositionTests(unittest.TestCase):
             read_current_scoped_grants,
         )
 
-        provider = SimpleNamespace(get_current_set_with_event_revisions=Mock(return_value=self.values))
+        provider = SimpleNamespace(
+            get_current_set_with_event_revisions=Mock(return_value=self.values)
+        )
         requested = (*self.grants, self.grants[0])
-        self.assertEqual(read_current_scoped_grants(provider, requested), (*self.records, self.records[0]))
+        self.assertEqual(
+            read_current_scoped_grants(provider, requested), (*self.records, self.records[0])
+        )
         provider.get_current_set_with_event_revisions.assert_called_once_with(grants=self.grants)
         provider.get_current_set_with_event_revisions.return_value = ((None, None), self.values[1])
-        self.assertEqual(read_current_scoped_grants(provider, requested), (None, self.records[1], None))
+        self.assertEqual(
+            read_current_scoped_grants(provider, requested), (None, self.records[1], None)
+        )
         self.assertEqual(provider.get_current_set_with_event_revisions.call_count, 2)
 
     def test_routing_set_keeps_scope_comparison_and_fresh_authority_reads(self):
         from branespace.app.services.agents.routing_profiles.authority import routing_grant_states
         from branespace.app.services.agents.routing_profiles.errors import RoutingProfileUnavailable
 
-        requests = tuple(("routing", SimpleNamespace(grant=grant, authority_scope=record.authority_scope),
-                          "fixture.model", "local_process")
-                         for grant, record in zip(self.grants, self.records, strict=True))
-        provider = SimpleNamespace(get_current_set_with_event_revisions=Mock(return_value=self.values))
+        requests = tuple(
+            (
+                "routing",
+                SimpleNamespace(grant=grant, authority_scope=record.authority_scope),
+                "fixture.model",
+                "local_process",
+            )
+            for grant, record in zip(self.grants, self.records, strict=True)
+        )
+        provider = SimpleNamespace(
+            get_current_set_with_event_revisions=Mock(return_value=self.values)
+        )
         self.assertEqual(routing_grant_states(provider, requests), self.values)
         provider.get_current_set_with_event_revisions.assert_called_once_with(grants=self.grants)
         requests[0][1].authority_scope = {"provider_id": "another.model"}
@@ -203,10 +238,16 @@ class ScopedGrantSetCompositionTests(unittest.TestCase):
         provider.get_projection_set.assert_called_once_with(grants=self.grants)
         code = consumption.SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED
         expectation = consumption._SequentialConsumptionGrantExpectation(
-            grant=self.grants[0], authority_scope=self.records[0].authority_scope, invalidation_code=code,
+            grant=self.grants[0],
+            authority_scope=self.records[0].authority_scope,
+            invalidation_code=code,
         )
-        revoked = replace(self.records[0], status="revoked", revoked_by="fixture.operator",
-                          revoked_at="2026-01-01T00:01:00.000Z")
+        revoked = replace(
+            self.records[0],
+            status="revoked",
+            revoked_by="fixture.operator",
+            revoked_at="2026-01-01T00:01:00.000Z",
+        )
         provider.get_projection_set.return_value = (revoked, self.records[1])
         current = consumption._read_consumption_grants(provider, self.grants)
         with self.assertRaises(consumption._SequentialConsumptionAuthorityDrift) as failure:
@@ -222,7 +263,9 @@ class ScopedGrantSetCompositionTests(unittest.TestCase):
         phase, facts = object(), object()
         requirements = (("model.infer", "high", facts), ("fixture.invoke", "high", facts))
         require_grant_set(owner, phase, requirements)
-        self.assertEqual([call.args for call in checker.call_args_list], [(phase, *row) for row in requirements])
+        self.assertEqual(
+            [call.args for call in checker.call_args_list], [(phase, *row) for row in requirements]
+        )
 
     def test_profile_review_reads_a_fresh_grant_set_at_each_observation(self):
         from dataclasses import replace
@@ -232,18 +275,29 @@ class ScopedGrantSetCompositionTests(unittest.TestCase):
         )
 
         owner = object.__new__(FunctionToolProfileAuthority)
-        requirements = tuple(SimpleNamespace(request=SimpleNamespace(
-            grant=grant, authority_scope=record.authority_scope,
-        )) for grant, record in zip(self.grants, self.records, strict=True))
+        requirements = tuple(
+            SimpleNamespace(
+                request=SimpleNamespace(
+                    grant=grant,
+                    authority_scope=record.authority_scope,
+                )
+            )
+            for grant, record in zip(self.grants, self.records, strict=True)
+        )
         single = Mock(side_effect=self.values)
         acquire = Mock(return_value=self.values)
-        store = SimpleNamespace(get_current_with_event_revision=single,
-                                get_current_set_with_event_revisions=acquire)
+        store = SimpleNamespace(
+            get_current_with_event_revision=single, get_current_set_with_event_revisions=acquire
+        )
         self.assertEqual(owner._read_states(store, requirements), self.values)
         acquire.assert_called_once_with(grants=self.grants)
         single.assert_not_called()
-        revoked = replace(self.records[0], status="revoked", revoked_by="fixture.operator",
-                          revoked_at="2026-01-01T00:01:00.000Z")
+        revoked = replace(
+            self.records[0],
+            status="revoked",
+            revoked_by="fixture.operator",
+            revoked_at="2026-01-01T00:01:00.000Z",
+        )
         changed = ((revoked, 3), self.values[1])
         acquire.return_value = changed
         self.assertEqual(owner._read_states(store, requirements), changed)
@@ -257,15 +311,24 @@ class ScopedGrantSetCompositionTests(unittest.TestCase):
         )
 
         owner = object.__new__(FunctionToolProfileAuthority)
-        requirement = SimpleNamespace(request=SimpleNamespace(
-            grant=self.grants[0], authority_scope=self.records[0].authority_scope,
-        ))
+        requirement = SimpleNamespace(
+            request=SimpleNamespace(
+                grant=self.grants[0],
+                authority_scope=self.records[0].authority_scope,
+            )
+        )
         scalar = Mock(return_value=self.values[0])
         store = SimpleNamespace(get_current_with_event_revision=scalar)
         self.assertEqual(owner._read_states(store, (requirement,)), (self.values[0],))
-        store.get_current_set_with_event_revisions = Mock(side_effect=AssertionError("duplicate set"))
-        self.assertEqual(owner._read_states(store, (requirement, requirement)), (self.values[0],) * 2)
-        self.assertEqual([call.kwargs for call in scalar.call_args_list], [asdict(self.grants[0])] * 3)
+        store.get_current_set_with_event_revisions = Mock(
+            side_effect=AssertionError("duplicate set")
+        )
+        self.assertEqual(
+            owner._read_states(store, (requirement, requirement)), (self.values[0],) * 2
+        )
+        self.assertEqual(
+            [call.kwargs for call in scalar.call_args_list], [asdict(self.grants[0])] * 3
+        )
         store.get_current_set_with_event_revisions.assert_not_called()
 
     def test_profile_review_still_rejects_a_different_authority_payload(self):
@@ -275,10 +338,15 @@ class ScopedGrantSetCompositionTests(unittest.TestCase):
         )
 
         owner = object.__new__(FunctionToolProfileAuthority)
-        requirement = SimpleNamespace(request=SimpleNamespace(
-            grant=self.grants[0], authority_scope={"provider_id": "different.model"},
-        ))
-        store = SimpleNamespace(get_current_set_with_event_revisions=Mock(return_value=(self.values[0],)))
+        requirement = SimpleNamespace(
+            request=SimpleNamespace(
+                grant=self.grants[0],
+                authority_scope={"provider_id": "different.model"},
+            )
+        )
+        store = SimpleNamespace(
+            get_current_set_with_event_revisions=Mock(return_value=(self.values[0],))
+        )
         with self.assertRaisesRegex(FunctionToolAuthorityUnavailable, "tool_profile_grant_invalid"):
             owner._read_states(store, (requirement,))
 

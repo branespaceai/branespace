@@ -100,7 +100,10 @@ class SelectedAdmissionContract:
         owner = self.owner()
         with self.storage.session(readonly=True) as session:
             store_type = type(session.relevance_queries)
-        capture, matches = store_type.capture_availability_revision, store_type.availability_revision_matches
+        capture, matches = (
+            store_type.capture_availability_revision,
+            store_type.availability_revision_matches,
+        )
         captured, compared, observed, callbacks = [], [], [], []
 
         def capture_original(store):
@@ -127,17 +130,34 @@ class SelectedAdmissionContract:
                     owner._storage_history = owner._storage_principal = object()
                 return True
 
-            with self.deferred_settlement(), patch.object(
-                store_type, "capture_availability_revision", capture_original,
-            ), patch.object(store_type, "availability_revision_matches", compare_original):
+            with (
+                self.deferred_settlement(),
+                patch.object(
+                    store_type,
+                    "capture_availability_revision",
+                    capture_original,
+                ),
+                patch.object(store_type, "availability_revision_matches", compare_original),
+            ):
                 try:
-                    self.assertTrue(settlement.settle_query_operation(
-                        owner, operation, succeeded=True, completion_proven=True,
-                        failure_code="relevance.unused", _retained_reporting_custody=True,
-                        response=SimpleNamespace(payload={
-                            "state": "ready", "coverage": "complete", "freshness": "current",
-                        }), availability_is_current=availability,
-                    ))
+                    self.assertTrue(
+                        settlement.settle_query_operation(
+                            owner,
+                            operation,
+                            succeeded=True,
+                            completion_proven=True,
+                            failure_code="relevance.unused",
+                            _retained_reporting_custody=True,
+                            response=SimpleNamespace(
+                                payload={
+                                    "state": "ready",
+                                    "coverage": "complete",
+                                    "freshness": "current",
+                                }
+                            ),
+                            availability_is_current=availability,
+                        )
+                    )
                 finally:
                     owner._storage_history, owner._storage_principal = history, principal
             current = self.current(operation)
@@ -162,13 +182,24 @@ class SelectedAdmissionContract:
                 yield session
             session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
 
-        with self.deferred_settlement(), patch.object(
-            owner, "_storage_provider", SimpleNamespace(session=false_cleanup),
+        with (
+            self.deferred_settlement(),
+            patch.object(
+                owner,
+                "_storage_provider",
+                SimpleNamespace(session=false_cleanup),
+            ),
         ):
-            self.assertFalse(settlement.settle_query_operation(
-                owner, operation, succeeded=True, completion_proven=True,
-                failure_code="relevance.unused", _retained_reporting_custody=True,
-            ))
+            self.assertFalse(
+                settlement.settle_query_operation(
+                    owner,
+                    operation,
+                    succeeded=True,
+                    completion_proven=True,
+                    failure_code="relevance.unused",
+                    _retained_reporting_custody=True,
+                )
+            )
         self.assertIs(self.current(operation).state, State.SUCCEEDED)
 
     def test_deferred_settlement_lost_commit_retains_local_receipt_without_replay(self):
@@ -187,7 +218,9 @@ class SelectedAdmissionContract:
                     with transaction() as scope:
                         yield scope
                     committed.append(True)
-                    raise TransactionCommitOutcomeUnknownError("synthetic settlement acknowledgement loss")
+                    raise TransactionCommitOutcomeUnknownError(
+                        "synthetic settlement acknowledgement loss"
+                    )
 
                 with patch.object(session, "transaction", lost):
                     yield session
@@ -195,7 +228,9 @@ class SelectedAdmissionContract:
         with self.deferred_settlement():
             with patch.object(owner, "_storage_provider", SimpleNamespace(session=lose_ack)):
                 owner._settle_query_operation(
-                    operation, succeeded=False, failure_code="relevance.uncertain",
+                    operation,
+                    succeeded=False,
+                    failure_code="relevance.uncertain",
                 )
             self.assertEqual(committed, [True])
             self.assertIs(self.current(operation).state, State.OUTCOME_UNKNOWN)
@@ -586,8 +621,11 @@ class SelectedAdmissionContract:
             first = reads.revision(grant)
 
             with (
-                patch.object(query_authority, "_read_admitted_parts",
-                    side_effect=CoreStorageUnavailable("fixture observation failed")) as failed,
+                patch.object(
+                    query_authority,
+                    "_read_admitted_parts",
+                    side_effect=CoreStorageUnavailable("fixture observation failed"),
+                ) as failed,
                 self.assertRaises(CoreStorageUnavailable),
             ):
                 reads.revision(grant)
@@ -614,8 +652,11 @@ class SelectedAdmissionContract:
             self.assertIsInstance(reads.revision(grant), int)
 
             with (
-                patch.object(query_authority, "require_observation",
-                    side_effect=CoreStorageUnavailable("fixture history changed")) as changed,
+                patch.object(
+                    query_authority,
+                    "require_observation",
+                    side_effect=CoreStorageUnavailable("fixture history changed"),
+                ) as changed,
                 self.assertRaises(CoreStorageUnavailable),
             ):
                 reads.revision(grant)

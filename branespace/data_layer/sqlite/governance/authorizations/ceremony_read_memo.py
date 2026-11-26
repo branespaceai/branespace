@@ -264,9 +264,13 @@ def history_dependencies(journal, facts):
     from .ceremony_graph import _read_graph_rows
 
     return HistoryDependencies(
-        journal, facts,
+        journal,
+        facts,
         read=lambda sql, parameters, maximum: _read_graph_rows(journal._db, sql, parameters, None),
-        event=event_from_row, bind=lambda name: ":" + name, dialect="sqlite", decode=decode_json,
+        event=event_from_row,
+        bind=lambda name: ":" + name,
+        dialect="sqlite",
+        decode=decode_json,
     )
 
 

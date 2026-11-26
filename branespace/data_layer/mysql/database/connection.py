@@ -247,7 +247,9 @@ _SUBSTRATE_TABLES = (
         "event_type_heads",
         "turn_projection_changes",
         "input_projection_changes",
-        "job_event_heads", "agent_relation_targets", "agent_job_invocations",
+        "job_event_heads",
+        "agent_relation_targets",
+        "agent_job_invocations",
         "scoped_grant_invalid_state",
     }
 )

@@ -69,7 +69,8 @@ class RelevanceQuerySourceAccess:
             self._history = expected_history
         else:
             with relevance_source_read(
-                provider=self._storage_provider, expected_history=expected_history,
+                provider=self._storage_provider,
+                expected_history=expected_history,
             ) as owner:
                 owner.require_owned_conversation(self._focus["conversation_brane_id"])
                 self._history = owner.history
@@ -100,17 +101,21 @@ class RelevanceQuerySourceAccess:
             if not self._require_authority.local():
                 raise ValueError("relevance source authority expired")
             return
-        current_authority = (self._require_authority.in_snapshot(owner)
-                             if owner is not None and
-                             type(self._require_authority) is RelevanceQueryOperationAuthority
-                             else self._require_authority())
+        current_authority = (
+            self._require_authority.in_snapshot(owner)
+            if owner is not None
+            and type(self._require_authority) is RelevanceQueryOperationAuthority
+            else self._require_authority()
+        )
         if not current_authority:
             raise ValueError("relevance source authority expired")
         try:
             current = read_completed_relevance_focus(
                 focus_session_id=self._focus["conversation_brane_id"],
-                focus_turn_id=None, storage_provider=self._storage_provider,
-                expected_history=self._history, source_storage=owner,
+                focus_turn_id=None,
+                storage_provider=self._storage_provider,
+                expected_history=self._history,
+                source_storage=owner,
             )
         except RelevanceCompletedFocusEmpty:
             if self._archive_stop is not None and (
@@ -139,8 +144,11 @@ class RelevanceQuerySourceAccess:
             items = []
             total_bytes = 0
             consumed = ""
-            selectors = (tuple((message.message_id, message.content_object_id) for message in page)
-                         if include_text else ())
+            selectors = (
+                tuple((message.message_id, message.content_object_id) for message in page)
+                if include_text
+                else ()
+            )
             with message_content_batch(owner.session.structured_content, selectors) as objects:
                 for message in page:
                     item = {
@@ -149,7 +157,8 @@ class RelevanceQuerySourceAccess:
                     }
                     if include_text:
                         raw = MessageContentReader(objects, message.message_id).get_bounded(
-                            ObjectId(message.content_object_id), max_bytes=1_048_576,
+                            ObjectId(message.content_object_id),
+                            max_bytes=1_048_576,
                         )
                         if raw is None:
                             raise ValueError("relevance focus content is unavailable")
@@ -190,9 +199,14 @@ class RelevanceQuerySourceAccess:
         return self._coherent_continuation(owner, consumed)
 
     def _coherent_continuation(self, owner, consumed):
-        return bool(consumed and owner.messages.focus_page(
-            self._focus["conversation_brane_id"], after=consumed, limit=1,
-        ))
+        return bool(
+            consumed
+            and owner.messages.focus_page(
+                self._focus["conversation_brane_id"],
+                after=consumed,
+                limit=1,
+            )
+        )
 
     def read_feedback_page(self, *, after: str = "", limit: int = 256) -> dict[str, Any]:
         grouped = type(self._require_authority) is RelevanceQueryOperationAuthority

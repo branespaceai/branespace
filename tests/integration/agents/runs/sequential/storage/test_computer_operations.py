@@ -62,9 +62,7 @@ class SelectedComputerOperationContract(SelectedComputerOperationFixture):
             ("terminal_recorded", "launch_failed"),
         )
         self.assertIsNone(self.reservation())
-        self.assertEqual(
-            self.quarantine(), ()
-        )
+        self.assertEqual(self.quarantine(), ())
         delegation = self.delegation()
         self.assertEqual(delegation.allowance_reserved, 1)
         self.assertIsNone(delegation.active_operation_id)
@@ -175,7 +173,9 @@ class SelectedComputerOperationContract(SelectedComputerOperationFixture):
             self.assertRaises(TransactionScopeError),
         ):
             phase.session.sequential_computer_operations.terminalize_operation(
-                scope=foreign_scope, expected=operation, replacement=operation,
+                scope=foreign_scope,
+                expected=operation,
+                replacement=operation,
             )
 
     def test_stopped_run_cannot_record_intent(self):
@@ -293,7 +293,9 @@ class PostgreSQLSelectedComputerOperationTests(
         with (
             self.assertRaises(CoreStorageUnavailable),
             self.run_storage.write("fixture.computer.foreign_history") as phase,
-            patch.object(phase.session.sequential_computer_operations, "_expected_history", foreign),
+            patch.object(
+                phase.session.sequential_computer_operations, "_expected_history", foreign
+            ),
         ):
             self.reserve_in(phase)
 

@@ -34,7 +34,14 @@ _RELATIONS = (
 )
 _EVENT_FIELDS = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
 _BRANE_FIELDS = ("id", "brane_type", "source_event_id", "created_at")
-_RELATION_FIELDS = ("id", "relation_type", "source_event_id", "created_at", "weight", "schema_version")
+_RELATION_FIELDS = (
+    "id",
+    "relation_type",
+    "source_event_id",
+    "created_at",
+    "weight",
+    "schema_version",
+)
 _PARTICIPANT_FIELDS = ("position", "role", "target_type", "target_id")
 MAXIMUM_GRAPH_ROWS = 49  # lifecycle6 + brane1/creation2 + relations5/creation10/participants25
 
@@ -55,25 +62,44 @@ class _Native:
         if self.dialect == "sqlite":
             return f"json_type(e.payload_json,'$.{field}')='text' AND json_extract(e.payload_json,'$.{field}')={value}"
         if self.dialect == "postgresql":
-            return (f"jsonb_typeof(e.payload_json::jsonb->'{field}')='string' AND "
-                f"(e.payload_json::jsonb->>'{field}') COLLATE \"C\"={value}")
+            return (
+                f"jsonb_typeof(e.payload_json::jsonb->'{field}')='string' AND "
+                f"(e.payload_json::jsonb->>'{field}') COLLATE \"C\"={value}"
+            )
         native = import_module(f"branespace.data_layer.{self.dialect}.database.event_queries")
         # These closed turn-graph selectors are canonical UUID columns/parameters.
         # Preserve the complete predicate after locating their indexed candidates.
         if self.dialect == "oracle" and field in native.EXECUTION_LOOKUPS:
             predicate = native.execution_identity_match(field, "tg_identity")
         elif self.dialect in ("mysql", "sqlserver") and field in {
-            "job_id", "run_id", "move_id", "invocation_id", "operation_id",
-            "parent_operation_id", "agent_run_invocation_id", "child_model_invocation_id", "turn_id",
-            "conversation_id", "brane_id", "relation_id", "source_id", "generation_id",
-            "input_id", "attempt_id", "request_key_digest",
+            "job_id",
+            "run_id",
+            "move_id",
+            "invocation_id",
+            "operation_id",
+            "parent_operation_id",
+            "agent_run_invocation_id",
+            "child_model_invocation_id",
+            "turn_id",
+            "conversation_id",
+            "brane_id",
+            "relation_id",
+            "source_id",
+            "generation_id",
+            "input_id",
+            "attempt_id",
+            "request_key_digest",
         }:
             events = import_module(f"branespace.data_layer.{self.dialect}.substrate.events")
-            predicate = events._correlation(field).replace(self.bind(field), self.bind("tg_identity"))
+            predicate = events._correlation(field).replace(
+                self.bind(field), self.bind("tg_identity")
+            )
             predicate = predicate.replace("correlation_", "e.correlation_")
         else:
             predicate = native.identity_match(field, "tg_identity")
-        return predicate.replace("payload_json", "e.payload_json").replace(self.bind("tg_identity"), value)
+        return predicate.replace("payload_json", "e.payload_json").replace(
+            self.bind("tg_identity"), value
+        )
 
     def identity(self, field):
         if self.dialect == "sqlite":
@@ -92,17 +118,22 @@ class _Native:
         if self.dialect != "oracle":
             return self.match(field, value=value)
         native = import_module("branespace.data_layer.oracle.database.event_queries")
-        return native.creation_identity_match(field, "tg_identity").replace(
-            "payload_json", "e.payload_json"
-        ).replace("event_type", "e.event_type").replace(":tg_identity", value)
+        return (
+            native.creation_identity_match(field, "tg_identity")
+            .replace("payload_json", "e.payload_json")
+            .replace("event_type", "e.event_type")
+            .replace(":tg_identity", value)
+        )
 
 
 def turn_graph_parts(*, dialect, turn_id):
     """Private query parts for composition with another fixed host acquisition."""
     native = _Native(dialect)
-    parameters = {"tg_turn_id": validate_uuid("turn_id", turn_id),
+    parameters = {
+        "tg_turn_id": validate_uuid("turn_id", turn_id),
         "tg_brane_created": BRANE_CREATED_EVENT_TYPE,
-        "tg_relation_created": RELATION_CREATED_EVENT_TYPE}
+        "tg_relation_created": RELATION_CREATED_EVENT_TYPE,
+    }
 
     def kinds(prefix, values):
         parameters.update({f"tg_{prefix}_{index}": value for index, value in enumerate(values)})
@@ -124,14 +155,18 @@ def turn_graph_parts(*, dialect, turn_id):
         "ft_turn_relations AS (SELECT * FROM ft_turn_relations_ranked WHERE ordinal<=5)",
         # Keep creation kinds separate so each canonical identity lookup uses
         # its own index. Joining an OR over both kinds scans creation families.
-        "ft_turn_creations AS (" + " UNION ALL ".join(
+        "ft_turn_creations AS ("
+        + " UNION ALL ".join(
             f"SELECT '{kind}' AS object_kind,o.id AS object_id,e.id,ROW_NUMBER() OVER "
             f"(PARTITION BY o.id ORDER BY e.sequence) AS ordinal FROM {source} o "
-            + ("CROSS JOIN " if dialect == "sqlite" else "JOIN ") + events + " e ON "
+            + ("CROSS JOIN " if dialect == "sqlite" else "JOIN ")
+            + events
+            + " e ON "
             f"e.event_type={native.bind('tg_' + kind + '_created')} AND "
             f"({native.creation_match(kind + '_id', value='o.id')})"
             for kind, source in (("brane", "ft_turn_brane"), ("relation", "ft_turn_relations"))
-        ) + ")",
+        )
+        + ")",
         "ft_turn_participants AS (SELECT p.*,ROW_NUMBER() OVER "
         f"(PARTITION BY p.relation_id ORDER BY p.position) AS ordinal FROM {participants} p "
         "WHERE p.relation_id IN (SELECT id FROM ft_turn_relations))",
@@ -169,8 +204,11 @@ def turn_graph_parts(*, dialect, turn_id):
 
 
 def read_turn_graph(connection, *, dialect, turn_id):
-    sql, parameters = statement((turn_graph_parts(dialect=dialect, turn_id=turn_id),),
-        dialect=dialect, maximum_rows=MAXIMUM_GRAPH_ROWS)
+    sql, parameters = statement(
+        (turn_graph_parts(dialect=dialect, turn_id=turn_id),),
+        dialect=dialect,
+        maximum_rows=MAXIMUM_GRAPH_ROWS,
+    )
     if dialect in ("sqlite", "postgresql"):
         with closing(connection.execute(sql, parameters)) as cursor:
             records = cursor_records(cursor, MAXIMUM_GRAPH_ROWS + 1)
@@ -224,15 +262,20 @@ def decode_turn_graph(records, *, dialect):
         raise ValueError("function_tool_turn_brane_invalid")
     brane = Brane(**fields(branes[0], "tg_brane_", _BRANE_FIELDS)) if branes else None
     brane_events = events("brane_creation")
-    if brane is not None and (len(brane_events) != 1 or brane_events[0].id != brane.source_event_id):
+    if brane is not None and (
+        len(brane_events) != 1 or brane_events[0].id != brane.source_event_id
+    ):
         raise ValueError("function_tool_turn_creation_not_unique")
     participants = {}
     for row in group("participant"):
         participants.setdefault(row["record_key"], []).append(
-            RelationParticipant(**fields(row, "tg_participant_", _PARTICIPANT_FIELDS)))
+            RelationParticipant(**fields(row, "tg_participant_", _PARTICIPANT_FIELDS))
+        )
     creation = {}
     for row in group("relation_creation"):
-        creation.setdefault(row["record_key"], []).append(event(fields(row, "tg_event_", _EVENT_FIELDS)))
+        creation.setdefault(row["record_key"], []).append(
+            event(fields(row, "tg_event_", _EVENT_FIELDS))
+        )
     relations, relation_events = [], []
     for row in group("relation"):
         identity = row["record_key"]
@@ -249,5 +292,10 @@ def decode_turn_graph(records, *, dialect):
         relation_events.append(facts[0])
     if roles or participants or creation or brane is None and brane_events:
         raise ValueError("function_tool_turn_graph_invalid")
-    return TurnGraphFacts(brane, None if not brane_events else brane_events[0],
-        lifecycle, tuple(relations), tuple(relation_events))
+    return TurnGraphFacts(
+        brane,
+        None if not brane_events else brane_events[0],
+        lifecycle,
+        tuple(relations),
+        tuple(relation_events),
+    )

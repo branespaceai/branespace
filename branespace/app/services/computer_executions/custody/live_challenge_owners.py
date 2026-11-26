@@ -812,9 +812,12 @@ def _durable_active_identity(
     home, authority_scope, physical_resource_lock_id = key
     with conversation_storage_scope(home, storage_provider) as provider, ExitStack() as resources:
         if expected_history is not None and initial_preparation_provider_original(provider):
-            owner = resources.enter_context(provider.phase_session(
-                readonly=True, expected_history=expected_history,
-            ))
+            owner = resources.enter_context(
+                provider.phase_session(
+                    readonly=True,
+                    expected_history=expected_history,
+                )
+            )
             session, _ = resources.enter_context(owner.admitted_read())
         else:
             session = resources.enter_context(provider.session(readonly=True))

@@ -79,26 +79,40 @@ def prepare_publication(session, request, *, scope, dialect):
         request = detached(request)
         if hasattr(phase, "_context_publication"):
             raise TransactionScopeError("Context publication acquisition was already used.")
-        facts = read_progress_events(session, request.principal, request.conversation_id,
-            request.operation_id, phase.observation, dialect=dialect, implementations=_COMMAND_IMPLEMENTATIONS,
-            publication=True, generation_namespace=request.generation_namespace)
+        facts = read_progress_events(
+            session,
+            request.principal,
+            request.conversation_id,
+            request.operation_id,
+            phase.observation,
+            dialect=dialect,
+            implementations=_COMMAND_IMPLEMENTATIONS,
+            publication=True,
+            generation_namespace=request.generation_namespace,
+        )
         parent_window = None
         if request.generation_namespace is not None and facts is not NotImplemented:
             facts, parent_window = facts
         if facts is NotImplemented:
             _require_operation(session, request, operation_id=request.operation_id)
-            statuses = session.events.list_events_by_type(event_types=(CONTEXT_OPERATION_STATUS,),
-                                                         operation_id=request.operation_id)
+            statuses = session.events.list_events_by_type(
+                event_types=(CONTEXT_OPERATION_STATUS,), operation_id=request.operation_id
+            )
         else:
-            statuses = tuple(event for event in facts if event.event_type == CONTEXT_OPERATION_STATUS)
+            statuses = tuple(
+                event for event in facts if event.event_type == CONTEXT_OPERATION_STATUS
+            )
         previous = context_operation_status(statuses, request.operation_id)
         if previous is None or previous.phase.value in CONTEXT_TERMINAL_PHASES:
             raise ContextBudgetError("context operation cannot publish")
         if facts is NotImplemented:
-            starts = session.events.list_events_by_type(event_types=(CONTEXT_OPERATION_STARTED,),
-                                                       operation_id=request.operation_id)
+            starts = session.events.list_events_by_type(
+                event_types=(CONTEXT_OPERATION_STARTED,), operation_id=request.operation_id
+            )
         else:
-            starts = tuple(event for event in facts if event.event_type == CONTEXT_OPERATION_STARTED)
+            starts = tuple(
+                event for event in facts if event.event_type == CONTEXT_OPERATION_STARTED
+            )
         if (
             len(starts) != 1
             or starts[0].source != CONTEXT_EVENT_SOURCE
@@ -113,7 +127,9 @@ def prepare_publication(session, request, *, scope, dialect):
 
             ancestors = generation_window(parent_window, event_decoder(dialect))
         else:
-            ancestors = session.events.read_context_record_window(namespace=namespace, event_type=CONTEXT_GENERATION_PUBLISHED)
+            ancestors = session.events.read_context_record_window(
+                namespace=namespace, event_type=CONTEXT_GENERATION_PUBLISHED
+            )
         units = () if not ancestors else tuple(generation_rows(ancestors[0], window=ancestors))
         phase.require_unchanged(scope, phase._initial)
         phase._context_publication = _Acquisition(
@@ -143,12 +159,19 @@ def apply_publication(session, command, *, scope, dialect):
         fixed = _ClosedCommandPhase(session, scope, admitted.observation, dialect, parent=admitted)
         fixed._event_appenders = (session.events,)
         known = getattr(admitted, "_publication_source_rows", None)
-        if known is not None and known[0] is acquisition and known[1] == admitted.read_checkpoint(scope):
+        if (
+            known is not None
+            and known[0] is acquisition
+            and known[1] == admitted.read_checkpoint(scope)
+        ):
             fixed._publication_source_ids = known[2]
         session.transactions._storage_phase = fixed
-        domains = preserved_context_domains(session, dialect, _COMMAND_IMPLEMENTATIONS, content=True)
+        domains = preserved_context_domains(
+            session, dialect, _COMMAND_IMPLEMENTATIONS, content=True
+        )
         with prompt_domain_command(
-            session.transactions, preserved=domains,
+            session.transactions,
+            preserved=domains,
             fragments=(session.structured_content,),
         ):
             result = _write(fixed, command, acquisition, dialect=dialect)
@@ -233,19 +256,19 @@ def _write(phase, command, acquisition, *, dialect):
     record = publication_record(command, summaries, acquisition)
     measurement = command.measurement
     published = {
-            "operation_id": operation_id,
-            "generation_id": generation_id,
-            "request_digest": measurement.request_digest,
-            "input_tokens": measurement.input_tokens,
-            "count_kind": measurement.kind.value,
-            "budget_commitment": command.budget_commitment,
-            "unit_count": len(command.units),
-            "summary_count": len(command.summaries),
-            "conversation_id": command.request.conversation_id,
-            "parent_operation_id": acquisition.namespace,
-            "record": record,
-            "has_summary_units": any(unit.role == "summary" for unit in command.units),
-        }
+        "operation_id": operation_id,
+        "generation_id": generation_id,
+        "request_digest": measurement.request_digest,
+        "input_tokens": measurement.input_tokens,
+        "count_kind": measurement.kind.value,
+        "budget_commitment": command.budget_commitment,
+        "unit_count": len(command.units),
+        "summary_count": len(command.summaries),
+        "conversation_id": command.request.conversation_id,
+        "parent_operation_id": acquisition.namespace,
+        "record": record,
+        "has_summary_units": any(unit.role == "summary" for unit in command.units),
+    }
     completion = CompactionProgress(
         operation_id,
         CompactionPhase.COMPLETED,
@@ -253,28 +276,56 @@ def _write(phase, command, acquisition, *, dialect):
         prepared_tokens=measurement.input_tokens,
         count_kind=measurement.kind,
     )
-    status = {key: value for key, value in asdict(completion).items() if key != "revision" and value is not None}
+    status = {
+        key: value
+        for key, value in asdict(completion).items()
+        if key != "revision" and value is not None
+    }
     terminal = (
         (CONTEXT_GENERATION_PUBLISHED, CONTEXT_EVENT_SOURCE, published),
         (CONTEXT_OPERATION_STATUS, CONTEXT_EVENT_SOURCE, {"operation_id": operation_id, **status}),
     )
 
     def omissions():
-        return (("kernel.context.source.omitted", CONTEXT_EVENT_SOURCE, {
-            "operation_id": operation_id, "generation_id": generation_id, "position": index,
-            "reason": "recent_history_strategy", **asdict(source),
-        }) for index, source in enumerate(command.omitted_sources))
+        return (
+            (
+                "kernel.context.source.omitted",
+                CONTEXT_EVENT_SOURCE,
+                {
+                    "operation_id": operation_id,
+                    "generation_id": generation_id,
+                    "position": index,
+                    "reason": "recent_history_strategy",
+                    **asdict(source),
+                },
+            )
+            for index, source in enumerate(command.omitted_sources)
+        )
 
     event = NotImplemented
-    if (not command.summaries and len(command.omitted_sources) <= 27
-            and preserved_context_domains(phase.session, dialect, _COMMAND_IMPLEMENTATIONS, content=True)):
-        event = graph.write_generation(generation_id, CONTEXT_GENERATION_BRANE, operation_id=operation_id,
-            link_kind=OPERATION_CONTEXT_GENERATION, omitted=omissions(), terminal=terminal)
+    if (
+        not command.summaries
+        and len(command.omitted_sources) <= 27
+        and preserved_context_domains(
+            phase.session, dialect, _COMMAND_IMPLEMENTATIONS, content=True
+        )
+    ):
+        event = graph.write_generation(
+            generation_id,
+            CONTEXT_GENERATION_BRANE,
+            operation_id=operation_id,
+            link_kind=OPERATION_CONTEXT_GENERATION,
+            omitted=omissions(),
+            terminal=terminal,
+        )
     if event is NotImplemented:
         graph.owned_brane(CONTEXT_GENERATION_BRANE, identity=generation_id)
         append_context_events(phase, dialect, command.request.actor_id, omissions())
-        graph.link(OPERATION_CONTEXT_GENERATION, ("operation", "brane", operation_id),
-                   ("generation", "brane", generation_id))
+        graph.link(
+            OPERATION_CONTEXT_GENERATION,
+            ("operation", "brane", operation_id),
+            ("generation", "brane", generation_id),
+        )
         graph.flush()
         _, event = append_context_events(phase, dialect, command.request.actor_id, terminal)
     return generation_id, summaries, replace(completion, revision=event.sequence)

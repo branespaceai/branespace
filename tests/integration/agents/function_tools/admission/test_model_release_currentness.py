@@ -39,7 +39,9 @@ class ModelReleaseCurrentnessTests(unittest.TestCase):
     def release(self, sources):
         with self.host.run_storage.write("fixture_model_release") as phase:
             self.admission.require_model_release(
-                phase=phase, scope=phase.scope, source_binding_digests=sources,
+                phase=phase,
+                scope=phase.scope,
+                source_binding_digests=sources,
             )
 
     def test_shared_checks_run_once_but_every_selected_leaf_is_validated(self):
@@ -190,10 +192,15 @@ class _RuntimeHandoffContract(worker.SelectedWorkerFixture):
         def probe(**values):
             if change_namespace:
                 plugin_id = "fixture.unrelated.publication"
-                write_manifest(self.root / plugin_id / "plugin.json",
-                               plugin_id=plugin_id, entrypoint=None)
-                arguments = dict(home=self.home, plugin_id=plugin_id,
-                                 command_origin="local.cli", storage_provider=self.provider)
+                write_manifest(
+                    self.root / plugin_id / "plugin.json", plugin_id=plugin_id, entrypoint=None
+                )
+                arguments = dict(
+                    home=self.home,
+                    plugin_id=plugin_id,
+                    command_origin="local.cli",
+                    storage_provider=self.provider,
+                )
                 install_plugin(plugin_source_roots=(self.root,), **arguments)
                 enable_plugin(**arguments)
                 result = activate_plugin(plugin_source_roots=(self.root,), **arguments)
@@ -206,11 +213,15 @@ class _RuntimeHandoffContract(worker.SelectedWorkerFixture):
                 patch.object(type(catalog), "inspect_bound_resource", prepare_resource),
                 patch.object(computer, "load_plugin_runtime_providers", reload_runtime),
             ):
+
                 def require():
                     self.outer.require_closed_model_currentness(
-                        admission=self.admission, moves=moves, parents=parents,
+                        admission=self.admission,
+                        moves=moves,
+                        parents=parents,
                         model_policy=self.prepared.model_policy,
-                        model_round_ordinal=self.moves._calls, sources=(),
+                        model_round_ordinal=self.moves._calls,
+                        sources=(),
                     )
 
                 if revoke:
@@ -227,7 +238,9 @@ class _RuntimeHandoffContract(worker.SelectedWorkerFixture):
                     self.execute()
             else:
                 self.execute()
-        self.assertEqual(seen, ["runtime", "prepare", "denied"] if revoke else ["runtime", "prepare"])
+        self.assertEqual(
+            seen, ["runtime", "prepare", "denied"] if revoke else ["runtime", "prepare"]
+        )
         self.assertEqual(len(self.requests()), 0 if revoke else 1)
         self.assertEqual(len(reloads), int(change_namespace))
 
@@ -249,25 +262,33 @@ class SQLiteRuntimeHandoffTests(_RuntimeHandoffContract, unittest.TestCase):
     reopen = worker.SQLiteWorkerCurrentnessTests.reopen
 
 
-@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required")
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
 class PostgreSQLRuntimeHandoffTests(_RuntimeHandoffContract, unittest.TestCase):
     setUp = worker.PostgreSQLWorkerCurrentnessTests.setUp
     reopen = worker.PostgreSQLWorkerCurrentnessTests.reopen
 
 
 class MySQLRuntimeHandoffTests(
-    facts_fixture._NativeFactsFixture, _RuntimeHandoffContract, facts_fixture.MySQLRestoreFixture,
+    facts_fixture._NativeFactsFixture,
+    _RuntimeHandoffContract,
+    facts_fixture.MySQLRestoreFixture,
 ):
     fixture_type = facts_fixture.MySQLRestoreFixture
 
 
 class OracleRuntimeHandoffTests(
-    facts_fixture._NativeFactsFixture, _RuntimeHandoffContract, facts_fixture.OracleRestoreFixture,
+    facts_fixture._NativeFactsFixture,
+    _RuntimeHandoffContract,
+    facts_fixture.OracleRestoreFixture,
 ):
     fixture_type = facts_fixture.OracleRestoreFixture
 
 
 class SQLServerRuntimeHandoffTests(
-    facts_fixture._NativeFactsFixture, _RuntimeHandoffContract, facts_fixture.SQLServerRestoreFixture,
+    facts_fixture._NativeFactsFixture,
+    _RuntimeHandoffContract,
+    facts_fixture.SQLServerRestoreFixture,
 ):
     fixture_type = facts_fixture.SQLServerRestoreFixture

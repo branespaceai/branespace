@@ -26,10 +26,7 @@ class _MemoryActiveGenerationScopeWriterFence:
         _guard: object,
         custody: MemoryActiveGenerationFenceCustody,
     ) -> None:
-        if (
-            _guard is not _FENCE_GUARD
-            or type(custody) is not MemoryActiveGenerationFenceCustody
-        ):
+        if _guard is not _FENCE_GUARD or type(custody) is not MemoryActiveGenerationFenceCustody:
             raise TypeError(_FENCE_UNAVAILABLE)
         custody._require_active()
         self.__custody = custody

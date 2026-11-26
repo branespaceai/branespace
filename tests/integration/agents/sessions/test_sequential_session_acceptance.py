@@ -75,9 +75,13 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
             created = service.create_session(idempotency_key="archive-create", **command)
             session_id = created.session.session_id
             arguments = dict(
-                session_id=session_id, preset_id=preset_id, preset_revision=preset_revision,
-                model_id=None, text_blocks=("Accepted before archive",),
-                idempotency_key="archive-first", **command,
+                session_id=session_id,
+                preset_id=preset_id,
+                preset_revision=preset_revision,
+                model_id=None,
+                text_blocks=("Accepted before archive",),
+                idempotency_key="archive-first",
+                **command,
             )
             if sequential:
                 preset = _create_qwen_sequential_preset(service)
@@ -97,17 +101,23 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 ):
                     events = tuple(storage.events.list_events())
                     turns = storage.turns.list_for_conversation(
-                        conversation_id=session_id, limit=100,
+                        conversation_id=session_id,
+                        limit=100,
                     )
-                objects = tuple(sorted(
-                    (str(path.relative_to(service.app_home)), path.read_bytes())
-                    for path in (service.app_home / "objects").rglob("*") if path.is_file()
-                ))
+                objects = tuple(
+                    sorted(
+                        (str(path.relative_to(service.app_home)), path.read_bytes())
+                        for path in (service.app_home / "objects").rglob("*")
+                        if path.is_file()
+                    )
+                )
                 return summaries, events, turns, objects
 
             before_archive = snapshot()
             archived = service.archive_session(
-                session_id=session_id, idempotency_key="archive", **command,
+                session_id=session_id,
+                idempotency_key="archive",
+                **command,
             )
             self.assertFalse(archived.duplicate)
             self.assertTrue(archived.session.archived)
@@ -121,8 +131,10 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
             self.assertEqual(snapshot(), archived_state)
 
             cancelled = service.cancel_turn(
-                session_id=session_id, turn_id=accepted.turn.turn_id,
-                idempotency_key="archive-cancel", **command,
+                session_id=session_id,
+                turn_id=accepted.turn.turn_id,
+                idempotency_key="archive-cancel",
+                **command,
             )
             self.assertEqual(cancelled.turn.state, "cancelled")
             before_refusals = snapshot()
@@ -141,7 +153,9 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
             self.assertTrue(before_refusals[0][0].archived)
 
             restored = service.restore_session(
-                session_id=session_id, idempotency_key="archive-restore", **command,
+                session_id=session_id,
+                idempotency_key="archive-restore",
+                **command,
             )
             self.assertFalse(restored.session.archived)
             following = service.submit_turn(**fresh)

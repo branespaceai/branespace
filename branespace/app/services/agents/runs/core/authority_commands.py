@@ -153,9 +153,14 @@ def grant_agent_run_authority(
                 authority_scope=scope.payload,
             )
             record, prior = ScopedPermissionGrantService(
-                grants=session.scoped_permissions, events=session.events, transactions=session.transactions,
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session.transactions,
             ).grant_with_prior_status_in_current_transaction(
-                scope=transaction_scope, request=request, actor_id=actor_id, verify_event_revision=True,
+                scope=transaction_scope,
+                request=request,
+                actor_id=actor_id,
+                verify_event_revision=True,
             )
     except TransactionOutcomeUnknownError as exc:
         raise AgentRunAuthorityOutcomeUnknown(AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON) from exc
@@ -364,7 +369,8 @@ def read_required_from_store(store, derived):
 
 def read_required_with_review(store, derived):
     states = read_current_grant_set(
-        store, tuple(requirement.grant() for requirement in derived.requirements),
+        store,
+        tuple(requirement.grant() for requirement in derived.requirements),
     )
     records = tuple(record for record, _ in states)
     validate_record_scopes(records, requirements=derived.requirements)
@@ -375,14 +381,20 @@ def read_required_snapshot(derived, *, runtime_snapshot, storage_provider):
     runtime = current_runtime_loading_result(runtime_snapshot)
     selectors = tuple(requirement.grant() for requirement in derived.requirements)
     if len(set(selectors)) == len(selectors):
-        facts = read_published_scoped_admission(derived.app_home, storage_provider=storage_provider,
-                                                runtime_loading_result=runtime, selectors=selectors)
+        facts = read_published_scoped_admission(
+            derived.app_home,
+            storage_provider=storage_provider,
+            runtime_loading_result=runtime,
+            selectors=selectors,
+        )
         if facts is not NotImplemented:
             records = tuple(f.record for f in facts.scoped_grants)
             validate_record_scopes(records, requirements=derived.requirements)
             return records
     with runtime_authority_snapshot(
-        home=derived.app_home, storage_provider=storage_provider, runtime_loading_result=runtime,
+        home=derived.app_home,
+        storage_provider=storage_provider,
+        runtime_loading_result=runtime,
     ) as session:
         return read_required_from_store(session.scoped_permissions, derived)
 

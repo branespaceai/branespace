@@ -61,14 +61,18 @@ def _sql(directory, commands):
 def snapshot(directory, scale, *, restore=False, artifact=None):
     if scale not in {"small", "large"}:
         raise ValueError("Unknown Oracle snapshot.")
-    if artifact is not None and (type(artifact) is not str or re.fullmatch(r"[0-9a-f]{64}", artifact) is None):
+    if artifact is not None and (
+        type(artifact) is not str or re.fullmatch(r"[0-9a-f]{64}", artifact) is None
+    ):
         raise ValueError("Oracle prepared snapshot requires an exact artifact.")
     # Both paths are literals owned inside this disposable container. Copies
     # happen only after Oracle acknowledges a clean shutdown, never live files.
     _sql(directory, "SHUTDOWN IMMEDIATE;")
-    target = "/opt/oracle/prompt-snapshots/" + (
-        "prepared/" + artifact + "/" if artifact is not None else ""
-    ) + scale
+    target = (
+        "/opt/oracle/prompt-snapshots/"
+        + ("prepared/" + artifact + "/" if artifact is not None else "")
+        + scale
+    )
     try:
         if restore:
             command = (
@@ -105,27 +109,34 @@ class LogicalOracleSnapshots:
     def __init__(self, root, directory):
         self.homes = FixedHomes(root)
         self.fixture = Path(directory).resolve()
-        owner = json.loads((self.homes.root / "owner.json").read_text())["fixture_id"].replace("-", "")
+        owner = json.loads((self.homes.root / "owner.json").read_text())["fixture_id"].replace(
+            "-", ""
+        )
         if re.fullmatch(r"[0-9a-f]{32}", owner) is None:
             raise RuntimeError("Logical snapshots require a generated fixed-home identity.")
         self._directory_name = "BR_PROMPT_" + owner[:20].upper()
         self._directory_path += "/" + owner
         self.target = json.loads((self.homes.root / "destination.json").read_text())
         self.roles = (self.target["operator_user"], self.target["runtime_user"])
-        if (re.fullmatch(r"BRANE_T_[0-9A-F]{12}", self.roles[0]) is None
-                or re.fullmatch(r"BRANE_R_[0-9A-F]{12}", self.roles[1]) is None
-                or self.target["namespace"] != self.roles[0]):
+        if (
+            re.fullmatch(r"BRANE_T_[0-9A-F]{12}", self.roles[0]) is None
+            or re.fullmatch(r"BRANE_R_[0-9A-F]{12}", self.roles[1]) is None
+            or self.target["namespace"] != self.roles[0]
+        ):
             raise RuntimeError("Logical restore requires the exact generated fixture roles.")
         self._owned()
         self.manifests = self.homes.root / "logical-database-snapshots"
 
     def _owned(self):
         status = oracle.inspect_owned(self.fixture)
-        if (not status["running"] or status["health"] != "healthy"
-                or self.target["host"] != "127.0.0.1"
-                or self.target["port"] != status["port"]
-                or self.target["service_name"] != "FREEPDB1"
-                or self.target["transport"] != "local-tcp"):
+        if (
+            not status["running"]
+            or status["health"] != "healthy"
+            or self.target["host"] != "127.0.0.1"
+            or self.target["port"] != status["port"]
+            or self.target["service_name"] != "FREEPDB1"
+            or self.target["transport"] != "local-tcp"
+        ):
             raise RuntimeError("Logical snapshot target escaped its owned Oracle fixture.")
         return status
 
@@ -135,9 +146,16 @@ class LogicalOracleSnapshots:
 
         status = self._owned()
         secret = json.loads((self.fixture / "credentials.json").read_text())
-        connection = oracledb.connect(user=secret["user"], password=secret["password"],
-            host="127.0.0.1", port=status["port"], service_name="FREEPDB1",
-            mode=oracledb.AUTH_MODE_SYSDBA, tcp_connect_timeout=5, retry_count=0)
+        connection = oracledb.connect(
+            user=secret["user"],
+            password=secret["password"],
+            host="127.0.0.1",
+            port=status["port"],
+            service_name="FREEPDB1",
+            mode=oracledb.AUTH_MODE_SYSDBA,
+            tcp_connect_timeout=5,
+            retry_count=0,
+        )
         connection.call_timeout = 30_000
         try:
             yield connection
@@ -156,7 +174,8 @@ class LogicalOracleSnapshots:
 
     def _idle(self, cursor):
         count = cursor.execute(
-            "SELECT COUNT(*) FROM v$session WHERE username IN (:1,:2)", self.roles,
+            "SELECT COUNT(*) FROM v$session WHERE username IN (:1,:2)",
+            self.roles,
         ).fetchone()[0]
         if count:
             raise RuntimeError("Close every fixture client before restoring its schemas.")
@@ -176,8 +195,14 @@ class LogicalOracleSnapshots:
                 return item.tolist()
             raise TypeError("Unrecognized native logical snapshot value.")
 
-        return json.dumps(value, default=extra, sort_keys=True, separators=(",", ":"),
-                          ensure_ascii=False, allow_nan=False).encode()
+        return json.dumps(
+            value,
+            default=extra,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        ).encode()
 
     def _fingerprint(self, connection, *, record=None):
         result = {}
@@ -185,7 +210,8 @@ class LogicalOracleSnapshots:
             for role in self.roles:
                 tables = cursor.execute(
                     "SELECT table_name FROM dba_tables WHERE owner=:1 "
-                    "AND nested='NO' AND secondary='N' ORDER BY table_name", [role],
+                    "AND nested='NO' AND secondary='N' ORDER BY table_name",
+                    [role],
                 ).fetchall()
                 for (table,) in tables:
                     if re.fullmatch(r"[A-Z][A-Z0-9_$#]*", table) is None:
@@ -201,15 +227,19 @@ class LogicalOracleSnapshots:
                     rows = []
                     while batch := cursor.fetchmany(1024):
                         rows.extend(hashlib.sha256(self._encoded(row)).hexdigest() for row in batch)
-                    result[role + "." + table] = dict(columns=columns, rows=len(rows),
-                        digest=hashlib.sha256("".join(sorted(rows)).encode()).hexdigest())
+                    result[role + "." + table] = dict(
+                        columns=columns,
+                        rows=len(rows),
+                        digest=hashlib.sha256("".join(sorted(rows)).encode()).hexdigest(),
+                    )
                 sequences = cursor.execute(
                     "SELECT CASE WHEN i.table_name IS NULL THEN s.sequence_name "
                     "ELSE i.table_name||'.'||i.column_name END,"
                     "s.min_value,s.max_value,s.increment_by,s.cycle_flag,s.order_flag,s.cache_size,s.last_number "
                     "FROM dba_sequences s LEFT JOIN dba_tab_identity_cols i "
                     "ON i.owner=s.sequence_owner AND i.sequence_name=s.sequence_name "
-                    "WHERE s.sequence_owner=:1 ORDER BY 1", [role],
+                    "WHERE s.sequence_owner=:1 ORDER BY 1",
+                    [role],
                 ).fetchall()
                 result[role + ".sequences"] = sequences
         result["external_grants"] = self._external_grants(connection)
@@ -225,19 +255,33 @@ class LogicalOracleSnapshots:
                 if not isinstance(record, (list, tuple)) or len(record) != 8:
                     raise RuntimeError("Invalid fixed Oracle sequence definition.")
                 name, minimum, maximum, increment, cycle, ordered, cache, frontier = record
-                if (type(name) is not str or re.fullmatch(r"[A-Z][A-Z0-9_$#]*(\.[A-Z][A-Z0-9_$#]*)?", name) is None
-                        or any(type(value) is not int for value in (minimum, maximum, increment, cache, frontier))
-                        or not minimum <= frontier <= maximum or increment == 0 or cache not in (0,) and cache < 2
-                        or cycle not in ("Y", "N") or ordered not in ("Y", "N")):
+                if (
+                    type(name) is not str
+                    or re.fullmatch(r"[A-Z][A-Z0-9_$#]*(\.[A-Z][A-Z0-9_$#]*)?", name) is None
+                    or any(
+                        type(value) is not int
+                        for value in (minimum, maximum, increment, cache, frontier)
+                    )
+                    or not minimum <= frontier <= maximum
+                    or increment == 0
+                    or cache not in (0,)
+                    and cache < 2
+                    or cycle not in ("Y", "N")
+                    or ordered not in ("Y", "N")
+                ):
                     raise RuntimeError("Invalid fixed Oracle sequence definition.")
-                options = (f"START WITH {frontier} MINVALUE {minimum} MAXVALUE {maximum} INCREMENT BY {increment} "
+                options = (
+                    f"START WITH {frontier} MINVALUE {minimum} MAXVALUE {maximum} INCREMENT BY {increment} "
                     + ("CYCLE " if cycle == "Y" else "NOCYCLE ")
                     + ("ORDER " if ordered == "Y" else "NOORDER ")
-                    + (f"CACHE {cache}" if cache else "NOCACHE"))
+                    + (f"CACHE {cache}" if cache else "NOCACHE")
+                )
                 if "." in name:
                     table, column = name.split(".")
-                    statements.append(f'ALTER TABLE "{role}"."{table}" MODIFY "{column}" '
-                                      f'GENERATED AS IDENTITY ({options})')
+                    statements.append(
+                        f'ALTER TABLE "{role}"."{table}" MODIFY "{column}" '
+                        f"GENERATED AS IDENTITY ({options})"
+                    )
                 else:
                     statements.append(f'ALTER SEQUENCE "{role}"."{name}" RESTART {options}')
         return statements
@@ -256,8 +300,10 @@ class LogicalOracleSnapshots:
                 raise RuntimeError("Fixed Oracle snapshots require ordinary persistent sequences.")
             statements = self._sequence_statements(components)
             identity_tables = {
-                (role, name.partition(".")[0]) for role in self.roles
-                for name, *_ in components.get(role + ".sequences", ()) if "." in name
+                (role, name.partition(".")[0])
+                for role in self.roles
+                for name, *_ in components.get(role + ".sequences", ())
+                if "." in name
             }
             invalid_sql = (
                 "SELECT o.owner,o.object_type,o.object_name,t.table_owner,t.table_name "
@@ -273,9 +319,15 @@ class LogicalOracleSnapshots:
             # Recompile only those dependencies, without replacing source or changing grants.
             invalid = cursor.execute(invalid_sql, self.roles).fetchall()
             for owner, kind, name, table_owner, table in invalid:
-                if (kind != "TRIGGER" or owner != table_owner or (owner, table) not in identity_tables
-                        or re.fullmatch(r"[A-Z][A-Z0-9_$#]*", name) is None):
-                    raise RuntimeError("Unexpected invalid dependency after resetting Oracle sequences.")
+                if (
+                    kind != "TRIGGER"
+                    or owner != table_owner
+                    or (owner, table) not in identity_tables
+                    or re.fullmatch(r"[A-Z][A-Z0-9_$#]*", name) is None
+                ):
+                    raise RuntimeError(
+                        "Unexpected invalid dependency after resetting Oracle sequences."
+                    )
             for owner, _, name, _, _ in invalid:
                 cursor.execute(f'ALTER TRIGGER "{owner}"."{name}" COMPILE REUSE SETTINGS')
             if invalid and cursor.execute(invalid_sql, self.roles).fetchall():
@@ -284,28 +336,50 @@ class LogicalOracleSnapshots:
     def _restore_difference(self, manifest, actual, digest, identity):
         """Retain schema/count/hash differences, never any selected row value."""
         expected = manifest.get("logical_components")
-        changes = None if expected is None else {
-            name: dict(expected=expected.get(name), actual=actual.get(name))
-            for name in sorted(expected.keys() | actual.keys())
-            if expected.get(name) != actual.get(name)
-        }
+        changes = (
+            None
+            if expected is None
+            else {
+                name: dict(expected=expected.get(name), actual=actual.get(name))
+                for name in sorted(expected.keys() | actual.keys())
+                if expected.get(name) != actual.get(name)
+            }
+        )
         path = self.manifests / ("restore-difference-" + uuid4().hex + ".json")
-        oracle._write(path, json.dumps(dict(
-            schema="owned-oracle-logical-difference.v1", snapshot=manifest["dump_file"],
-            expected_sha256=manifest["logical_sha256"],
-            actual_sha256=digest,
-            expected_instance=manifest["instance"], actual_instance=identity,
-            expected_components_available=expected is not None, changed_components=changes,
-            actual_components=actual if expected is None else None,
-        ), sort_keys=True) + "\n")
+        oracle._write(
+            path,
+            json.dumps(
+                dict(
+                    schema="owned-oracle-logical-difference.v1",
+                    snapshot=manifest["dump_file"],
+                    expected_sha256=manifest["logical_sha256"],
+                    actual_sha256=digest,
+                    expected_instance=manifest["instance"],
+                    actual_instance=identity,
+                    expected_components_available=expected is not None,
+                    changed_components=changes,
+                    actual_components=actual if expected is None else None,
+                ),
+                sort_keys=True,
+            )
+            + "\n",
+        )
         return path
 
     def _grant_statement(self, grant):
         owner, name, grantee, privilege, grantable = grant
-        if (owner != "SYS" or grantee not in self.roles or grantable != "NO"
-                or (privilege, name) not in {("EXECUTE", "DBMS_LOCK"),
-                    ("EXECUTE", "DBMS_CRYPTO"), ("EXECUTE", "DBMS_FLASHBACK"),
-                    ("SELECT", "V_$SYSTEM_PARAMETER")}):
+        if (
+            owner != "SYS"
+            or grantee not in self.roles
+            or grantable != "NO"
+            or (privilege, name)
+            not in {
+                ("EXECUTE", "DBMS_LOCK"),
+                ("EXECUTE", "DBMS_CRYPTO"),
+                ("EXECUTE", "DBMS_FLASHBACK"),
+                ("SELECT", "V_$SYSTEM_PARAMETER"),
+            }
+        ):
             raise RuntimeError("External logical fixture grant is outside its exact custody.")
         return f'GRANT {privilege} ON "SYS"."{name}" TO "{grantee}"'
 
@@ -323,40 +397,64 @@ class LogicalOracleSnapshots:
     def _manifest_path(self, scale, artifact):
         if scale not in {"small", "large"}:
             raise ValueError("Unknown logical Oracle snapshot scale.")
-        if artifact is not None and (type(artifact) is not str
-                                    or re.fullmatch(r"[0-9a-f]{64}", artifact) is None):
+        if artifact is not None and (
+            type(artifact) is not str or re.fullmatch(r"[0-9a-f]{64}", artifact) is None
+        ):
             raise ValueError("Logical Oracle snapshot requires an exact source artifact.")
         return self.manifests / ((artifact or "seed") + "-" + scale + ".json")
 
     def _dump_digest(self, filename):
-        return _inside(self.fixture, ["sha256sum", self._directory_path + "/" + filename]).split()[0]
+        return _inside(self.fixture, ["sha256sum", self._directory_path + "/" + filename]).split()[
+            0
+        ]
 
     def _pump(self, connection, operation, filename, *, users_only=False):
         name = "BR_P_" + uuid4().hex[:24].upper()
         with connection.cursor() as cursor:
             handle = cursor.callfunc("DBMS_DATAPUMP.OPEN", int, [operation, "SCHEMA", None, name])
-            cursor.callproc("DBMS_DATAPUMP.ADD_FILE", [handle, filename, self._directory_name, None, 1])
-            cursor.callproc("DBMS_DATAPUMP.ADD_FILE", [handle, name + ".log", self._directory_name, None, 3])
-            cursor.callproc("DBMS_DATAPUMP.METADATA_FILTER", [handle, "SCHEMA_EXPR",
-                "IN ('" + "','".join(self.roles) + "')"])
+            cursor.callproc(
+                "DBMS_DATAPUMP.ADD_FILE", [handle, filename, self._directory_name, None, 1]
+            )
+            cursor.callproc(
+                "DBMS_DATAPUMP.ADD_FILE", [handle, name + ".log", self._directory_name, None, 3]
+            )
+            cursor.callproc(
+                "DBMS_DATAPUMP.METADATA_FILTER",
+                [handle, "SCHEMA_EXPR", "IN ('" + "','".join(self.roles) + "')"],
+            )
             cursor.callproc("DBMS_DATAPUMP.SET_PARAMETER", [handle, "KEEP_MASTER", 1])
             if operation == "EXPORT":
                 cursor.callproc("DBMS_DATAPUMP.SET_PARAMETER", [handle, "USER_METADATA", 1])
-                cursor.callproc("DBMS_DATAPUMP.SET_PARAMETER", [handle, "FLASHBACK_SCN",
-                    cursor.callfunc("DBMS_FLASHBACK.GET_SYSTEM_CHANGE_NUMBER", int, [])])
+                cursor.callproc(
+                    "DBMS_DATAPUMP.SET_PARAMETER",
+                    [
+                        handle,
+                        "FLASHBACK_SCN",
+                        cursor.callfunc("DBMS_FLASHBACK.GET_SYSTEM_CHANGE_NUMBER", int, []),
+                    ],
+                )
                 cursor.callproc("DBMS_DATAPUMP.SET_PARAMETER", [handle, "CHECKSUM", 1])
-                cursor.callproc("DBMS_DATAPUMP.SET_PARAMETER", [handle, "CHECKSUM_ALGORITHM", "SHA256"])
+                cursor.callproc(
+                    "DBMS_DATAPUMP.SET_PARAMETER", [handle, "CHECKSUM_ALGORITHM", "SHA256"]
+                )
             else:
                 cursor.callproc("DBMS_DATAPUMP.SET_PARAMETER", [handle, "VERIFY_CHECKSUM", 1])
-                cursor.callproc("DBMS_DATAPUMP.METADATA_FILTER", [handle,
-                    "INCLUDE_PATH_EXPR" if users_only else "EXCLUDE_PATH_EXPR", "IN ('USER')"])
+                cursor.callproc(
+                    "DBMS_DATAPUMP.METADATA_FILTER",
+                    [
+                        handle,
+                        "INCLUDE_PATH_EXPR" if users_only else "EXCLUDE_PATH_EXPR",
+                        "IN ('USER')",
+                    ],
+                )
             cursor.callproc("DBMS_DATAPUMP.START_JOB", [handle])
             deadline, errors, observed_codes = time.monotonic() + 300, 0, set()
             while time.monotonic() < deadline:
                 state, count, valid = cursor.var(str, 128), cursor.var(int), cursor.var(int)
                 restarts, entries = cursor.var(int), cursor.var(int)
                 codes = cursor.var(str, 2000)
-                cursor.execute("""DECLARE s ku$_Status; BEGIN
+                cursor.execute(
+                    """DECLARE s ku$_Status; BEGIN
                     DBMS_DATAPUMP.GET_STATUS(:h, 1+2+4+8, 1, :state, s);
                     :errors := s.job_status.error_count;
                     :restarts := s.job_status.restart_count;
@@ -374,19 +472,47 @@ class LogicalOracleSnapshots:
                             END LOOP;
                         END LOOP;
                     END IF;
-                END;""", h=handle, state=state, errors=count, valid=valid, name=name,
-                    operation=operation, restarts=restarts, entries=entries, codes=codes)
+                END;""",
+                    h=handle,
+                    state=state,
+                    errors=count,
+                    valid=valid,
+                    name=name,
+                    operation=operation,
+                    restarts=restarts,
+                    entries=entries,
+                    codes=codes,
+                )
                 errors = max(errors, count.getvalue() or 0)
                 observed_codes.update(re.findall(r"ORA-\d{5}", codes.getvalue() or ""))
                 terminal = state.getvalue() in {"COMPLETED", "STOPPED", "NOT RUNNING"}
-                if (valid.getvalue() != 1 or type(count.getvalue()) is not int or count.getvalue() < 0
-                        or terminal and (state.getvalue() != "COMPLETED" or errors)):
-                    oracle._write(self.fixture / ("native-pump-" + name + ".json"), json.dumps(dict(
-                        operation=operation, job=name, state=state.getvalue(),
-                        error_count=count.getvalue(), maximum_error_count=errors, valid=valid.getvalue(),
-                        restarts=restarts.getvalue(), error_entries=entries.getvalue(),
-                        oracle_codes=sorted(observed_codes), private_log=name + ".log")))
-                    raise RuntimeError("Owned logical snapshot job did not complete cleanly; no retry.")
+                if (
+                    valid.getvalue() != 1
+                    or type(count.getvalue()) is not int
+                    or count.getvalue() < 0
+                    or terminal
+                    and (state.getvalue() != "COMPLETED" or errors)
+                ):
+                    oracle._write(
+                        self.fixture / ("native-pump-" + name + ".json"),
+                        json.dumps(
+                            dict(
+                                operation=operation,
+                                job=name,
+                                state=state.getvalue(),
+                                error_count=count.getvalue(),
+                                maximum_error_count=errors,
+                                valid=valid.getvalue(),
+                                restarts=restarts.getvalue(),
+                                error_entries=entries.getvalue(),
+                                oracle_codes=sorted(observed_codes),
+                                private_log=name + ".log",
+                            )
+                        ),
+                    )
+                    raise RuntimeError(
+                        "Owned logical snapshot job did not complete cleanly; no retry."
+                    )
                 if state.getvalue() == "COMPLETED":
                     cursor.callproc("DBMS_DATAPUMP.DETACH", [handle])
                     cursor.execute('DROP TABLE "SYS"."' + name + '" PURGE')
@@ -401,38 +527,66 @@ class LogicalOracleSnapshots:
             self.manifests.mkdir(mode=0o700)
             _inside(self.fixture, ["mkdir", "-p", "/opt/oracle/prompt-logical-snapshots"])
             _inside(self.fixture, ["mkdir", "-m", "700", self._directory_path])
-            _sql(self.fixture, "ALTER SESSION SET CONTAINER=FREEPDB1;\n"
-                f"CREATE DIRECTORY {self._directory_name} AS '{self._directory_path}';")
+            _sql(
+                self.fixture,
+                "ALTER SESSION SET CONTAINER=FREEPDB1;\n"
+                f"CREATE DIRECTORY {self._directory_name} AS '{self._directory_path}';",
+            )
         filename = (artifact or "seed") + "-" + scale + ".dmp"
         with self._admin() as connection, connection.cursor() as cursor:
             self._idle(cursor)
             components = {}
             self._fingerprint(connection, record=components)
             self._prepare_sequence_frontiers(connection, components)
-            identity, before = self._identity(cursor), self._fingerprint(connection, record=components)
+            identity, before = (
+                self._identity(cursor),
+                self._fingerprint(connection, record=components),
+            )
             external = self._external_grants(connection)
             self._pump(connection, "EXPORT", filename)
             if self._identity(cursor) != identity or self._fingerprint(connection) != before:
                 raise RuntimeError("Fixture changed while capturing its logical Oracle snapshot.")
-        oracle._write(manifest, json.dumps(dict(schema="owned-oracle-logical-snapshot.v1",
-            container_id=self._owned()["container_id"], instance=identity, roles=self.roles,
-            logical_sha256=before, dump_file=filename, dump_sha256=self._dump_digest(filename),
-            logical_components=components, sequence_frontiers_prepared=True,
-            external_grants=external, scale=scale, source_artifact=artifact), sort_keys=True) + "\n")
+        oracle._write(
+            manifest,
+            json.dumps(
+                dict(
+                    schema="owned-oracle-logical-snapshot.v1",
+                    container_id=self._owned()["container_id"],
+                    instance=identity,
+                    roles=self.roles,
+                    logical_sha256=before,
+                    dump_file=filename,
+                    dump_sha256=self._dump_digest(filename),
+                    logical_components=components,
+                    sequence_frontiers_prepared=True,
+                    external_grants=external,
+                    scale=scale,
+                    source_artifact=artifact,
+                ),
+                sort_keys=True,
+            )
+            + "\n",
+        )
         return before
 
     def restore(self, scale, *, artifact=None):
         manifest = json.loads(self._manifest_path(scale, artifact).read_text())
         expected_file = (artifact or "seed") + "-" + scale + ".dmp"
-        if (manifest.get("schema") != "owned-oracle-logical-snapshot.v1"
-                or manifest["container_id"] != self._owned()["container_id"]
-                or manifest["roles"] != list(self.roles) or manifest["dump_file"] != expected_file
-                or manifest["scale"] != scale or manifest["source_artifact"] != artifact
-                or self._dump_digest(expected_file) != manifest["dump_sha256"]):
+        if (
+            manifest.get("schema") != "owned-oracle-logical-snapshot.v1"
+            or manifest["container_id"] != self._owned()["container_id"]
+            or manifest["roles"] != list(self.roles)
+            or manifest["dump_file"] != expected_file
+            or manifest["scale"] != scale
+            or manifest["source_artifact"] != artifact
+            or self._dump_digest(expected_file) != manifest["dump_sha256"]
+        ):
             raise RuntimeError("Logical Oracle snapshot custody or bytes changed.")
         components = manifest.get("logical_components")
-        if (components is not None
-                and hashlib.sha256(self._encoded(components)).hexdigest() != manifest["logical_sha256"]):
+        if (
+            components is not None
+            and hashlib.sha256(self._encoded(components)).hexdigest() != manifest["logical_sha256"]
+        ):
             raise RuntimeError("Logical Oracle component evidence differs from its fixed digest.")
         if manifest.get("sequence_frontiers_prepared") is True:
             self._sequence_statements(components)
@@ -456,22 +610,38 @@ class LogicalOracleSnapshots:
             if manifest.get("sequence_frontiers_prepared") is True:
                 self._prepare_sequence_frontiers(connection, manifest["logical_components"])
             components = {}
-            identity, digest = self._identity(cursor), self._fingerprint(connection, record=components)
+            identity, digest = (
+                self._identity(cursor),
+                self._fingerprint(connection, record=components),
+            )
             if identity != manifest["instance"] or digest != manifest["logical_sha256"]:
                 difference = self._restore_difference(manifest, components, digest, identity)
-                raise RuntimeError("Logical Oracle restore differs from its fixed seed; see " + difference.name + ".")
+                raise RuntimeError(
+                    "Logical Oracle restore differs from its fixed seed; see "
+                    + difference.name
+                    + "."
+                )
         pending.unlink()
-        return dict(schema="owned-oracle-logical-restore.v1", database_sha256=digest,
-                    database_snapshot_kind="logical_schema_datapump",
-                    dump_sha256=manifest["dump_sha256"], instance_identity=identity,
-                    instance_before=before, instance_after=identity,
-                    database_restarted=False, container_id=manifest["container_id"])
+        return dict(
+            schema="owned-oracle-logical-restore.v1",
+            database_sha256=digest,
+            database_snapshot_kind="logical_schema_datapump",
+            dump_sha256=manifest["dump_sha256"],
+            instance_identity=identity,
+            instance_before=before,
+            instance_after=identity,
+            database_restarted=False,
+            container_id=manifest["container_id"],
+        )
 
     def describe(self, scale, *, artifact=None):
         manifest = json.loads(self._manifest_path(scale, artifact).read_text())
-        return dict(database_snapshot_kind="logical_schema_datapump",
-                    instance_identity=manifest["instance"], dump_sha256=manifest["dump_sha256"],
-                    container_id=manifest["container_id"])
+        return dict(
+            database_snapshot_kind="logical_schema_datapump",
+            instance_identity=manifest["instance"],
+            dump_sha256=manifest["dump_sha256"],
+            container_id=manifest["container_id"],
+        )
 
 
 @contextmanager
@@ -524,7 +694,10 @@ def _create_roles(root, directory):
         runtime_secret_ref="env:BRANE_PROMPT_ORACLE_RUNTIME",
         transport="local-tcp",
     )
-    oracle._write(Path(root) / "destination.json", json.dumps(target, sort_keys=True, separators=(",", ":")) + "\n")
+    oracle._write(
+        Path(root) / "destination.json",
+        json.dumps(target, sort_keys=True, separators=(",", ":")) + "\n",
+    )
     return target
 
 
@@ -688,7 +861,9 @@ def build(root, directory, sqlite_root, *, logical=False, progress=None):
         if progress is not None:
             progress("scenarios_prepared", {})
         for scale in ("small",):
-            counts = _grow(homes.work / metadata["home"], expected[scale]["counts"], progress=progress)
+            counts = _grow(
+                homes.work / metadata["home"], expected[scale]["counts"], progress=progress
+            )
             # Optimizer maintenance belongs only to this owned test schema.
             target = json.loads((homes.root / "destination.json").read_text())
             _sql(
@@ -729,20 +904,31 @@ def prepare_source(root, directory, *, logical=False):
     artifact = admitted_provider(engine="oracle").artifact_digest
     with homes.exclusive(), credentials(root, directory):
         homes.restore("small")
-        restored = (snapshots.restore("small")["database_sha256"] if snapshots
-                    else snapshot(directory, "small", restore=True))
+        restored = (
+            snapshots.restore("small")["database_sha256"]
+            if snapshots
+            else snapshot(directory, "small", restore=True)
+        )
         if restored != original["small"]["database_sha256"]:
             raise RuntimeError("The original Oracle seed changed.")
         metadata = json.loads((homes.work / "case.json").read_text())
         maintain_selected_core(homes.work / metadata["home"])
-        digest = (snapshots.capture("small", artifact=artifact) if snapshots
-                  else snapshot(directory, "small", artifact=artifact))
+        digest = (
+            snapshots.capture("small", artifact=artifact)
+            if snapshots
+            else snapshot(directory, "small", artifact=artifact)
+        )
         result = {}
-        for scale, conversation in (("small", metadata["conversation_id"]),
-                                     ("short", metadata["short_conversation_id"])):
-            (homes.work / "case.json").write_text(json.dumps(metadata | {"conversation_id": conversation}) + "\n")
+        for scale, conversation in (
+            ("small", metadata["conversation_id"]),
+            ("short", metadata["short_conversation_id"]),
+        ):
+            (homes.work / "case.json").write_text(
+                json.dumps(metadata | {"conversation_id": conversation}) + "\n"
+            )
             result[scale] = original[scale] | dict(
-                source_artifact=artifact, database_sha256=digest,
+                source_artifact=artifact,
+                database_sha256=digest,
                 input_sha256=homes.capture(scale, artifact=artifact),
                 seed_database_sha256=original[scale]["database_sha256"],
             )
@@ -772,7 +958,9 @@ def measure_logical_matrix(root, directory, sqlite_results, output):
     measured, failures = {}, []
     with homes.exclusive(), credentials(root, directory):
         private = json.loads((homes.root / "credentials.json").read_text())
-        private["admin"] = json.loads((Path(directory) / "credentials.json").read_text())["password"]
+        private["admin"] = json.loads((Path(directory) / "credentials.json").read_text())[
+            "password"
+        ]
 
         def safe(value):
             for secret in private.values():
@@ -784,25 +972,51 @@ def measure_logical_matrix(root, directory, sqlite_results, output):
             for index in range(3):
                 restored = homes.restore("small", artifact=artifact)
                 database = snapshots.restore("small", artifact=artifact)
-                if (database["database_sha256"] != expected["database_sha256"]
-                        or database["instance_identity"] != expected["instance_identity"]):
+                if (
+                    database["database_sha256"] != expected["database_sha256"]
+                    or database["instance_identity"] != expected["instance_identity"]
+                ):
                     raise RuntimeError("The same-instance Oracle sample lost its fixed seed.")
                 catalog = "restored" if scenario in ("fixed_tools", "routed_mcp") else "fresh"
                 await_catalog_expiry(homes.work, catalog)
-                command = [sys.executable, "-m", "tools.development.prompt_stage_rehearsal", "child",
-                    str(homes.root), "--scenario", scenario, "--entrypoint", "queued", "--catalog-state",
-                    catalog, "--role-set", "full", "--prompts", "2", "--timer-mode", "full"]
+                command = [
+                    sys.executable,
+                    "-m",
+                    "tools.development.prompt_stage_rehearsal",
+                    "child",
+                    str(homes.root),
+                    "--scenario",
+                    scenario,
+                    "--entrypoint",
+                    "queued",
+                    "--catalog-state",
+                    catalog,
+                    "--role-set",
+                    "full",
+                    "--prompts",
+                    "2",
+                    "--timer-mode",
+                    "full",
+                ]
                 # Build the child environment after the credential context has
                 # supplied its two transient secret references, never before it.
                 environment = dict(os.environ)
                 try:
-                    child = subprocess.run(command, cwd=Path(__file__).resolve().parents[4],
-                        env=environment, capture_output=True, text=True, timeout=300)
+                    child = subprocess.run(
+                        command,
+                        cwd=Path(__file__).resolve().parents[4],
+                        env=environment,
+                        capture_output=True,
+                        text=True,
+                        timeout=300,
+                    )
                 except subprocess.TimeoutExpired as error:
                     captured = []
                     for text in (error.stdout, error.stderr):
                         if text:
-                            captured.append(text.decode(errors="replace") if isinstance(text, bytes) else text)
+                            captured.append(
+                                text.decode(errors="replace") if isinstance(text, bytes) else text
+                            )
                     (output / f"{key}-{index}.log").write_text(safe("\n".join(captured)))
                     failures.append(f"{key} sample {index}: exceeded 300-second bound; no retry")
                     break
@@ -812,14 +1026,20 @@ def measure_logical_matrix(root, directory, sqlite_results, output):
                     failures.append(f"{key} sample {index}: failed; no retry")
                     break
                 value = json.loads(child.stdout)
-                if (value.get("state") != "completed"
-                        or value.get("second_prompt", {}).get("state") != "completed"):
+                if (
+                    value.get("state") != "completed"
+                    or value.get("second_prompt", {}).get("state") != "completed"
+                ):
                     failures.append(f"{key} sample {index}: both queued prompts must complete")
                     break
-                value.update(restored, **{key: item for key, item in database.items() if key != "schema"},
-                             database_restore=database,
-                             source_artifact=artifact, sample=index,
-                             seed_database_sha256=expected["seed_database_sha256"])
+                value.update(
+                    restored,
+                    **{key: item for key, item in database.items() if key != "schema"},
+                    database_restore=database,
+                    source_artifact=artifact,
+                    sample=index,
+                    seed_database_sha256=expected["seed_database_sha256"],
+                )
                 samples.append(value)
                 (output / f"{key}-{index}.json").write_text(json.dumps(value, indent=2) + "\n")
             (output / (key + ".json")).write_text(json.dumps(samples, indent=2) + "\n")
@@ -831,15 +1051,24 @@ def measure_logical_matrix(root, directory, sqlite_results, output):
                 continue
             try:
                 measured[key], misses = require_oracle_first_budget(
-                    samples, json.loads(reference.read_text()), scenario)
+                    samples, json.loads(reference.read_text()), scenario
+                )
                 failures.extend(key + ": " + miss for miss in misses)
             except (AssertionError, KeyError, TypeError, ValueError) as error:
                 failures.append(key + ": " + str(error))
-    result = dict(schema="oracle-first-fixed-logical-matrix.v1", measurements=measured,
-                  failures=failures, source_artifact=artifact, instance_identity=expected["instance_identity"],
-                  database_snapshot_kind="logical_schema_datapump", database_restarted=False,
-                  scenarios=list(SCENARIOS), samples_per_scenario=3, scales=["small"],
-                  passed=not failures and len(measured) == len(SCENARIOS))
+    result = dict(
+        schema="oracle-first-fixed-logical-matrix.v1",
+        measurements=measured,
+        failures=failures,
+        source_artifact=artifact,
+        instance_identity=expected["instance_identity"],
+        database_snapshot_kind="logical_schema_datapump",
+        database_restarted=False,
+        scenarios=list(SCENARIOS),
+        samples_per_scenario=3,
+        scales=["small"],
+        passed=not failures and len(measured) == len(SCENARIOS),
+    )
     (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     return result
 
@@ -850,7 +1079,9 @@ def measure_matrix(root, directory, sqlite_results, output):
     homes, output = FixedHomes(root), Path(output)
     output.mkdir(parents=True, exist_ok=False)
     prepared = homes.root / "prepared-datasets.json"
-    expected = json.loads((prepared if prepared.exists() else homes.root / "datasets.json").read_text())
+    expected = json.loads(
+        (prepared if prepared.exists() else homes.root / "datasets.json").read_text()
+    )
     failures, measured = [], {}
     with homes.exclusive(), credentials(root, directory):
         for scale in ("small", "short"):
@@ -860,38 +1091,50 @@ def measure_matrix(root, directory, sqlite_results, output):
                     artifact = expected[scale].get("source_artifact")
                     restored = homes.restore(scale, artifact=artifact)
                     digest = snapshot(
-                        directory, "small" if scale == "short" else scale, restore=True, artifact=artifact
+                        directory,
+                        "small" if scale == "short" else scale,
+                        restore=True,
+                        artifact=artifact,
                     )
                     if digest != expected[scale]["database_sha256"]:
                         raise RuntimeError("Oracle snapshot bytes changed.")
-                    catalog_state = "restored" if scenario in ("fixed_tools", "routed_mcp") else "fresh"
+                    catalog_state = (
+                        "restored" if scenario in ("fixed_tools", "routed_mcp") else "fresh"
+                    )
                     await_catalog_expiry(homes.work, catalog_state)
                     command = [
-                            sys.executable,
-                            "-m",
-                            "tools.development.prompt_stage_rehearsal",
-                            "child",
-                            str(homes.root),
-                            "--scenario",
-                            scenario,
-                            "--entrypoint",
-                            "queued",
-                            "--catalog-state",
-                            catalog_state,
-                            "--role-set",
-                            "full",
-                            "--prompts", "2",
-                        ]
+                        sys.executable,
+                        "-m",
+                        "tools.development.prompt_stage_rehearsal",
+                        "child",
+                        str(homes.root),
+                        "--scenario",
+                        scenario,
+                        "--entrypoint",
+                        "queued",
+                        "--catalog-state",
+                        catalog_state,
+                        "--role-set",
+                        "full",
+                        "--prompts",
+                        "2",
+                    ]
                     try:
                         child = subprocess.run(
-                            command, capture_output=True, text=True, timeout=180,
+                            command,
+                            capture_output=True,
+                            text=True,
+                            timeout=180,
                         )
                     except subprocess.TimeoutExpired as error:
                         captured = []
                         for value in (error.stdout, error.stderr):
                             if value:
-                                captured.append(value.decode(errors="replace")
-                                                if isinstance(value, bytes) else value)
+                                captured.append(
+                                    value.decode(errors="replace")
+                                    if isinstance(value, bytes)
+                                    else value
+                                )
                         (output / f"{key}-{index}.log").write_text("\n".join(captured))
                         failures.append(f"{key} sample {index}: exceeded 180-second bound")
                         continue
@@ -929,9 +1172,12 @@ def compare_pair(oracle, sqlite):
     """Cold budgets stay unchanged; the engine ratio uses the second prompt."""
     if any(len(values) != 3 for values in (oracle, sqlite)):
         raise ValueError("Engine comparison needs three completed pairs per engine.")
-    if any(sample.get("state") != "completed"
-           or sample.get("second_prompt", {}).get("state") != "completed"
-           for values in (oracle, sqlite) for sample in values):
+    if any(
+        sample.get("state") != "completed"
+        or sample.get("second_prompt", {}).get("state") != "completed"
+        for values in (oracle, sqlite)
+        for sample in values
+    ):
         raise ValueError("Engine comparison cannot substitute a cold or missing warm sample.")
     result = {}
     for engine, values in (("oracle", oracle), ("sqlite", sqlite)):
@@ -940,8 +1186,9 @@ def compare_pair(oracle, sqlite):
             for metric in ("local_send_ms", "local_final_ms"):
                 result[f"{engine}_{prompt}_{metric}"] = median(row[metric] for row in counts)
     for prompt in ("cold", "warm"):
-        result[prompt + "_ratio"] = (result[f"oracle_{prompt}_local_send_ms"]
-                                     / result[f"sqlite_{prompt}_local_send_ms"])
+        result[prompt + "_ratio"] = (
+            result[f"oracle_{prompt}_local_send_ms"] / result[f"sqlite_{prompt}_local_send_ms"]
+        )
     result["maximum_ms"] = result["sqlite_warm_local_send_ms"] * 2
     return result
 

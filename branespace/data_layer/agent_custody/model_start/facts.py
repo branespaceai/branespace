@@ -14,9 +14,14 @@ from branespace.kernel.ports.tools.model_start import FunctionToolModelStartFact
 def prepare_model_start(session, *, job_id, run_id, delegation_id, scope, dialect):
     transactions = session.transactions
     admitted = transactions._storage_phase
-    if (type(admitted) is not StorageObservationPhase or admitted.session is not session
-            or scope is None or admitted.scope is not scope or transactions._scope is not scope
-            or getattr(admitted, "_model_start_facts", None) is not None):
+    if (
+        type(admitted) is not StorageObservationPhase
+        or admitted.session is not session
+        or scope is None
+        or admitted.scope is not scope
+        or transactions._scope is not scope
+        or getattr(admitted, "_model_start_facts", None) is not None
+    ):
         raise TransactionScopeError("Model claim facts require their original writer.")
     fixed = None
     try:
@@ -40,10 +45,16 @@ def prepare_model_start(session, *, job_id, run_id, delegation_id, scope, dialec
             head = session.sequential_delegations.get_move_prefix(run_id)
             if head is None or head.delegation_id != delegation_id or head.run_id != run_id:
                 raise TransactionScopeError("Model claim has no canonical prefix.")
-            selectors = SimpleNamespace(job_id=job_id, run_id=run_id,
-                delegation_id=delegation_id, prefix_read_limit=head.move_count + 1)
+            selectors = SimpleNamespace(
+                job_id=job_id,
+                run_id=run_id,
+                delegation_id=delegation_id,
+                prefix_read_limit=head.move_count + 1,
+            )
             if parents is None:
-                job, run, delegation, moves, prefix = acquire_parents(session, selectors, dialect=dialect)
+                job, run, delegation, moves, prefix = acquire_parents(
+                    session, selectors, dialect=dialect
+                )
             else:
                 from branespace.data_layer.agent_custody.currentness.parents import (
                     acquire_model_prefix,
@@ -51,14 +62,23 @@ def prepare_model_start(session, *, job_id, run_id, delegation_id, scope, dialec
 
                 moves, prefix = acquire_model_prefix(session, selectors, dialect=dialect)
                 job, run, delegation = parents
-            if (prefix != head or head.move_count != len(moves)
-                    or head.last_move_id != (None if not moves else moves[-1].id)
-                    or head.last_move_state != (None if not moves else moves[-1].state)):
+            if (
+                prefix != head
+                or head.move_count != len(moves)
+                or head.last_move_id != (None if not moves else moves[-1].id)
+                or head.last_move_state != (None if not moves else moves[-1].state)
+            ):
                 raise TransactionScopeError("Model claim prefix contradicts its canonical summary.")
             captured = session.agent_run_policy.read_captured(run_id=run_id, require_capture=True)
             current = session.agent_run_policy.inspect()
         facts = FunctionToolModelStartFacts(
-            admitted.observation.history, job, run, delegation, moves, captured, current,
+            admitted.observation.history,
+            job,
+            run,
+            delegation,
+            moves,
+            captured,
+            current,
         )
         session._require_read_participants()
         fixed.require_admitted_checkpoint(admitted)

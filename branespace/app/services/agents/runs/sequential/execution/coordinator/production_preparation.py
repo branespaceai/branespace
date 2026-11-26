@@ -747,7 +747,8 @@ def _observe_known_launch_failure(
                     None
                     if memory_runtime is None
                     else SequentialMemoryObservationLedger(
-                        storage=storage, expected_history=session._history,
+                        storage=storage,
+                        expected_history=session._history,
                         owner=memory_runtime.observe_owner,
                     )
                 ),

@@ -28,10 +28,13 @@ def acquire_actor_witnesses(part, *, read, event, bind, dialect):
     try:
         ctes, keys, columns, joins, parameters = part
         selected = tuple(key for key in keys if "FROM actor_events" not in key)
-        first = tuple(_read_part(
-            (_prune(_definitions(ctes), selected, joins), selected, columns, joins, parameters),
-            read=read, dialect=dialect,
-        ))
+        first = tuple(
+            _read_part(
+                (_prune(_definitions(ctes), selected, joins), selected, columns, joins, parameters),
+                read=read,
+                dialect=dialect,
+            )
+        )
         if len(first) > _MAX_ROWS:
             raise AuthorizationCeremonyUnavailable
         by_id = {row["record_key"]: row for row in first if row["record_role"] == "event"}
@@ -44,23 +47,38 @@ def acquire_actor_witnesses(part, *, read, event, bind, dialect):
         actors = sorted(actors)
         extra = []
         for offset in range(0, len(actors), 64):
-            values = actors[offset:offset + 64]
+            values = actors[offset : offset + 64]
             parameters = {f"actor_{number}": value for number, value in enumerate(values)}
             keys = " UNION ".join(
-                "SELECT id FROM (" + _bound(
+                "SELECT id FROM ("
+                + _bound(
                     "SELECT id FROM events WHERE oauth_ceremony_subject_id="
-                    + bind(f"actor_{number}") + " ORDER BY sequence", 1, dialect,
-                ) + ")" for number in range(len(values))
+                    + bind(f"actor_{number}")
+                    + " ORDER BY sequence",
+                    1,
+                    dialect,
+                )
+                + ")"
+                for number in range(len(values))
             )
-            statement = "WITH selected_actor_events AS (" + keys + ") " + _bound(
-                "SELECT 'event' AS record_role,e.id AS record_key,NULL AS record_position,"
-                + ",".join("e." + name + " AS event_" + name for name in _EVENT_COLUMNS)
-                + " FROM selected_actor_events k JOIN events e ON e.id=k.id", _MAX_ROWS + 1, dialect,
+            statement = (
+                "WITH selected_actor_events AS ("
+                + keys
+                + ") "
+                + _bound(
+                    "SELECT 'event' AS record_role,e.id AS record_key,NULL AS record_position,"
+                    + ",".join("e." + name + " AS event_" + name for name in _EVENT_COLUMNS)
+                    + " FROM selected_actor_events k JOIN events e ON e.id=k.id",
+                    _MAX_ROWS + 1,
+                    dialect,
+                )
             )
             for row in read(statement, parameters, _MAX_ROWS + 1):
                 prior = by_id.get(row["record_key"])
                 if prior is not None:
-                    if any(prior["event_" + name] != row["event_" + name] for name in _EVENT_COLUMNS):
+                    if any(
+                        prior["event_" + name] != row["event_" + name] for name in _EVENT_COLUMNS
+                    ):
                         raise AuthorizationCeremonyUnavailable
                 else:
                     by_id[row["record_key"]] = row

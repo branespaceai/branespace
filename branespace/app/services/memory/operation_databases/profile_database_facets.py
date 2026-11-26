@@ -492,8 +492,10 @@ def _prepare_memory_observe_profile_database_facet(
 
 def _require_profile_database_context(operation, context, participant):
     """Bind a frontend to the exact corpus owner that admits its transactions."""
-    if (type(operation) is not _MemoryProfileOperationDatabaseFacetOperation
-            or context is not operation.provider_context):
+    if (
+        type(operation) is not _MemoryProfileOperationDatabaseFacetOperation
+        or context is not operation.provider_context
+    ):
         raise _database_facet_unavailable()
     operation._corpus_binding.require_participant(participant)
 

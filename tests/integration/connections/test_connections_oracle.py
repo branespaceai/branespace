@@ -118,10 +118,13 @@ class OracleConnectionTests(OracleFixture, unittest.TestCase):
             for index in (3, 0, 3):
                 record, _ = accounts[index]
                 updated = session.lifecycle.update(
-                    **(self.snapshot | {
-                        "connection_id": record.connection_id,
-                        "display_name": record.display_name + " updated",
-                    }),
+                    **(
+                        self.snapshot
+                        | {
+                            "connection_id": record.connection_id,
+                            "display_name": record.display_name + " updated",
+                        }
+                    ),
                     origin=self.origin,
                     actor_id="local.node.operator",
                 )

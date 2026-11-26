@@ -207,7 +207,8 @@ class StaticRemoteToolExecutionTests(unittest.TestCase):
             if (
                 value
                 and value.payload["state"] == "invalidated"
-                and phase is not None and phase.scope is None
+                and phase is not None
+                and phase.scope is None
             ):
                 lost.append(True)
                 raise ValueError("synthetic lost recipient readback")
@@ -309,11 +310,21 @@ class StaticHostedToolConversationTests(unittest.TestCase):
             case.setUp()
         timer = StageTimer()
         timer.watch(_InvokeContext.require_secret, kind="stage", label="static_credential_request")
-        timer.watch(FunctionToolInvocationJournal._acquire_bearer_inputs,
-                    kind="count", label="composed_bearer")
+        timer.watch(
+            FunctionToolInvocationJournal._acquire_bearer_inputs,
+            kind="count",
+            label="composed_bearer",
+        )
         with timer:
             case.test_hosted_endpoint_completes_the_real_model_tool_model_worker_flow()
-        self.assertEqual(sum(row["calls"] for row in timer.snapshot()["calls"]
-            if row["stage"] == "static_credential_request" and row["boundary"] == "composed_bearer"), 1)
+        self.assertEqual(
+            sum(
+                row["calls"]
+                for row in timer.snapshot()["calls"]
+                if row["stage"] == "static_credential_request"
+                and row["boundary"] == "composed_bearer"
+            ),
+            1,
+        )
         self.assertEqual(case.f.f.f.vault.read_refs, [preparation.STATIC_REFERENCE] * 2)
         self.assertNotIn(preparation.STATIC_TOKEN, repr(case.h.requests()))

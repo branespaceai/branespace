@@ -247,8 +247,12 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
                 index, expected = active[-1]
                 self.assertIs(prepared, expected)
                 checks[index] += 1
-            return source(prepared, observations, _storage_session=_storage_session,
-                          _transaction_scope=_transaction_scope)
+            return source(
+                prepared,
+                observations,
+                _storage_session=_storage_session,
+                _transaction_scope=_transaction_scope,
+            )
 
         with (
             patch.object(self.f.executor, "_require_current", side_effect=checkpoint),
@@ -350,10 +354,14 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
         read, revoked = self.base.vault.read_secret, []
         provider = self.h.run_storage.provider
         leaf = self.f.leaves[0]
-        fields = dict(caller_plugin_id=execution.model_fixture.AGENT_PLUGIN,
-            capability_name="mcp.tool.invoke", risk_class=execution.RiskClass.CRITICAL.value,
-            authority_scope_schema_id=leaf.schema_id, authority_scope_digest=leaf.digest,
-            actor_id="local.node.operator")
+        fields = dict(
+            caller_plugin_id=execution.model_fixture.AGENT_PLUGIN,
+            capability_name="mcp.tool.invoke",
+            risk_class=execution.RiskClass.CRITICAL.value,
+            authority_scope_schema_id=leaf.schema_id,
+            authority_scope_digest=leaf.digest,
+            actor_id="local.node.operator",
+        )
         script = """import json,sys
 from pathlib import Path
 from tests.support.substrate.home import sqlite_storage_provider
@@ -370,15 +378,23 @@ with sqlite_storage_provider(Path(home)).session() as writer:
             self.assertEqual(provider.connection_owner.state().active, 0)
             value = read(reference)
             generation = provider.local_changes.prompt_generation
-            subprocess.run([sys.executable, "-c", script], input=json.dumps(
-                [str(self.h.home), fields]), text=True, check=True, capture_output=True, timeout=10)
+            subprocess.run(
+                [sys.executable, "-c", script],
+                input=json.dumps([str(self.h.home), fields]),
+                text=True,
+                check=True,
+                capture_output=True,
+                timeout=10,
+            )
             self.assertEqual(provider.local_changes.prompt_generation, generation)
             revoked.append(True)
             return value
 
-        with (patch.object(self.base.vault, "read_secret", revoke_after_read),
-              fault_server(self.base.http, lambda body, _: reply(body, {"content": []})) as seen,
-              self.assertRaises(ToolInvocationOutcomeUnknown)):
+        with (
+            patch.object(self.base.vault, "read_secret", revoke_after_read),
+            fault_server(self.base.http, lambda body, _: reply(body, {"content": []})) as seen,
+            self.assertRaises(ToolInvocationOutcomeUnknown),
+        ):
             self.f.executor.invoke(**command)
         self.assertEqual(revoked, [True])
         self.assertEqual(seen, [])
@@ -388,19 +404,27 @@ with sqlite_storage_provider(Path(home)).session() as writer:
         self.prepare(selected_storage=True)
         command = self.f.proposal(index=0)
         timer = StageTimer(capture_statement_callsites=True)
-        timer.watch(_InvokeContext.require_oauth_access_token,
-                    kind="stage", label="oauth_credential_request")
+        timer.watch(
+            _InvokeContext.require_oauth_access_token,
+            kind="stage",
+            label="oauth_credential_request",
+        )
         timer.watch(LeaseConnection._invoke_native, kind="statement", label="native_statement")
         timer.watch(self.f.journal._revalidate, kind="count", label="bearer_authority")
-        with (fault_server(self.base.http, lambda body, _: reply(body, {"content": []})) as seen,
-              timer):
+        with (
+            fault_server(self.base.http, lambda body, _: reply(body, {"content": []})) as seen,
+            timer,
+        ):
             result = self.f.executor.invoke(**command)
         snapshot = timer.snapshot()
-        calls = sum(row["calls"] for row in snapshot["calls"]
-                    if row["stage"] == "oauth_credential_request"
-                    and row["boundary"] == "bearer_authority")
+        calls = sum(
+            row["calls"]
+            for row in snapshot["calls"]
+            if row["stage"] == "oauth_credential_request" and row["boundary"] == "bearer_authority"
+        )
         self.credential_statement_count = statement_executions(
-            snapshot, stage="oauth_credential_request")
+            snapshot, stage="oauth_credential_request"
+        )
         self.assertEqual(calls, 5, f"credential SQL executions: {self.credential_statement_count}")
         self.assertGreater(self.credential_statement_count, 0)
         self.assertEqual(result.observation.payload["settlement"], "succeeded")
@@ -420,8 +444,10 @@ with sqlite_storage_provider(Path(home)).session() as writer:
             self.assertIsNone(before[-1])
             return original(vault, **fields)
 
-        with (patch.object(OAuthCredentialVault, "read_candidate", supplied),
-              fault_server(self.base.http, lambda body, _: reply(body, {"content": []})) as seen):
+        with (
+            patch.object(OAuthCredentialVault, "read_candidate", supplied),
+            fault_server(self.base.http, lambda body, _: reply(body, {"content": []})) as seen,
+        ):
             result = self.f.executor.invoke(**command)
         self.assertEqual(before, [None])
         self.assertEqual(len(seen), 1)

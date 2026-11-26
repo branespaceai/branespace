@@ -79,12 +79,16 @@ class MySQLUnitOfWork(AtomicCommands):
         from branespace.data_layer.transactions.schema_maintenance import _head
 
         owner = self._structural_profile_owner
-        if (type(self) is MySQLUnitOfWork and type(owner) is MySQLRuntimeConnections
-                and owner._revision is not None and type(self._connection) is LeaseConnection
-                and type(owner._history) is CoreHistoryAdmission
-                and self._connection._lease._owner is owner._owner
-                and type(self._native_observations) is NativeCustodyObservations
-                and self._native_observations._key(self._connection) is not None):
+        if (
+            type(self) is MySQLUnitOfWork
+            and type(owner) is MySQLRuntimeConnections
+            and owner._revision is not None
+            and type(self._connection) is LeaseConnection
+            and type(owner._history) is CoreHistoryAdmission
+            and self._connection._lease._owner is owner._owner
+            and type(self._native_observations) is NativeCustodyObservations
+            and self._native_observations._key(self._connection) is not None
+        ):
             profile = owner.clock_profile(self._connection)
             return profile is not None and profile.context == self._read_token[1].context
         if not self._fixed_read_active or owner is None:
@@ -96,8 +100,15 @@ class MySQLUnitOfWork(AtomicCommands):
         self._fixed_profile_context = self._read_token[1].context
         if head["complete"] != 1:
             return False
-        key = (owner._revision, owner._history, self._read_token[1].context, tuple(sorted(head.items())))
-        self._read_profile = owner._structural_profile == key or change_tracking_eligible(self._connection)
+        key = (
+            owner._revision,
+            owner._history,
+            self._read_token[1].context,
+            tuple(sorted(head.items())),
+        )
+        self._read_profile = owner._structural_profile == key or change_tracking_eligible(
+            self._connection
+        )
         if self._read_profile:
             self._structural_profile_candidate = key
         return self._read_profile
@@ -127,11 +138,18 @@ class MySQLUnitOfWork(AtomicCommands):
                     "CURRENT_USER() AS profile_principal,CURRENT_ROLE() AS profile_roles "
                     "FROM core_schema_current WHERE singleton=1",
                 )
-                context = None if current is None else tuple(current.pop(name) for name in (
-                    "profile_database", "profile_principal", "profile_roles"
-                ))
+                context = (
+                    None
+                    if current is None
+                    else tuple(
+                        current.pop(name)
+                        for name in ("profile_database", "profile_principal", "profile_roles")
+                    )
+                )
                 if current != self._fixed_profile_head or context != self._fixed_profile_context:
-                    raise TransactionScopeError("MySQL structural profile changed during fixed read.")
+                    raise TransactionScopeError(
+                        "MySQL structural profile changed during fixed read."
+                    )
         except BaseException:
             self._structural_profile_candidate = None
             self._retire_observation()
@@ -234,9 +252,12 @@ class MySQLUnitOfWork(AtomicCommands):
         if scope.native_context_changed or current.context != scope.native_observation.context:
             return None
         owner = self._structural_profile_owner
-        if (type(owner) is MySQLRuntimeConnections and owner._revision is not None
-                and type(self._connection) is LeaseConnection
-                and self._connection._lease._owner is owner._owner):
+        if (
+            type(owner) is MySQLRuntimeConnections
+            and owner._revision is not None
+            and type(self._connection) is LeaseConnection
+            and self._connection._lease._owner is owner._owner
+        ):
             owner.clock_profile(self._connection)
         if scope.mutation_profile is None:
             profile = self._acquire_writer_profile(current.context)
@@ -256,15 +277,24 @@ class MySQLUnitOfWork(AtomicCommands):
 
         owner = self._structural_profile_owner
         connection = self._connection
-        if (type(self) is not MySQLUnitOfWork or type(owner) is not MySQLRuntimeConnections
-                or owner._revision is None or type(connection) is not LeaseConnection
-                or type(owner._history) is not CoreHistoryAdmission
-                or connection._lease._owner is not owner._owner
-                or type(self._native_observations) is not NativeCustodyObservations
-                or self._native_observations._key(connection) is None
-                or any(actual is not original for actual, original in zip(
+        if (
+            type(self) is not MySQLUnitOfWork
+            or type(owner) is not MySQLRuntimeConnections
+            or owner._revision is None
+            or type(connection) is not LeaseConnection
+            or type(owner._history) is not CoreHistoryAdmission
+            or connection._lease._owner is not owner._owner
+            or type(self._native_observations) is not NativeCustodyObservations
+            or self._native_observations._key(connection) is None
+            or any(
+                actual is not original
+                for actual, original in zip(
                     (capture_mutation_profile, writer_profile_dependencies),
-                    _WRITER_PROFILE_READERS, strict=True))):
+                    _WRITER_PROFILE_READERS,
+                    strict=True,
+                )
+            )
+        ):
             return capture_mutation_profile(connection)
         profile = owner.clock_profile(connection)
         return profile if profile is not None and profile.context == context else None
@@ -529,8 +559,9 @@ class MySQLUnitOfWork(AtomicCommands):
             or self._scope is not scope
         ):
             raise TransactionScopeError("Transaction scope is no longer active.")
-        if (not self._native_observations.autocommit(self._connection)
-                or not in_transaction(self._connection)):
+        if not self._native_observations.autocommit(self._connection) or not in_transaction(
+            self._connection
+        ):
             raise TransactionScopeError("Transaction scope has no active MySQL transaction.")
 
     def require_active_for_connection(

@@ -471,13 +471,17 @@ class SequentialAgentRunTerminalIntegrityFence:
         self._transactions.require_active(scope)
         self._validated_prefix = None
         self._storage_phase.require(scope=scope)
-        observation = (nullcontext(None) if self._function_tools is None
-                       else self._function_tools.observe_currentness())
+        observation = (
+            nullcontext(None)
+            if self._function_tools is None
+            else self._function_tools.observe_currentness()
+        )
         with observation as row_read:
             shared = {} if row_read is None else {"row_read": row_read}
             if self._function_tools is not None:
                 requested = self._currentness._turn_cancellation_requested(
-                    storage_phase=self._storage_phase, **shared)
+                    storage_phase=self._storage_phase, **shared
+                )
                 if terminal_kind != "cancelled" and requested:
                     raise SequentialTerminalCancellationRequested
                 if terminal_kind == "cancelled" and not requested:
@@ -508,8 +512,9 @@ class SequentialAgentRunTerminalIntegrityFence:
                 metadata, delegation, moves, lifecycle
             ),
         )
-        self._validated_prefix = scope, detached_value(
-            (metadata, moves, lifecycle, terminal_kind, reason_code)
+        self._validated_prefix = (
+            scope,
+            detached_value((metadata, moves, lifecycle, terminal_kind, reason_code)),
         )
 
     def require_terminal_readback(
@@ -534,8 +539,12 @@ class SequentialAgentRunTerminalIntegrityFence:
         self._storage_phase.require(scope=scope)
         metadata = _require_root(job, run, delegation, terminal_kind, before_close=False)
         proof, self._validated_prefix = self._validated_prefix, None
-        if (proof is None or proof[0] is not scope or type(terminal_event) is not Event
-                or proof[1] != (metadata, moves, lifecycle, terminal_kind, reason_code)):
+        if (
+            proof is None
+            or proof[0] is not scope
+            or type(terminal_event) is not Event
+            or proof[1] != (metadata, moves, lifecycle, terminal_kind, reason_code)
+        ):
             raise SequentialTerminalIntegrityError("terminal receipt lost its validated prefix.")
         # The fixed command changes only terminal roots. Its native results
         # are exact; this writer's already proven Move history is unchanged.
@@ -613,7 +622,8 @@ def _require_currentness(
             job=job,
             run=run,
             delegation=delegation,
-            transaction_scope=scope, storage_phase=storage_phase,
+            transaction_scope=scope,
+            storage_phase=storage_phase,
             **({} if row_read is None else {"row_read": row_read}),
         )
     if type(result) is not SequentialExecutionCurrentnessResult:

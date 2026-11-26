@@ -75,8 +75,11 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
         with (
             patch.object(journal, "_validate_sources", journal._validate_sources_observed),
             patch.object(ConversationContextOwner, "current_turn", supplied),
-            patch.object(session_type, "observe_core_writer_reads",
-                side_effect=AssertionError("generic callback entered observed loop")),
+            patch.object(
+                session_type,
+                "observe_core_writer_reads",
+                side_effect=AssertionError("generic callback entered observed loop"),
+            ),
         ):
             self.test_two_agent_turns_compact_history_and_keep_canonical_messages()
         self.assertGreater(len(calls), 2)
@@ -106,8 +109,9 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
                 changed.append(True)
                 connection = store._connection
                 connection.execute("SAVEPOINT fixture_context_read")
-                connection.execute("UPDATE branes SET brane_type=brane_type WHERE id=?",
-                    (values["brane_id"],))
+                connection.execute(
+                    "UPDATE branes SET brane_type=brane_type WHERE id=?", (values["brane_id"],)
+                )
                 connection.execute("ROLLBACK TO fixture_context_read")
                 connection.execute("RELEASE fixture_context_read")
             return result
@@ -122,7 +126,9 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
         self.assertEqual(second.state.value, "failed")
         self.assertEqual(len(self.source.requests()), 1)
         with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            published = session.events.list_events_by_type(event_types=(CONTEXT_GENERATION_PUBLISHED,))
+            published = session.events.list_events_by_type(
+                event_types=(CONTEXT_GENERATION_PUBLISHED,)
+            )
         self.assertEqual([event.payload["summary_count"] for event in published], [0])
 
     def test_batched_history_and_context_preserve_actual_compaction(self):
@@ -130,7 +136,9 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
         from branespace.app.services.models.context import readback
 
         with (
-            patch.object(history, "_history_relation_sets", wraps=history._history_relation_sets) as graph,
+            patch.object(
+                history, "_history_relation_sets", wraps=history._history_relation_sets
+            ) as graph,
             patch.object(readback, "_link_rows", wraps=readback._link_rows) as links,
             patch.object(readback, "_event_rows", wraps=readback._event_rows) as events,
         ):
@@ -142,7 +150,9 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
         from branespace.app.services.models.context import readback
 
         with (
-            patch.object(history, "_history_relation_sets", wraps=history._history_relation_sets) as graph,
+            patch.object(
+                history, "_history_relation_sets", wraps=history._history_relation_sets
+            ) as graph,
             patch.object(readback, "_link_rows", wraps=readback._link_rows) as links,
             patch.object(readback, "_event_rows", wraps=readback._event_rows) as events,
         ):
@@ -256,12 +266,20 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
             current = values.pop("read_model_current")
             provider = type(values["storage_provider"])
             with (
-                patch.object(provider, "session", side_effect=AssertionError("constructor session")),
-                patch.object(provider, "phase_session", side_effect=AssertionError("constructor phase")),
+                patch.object(
+                    provider, "session", side_effect=AssertionError("constructor session")
+                ),
+                patch.object(
+                    provider, "phase_session", side_effect=AssertionError("constructor phase")
+                ),
             ):
-                initialize(compactor, **values, read_model_current=lambda request: self.fail(
-                    "Context selection invoked a model authority callback before disclosure."
-                ))
+                initialize(
+                    compactor,
+                    **values,
+                    read_model_current=lambda request: self.fail(
+                        "Context selection invoked a model authority callback before disclosure."
+                    ),
+                )
             compactor._model_current = current
 
         with patch.object(BoundCompactionProvider, "__init__", select):
@@ -283,14 +301,20 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
                 _ = compactor.settings
             selected.append(compactor)
             with compactor.storage.session() as session:
-                revoked.append(ScopedPermissionGrantService(
-                    grants=session.scoped_permissions, events=session.events,
-                    transactions=session.transactions,
-                ).revoke(
-                    caller_plugin_id=compactor.caller, capability_name="context.compact",
-                    risk_class="high", authority_scope_schema_id=compactor.authority.schema_id,
-                    authority_scope_digest=compactor.authority.digest, actor_id="fixture",
-                ))
+                revoked.append(
+                    ScopedPermissionGrantService(
+                        grants=session.scoped_permissions,
+                        events=session.events,
+                        transactions=session.transactions,
+                    ).revoke(
+                        caller_plugin_id=compactor.caller,
+                        capability_name="context.compact",
+                        risk_class="high",
+                        authority_scope_schema_id=compactor.authority.schema_id,
+                        authority_scope_digest=compactor.authority.digest,
+                        actor_id="fixture",
+                    )
+                )
 
         with patch.object(BoundCompactionProvider, "__init__", select):
             result = self.launch()
@@ -316,14 +340,20 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
             def select(compactor, **selection):
                 initialize(compactor, **selection)
                 with compactor.storage.session() as session:
-                    revoked.append(ScopedPermissionGrantService(
-                        grants=session.scoped_permissions, events=session.events,
-                        transactions=session.transactions,
-                    ).revoke(
-                        caller_plugin_id=compactor.caller, capability_name="model.infer",
-                        risk_class="high", authority_scope_schema_id=model_scope.schema_id,
-                        authority_scope_digest=model_scope.digest, actor_id="fixture",
-                    ))
+                    revoked.append(
+                        ScopedPermissionGrantService(
+                            grants=session.scoped_permissions,
+                            events=session.events,
+                            transactions=session.transactions,
+                        ).revoke(
+                            caller_plugin_id=compactor.caller,
+                            capability_name="model.infer",
+                            risk_class="high",
+                            authority_scope_schema_id=model_scope.schema_id,
+                            authority_scope_digest=model_scope.digest,
+                            actor_id="fixture",
+                        )
+                    )
 
             with patch.object(BoundCompactionProvider, "__init__", select):
                 return prepare(**values)
@@ -405,8 +435,15 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
         from branespace.app.services.models.inference.reasoning import save_preference
 
         save_preference(
-            self.home, "function-tools", self.preset.preset_id, self.preset.revision, None, "high",
-            actor="local.node.operator", command_origin="local.cli", storage_provider=self.provider,
+            self.home,
+            "function-tools",
+            self.preset.preset_id,
+            self.preset.revision,
+            None,
+            "high",
+            actor="local.node.operator",
+            command_origin="local.cli",
+            storage_provider=self.provider,
         )
         self.set_tool_sequence()
         with patch(
@@ -432,7 +469,9 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
         self.assertEqual(len(requests), 2)
         self.assertEqual(requests[-1]["tool_exchange"], [])
         self.assertIn("Facts.", str(requests[-1]["input"]))
-        self.assertEqual(self.source.control.with_suffix(".effort").read_text().splitlines(), ["high", "high"])
+        self.assertEqual(
+            self.source.control.with_suffix(".effort").read_text().splitlines(), ["high", "high"]
+        )
 
     def test_summary_failure_leaves_a_readable_failed_turn_without_main_model_retry(self):
         from branespace.app.services.models.context.summary import BoundSummaryModel

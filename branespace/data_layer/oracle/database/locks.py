@@ -40,8 +40,10 @@ class OracleWriterAdmission:
             try:
                 # The bounded physical pool limits the number of tickets. Let
                 # earlier writers clear without spending a native call on each waiter.
-                if not self._condition.wait_for(lambda: self._tickets[0] is ticket,
-                                                timeout=self._service_seconds * len(self._tickets)):
+                if not self._condition.wait_for(
+                    lambda: self._tickets[0] is ticket,
+                    timeout=self._service_seconds * len(self._tickets),
+                ):
                     raise TransactionAdmissionBusy("Core write admission wait expired.")
             except BaseException:
                 self._tickets.remove(ticket)
@@ -64,9 +66,12 @@ def begin_selected_writer(connection, namespace, *, wait_for_locks):
             "DECLARE gate NUMBER; BEGIN SET TRANSACTION ISOLATION LEVEL READ COMMITTED; "
             "IF SYS_CONTEXT('USERENV','CURRENT_SCHEMA') <> :expected THEN :status := -2; RETURN; END IF; "
             "BEGIN SELECT singleton INTO gate FROM core_write_serialization WHERE singleton=1 FOR UPDATE"
-            + wait + "; EXCEPTION WHEN NO_DATA_FOUND THEN :status := -1; RETURN; END; "
+            + wait
+            + "; EXCEPTION WHEN NO_DATA_FOUND THEN :status := -1; RETURN; END; "
             ":status := SYS.DBMS_LOCK.REQUEST(id=>:key,lockmode=>4,timeout=>0,release_on_commit=>TRUE); END;",
-            expected=namespace, key=_lock_id(namespace, "initialization"), status=status,
+            expected=namespace,
+            key=_lock_id(namespace, "initialization"),
+            status=status,
         )
         result = status.getvalue()
     if result == -1:
@@ -195,6 +200,7 @@ def session_lock(connection, namespace, purpose, *, shared=False):
 
 class _PreparationJoin:
     """One logical borrower of a selected lease's existing shared custody."""
+
     def __init__(self, connection, state, key):
         self._connection, self._state, self._key = connection, state, key
         self._closed, self.failed = False, False
@@ -204,9 +210,13 @@ class _PreparationJoin:
     def _check(self):
         state = self._state
         self._connection._require_live()
-        if (self._closed or not state["active"] or state["thread"] != get_ident()
-                or self._connection._lease is not state["lease"]
-                or self._connection.native_for_validation() is not state["native"]):
+        if (
+            self._closed
+            or not state["active"]
+            or state["thread"] != get_ident()
+            or self._connection._lease is not state["lease"]
+            or self._connection.native_for_validation() is not state["native"]
+        ):
             raise CoreStorageUnavailable("Oracle preparation custody is unavailable.")
 
     def require_held(self):
@@ -234,9 +244,15 @@ def _preparation_join(connection, namespace, purpose, *, shared):
     from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
     from branespace.data_layer.transactions.leased_handles import LeaseConnection
 
-    if type(connection) is not LeaseConnection or not shared or purpose not in {
-        "initialization", "managed:barrier",
-    }:
+    if (
+        type(connection) is not LeaseConnection
+        or not shared
+        or purpose
+        not in {
+            "initialization",
+            "managed:barrier",
+        }
+    ):
         return None
     connection._require_live()
     owner = getattr(connection._lease._owner, "_structural_profile_owner", None)
@@ -246,6 +262,10 @@ def _preparation_join(connection, namespace, purpose, *, shared):
     if state is None:
         return None
     key = _lock_id(namespace, purpose)
-    if namespace != owner.destination.namespace or key not in state["keys"] or key in state["joined"]:
+    if (
+        namespace != owner.destination.namespace
+        or key not in state["keys"]
+        or key in state["joined"]
+    ):
         raise CoreStorageUnavailable("Oracle preparation cannot join foreign or nested custody.")
     return _PreparationJoin(connection, state, key)

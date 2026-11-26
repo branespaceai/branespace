@@ -45,7 +45,11 @@ def receipt_rows(storage, job_id, *, acquired=None):
     metadata = validate_recorded_sequential_agent_run_job_metadata(job.payload)
     if metadata["execution_profile"] not in SELECTED_FUNCTION_TOOL_PROFILES:
         raise FunctionToolRunReadError("selected_inspection_profile_unavailable")
-    runs = storage.runtime.read_runs_for_job(job_id=job.id, limit=2) if acquired is None else (acquired.run,)
+    runs = (
+        storage.runtime.read_runs_for_job(job_id=job.id, limit=2)
+        if acquired is None
+        else (acquired.run,)
+    )
     if len(runs) != 1:
         raise ValueError("selected_inspection_run_not_unique")
     run = runs[0]
@@ -78,7 +82,9 @@ def receipt_rows(storage, job_id, *, acquired=None):
     )
     if any(event is None for event in invocation_events):
         raise ValueError("selected_inspection_invocation_event_missing")
-    app_dispatches = app_dispatches_for_rejections(storage.events, run.id, metadata["execution_profile"], rejections)
+    app_dispatches = app_dispatches_for_rejections(
+        storage.events, run.id, metadata["execution_profile"], rejections
+    )
     return FunctionToolReceiptRows(
         job,
         run,

@@ -331,19 +331,29 @@ class FunctionToolRunAdmission:
         self._requirements = requirements
         return requirements
 
-    def require_initial_disclosure(self, *, phase: RunStoragePhase, scope: TransactionScope) -> None:
+    def require_initial_disclosure(
+        self, *, phase: RunStoragePhase, scope: TransactionScope
+    ) -> None:
         """Revalidate the bound definitions after callbacks, before the first worker frame."""
         if self._requirements is None:
             raise FunctionToolAdmissionError("tool_leaf_requirements_unbound")
         self._check(phase=phase, scope=scope, selected=None, initial=True)
 
     def require_current(
-        self, scope: TransactionScope, approval: ToolOperationApproval, *, phase: RunStoragePhase,
-        _pending_sources=None, _provider_binding=None,
+        self,
+        scope: TransactionScope,
+        approval: ToolOperationApproval,
+        *,
+        phase: RunStoragePhase,
+        _pending_sources=None,
+        _provider_binding=None,
     ) -> None:
         """Journal hook, before reservation and again before the dispatch marker."""
         return self._require_approval_current(
-            phase, scope, approval, settlement=False,
+            phase,
+            scope,
+            approval,
+            settlement=False,
             **({} if _pending_sources is None else {"_pending_sources": _pending_sources}),
             **({} if _provider_binding is None else {"_provider_binding": _provider_binding}),
         )
@@ -354,8 +364,9 @@ class FunctionToolRunAdmission:
         """Post-marker settlement only; this never authorizes another effect."""
         return self._require_approval_current(phase, scope, approval, settlement=True)
 
-    def _require_approval_current(self, phase, scope, approval, *, settlement,
-                                  _pending_sources=None, _provider_binding=None):
+    def _require_approval_current(
+        self, phase, scope, approval, *, settlement, _pending_sources=None, _provider_binding=None
+    ):
         self._require_persistence(phase, scope)
         if type(approval) is not ToolOperationApproval or self._requirements is None:
             raise FunctionToolAdmissionError("tool_leaf_requirements_unbound")
@@ -387,7 +398,10 @@ class FunctionToolRunAdmission:
             raise FunctionToolAdmissionError("tool_run_admission_binding_stale")
         selected = value["saved_profile_tool_binding_digest"]
         requirements = self._check(
-            phase=phase, scope=scope, selected=selected, settlement=settlement,
+            phase=phase,
+            scope=scope,
+            selected=selected,
+            settlement=settlement,
             **({} if _pending_sources is None else {"_pending_sources": _pending_sources}),
             **({} if _provider_binding is None else {"_provider_binding": _provider_binding}),
         )
@@ -463,7 +477,8 @@ class FunctionToolRunAdmission:
         settlement: bool = False,
         result_release: bool = False,
         initial: bool = False,
-        _pending_sources=None, _provider_binding=None,
+        _pending_sources=None,
+        _provider_binding=None,
     ) -> tuple[ToolLeafConsumerRequirement, ...]:
         if self._closed or get_ident() != self._owner_thread or self._checking:
             raise FunctionToolAdmissionError("tool_run_admission_unavailable")
@@ -498,7 +513,12 @@ class FunctionToolRunAdmission:
             from .binding_observation import binding_observation_transfer
 
             with binding_observation_transfer(
-                self, boundary, phase, scope, selected_bindings, result_release=result_release,
+                self,
+                boundary,
+                phase,
+                scope,
+                selected_bindings,
+                result_release=result_release,
                 pending_sources=_pending_sources,
             ) as transfer:
                 if transfer is not None and _provider_binding is not None:
@@ -510,8 +530,12 @@ class FunctionToolRunAdmission:
                 observations = None if transfer is None else transfer.acquired
                 if type(_provider_binding) is TypedProviderRead:
                     observations = _provider_binding
-                evidence = boundary(scope, selected_bindings, phase=phase, **(
-                    {} if observations is None else {"_remote_observations": observations}))
+                evidence = boundary(
+                    scope,
+                    selected_bindings,
+                    phase=phase,
+                    **({} if observations is None else {"_remote_observations": observations}),
+                )
                 if type(evidence) is not FunctionToolRuntimeEvidence:
                     raise FunctionToolAdmissionError("tool_runtime_evidence_invalid")
                 runtime = evidence.runtime
@@ -529,7 +553,9 @@ class FunctionToolRunAdmission:
                 # Fixed scope checks only inspect registered metadata. Any remote,
                 # Computer or typed validation completes before the final grant set.
                 has_remote = any(key in self._remote_tools for key in selected_bindings)
-                grouped = original_grant_validators(self) and (not has_remote or transfer is not None)
+                grouped = original_grant_validators(self) and (
+                    not has_remote or transfer is not None
+                )
                 if grouped:
                     self._require_model_contract(runtime, evidence.activated_manifests)
                 else:
@@ -575,8 +601,11 @@ class FunctionToolRunAdmission:
                     )
                     pair = (
                         ("agent.run.tool_use", RiskClass.CRITICAL, use),
-                        (binding.payload["capability_name"],
-                         RiskClass(binding.payload["effective_policy"]["risk_floor"]), leaf),
+                        (
+                            binding.payload["capability_name"],
+                            RiskClass(binding.payload["effective_policy"]["risk_floor"]),
+                            leaf,
+                        ),
                     )
                     if grouped:
                         leaf_grants.extend(pair)
@@ -586,17 +615,28 @@ class FunctionToolRunAdmission:
                 if grouped:
                     if not original_grant_validators(self):
                         raise FunctionToolAdmissionError("tool_run_admission_unavailable")
-                    require_grant_set(self, phase, (
-                        ("model.infer", RiskClass.HIGH, self._execution_facts.model_scope),
-                        ("model.infer", RiskClass.HIGH, self._execution_facts.context_scope),
-                        *scope_grant_requirements(leaf_grants),
-                    ))
-                requirements = ToolLeafConsumerRequirement.for_bound_run(
-                    bindings=self._bindings, binding_ids=tuple(chosen),
-                    execution_profile=self._binding.payload["execution_profile"],
-                    job_id=self._job_id, run_id=self._run_id, worker_generation=self._worker_generation,
-                    agent_release=release,
-                ) if chosen else ()
+                    require_grant_set(
+                        self,
+                        phase,
+                        (
+                            ("model.infer", RiskClass.HIGH, self._execution_facts.model_scope),
+                            ("model.infer", RiskClass.HIGH, self._execution_facts.context_scope),
+                            *scope_grant_requirements(leaf_grants),
+                        ),
+                    )
+                requirements = (
+                    ToolLeafConsumerRequirement.for_bound_run(
+                        bindings=self._bindings,
+                        binding_ids=tuple(chosen),
+                        execution_profile=self._binding.payload["execution_profile"],
+                        job_id=self._job_id,
+                        run_id=self._run_id,
+                        worker_generation=self._worker_generation,
+                        agent_release=release,
+                    )
+                    if chosen
+                    else ()
+                )
                 if len(requirements) != len(selected_bindings):
                     raise FunctionToolAdmissionError("tool_selection_unavailable")
                 if self._requirements is not None:
@@ -629,16 +669,22 @@ class FunctionToolRunAdmission:
                 raise FunctionToolAdmissionError("tool_remote_storage_mismatch")
             if result_release:
                 prepared._require_result_release_with_observations(
-                    remote_observations, _storage_session=phase.session, _transaction_scope=phase.scope
+                    remote_observations,
+                    _storage_session=phase.session,
+                    _transaction_scope=phase.scope,
                 )
             elif self._requirements is not None:
                 prepared._require_admitted_run_current_with_observations(
-                    remote_observations, _storage_session=phase.session, _transaction_scope=phase.scope
+                    remote_observations,
+                    _storage_session=phase.session,
+                    _transaction_scope=phase.scope,
                 )
             else:
                 # Only successful fresh initial admission establishes the Run path.
                 prepared._require_current_with_observations(
-                    remote_observations, _storage_session=phase.session, _transaction_scope=phase.scope
+                    remote_observations,
+                    _storage_session=phase.session,
+                    _transaction_scope=phase.scope,
                 )
         return self._require_leaf_metadata(evidence, binding, leaf)
 
@@ -784,10 +830,14 @@ class FunctionToolRunAdmission:
         manifests: tuple[ActivatedPluginManifest, ...],
     ) -> None:
         self._require_model_contract(runtime, manifests)
-        require_grant_set(self, phase, (
-            ("model.infer", RiskClass.HIGH, self._execution_facts.model_scope),
-            ("model.infer", RiskClass.HIGH, self._execution_facts.context_scope),
-        ))
+        require_grant_set(
+            self,
+            phase,
+            (
+                ("model.infer", RiskClass.HIGH, self._execution_facts.model_scope),
+                ("model.infer", RiskClass.HIGH, self._execution_facts.context_scope),
+            ),
+        )
 
     def _require_model_contract(self, runtime, manifests):
         value = self._binding.payload
@@ -878,6 +928,7 @@ class FunctionToolRunAdmission:
             raise FunctionToolAdmissionError("tool_run_admission_unavailable")
         self._closed = True
         from .binding_observation import discard_admission_observations
+
         discard_admission_observations(self, close=True)
         self._requirements = None
         self._read_initial_boundary = self._read_current_boundary = None
@@ -976,24 +1027,43 @@ def _require_sidecar(runtime, binding, prefix, capability):
         raise FunctionToolAdmissionError("tool_provider_sidecar_unavailable")
 
 
-_REVALIDATION_IMPLEMENTATIONS = tuple((name, getattr(FunctionToolRunAdmission, name)) for name in (
-    'require_current',
-    'require_settlement_current',
-    '_require_approval_current',
-    '_check',
-))
+_REVALIDATION_IMPLEMENTATIONS = tuple(
+    (name, getattr(FunctionToolRunAdmission, name))
+    for name in (
+        "require_current",
+        "require_settlement_current",
+        "_require_approval_current",
+        "_check",
+    )
+)
 
 _GRANT_FACT_CHECK = FunctionToolRunAdmission._require_grant_facts
 _GRANT_SCOPE_CHECK = FunctionToolRunAdmission._require_grant
 
-_GROUP_GRANT_METHODS = tuple((name, getattr(FunctionToolRunAdmission, name)) for name in (
-    "_check", "_require_grant", "_require_grant_facts", "_require_model",
-    "_require_model_contract", "_require_leaf", "_require_leaf_metadata", "_require_live_parents", "_require_agent",
-))
+_GROUP_GRANT_METHODS = tuple(
+    (name, getattr(FunctionToolRunAdmission, name))
+    for name in (
+        "_check",
+        "_require_grant",
+        "_require_grant_facts",
+        "_require_model",
+        "_require_model_contract",
+        "_require_leaf",
+        "_require_leaf_metadata",
+        "_require_live_parents",
+        "_require_agent",
+    )
+)
 
 
-_PENDING_FACTS_DISPATCH = tuple((name, value) for name, value in vars(FunctionToolRunAdmission).items()
-                               if callable(value) or isinstance(value, (property, staticmethod, classmethod)))
+_PENDING_FACTS_DISPATCH = tuple(
+    (name, value)
+    for name, value in vars(FunctionToolRunAdmission).items()
+    if callable(value) or isinstance(value, (property, staticmethod, classmethod))
+)
 
-_MODEL_CLAIM_DISPATCH = tuple((name, value) for name, value in vars(FunctionToolRunAdmission).items()
-                              if type(value) in (FunctionType, staticmethod, classmethod, property))
+_MODEL_CLAIM_DISPATCH = tuple(
+    (name, value)
+    for name, value in vars(FunctionToolRunAdmission).items()
+    if type(value) in (FunctionType, staticmethod, classmethod, property)
+)

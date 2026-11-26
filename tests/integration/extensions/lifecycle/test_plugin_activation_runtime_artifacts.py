@@ -71,13 +71,21 @@ class RuntimeArtifactActivationFixtureTests(unittest.TestCase):
             home = initialized_home(root)
             sources = root / "plugins"
             write_plugin_release(
-                sources, version="0.1.0", declared_paths=("runtime.py",),
+                sources,
+                version="0.1.0",
+                declared_paths=("runtime.py",),
                 artifact_contents={"runtime.py": b"def register(context):\n    pass\n"},
             )
             with (
-                patch.object(commands, "stage_plugin_runtime_artifacts", side_effect=(
-                    PluginRuntimeArtifactIntegrityError("fixture published directory unavailable")
-                )) as stage,
+                patch.object(
+                    commands,
+                    "stage_plugin_runtime_artifacts",
+                    side_effect=(
+                        PluginRuntimeArtifactIntegrityError(
+                            "fixture published directory unavailable"
+                        )
+                    ),
+                ) as stage,
                 self.assertRaisesRegex(AssertionError, ACTIVATION_RUNTIME_ARTIFACT_PHASE_FAILED),
             ):
                 install_enable_activate_plugin(home, PLUGIN_ID, sources, require_activated=True)
@@ -85,8 +93,12 @@ class RuntimeArtifactActivationFixtureTests(unittest.TestCase):
             events = activation_events(home)
             self.assertEqual(len(events), 1)
             self.assertEqual(events[0].event_type, PLUGIN_ACTIVATION_FAILED_EVENT_TYPE)
-            self.assertEqual(events[0].payload["failure_code"], ACTIVATION_RUNTIME_ARTIFACT_PHASE_FAILED)
-            self.assertEqual(events[0].payload["failure_detail"], "fixture published directory unavailable")
+            self.assertEqual(
+                events[0].payload["failure_code"], ACTIVATION_RUNTIME_ARTIFACT_PHASE_FAILED
+            )
+            self.assertEqual(
+                events[0].payload["failure_detail"], "fixture published directory unavailable"
+            )
             self.assertNotIn("runtime_artifact_revision", events[0].payload)
 
     def test_fixture_returns_only_after_real_successful_activation(self):
@@ -95,7 +107,9 @@ class RuntimeArtifactActivationFixtureTests(unittest.TestCase):
             home = initialized_home(root)
             sources = root / "plugins"
             write_plugin_release(
-                sources, version="0.1.0", declared_paths=("runtime.py",),
+                sources,
+                version="0.1.0",
+                declared_paths=("runtime.py",),
                 artifact_contents={"runtime.py": b"def register(context):\n    pass\n"},
             )
             install_enable_activate_plugin(home, PLUGIN_ID, sources, require_activated=True)
@@ -116,7 +130,9 @@ class RuntimeArtifactActivationFixtureTests(unittest.TestCase):
 
         for activated in (True, False):
             with self.subTest(activated=activated):
-                required = SimpleNamespace(activated=False, failure_code=ACTIVATION_RECORD_SCHEMA_REQUIRED)
+                required = SimpleNamespace(
+                    activated=False, failure_code=ACTIVATION_RECORD_SCHEMA_REQUIRED
+                )
                 completed = SimpleNamespace(
                     activated=activated,
                     failure_code=None if activated else ACTIVATION_RUNTIME_ARTIFACT_PHASE_FAILED,
@@ -126,23 +142,35 @@ class RuntimeArtifactActivationFixtureTests(unittest.TestCase):
                 with (
                     patch.object(lifecycle, "install_plugin") as install,
                     patch.object(lifecycle, "enable_plugin") as enable,
-                    patch.object(lifecycle, "activate_plugin", side_effect=(required, completed)) as activate,
+                    patch.object(
+                        lifecycle, "activate_plugin", side_effect=(required, completed)
+                    ) as activate,
                     patch.object(
                         runtime, "personal_storage_maintenance", return_value=nullcontext(custody)
                     ) as maintenance,
-                    patch.object(record_preparation, "prepare_record_schema_under_maintenance") as prepare,
+                    patch.object(
+                        record_preparation, "prepare_record_schema_under_maintenance"
+                    ) as prepare,
                 ):
-                    expected = nullcontext() if activated else self.assertRaisesRegex(
-                        AssertionError, ACTIVATION_RUNTIME_ARTIFACT_PHASE_FAILED
+                    expected = (
+                        nullcontext()
+                        if activated
+                        else self.assertRaisesRegex(
+                            AssertionError, ACTIVATION_RUNTIME_ARTIFACT_PHASE_FAILED
+                        )
                     )
                     with expected:
-                        install_enable_activate_plugin(Path("/fixture/home"), PLUGIN_ID, Path("/fixture/plugins"))
+                        install_enable_activate_plugin(
+                            Path("/fixture/home"), PLUGIN_ID, Path("/fixture/plugins")
+                        )
                 install.assert_called_once()
                 enable.assert_called_once()
                 maintenance.assert_called_once_with(Path("/fixture/home"))
                 prepare.assert_called_once_with(
-                    home=Path("/fixture/home"), plugin_id=PLUGIN_ID,
-                    plugin_source_roots=(Path("/fixture/plugins"),), custody=custody,
+                    home=Path("/fixture/home"),
+                    plugin_id=PLUGIN_ID,
+                    plugin_source_roots=(Path("/fixture/plugins"),),
+                    custody=custody,
                 )
                 self.assertEqual(activate.call_count, 2)
                 self.assertEqual(activate.call_args_list[0], activate.call_args_list[1])

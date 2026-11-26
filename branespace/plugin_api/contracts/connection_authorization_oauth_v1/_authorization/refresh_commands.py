@@ -271,9 +271,12 @@ class ReadRefreshReceipt:
 
     def __post_init__(self):
         if (
-            type(self.current) is not ReadRefreshCurrent or type(self.expected_event) is not Event
-            or self.current.operation_id is None or self.current.planned_operation_id is not None
-            or self.current.expected_effect is not None or self.current.fresh_after_epoch_ms is not None
+            type(self.current) is not ReadRefreshCurrent
+            or type(self.expected_event) is not Event
+            or self.current.operation_id is None
+            or self.current.planned_operation_id is not None
+            or self.current.expected_effect is not None
+            or self.current.fresh_after_epoch_ms is not None
             or self.expected_event.source != OPERATION_EVENT_SOURCE
             or self.expected_event.payload.get("operation_id") != self.current.operation_id
         ):

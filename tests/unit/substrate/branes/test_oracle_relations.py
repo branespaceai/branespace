@@ -64,7 +64,8 @@ class OracleRelationFragmentTests(unittest.TestCase):
         self.connection.execute("BEGIN").close()
         self.connection.execute("INSERT INTO outer_work VALUES ('keep')").close()
         self.writer = self.relations.OracleRelationStore(
-            self.connection, _Transactions(self.connection),
+            self.connection,
+            _Transactions(self.connection),
         )
         self.submissions = []
         self.enterContext(patch.object(self.relations, "execute_returning", self._returning))
@@ -91,35 +92,49 @@ class OracleRelationFragmentTests(unittest.TestCase):
             cursor.close()
 
     def participants(self, count, *, missing_last=False):
-        values = tuple(RelationParticipant("rôle", "brane", str(index), index + 1)
-                       for index in range(count))
+        values = tuple(
+            RelationParticipant("rôle", "brane", str(index), index + 1) for index in range(count)
+        )
         self.connection.executemany(
-            "INSERT INTO targets VALUES (?)", ((item.target_id,) for item in values
-                                               if not missing_last or item is not values[-1]),
+            "INSERT INTO targets VALUES (?)",
+            ((item.target_id,) for item in values if not missing_last or item is not values[-1]),
         ).close()
         return values
 
     def create(self, participants, identity="relation"):
         return self.writer.create_relation(
-            relation_id=identity, relation_type="fixture.related", source_event_id="event",
-            participants=participants, weight=.25, schema_version=2,
+            relation_id=identity,
+            relation_type="fixture.related",
+            source_event_id="event",
+            participants=participants,
+            weight=0.25,
+            schema_version=2,
         )
 
     def assert_fragment_empty(self):
         for table in ("relations", "relation_participants"):
-            self.assertEqual(self.connection.execute("SELECT COUNT(*) FROM " + table).fetchone(), (0,))
-        self.assertEqual(self.connection.execute("SELECT * FROM outer_work").fetchall(), [("keep",)])
+            self.assertEqual(
+                self.connection.execute("SELECT COUNT(*) FROM " + table).fetchone(), (0,)
+            )
+        self.assertEqual(
+            self.connection.execute("SELECT * FROM outer_work").fetchall(), [("keep",)]
+        )
 
     def test_preserves_metadata_and_order_in_one_participant_submission(self):
         participants = self.participants(3)
         result = self.create(participants)
         self.assertEqual(result.participants, participants)
-        self.assertEqual((result.weight, result.schema_version, result.created_at),
-                         (.25, 2, "2026-11-08T20:00:00Z"))
+        self.assertEqual(
+            (result.weight, result.schema_version, result.created_at),
+            (0.25, 2, "2026-11-08T20:00:00Z"),
+        )
         self.assertEqual(self.submissions, ["relation", "participants"])
-        self.assertEqual(self.connection.execute(
-            "SELECT position,role,target_id FROM relation_participants ORDER BY position",
-        ).fetchall(), [(p.position, p.role, p.target_id) for p in participants])
+        self.assertEqual(
+            self.connection.execute(
+                "SELECT position,role,target_id FROM relation_participants ORDER BY position",
+            ).fetchall(),
+            [(p.position, p.role, p.target_id) for p in participants],
+        )
 
     def test_later_batch_failure_rolls_back_header_and_earlier_batch(self):
         participants = self.participants(101, missing_last=True)
@@ -128,7 +143,9 @@ class OracleRelationFragmentTests(unittest.TestCase):
         self.assertEqual(self.submissions, ["relation", "participants", "participants"])
         self.assert_fragment_empty()
         self.create(participants[:2], "next")
-        self.assertEqual(self.connection.execute("SELECT id FROM relations").fetchall(), [("next",)])
+        self.assertEqual(
+            self.connection.execute("SELECT id FROM relations").fetchall(), [("next",)]
+        )
 
     def test_incomplete_affected_count_rolls_back_written_fragment(self):
         participants = self.participants(3)
@@ -137,8 +154,10 @@ class OracleRelationFragmentTests(unittest.TestCase):
         def short_count(connection, sql, parameters):
             return execute(connection, sql, parameters) - 1
 
-        with (patch.object(self.statements, "execute", short_count),
-              self.assertRaisesRegex(TransactionScopeError, "incomplete row set")):
+        with (
+            patch.object(self.statements, "execute", short_count),
+            self.assertRaisesRegex(TransactionScopeError, "incomplete row set"),
+        ):
             self.create(participants)
         self.assert_fragment_empty()
 

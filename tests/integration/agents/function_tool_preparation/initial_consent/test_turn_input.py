@@ -68,13 +68,18 @@ class FunctionToolTurnInputTests(unittest.TestCase):
                 (message, digest),
             ).fetchone()
             original = connection.execute(
-                "SELECT size_bytes,payload_text FROM structured_content_objects WHERE object_id=?", (digest,),
+                "SELECT size_bytes,payload_text FROM structured_content_objects WHERE object_id=?",
+                (digest,),
             ).fetchone()
             self.assertIsNotNone(reference)
             self.assertIsNotNone(original)
-            self.assertEqual(connection.execute(
-                "SELECT COUNT(*) FROM structured_content_references WHERE object_id=?", (digest,),
-            ).fetchone()[0], 1)
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM structured_content_references WHERE object_id=?",
+                    (digest,),
+                ).fetchone()[0],
+                1,
+            )
             changed = connection.execute(
                 "DELETE FROM structured_content_references WHERE brane_id=? AND object_id=?",
                 (message, digest),
@@ -93,20 +98,27 @@ class FunctionToolTurnInputTests(unittest.TestCase):
         try:
             with closing(connect_existing_database(database_path(self.home))) as connection:
                 if replacement is None:
-                    self.assertIsNone(connection.execute(
-                        "SELECT 1 FROM structured_content_references WHERE brane_id=? AND object_id=?",
-                        (message, digest),
-                    ).fetchone())
+                    self.assertIsNone(
+                        connection.execute(
+                            "SELECT 1 FROM structured_content_references WHERE brane_id=? AND object_id=?",
+                            (message, digest),
+                        ).fetchone()
+                    )
                 else:
-                    self.assertEqual(connection.execute(
-                        "SELECT payload_text FROM structured_content_objects WHERE object_id=?", (digest,),
-                    ).fetchone()[0], replacement.decode("utf-8"))
+                    self.assertEqual(
+                        connection.execute(
+                            "SELECT payload_text FROM structured_content_objects WHERE object_id=?",
+                            (digest,),
+                        ).fetchone()[0],
+                        replacement.decode("utf-8"),
+                    )
             yield
         finally:
             with closing(connect_existing_database(database_path(self.home))) as connection:
                 if replacement is not None:
                     connection.execute(
-                        "DELETE FROM structured_content_references WHERE brane_id=? AND object_id=?", (message, digest),
+                        "DELETE FROM structured_content_references WHERE brane_id=? AND object_id=?",
+                        (message, digest),
                     )
                 connection.execute(
                     "INSERT INTO structured_content_objects (object_id,size_bytes,payload_text) VALUES (?,?,?)",
@@ -138,10 +150,16 @@ class FunctionToolTurnInputTests(unittest.TestCase):
     def test_missing_or_corrupt_input_cannot_supply_initial_authority(self):
         before = self.f.owner.harness.events.list_events()
         for replacement in (None, b'{"fixture":"corrupt-input"}'):
-            with self.subTest(replacement=replacement), self.damaged_input(replacement), patch.object(
-                MessageContentReader, "get_bounded", autospec=True,
-                side_effect=MessageContentReader.get_bounded,
-            ) as read:
+            with (
+                self.subTest(replacement=replacement),
+                self.damaged_input(replacement),
+                patch.object(
+                    MessageContentReader,
+                    "get_bounded",
+                    autospec=True,
+                    side_effect=MessageContentReader.get_bounded,
+                ) as read,
+            ):
                 with self.assertRaises(FunctionToolInitialConsentUnavailable):
                     capture_function_tool_initial_authority(self.f.prepared)
                 read.assert_called_once()
@@ -152,10 +170,15 @@ class FunctionToolTurnInputTests(unittest.TestCase):
         approved = self.f.approve()
         authority = capture_function_tool_initial_authority(self.f.prepared)
         before = self.f.owner.harness.events.list_events()
-        with self.damaged_input(None), patch.object(
-            MessageContentReader, "get_bounded", autospec=True,
-            side_effect=MessageContentReader.get_bounded,
-        ) as read:
+        with (
+            self.damaged_input(None),
+            patch.object(
+                MessageContentReader,
+                "get_bounded",
+                autospec=True,
+                side_effect=MessageContentReader.get_bounded,
+            ) as read,
+        ):
             result = self.f.consume(approved, authority)
         read.assert_called_once()
         self.assertEqual(result.state, "invalidated")
@@ -179,10 +202,15 @@ class FunctionToolTurnInputTests(unittest.TestCase):
         before = self.f.owner.harness.events.list_events()
         with (
             self.damaged_input(None),
-            patch.object(MessageContentReader, "get_bounded", autospec=True,
-                         side_effect=MessageContentReader.get_bounded) as read,
-            patch.object(worker_session, "_send_semantic_start",
-                         wraps=worker_session._send_semantic_start) as semantic,
+            patch.object(
+                MessageContentReader,
+                "get_bounded",
+                autospec=True,
+                side_effect=MessageContentReader.get_bounded,
+            ) as read,
+            patch.object(
+                worker_session, "_send_semantic_start", wraps=worker_session._send_semantic_start
+            ) as semantic,
         ):
             result = execute_function_tool_cli_launch(initialized.custody)
         read.assert_called_once()
@@ -278,7 +306,10 @@ class FunctionToolTurnInputTests(unittest.TestCase):
                 order.append("facts")
             if path.endswith("/messages/content.py") and name == "get_bounded":
                 order.append("content")
-            if path.endswith("/context/function_tool_context.py") and name == "require_function_tool_turn_context":
+            if (
+                path.endswith("/context/function_tool_context.py")
+                and name == "require_function_tool_turn_context"
+            ):
                 order.append("context")
 
         try:
@@ -298,14 +329,18 @@ class FunctionToolTurnInputTests(unittest.TestCase):
         def observe(frame, event, result):
             if event == "call" and frame.f_code is original:
                 ordinary.append(True)
-            if (event == "call" and frame.f_code.co_name == "_acquire"
-                    and frame.f_code.co_filename.endswith("/turns/consent_reads.py")):
+            if (
+                event == "call"
+                and frame.f_code.co_name == "_acquire"
+                and frame.f_code.co_filename.endswith("/turns/consent_reads.py")
+            ):
                 composed.append(True)
 
         try:
             sys.setprofile(observe)
             with patch.object(
-                SQLiteFunctionToolTurnStore, "consent_facts",
+                SQLiteFunctionToolTurnStore,
+                "consent_facts",
                 lambda self, turn_id, *, caller_session: NotImplemented,
             ):
                 self.assertIsNotNone(capture_function_tool_initial_authority(self.f.prepared))
@@ -314,7 +349,8 @@ class FunctionToolTurnInputTests(unittest.TestCase):
             ordinary.clear()
             with (
                 patch.object(
-                    SQLiteFunctionToolTurnStore, "consent_facts",
+                    SQLiteFunctionToolTurnStore,
+                    "consent_facts",
                     lambda self, turn_id, *, caller_session: object(),
                 ),
                 self.assertRaises(FunctionToolInitialConsentUnavailable),
@@ -330,7 +366,11 @@ class FunctionToolTurnInputTests(unittest.TestCase):
         before = self.f.owner.harness.events.list_events()
         with (
             closing(select_core_storage(self.home)) as selected,
-            closing(RunStorage(selected.conversation_storage(), self.f.prepared.computer._storage_history)) as owner,
+            closing(
+                RunStorage(
+                    selected.conversation_storage(), self.f.prepared.computer._storage_history
+                )
+            ) as owner,
             owner.read("fixture.foreign_turn_consent") as phase,
         ):
             foreign = phase.session
@@ -363,11 +403,17 @@ class FunctionToolTurnInputTests(unittest.TestCase):
                 return object.__getattribute__(caller, name)
 
             def observe(frame, event, result):
-                if (event == "return" and frame.f_code is original_read
-                        and frame.f_locals.get("self") is store):
+                if (
+                    event == "return"
+                    and frame.f_code is original_read
+                    and frame.f_locals.get("self") is store
+                ):
                     returned.append(result is not None and result.turn == self.f.turn)
-                if (event == "call" and frame.f_code.co_name == "_acquire"
-                        and frame.f_code.co_filename.endswith("/turns/consent_reads.py")):
+                if (
+                    event == "call"
+                    and frame.f_code.co_name == "_acquire"
+                    and frame.f_code.co_filename.endswith("/turns/consent_reads.py")
+                ):
                     composed.append(True)
 
             previous = sys.getprofile()

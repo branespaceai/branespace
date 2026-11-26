@@ -31,8 +31,15 @@ def prepare_retirement(owner, record):
     return prepared
 
 
-def abandon_frozen_index(owner, record, *, failure, lookup_only=False,
-                        automatic_recovery_claim_id=None, require_automatic_current=None):
+def abandon_frozen_index(
+    owner,
+    record,
+    *,
+    failure,
+    lookup_only=False,
+    automatic_recovery_claim_id=None,
+    require_automatic_current=None,
+):
     """Confirm selected-database retirement before releasing the source for a fresh Job.
 
     Lost responses use the identical request with a read-only selected-store view.
@@ -88,8 +95,11 @@ def abandon_frozen_index(owner, record, *, failure, lookup_only=False,
             scope=scope,
             job_id=record.job_id,
             state=JobState.FAILED,
-            actor_id=("kernel.relevance.projection_maintenance.automatic"
-                      if automatic else "kernel.operational.operator"),
+            actor_id=(
+                "kernel.relevance.projection_maintenance.automatic"
+                if automatic
+                else "kernel.operational.operator"
+            ),
         )
         if automatic:
             from contextlib import suppress
@@ -101,8 +111,12 @@ def abandon_frozen_index(owner, record, *, failure, lookup_only=False,
 
             reporting, _, _ = storage.operational_failure_services()
             with suppress(OperationalFailureConflict):
-                reporting.resolve_failure(failure_id=failure.failure_id,
-                    expected_revision=failure.revision, evidence=_abandonment_evidence(event), scope=scope)
+                reporting.resolve_failure(
+                    failure_id=failure.failure_id,
+                    expected_revision=failure.revision,
+                    evidence=_abandonment_evidence(event),
+                    scope=scope,
+                )
     # The normal maintenance worker discovers the successor, using current grants
     # and new operation identities. No model authority is conferred by retirement.
     return event
@@ -134,9 +148,11 @@ def recover_scheduled_frozen_index(owner) -> bool:
 
 
 def _recover(owner, record):
-    if (record.lifecycle_state is not Lifecycle.OUTCOME_UNKNOWN
-            or record.inflight_operation is None
-            or owner._planner._inspection_configuration is None):
+    if (
+        record.lifecycle_state is not Lifecycle.OUTCOME_UNKNOWN
+        or record.inflight_operation is None
+        or owner._planner._inspection_configuration is None
+    ):
         return False
     with owner._read_storage() as storage:
         if not storage.projections.automatic_recovery_available(record):
@@ -151,8 +167,12 @@ def _recover(owner, record):
     if claim is None:
         return False
     event = abandon_frozen_index(
-        owner, record, failure=failure, lookup_only=not entered,
-        automatic_recovery_claim_id=claim.id, require_automatic_current=guard,
+        owner,
+        record,
+        failure=failure,
+        lookup_only=not entered,
+        automatic_recovery_claim_id=claim.id,
+        require_automatic_current=guard,
     )
     # Logical retirement alone releases quarantine. Native derived artifacts use
     # the same separately fenced cleanup already used by operator retirement.
@@ -182,7 +202,9 @@ class _AutomaticRetirementAuthority:
         # It supplies no authority: every later gate uses fresh retained-only facts.
         planner = self.owner._planner
         source, records = self._source(*planner.source_catalogs())
-        current = planner.prepare_authorization_route(source=source, records=records, generation=None)
+        current = planner.prepare_authorization_route(
+            source=source, records=records, generation=None
+        )
         self._require_local_target(current)
 
     def _require_local_target(self, current):
@@ -191,12 +213,14 @@ class _AutomaticRetirementAuthority:
         binding = current.embedding_preplan.document_embedding_child.binding
         old = self.record.authorization.payload
         coordinate = current.source_coordinate
-        if (binding.data_egress_class not in {"none", "local_process"}
-                or changed_embedding_target(self.record, current)
-                or old["source_authority_id"] != coordinate.source_authority_id
-                or old["source_corpus_id"] != coordinate.source_corpus_id
-                or old["privacy_scope_digest"] != coordinate.privacy_scope_digest
-                or old["tenant_scope_digest"] != coordinate.tenant_scope_digest):
+        if (
+            binding.data_egress_class not in {"none", "local_process"}
+            or changed_embedding_target(self.record, current)
+            or old["source_authority_id"] != coordinate.source_authority_id
+            or old["source_corpus_id"] != coordinate.source_corpus_id
+            or old["privacy_scope_digest"] != coordinate.privacy_scope_digest
+            or old["tenant_scope_digest"] != coordinate.tenant_scope_digest
+        ):
             raise RelevanceHostProjectionMaintenanceUnavailable(
                 "automatic index recovery requires the same local authorized target"
             )
@@ -206,22 +230,35 @@ class _AutomaticRetirementAuthority:
 
         owner, planner = self.owner, self.owner._planner
         with (
-            owner._read_storage() if storage is None else nullcontext(storage)
-        ) as selected, planner._inspection_configuration(selected) as configuration:
-            source, records = self._source(*planner.source_catalogs(
-                storage=selected, configuration_reader=configuration.read_configuration,
-            ))
+            owner._read_storage() if storage is None else nullcontext(storage) as selected,
+            planner._inspection_configuration(selected) as configuration,
+        ):
+            source, records = self._source(
+                *planner.source_catalogs(
+                    storage=selected,
+                    configuration_reader=configuration.read_configuration,
+                )
+            )
             inputs = planner._authorization_inputs(
-                source=source, records=records, generation=None, storage=selected,
+                source=source,
+                records=records,
+                generation=None,
+                storage=selected,
             )
             current = planner._authorization_from_inputs(
-                source=source, records=records, inputs=inputs, configuration=configuration,
+                source=source,
+                records=records,
+                inputs=inputs,
+                configuration=configuration,
             )
             self._require_local_target(current)
             owner._require_authorization(current.maintenance_authority_scope, storage=selected)
             failure = capture_active_failure(owner, self.record, storage=selected)
-            if (failure is None or failure.last_request is not None
-                    and failure.last_request.status in {"pending", "outcome_unknown"}):
+            if (
+                failure is None
+                or failure.last_request is not None
+                and failure.last_request.status in {"pending", "outcome_unknown"}
+            ):
                 raise RelevanceHostProjectionMaintenanceUnavailable(
                     "index recovery incident is unavailable or already being recovered"
                 )

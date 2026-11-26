@@ -28,13 +28,22 @@ from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
 
-_TABLES = (schema.HEAD, schema.OPERATION, schema.APPROVAL, schema.EFFECT,
-           schema.CUSTODY, schema.DISCONNECT)
+_TABLES = (
+    schema.HEAD,
+    schema.OPERATION,
+    schema.APPROVAL,
+    schema.EFFECT,
+    schema.CUSTODY,
+    schema.DISCONNECT,
+)
 # Capture the finite lookup list once. Every visit checks those exact bindings,
 # without rebuilding/sorting module and class dictionaries on the hot path.
-_READERS = tuple((vars(owner), name, value)
+_READERS = tuple(
+    (vars(owner), name, value)
     for owner in (current, codec, graph_module, CurrentCeremonyGraph)
-    for name, value in vars(owner).items() if callable(value))
+    for name, value in vars(owner).items()
+    if callable(value)
+)
 _MAX_GUARD_ROWS = 256
 
 
@@ -81,8 +90,9 @@ def ordinary_decoders():
 def _scalars(values):
     if any(type(value) not in (type(None), str, int, float, bool, bytes) for value in values):
         raise AuthorizationCeremonyUnavailable
-    return tuple((type(value).__name__, value.hex() if type(value) is float else value)
-                 for value in values)
+    return tuple(
+        (type(value).__name__, value.hex() if type(value) is float else value) for value in values
+    )
 
 
 def prepare_guard(rows, *, bind, dialect):
@@ -97,8 +107,15 @@ def prepare_guard(rows, *, bind, dialect):
     if not keys or len(keys) > _MAX_GUARD_ROWS:
         return None
     statement, parameters, fields, part = _guard_query(keys, bind, dialect)
-    expected = tuple(sorted(((table, key), _scalars(tuple(rows[table][key][field]
-                            for field in schema.COLUMNS[table]))) for table, key in keys))
+    expected = tuple(
+        sorted(
+            (
+                (table, key),
+                _scalars(tuple(rows[table][key][field] for field in schema.COLUMNS[table])),
+            )
+            for table, key in keys
+        )
+    )
     return DirectGuard(statement, parameters, fields, expected, part)
 
 
@@ -113,20 +130,33 @@ def _guard_query(keys, bind, dialect):
         alias, names = f"g{index}", schema.COLUMNS[table]
         fields.append((table, tuple(f"{alias}_{name}" for name in names)))
         columns.extend(f"{alias}.{name} AS {alias}_{name}" for name in names)
-        joins.append(f"LEFT JOIN {table} {alias} ON k.record_role='{table}' "
-                     f"AND {alias}.{schema.PRIMARY_KEYS[table]}=k.record_key")
-    statement = ("WITH ceremony_guard_keys AS (" + " UNION ALL ".join(selected)
-                 + ") SELECT k.record_role,k.record_key," + ",".join(columns)
-                 + " FROM ceremony_guard_keys k " + " ".join(joins))
+        joins.append(
+            f"LEFT JOIN {table} {alias} ON k.record_role='{table}' "
+            f"AND {alias}.{schema.PRIMARY_KEYS[table]}=k.record_key"
+        )
+    statement = (
+        "WITH ceremony_guard_keys AS ("
+        + " UNION ALL ".join(selected)
+        + ") SELECT k.record_role,k.record_key,"
+        + ",".join(columns)
+        + " FROM ceremony_guard_keys k "
+        + " ".join(joins)
+    )
     # The fixed resource owner joins this guard to its fresh authority row set,
     # retaining one statement visibility cut on SQLite/PostgreSQL.
-    part = (("ceremony_guard_keys AS (" + " UNION ALL ".join(selected) + ")",),
-            ("SELECT 'guard_' || record_role AS record_role,record_key,NULL AS record_position "
-             "FROM ceremony_guard_keys" if dialect not in ("mysql", "sqlserver") else
-             "SELECT CONCAT('guard_',record_role) AS record_role,record_key,NULL AS record_position "
-             "FROM ceremony_guard_keys",),
-            tuple(columns), tuple(join.replace("k.record_role='", "k.record_role='guard_")
-                                  for join in joins), dict(parameters))
+    part = (
+        ("ceremony_guard_keys AS (" + " UNION ALL ".join(selected) + ")",),
+        (
+            "SELECT 'guard_' || record_role AS record_role,record_key,NULL AS record_position "
+            "FROM ceremony_guard_keys"
+            if dialect not in ("mysql", "sqlserver")
+            else "SELECT CONCAT('guard_',record_role) AS record_role,record_key,NULL AS record_position "
+            "FROM ceremony_guard_keys",
+        ),
+        tuple(columns),
+        tuple(join.replace("k.record_role='", "k.record_role='guard_") for join in joins),
+        dict(parameters),
+    )
     return statement, tuple(parameters), tuple(fields), part
 
 
@@ -163,9 +193,17 @@ def decode_closure(rows, events, graph, *, bind, dialect):
     def denied(*_args, **_kwargs):
         raise AuthorizationCeremonyUnavailable
 
-    CurrentCeremonyGraph(None, read=denied, bind=denied, dialect=dialect).validate(state, facts=graph)
-    return CeremonyClosure(authorization_id, state, rows, events, graph,
-                           prepare_guard(rows, bind=bind, dialect=dialect))
+    CurrentCeremonyGraph(None, read=denied, bind=denied, dialect=dialect).validate(
+        state, facts=graph
+    )
+    return CeremonyClosure(
+        authorization_id,
+        state,
+        rows,
+        events,
+        graph,
+        prepare_guard(rows, bind=bind, dialect=dialect),
+    )
 
 
 def _stable_guard_cut(session):
@@ -174,9 +212,14 @@ def _stable_guard_cut(session):
     # identical to the one that supplied its canonical provenance.
     transactions = getattr(session, "transactions", None)
     phase = getattr(transactions, "_storage_phase", None)
-    if (phase is None or getattr(phase, "session", None) is not session
-            or (type(phase) is not StorageObservationPhase
-                and eligible_fixed_observation(transactions) is not phase)):
+    if (
+        phase is None
+        or getattr(phase, "session", None) is not session
+        or (
+            type(phase) is not StorageObservationPhase
+            and eligible_fixed_observation(transactions) is not phase
+        )
+    ):
         return False
     phase.require_scope(phase.scope)
     return phase.scope is None or fixed_writer_reads_excluded(session)
@@ -196,24 +239,48 @@ def invocation_resource_parts(session, *, dialect):
     target = getattr(getattr(readback, "selection", None), "catalog", None)
     owner = getattr(session, "_prompt_observations", None)
     locator = getattr(owner, "_catalog_resource_keys", None)
-    if (target is None or current_input_program is not _RESOURCE_PROGRAM or type(locator) is not ResourceGuardKeys
-            or type(locator.roots) is not InputRoots or target[1] != locator.roots.connection_id
-            or locator.roots.source_id not in (None, target[0])
-            or type(locator.coordinate) is not tuple or len(locator.coordinate) != 2
-            or any(type(value) is not str for value in locator.coordinate)
-            or type(locator.keys) is not tuple or not 0 < len(locator.keys) <= _MAX_GUARD_ROWS
-            or any(type(pair) is not tuple or len(pair) != 2 or type(pair[0]) is not str
-                   or pair[0] not in _TABLES or type(pair[1]) is not str for pair in locator.keys)):
+    if (
+        target is None
+        or current_input_program is not _RESOURCE_PROGRAM
+        or type(locator) is not ResourceGuardKeys
+        or type(locator.roots) is not InputRoots
+        or target[1] != locator.roots.connection_id
+        or locator.roots.source_id not in (None, target[0])
+        or type(locator.coordinate) is not tuple
+        or len(locator.coordinate) != 2
+        or any(type(value) is not str for value in locator.coordinate)
+        or type(locator.keys) is not tuple
+        or not 0 < len(locator.keys) <= _MAX_GUARD_ROWS
+        or any(
+            type(pair) is not tuple
+            or len(pair) != 2
+            or type(pair[0]) is not str
+            or pair[0] not in _TABLES
+            or type(pair[1]) is not str
+            for pair in locator.keys
+        )
+    ):
         return None
-    bind = (lambda key: ":" + key) if dialect in ("sqlite", "oracle") else (lambda key: "%(" + key + ")s")
+    bind = (
+        (lambda key: ":" + key)
+        if dialect in ("sqlite", "oracle")
+        else (lambda key: "%(" + key + ")s")
+    )
     guard = _guard_query(locator.keys, bind, dialect)[3]
-    source, _, maximum = current_input_program(locator.roots, bind=bind, dialect=dialect,
-                                              catalog_coordinate=locator.coordinate, include_recipient=True)
+    source, _, maximum = current_input_program(
+        locator.roots,
+        bind=bind,
+        dialect=dialect,
+        catalog_coordinate=locator.coordinate,
+        include_recipient=True,
+    )
     parts = (guard, source)
     if locator.plugin_ids is not None:
         from branespace.data_layer.authorization_journal.phase import activation
 
-        lifecycle = activation.invocation_query_part(session, locator.plugin_ids, bind=bind, dialect=dialect)
+        lifecycle = activation.invocation_query_part(
+            session, locator.plugin_ids, bind=bind, dialect=dialect
+        )
         if lifecycle is None:
             return None
         parts += (lifecycle,)
@@ -223,8 +290,12 @@ def invocation_resource_parts(session, *, dialect):
 
 def separate_invocation_resource(phase, prepared, rows, cut):
     locator, parts, bound = prepared
-    fields = ("record_role", "record_key", "record_position",
-              *(field.rsplit(" AS ", 1)[1] for part in parts for field in part[2]))
+    fields = (
+        "record_role",
+        "record_key",
+        "record_position",
+        *(field.rsplit(" AS ", 1)[1] for part in parts for field in part[2]),
+    )
     graph, resource = [], []
     for row in rows:
         if row["record_role"].startswith(("guard_", "input_", "catalog_", "activation_")):
@@ -249,28 +320,42 @@ def _guard_with_resource_source(projection, session, closure):
     from branespace.data_layer.transactions.query_parts import statement
 
     phase = session.transactions._storage_phase
-    if (not _stable_guard_cut(session)
-            or type(phase) is StorageObservationPhase and phase_record_observations(phase) is None):
+    if (
+        not _stable_guard_cut(session)
+        or type(phase) is StorageObservationPhase
+        and phase_record_observations(phase) is None
+    ):
         return NotImplemented
     binding = closure.state.publications[2]
     if binding is None:
         return NotImplemented
-    approvals = [item for item in closure.state.approvals.values()
-                 if item.digest == binding["ceremony_approval_digest"]]
+    approvals = [
+        item
+        for item in closure.state.approvals.values()
+        if item.digest == binding["ceremony_approval_digest"]
+    ]
     if len(approvals) != 1:
         return NotImplemented
     try:
         parents = approvals[0].payload["parents"]
         registration = parents["registration_record"]
-        roots = InputRoots(parents["connection_id"], registration["registration_id"],
-                           parents["registration_selection_id"], registration["origin"].get("remote_source_brane_id"))
+        roots = InputRoots(
+            parents["connection_id"],
+            registration["registration_id"],
+            parents["registration_selection_id"],
+            registration["origin"].get("remote_source_brane_id"),
+        )
         coordinate = parents["authorization_profile_id"], closure.authorization_id
-    except (AttributeError, KeyError, TypeError, ValueError):
+    except AttributeError, KeyError, TypeError, ValueError:
         # Older approvals may require the ordinary source owner's historical lookup.
         return NotImplemented
     dialect = projection._dialect
     source, standalone, maximum = current_input_program(
-        roots, bind=projection._bind, dialect=dialect, catalog_coordinate=coordinate, include_recipient=True,
+        roots,
+        bind=projection._bind,
+        dialect=dialect,
+        catalog_coordinate=coordinate,
+        include_recipient=True,
     )
     guard = closure.guard
     parts = (guard.part, source)
@@ -290,10 +375,16 @@ def _guard_with_resource_source(projection, session, closure):
         owner._catalog_resource_keys = keys
     cut = phase.read_checkpoint(phase.scope)
     prior = getattr(phase, "_invocation_resource_rows", None)
-    if prior is not None and prior[:2] == (keys, cut) and current_input_program is _RESOURCE_PROGRAM:
+    if (
+        prior is not None
+        and prior[:2] == (keys, cut)
+        and current_input_program is _RESOURCE_PROGRAM
+    ):
         rows = prior[2]
     else:
-        query, params = statement(parts, dialect=dialect, maximum_rows=bound, independent_owners=True)
+        query, params = statement(
+            parts, dialect=dialect, maximum_rows=bound, independent_owners=True
+        )
         rows = projection._read(query, params, bound + 1)
     phase.require_read_unchanged(phase.scope, cut)
     direct = [row for row in rows if row["record_role"].startswith("guard_")]
@@ -302,10 +393,17 @@ def _guard_with_resource_source(projection, session, closure):
         # overfull source cannot obscure missing or ambiguous authority rows.
         return NotImplemented
     if plugin_ids is not None:
-        activation_names = ("record_role", "record_key", "record_position",
-                            *(column.rsplit(" AS ", 1)[-1] for column in parts[-1][2]))
-        activation_rows = tuple({name: row[name] for name in activation_names} for row in rows
-                                if row["record_role"] == "activation_current")
+        activation_names = (
+            "record_role",
+            "record_key",
+            "record_position",
+            *(column.rsplit(" AS ", 1)[-1] for column in parts[-1][2]),
+        )
+        activation_rows = tuple(
+            {name: row[name] for name in activation_names}
+            for row in rows
+            if row["record_role"] == "activation_current"
+        )
         # Only the selected lifecycle reader may consume these raw rows at this exact cut.
         phase._catalog_activation_rows = session.lifecycle, plugin_ids, cut, activation_rows
     source_rows = catalog_source_rows(
@@ -317,33 +415,66 @@ def _guard_with_resource_source(projection, session, closure):
     direct_rows = []
     for row in direct:
         role = row["record_role"].removeprefix("guard_")
-        direct_rows.append({"record_role": role, "record_key": row["record_key"],
-                            **{name: row[name] for name in guard_fields[role]}})
+        direct_rows.append(
+            {
+                "record_role": role,
+                "record_key": row["record_key"],
+                **{name: row[name] for name in guard_fields[role]},
+            }
+        )
     return tuple(direct_rows)
 
 
-def read_prompt_current(projection, session, observations, authorization_id, operation_id, selectors,
-                        *, resource_source=False):
+def read_prompt_current(
+    projection,
+    session,
+    observations,
+    authorization_id,
+    operation_id,
+    selectors,
+    *,
+    resource_source=False,
+):
     """Share provenance below temporary journal instances, never authority decisions."""
     loaded = False
 
     def acquire():
         nonlocal loaded
         loaded = True
-        rows, events, graph = current.load(authorization_id, operation_id,
-            read=projection._read, event=projection._event, bind=projection._bind,
-            dialect=projection._dialect, **selectors)
-        return decode_closure(rows, events, graph, bind=projection._bind, dialect=projection._dialect)
+        rows, events, graph = current.load(
+            authorization_id,
+            operation_id,
+            read=projection._read,
+            event=projection._event,
+            bind=projection._bind,
+            dialect=projection._dialect,
+            **selectors,
+        )
+        return decode_closure(
+            rows, events, graph, bind=projection._bind, dialect=projection._dialect
+        )
 
     event = projection._event
     decoder = event.__func__ if type(event) is MethodType else event
-    key = ("oauth_ceremony_closure", projection._dialect, decoder,
-           authorization_id, operation_id, tuple(sorted(selectors.items())))
-    closure = read_prompt_authorization(session, observations, key, acquire,
-        retain=lambda value: value is not None and value.guard is not None)
+    key = (
+        "oauth_ceremony_closure",
+        projection._dialect,
+        decoder,
+        authorization_id,
+        operation_id,
+        tuple(sorted(selectors.items())),
+    )
+    closure = read_prompt_authorization(
+        session,
+        observations,
+        key,
+        acquire,
+        retain=lambda value: value is not None and value.guard is not None,
+    )
     if closure is None:
         return None
     if not loaded:
+
         def read_guard(statement, parameters, maximum_rows):
             def acquire_guard():
                 if resource_source:
@@ -352,9 +483,12 @@ def read_prompt_current(projection, session, observations, authorization_id, ope
                         return together
                 return projection._read(statement, parameters, maximum_rows)
 
-            return read_phase_authority(session.transactions, session._connection,
+            return read_phase_authority(
+                session.transactions,
+                session._connection,
                 ("ceremony_guard", projection._dialect, statement, tuple(parameters.items())),
-                acquire_guard)
+                acquire_guard,
+            )
 
         if not guard_current(closure.guard, read=read_guard):
             observations.discard_prompt_facts()
@@ -363,8 +497,13 @@ def read_prompt_current(projection, session, observations, authorization_id, ope
             # READ COMMITTED native writers can observe another commit between
             # the initial clock and the direct guard. Confirm the dependency
             # after that guard; changed/absent proof takes ordinary acquisition.
-            closure = read_prompt_authorization(session, observations, key, acquire,
-                retain=lambda value: value is not None and value.guard is not None)
+            closure = read_prompt_authorization(
+                session,
+                observations,
+                key,
+                acquire,
+                retain=lambda value: value is not None and value.guard is not None,
+            )
     if closure is None:
         return None
     # A reducer needs its own mutable state/row containers. Canonical graph,

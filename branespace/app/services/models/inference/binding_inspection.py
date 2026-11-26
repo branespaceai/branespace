@@ -113,7 +113,10 @@ def inspect_model_inference_downstream_binding(
         )
     with runtime_result:
         return _inspect_loaded_binding(
-            app_home, runtime_result, primary_provider_id, downstream_provider_id,
+            app_home,
+            runtime_result,
+            primary_provider_id,
+            downstream_provider_id,
         )
 
 

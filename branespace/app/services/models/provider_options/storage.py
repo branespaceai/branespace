@@ -151,8 +151,14 @@ def published_model_inputs(app_home, source_roots, runtime, selected, *, mounted
 
 
 def captured_model_provider(
-    *, provider, resolver_reference, resolver_callable, authority, activation,
-    sidecar, provider_artifact_digest,
+    *,
+    provider,
+    resolver_reference,
+    resolver_callable,
+    authority,
+    activation,
+    sidecar,
+    provider_artifact_digest,
 ):
     """Materialize the exact captured resolver inputs; acquire no authority."""
     from branespace.app.services.extensions.runtime import (

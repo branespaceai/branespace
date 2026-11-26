@@ -289,10 +289,13 @@ def _resolve_profile_scoped_model_embedding_operation_binding(
             raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
         roots = _profile_scoped_source_roots(plugin_source_roots)
         published = _resolve_published_memory_embedding_binding(
-            home=home, roots=roots, runtime=runtime_snapshot,
+            home=home,
+            roots=roots,
+            runtime=runtime_snapshot,
             caller_plugin_id=_require_text("caller_plugin_id", caller_plugin_id),
             provider_id=_require_text("provider_id", provider_id),
-            model_id=_require_text("model_id", model_id), mounted=mounted_runtime,
+            model_id=_require_text("model_id", model_id),
+            mounted=mounted_runtime,
             host=host_revalidate,
         )
         if published is not None:
@@ -649,7 +652,8 @@ def _resolve_profile_scoped_model_embedding_route_currentness(
             )
             if publication is None
             else _profile_scoped_declared_artifact_identity(
-                record=source_records[plugin_id], activation=activations_by_id[plugin_id],
+                record=source_records[plugin_id],
+                activation=activations_by_id[plugin_id],
                 source_identity=source_identities[plugin_id],
             )
         )
@@ -724,8 +728,12 @@ def _profile_scoped_declared_artifact_identity(
         type(record) is not SourcePluginRecord
         or type(activation) is not ActivatedPluginManifestDigest
         or record.manifest.id != activation.plugin_id
-        or source_identity != (
-            record.manifest.id, record.source_root, record.manifest_path, activation.manifest_digest
+        or source_identity
+        != (
+            record.manifest.id,
+            record.source_root,
+            record.manifest_path,
+            activation.manifest_digest,
         )
         or activation.runtime_artifact_revision is None
         or not record.manifest.runtime_artifacts
@@ -827,7 +835,8 @@ def _revalidate_profile_scoped_model_embedding_route_currentness(
             )
             if publication is None
             else _profile_scoped_declared_artifact_identity(
-                record=source_records[plugin_id], activation=activations_by_id[plugin_id],
+                record=source_records[plugin_id],
+                activation=activations_by_id[plugin_id],
                 source_identity=source_identities[plugin_id],
             )
         )

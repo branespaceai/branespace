@@ -90,7 +90,11 @@ from .terminal_values import (
 )
 from .terminalization import write_failure_terminal, write_success_terminal
 
-_RUN_ADMISSION_READERS = (permission_read_session, validate_agent_run_facts, revalidate_agent_run_operation)
+_RUN_ADMISSION_READERS = (
+    permission_read_session,
+    validate_agent_run_facts,
+    revalidate_agent_run_operation,
+)
 
 
 def invoke_agent_run(
@@ -130,7 +134,6 @@ def invoke_agent_run(
     )
 
 
-
 def invoke_agent_run_from_local_operator(
     *,
     home: Path | None,
@@ -167,7 +170,6 @@ def invoke_agent_run_from_local_operator(
     )
 
 
-
 def _invoke_agent_run_from_local_http_with_id(
     *,
     home: Path | None,
@@ -200,8 +202,13 @@ def _invoke_agent_run_from_local_http_with_id(
             or _preparation.source_roots != tuple(plugin_source_roots)
         ):
             raise ValueError("Reserved Agent Run differs from its prepared request.")
-        return _invoke_prepared_agent_run(_preparation, agent_run_invocation_id=agent_run_invocation_id,
-            activity_sink=activity_sink, conversation_history_source=conversation_history_source, reserved=True)
+        return _invoke_prepared_agent_run(
+            _preparation,
+            agent_run_invocation_id=agent_run_invocation_id,
+            activity_sink=activity_sink,
+            conversation_history_source=conversation_history_source,
+            reserved=True,
+        )
     return _invoke_agent_run(
         home=home,
         caller_plugin_id=None,
@@ -312,7 +319,6 @@ def _invoke_agent_run(
         return result
 
 
-
 def _invoke_prepared_agent_run(
     preparation: _PreparedAgentRunInvocation,
     *,
@@ -369,9 +375,16 @@ def _invoke_prepared_agent_run(
     )
     if initialized.rejection is not None:
         state, reason = initialized.rejection
-        return invocation_result(app_home=app_home, decision=decision, caller_plugin_id=caller_plugin_id,
-            agent_provider_id=agent_provider_id, model_provider_id=model_provider_id, model_id=model_id,
-            state=state, reason=reason)
+        return invocation_result(
+            app_home=app_home,
+            decision=decision,
+            caller_plugin_id=caller_plugin_id,
+            agent_provider_id=agent_provider_id,
+            model_provider_id=model_provider_id,
+            model_id=model_id,
+            state=state,
+            reason=reason,
+        )
     if initialized.state == "outcome_unknown":
         return invocation_result(
             app_home=app_home,
@@ -400,19 +413,34 @@ def _invoke_prepared_agent_run(
 
     current = None
     try:
-        locator = lifecycle_identity(lifecycle=lifecycle, agent_run_invocation_id=agent_run_invocation_id)
+        locator = lifecycle_identity(
+            lifecycle=lifecycle, agent_run_invocation_id=agent_run_invocation_id
+        )
         result = NotImplemented
-        if reserved and (permission_read_session, validate_agent_run_facts,
-                                                   revalidate_agent_run_operation) == _RUN_ADMISSION_READERS:
+        if (
+            reserved
+            and (permission_read_session, validate_agent_run_facts, revalidate_agent_run_operation)
+            == _RUN_ADMISSION_READERS
+        ):
             result = read_initialized_run(preparation, locator)
         if result is NotImplemented:
             with permission_read_session(
-                app_home, storage_provider, runtime_loading_result=preparation.runtime_loading_result,
+                app_home,
+                storage_provider,
+                runtime_loading_result=preparation.runtime_loading_result,
             ) as session:
-                initialized_facts = validate_agent_run_facts(runtime=session.runtime, events=session.events,
-                    relations=session.relations, job_id=lifecycle.job_id, locator=locator)
-                current = revalidate_agent_run_operation(prepared=prepared,
-                    runtime_loading_result=preparation.runtime_loading_result, storage_session=session)
+                initialized_facts = validate_agent_run_facts(
+                    runtime=session.runtime,
+                    events=session.events,
+                    relations=session.relations,
+                    job_id=lifecycle.job_id,
+                    locator=locator,
+                )
+                current = revalidate_agent_run_operation(
+                    prepared=prepared,
+                    runtime_loading_result=preparation.runtime_loading_result,
+                    storage_session=session,
+                )
         else:
             initialized_facts, current = result
     except PermissionGrantReadError:
@@ -476,7 +504,9 @@ def _invoke_prepared_agent_run(
             storage_provider=storage_provider,
         )
 
-    def host_attempt(payload: Any, *, context_layout=None, reasoning_effort=None) -> AgentRunBoundModelAttemptResult:
+    def host_attempt(
+        payload: Any, *, context_layout=None, reasoning_effort=None
+    ) -> AgentRunBoundModelAttemptResult:
         return invoke_bound_model_for_agent(
             app_home=app_home,
             source_roots=source_roots,
@@ -798,21 +828,32 @@ def invoke_bound_model_for_agent(
     # actual provider dispatch each admit their own later authority.
     entered = prepared_child = False
     try:
-        with (ModelAdmissionRead(provider_id=prepared.model_provider_id)
-              if selected else nullcontext()) as model_read:
+        with (
+            ModelAdmissionRead(provider_id=prepared.model_provider_id)
+            if selected
+            else nullcontext()
+        ) as model_read:
             entered = True
             state, current = revalidate_agent_run_child_authority(
-                app_home=app_home, prepared=prepared, runtime_loading_result=runtime_loading_result,
-                storage_provider=storage_provider, preparation_read=model_read,
+                app_home=app_home,
+                prepared=prepared,
+                runtime_loading_result=runtime_loading_result,
+                storage_provider=storage_provider,
+                preparation_read=model_read,
             )
             if current is None:
                 return incomplete_attempt(state)
             prepared_child = True
             child = prepare_model_inference_provider_invocation(
-                home=app_home, caller_plugin_id=current.agent_provider_plugin_id,
-                command_origin=current.initiator.command_origin, payload=request.payload,
-                provider_id=current.model_provider_id, plugin_source_roots=source_roots, vault=vault,
-                runtime_loading_result=runtime_loading_result, storage_provider=storage_provider,
+                home=app_home,
+                caller_plugin_id=current.agent_provider_plugin_id,
+                command_origin=current.initiator.command_origin,
+                payload=request.payload,
+                provider_id=current.model_provider_id,
+                plugin_source_roots=source_roots,
+                vault=vault,
+                runtime_loading_result=runtime_loading_result,
+                storage_provider=storage_provider,
                 **({"_admission_read": model_read} if model_read is not None else {}),
             )
     except PermissionGrantReadError:
@@ -856,29 +897,51 @@ def invoke_bound_model_for_agent(
         # disclosure boundary. No reader or permission result survives it.
         try:
             if selected:
-                result = current_model_disclosure(None, home=app_home, runtime=runtime_loading_result,
-                    prepared=prepared, context_request=context_request, storage_provider=storage_provider)
+                result = current_model_disclosure(
+                    None,
+                    home=app_home,
+                    runtime=runtime_loading_result,
+                    prepared=prepared,
+                    context_request=context_request,
+                    storage_provider=storage_provider,
+                )
                 if result is not NotImplemented:
                     return result
             with permission_read_session(
-                app_home, storage_provider, runtime_loading_result=runtime_loading_result,
+                app_home,
+                storage_provider,
+                runtime_loading_result=runtime_loading_result,
             ) as session:
                 if not selected:
                     state, revalidated = revalidate_agent_run_child_authority(
-                        app_home=app_home, prepared=prepared, runtime_loading_result=runtime_loading_result,
-                        storage_provider=storage_provider, storage_session=session,
+                        app_home=app_home,
+                        prepared=prepared,
+                        runtime_loading_result=runtime_loading_result,
+                        storage_provider=storage_provider,
+                        storage_session=session,
                     )
                     if revalidated is None:
                         return state
-                    if agent_run_execution_profile_uses_conversation_history(revalidated.execution_profile):
+                    if agent_run_execution_profile_uses_conversation_history(
+                        revalidated.execution_profile
+                    ):
                         require_prepared_agent_run_conversation_history_authority_in_transaction(
-                            grants=session.scoped_permissions, runtime_snapshot=runtime_loading_result,
+                            grants=session.scoped_permissions,
+                            runtime_snapshot=runtime_loading_result,
                             prepared=revalidated,
                         )
-                    return (None if context_request is None else
-                            session.context_currentness_facts(context_request, scope=None))
-                return current_model_disclosure(session, home=app_home, runtime=runtime_loading_result,
-                                                prepared=prepared, context_request=context_request)
+                    return (
+                        None
+                        if context_request is None
+                        else session.context_currentness_facts(context_request, scope=None)
+                    )
+                return current_model_disclosure(
+                    session,
+                    home=app_home,
+                    runtime=runtime_loading_result,
+                    prepared=prepared,
+                    context_request=context_request,
+                )
         except AgentRunModelAuthorityRejected:
             return "authority_denied"
         except AgentRunModelAuthorityUnavailable, PermissionGrantReadError:
@@ -939,7 +1002,8 @@ def invoke_bound_model_for_agent(
         native_model_request=None if native is None else native.native_request,
         native_authority_guard=None if native is None else native_guard,
         connection_record_validator=validate_connection,
-        context_journal=journal, prepared_context=native,
+        context_journal=journal,
+        prepared_context=native,
     )
 
 

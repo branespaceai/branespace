@@ -54,23 +54,42 @@ class OwnedPlanningContract:
                 session = owner._session
                 self.assertIs(owner._phase, session.transactions._storage_phase)
                 self.assertIs(owner._scope, owner._phase.scope)
-                self.assertEqual(fixed.activations, session.lifecycle.current_activation_facts(
-                    plugin_ids=request.activation_plugin_ids,
-                ))
-                self.assertEqual(fixed.authority.settings, tuple(
-                    (identity, session.settings.get(plugin_id=identity))
-                    for identity in request.authority.settings_plugin_ids
-                ))
+                self.assertEqual(
+                    fixed.activations,
+                    session.lifecycle.current_activation_facts(
+                        plugin_ids=request.activation_plugin_ids,
+                    ),
+                )
+                self.assertEqual(
+                    fixed.authority.settings,
+                    tuple(
+                        (identity, session.settings.get(plugin_id=identity))
+                        for identity in request.authority.settings_plugin_ids
+                    ),
+                )
                 for value in fixed.authority.scoped_grants:
-                    self.assertEqual((value.record, value.event_revision),
-                        session.scoped_permissions.get_current_with_event_revision(**asdict(value.selector)))
+                    self.assertEqual(
+                        (value.record, value.event_revision),
+                        session.scoped_permissions.get_current_with_event_revision(
+                            **asdict(value.selector)
+                        ),
+                    )
                 payload = request.record.authorization.payload
-                self.assertEqual(fixed.promoted, session.relevance_projections.get_promoted_for_source(
-                    **{key: payload[key] for key in (
-                        "source_plugin_id", "source_authority_id", "source_corpus_id",
-                        "provider_id", "provider_plugin_id",
-                    )},
-                ))
+                self.assertEqual(
+                    fixed.promoted,
+                    session.relevance_projections.get_promoted_for_source(
+                        **{
+                            key: payload[key]
+                            for key in (
+                                "source_plugin_id",
+                                "source_authority_id",
+                                "source_corpus_id",
+                                "provider_id",
+                                "provider_plugin_id",
+                            )
+                        },
+                    ),
+                )
             return fixed
 
         with patch.object(CurrentOperationObservation, "planning_facts", read):
@@ -90,19 +109,26 @@ class OwnedPlanningContract:
                 batches.append(len(values["items"]))
             return result
 
-        with self.observed_fixed(compare=True) as observed, patch.object(
-            worker_protocol, "capture_vector_sources", capture_sources,
+        with (
+            self.observed_fixed(compare=True) as observed,
+            patch.object(
+                worker_protocol,
+                "capture_vector_sources",
+                capture_sources,
+            ),
         ):
             attempt = service.run_once()
         self.assertEqual(str(attempt.state), "applied", attempt)
         self.assertEqual(batches, [64])
         # Worker entry, claim/model entry and receipt release. An unsupported
         # writer may retire untouched before the complete ordinary preparation.
-        unused = sum(owner._scope is not None and facts is NotImplemented
-                     for owner, _, facts in observed)
+        unused = sum(
+            owner._scope is not None and facts is NotImplemented for owner, _, facts in observed
+        )
         self.assertEqual(len(observed), 3 + unused)
-        self.assertTrue(all((fixed is not NotImplemented) == self.optimized
-                            for _, _, fixed in observed))
+        self.assertTrue(
+            all((fixed is not NotImplemented) == self.optimized for _, _, fixed in observed)
+        )
         for owner, request, _ in observed:
             with self.assertRaises(TransactionScopeError):
                 owner.planning_facts(request)
@@ -117,7 +143,10 @@ class OwnedPlanningContract:
     def observed_preoperation(self, *, compare=False):
         from branespace.data_layer.relevance.planning import read as planning_read
 
-        acquire, fixed_read = ProjectionStorageSession.acquire_planning_fixed, planning_read._acquire_fixed
+        acquire, fixed_read = (
+            ProjectionStorageSession.acquire_planning_fixed,
+            planning_read._acquire_fixed,
+        )
         observations, fixed_calls = [], []
 
         def fixed(session, request, **options):
@@ -137,21 +166,36 @@ class OwnedPlanningContract:
                 self.assertEqual(len(fixed_calls) - before, int(result is not NotImplemented))
                 observations.append((owner, request, result, phase))
                 if compare and result is not NotImplemented:
-                    self.assertEqual(result.activations, session.lifecycle.current_activation_facts(
-                        plugin_ids=request.activation_plugin_ids,
-                    ))
-                    self.assertEqual(result.authority.settings, tuple(
-                        (key, session.settings.get(plugin_id=key))
-                        for key in request.authority.settings_plugin_ids
-                    ))
+                    self.assertEqual(
+                        result.activations,
+                        session.lifecycle.current_activation_facts(
+                            plugin_ids=request.activation_plugin_ids,
+                        ),
+                    )
+                    self.assertEqual(
+                        result.authority.settings,
+                        tuple(
+                            (key, session.settings.get(plugin_id=key))
+                            for key in request.authority.settings_plugin_ids
+                        ),
+                    )
                     for value in result.authority.scoped_grants:
-                        self.assertEqual((value.record, value.event_revision),
-                            session.scoped_permissions.get_current_with_event_revision(**asdict(value.selector)))
+                        self.assertEqual(
+                            (value.record, value.event_revision),
+                            session.scoped_permissions.get_current_with_event_revision(
+                                **asdict(value.selector)
+                            ),
+                        )
                     self.assertIs(phase, session.transactions._storage_phase)
             return result
 
-        with patch.object(planning_read, "_acquire_fixed", fixed), patch.object(
-            ProjectionStorageSession, "acquire_planning_fixed", observe,
+        with (
+            patch.object(planning_read, "_acquire_fixed", fixed),
+            patch.object(
+                ProjectionStorageSession,
+                "acquire_planning_fixed",
+                observe,
+            ),
         ):
             yield observations
 
@@ -181,13 +225,17 @@ class OwnedPlanningContract:
         for index in range(2):
             with self.case.storage.session() as session, session.transaction():
                 connection = session.connections.create(
-                    connection_id=new_connection_id(), display_name=f"Synthetic embedding {index}",
-                    connection_type_id=request.connection_type_id, declaring_plugin_id="ai.test.embedding",
-                    connection_type_digest="sha256:" + "a" * 64, settings={"endpoint": "http://127.0.0.1:11434"},
+                    connection_id=new_connection_id(),
+                    display_name=f"Synthetic embedding {index}",
+                    connection_type_id=request.connection_type_id,
+                    declaring_plugin_id="ai.test.embedding",
+                    connection_type_digest="sha256:" + "a" * 64,
+                    settings={"endpoint": "http://127.0.0.1:11434"},
                     secret_refs={},
                 )
                 default = session.connections.set_global_default(
-                    connection_type_id=request.connection_type_id, connection_id=connection.connection_id,
+                    connection_type_id=request.connection_type_id,
+                    connection_id=connection.connection_id,
                 )
             with service._storage.read() as storage:
                 fixed = storage.acquire_planning_fixed(request)
@@ -201,7 +249,9 @@ class OwnedPlanningContract:
             self.assertEqual(len(set(connections)), 2)
             with service._storage.read() as storage:
                 connection_type = type(storage.source.session.connections)
-                with patch.object(connection_type, "get", side_effect=AssertionError("Replaced reader entered")):
+                with patch.object(
+                    connection_type, "get", side_effect=AssertionError("Replaced reader entered")
+                ):
                     self.assertIs(storage.acquire_planning_fixed(request), NotImplemented)
 
     def test_history_only_planning_preserves_admission_pins_and_lifetime(self):
@@ -222,25 +272,42 @@ class OwnedPlanningContract:
             self.assertEqual(history, request.history)
             self.assertIsNone(session._expected_revision)
             self.assertIsNone(session.transactions._storage_phase.observation.revision)
-            read = getattr(session, "projection_planning_fixed_facts", lambda request: NotImplemented)
+            read = getattr(
+                session, "projection_planning_fixed_facts", lambda request: NotImplemented
+            )
             facts = read(request)
             self.assertEqual(facts is not NotImplemented, self.optimized)
             if self.optimized:
                 self.assertEqual(facts.request, request)
                 self.assertEqual(facts.authority.identity, session.local_identity.read())
-                foreign = replace(history, identity=replace(history.identity, store_id=str(uuid4())))
-                foreign_cursors = tuple(replace(cursor, store_id=foreign.identity.store_id)
-                                        for cursor in request.authority.runtime_cursors)
-                foreign_request = replace(request, history=foreign, authority=replace(
-                    request.authority, history=foreign, runtime_cursors=foreign_cursors,
-                ))
+                foreign = replace(
+                    history, identity=replace(history.identity, store_id=str(uuid4()))
+                )
+                foreign_cursors = tuple(
+                    replace(cursor, store_id=foreign.identity.store_id)
+                    for cursor in request.authority.runtime_cursors
+                )
+                foreign_request = replace(
+                    request,
+                    history=foreign,
+                    authority=replace(
+                        request.authority,
+                        history=foreign,
+                        runtime_cursors=foreign_cursors,
+                    ),
+                )
                 revision = CoreStorageRevision(history.identity, 2, "a" * 64, "b" * 64)
-                with patch.object(planning_read, "_acquire_fixed",
-                                  side_effect=AssertionError("Invalid pins reached planning SQL")):
+                with patch.object(
+                    planning_read,
+                    "_acquire_fixed",
+                    side_effect=AssertionError("Invalid pins reached planning SQL"),
+                ):
                     with self.assertRaises(TransactionScopeError):
                         read(foreign_request)
-                    with (patch.object(session, "_expected_revision", revision),
-                          self.assertRaises(TransactionScopeError)):
+                    with (
+                        patch.object(session, "_expected_revision", revision),
+                        self.assertRaises(TransactionScopeError),
+                    ):
                         read(request)
         if self.optimized:
             with self.assertRaises(TransactionScopeError):
@@ -274,37 +341,52 @@ class OwnedPlanningContract:
             self.assertFalse(changed)
             child = authorization.embedding_preplan.document_embedding_child
             selector = ScopedPermissionGrant(
-                child.binding.caller_plugin_id, MODEL_EMBED_CAPABILITY_NAME,
-                MODEL_EMBED_REQUIRED_RISK_CLASS, child.authority_scope.schema_id,
+                child.binding.caller_plugin_id,
+                MODEL_EMBED_CAPABILITY_NAME,
+                MODEL_EMBED_REQUIRED_RISK_CLASS,
+                child.authority_scope.schema_id,
                 child.authority_scope.digest,
             )
             with self.case.storage.session() as session, session.transaction() as scope:
                 result = ScopedPermissionGrantService(
-                    grants=session.scoped_permissions, events=session.events, transactions=session,
+                    grants=session.scoped_permissions,
+                    events=session.events,
+                    transactions=session,
                 ).revoke_in_current_transaction(scope=scope, **asdict(selector), actor_id=None)
                 self.assertTrue(result.grant_found)
                 self.assertFalse(result.already_revoked)
             with self.case.storage.session(readonly=True) as session, session.read_snapshot():
-                current, _ = session.scoped_permissions.get_current_with_event_revision(**asdict(selector))
+                current, _ = session.scoped_permissions.get_current_with_event_revision(
+                    **asdict(selector)
+                )
                 self.assertEqual(current.status.value, "revoked")
-            changed.append(True)  # Acknowledged mutation and canonical readback precede preparation.
+            changed.append(
+                True
+            )  # Acknowledged mutation and canonical readback precede preparation.
             try:
                 return prepare(record, **options)
             except Exception as error:
                 errors.append(error)
                 raise
 
-        with self.observed_preoperation() as observed, patch.object(
-            planner, "prepare_for_record", change,
-        ), patch.object(self.case.resolver, "_source_item_upper_bound", guarded_count):
+        with (
+            self.observed_preoperation() as observed,
+            patch.object(
+                planner,
+                "prepare_for_record",
+                change,
+            ),
+            patch.object(self.case.resolver, "_source_item_upper_bound", guarded_count),
+        ):
             attempt = service.run_once()
         self.assertEqual(changed, [True])
         self.assertEqual(counts, [])
         self.assertEqual(len(errors), 1)
         self.assertIsInstance(errors[0], RelevanceEmbeddingPermissionNeeded)
         self.assertTrue(observed)
-        self.assertTrue(all((facts is not NotImplemented) == self.optimized
-                            for _, _, facts, _ in observed))
+        self.assertTrue(
+            all((facts is not NotImplemented) == self.optimized for _, _, facts, _ in observed)
+        )
         self.assertNotEqual(str(attempt.state), "applied")
         self.assertFalse(self.case.call_log.exists())
 
@@ -327,9 +409,12 @@ class OwnedPlanningContract:
             revisions.append(previous.revision)
             for _ in range(2):
                 previous = replace_plugin_settings(
-                    home=self.case.home, plugin_source_roots=(self.case.catalog,),
-                    plugin_id=fixture.VECTOR, settings=self.case.settings.settings,
-                    expected_revision=previous.revision, command_origin="local.cli",
+                    home=self.case.home,
+                    plugin_source_roots=(self.case.catalog,),
+                    plugin_id=fixture.VECTOR,
+                    settings=self.case.settings.settings,
+                    expected_revision=previous.revision,
+                    command_origin="local.cli",
                     storage_provider=self.case.storage,
                 )
                 revisions.append(previous.revision)
@@ -362,24 +447,40 @@ class OwnedPlanningContract:
                 self.assertTrue(observed)
                 fixed = observed[0][2]
                 self.assertIsNot(fixed, NotImplemented)
-                self.assertEqual(dict(fixed.authority.settings)[fixture.VECTOR].revision, revisions[-1])
-                self.assertEqual(tuple(value.record.status.value for value in fixed.authority.scoped_grants),
-                                 ("active", "active"))
+                self.assertEqual(
+                    dict(fixed.authority.settings)[fixture.VECTOR].revision, revisions[-1]
+                )
+                self.assertEqual(
+                    tuple(value.record.status.value for value in fixed.authority.scoped_grants),
+                    ("active", "active"),
+                )
             counts.append(True)
             return count(**options)
 
-        with self.observed_preoperation() as observed, patch.object(
-            planner, "prepare_for_record", change,
-        ), patch.object(bindings_module.ProjectionEmbeddingPlanBindings, "resolve_selection", fresh_selection), (
-            patch.object(bindings_module, "resolve_projection_embedding_binding", fresh_metadata)
-        ), patch.object(self.case.resolver, "_source_item_upper_bound", current_count):
+        with (
+            self.observed_preoperation() as observed,
+            patch.object(
+                planner,
+                "prepare_for_record",
+                change,
+            ),
+            patch.object(
+                bindings_module.ProjectionEmbeddingPlanBindings,
+                "resolve_selection",
+                fresh_selection,
+            ),
+            patch.object(bindings_module, "resolve_projection_embedding_binding", fresh_metadata),
+            patch.object(self.case.resolver, "_source_item_upper_bound", current_count),
+        ):
             attempt = service.run_once()
         self.assertEqual(changed, [True])
         self.assertTrue(counts)
         self.assertTrue(metadata)
         self.assertTrue(selections[0])
         self.assertTrue(observed)
-        self.assertTrue(all((facts is not NotImplemented) == self.optimized for _, _, facts, _ in observed))
+        self.assertTrue(
+            all((facts is not NotImplemented) == self.optimized for _, _, facts, _ in observed)
+        )
         self.assertEqual(str(attempt.state), "applied", attempt)
         self.case.finish(service, authorization)
 
@@ -394,7 +495,10 @@ class OwnedPlanningContract:
             calls.append(True)
             return MethodType(original, owner)
 
-        with patch.object(settings_type, "get", property(restored)), self.observed_preoperation() as observed:
+        with (
+            patch.object(settings_type, "get", property(restored)),
+            self.observed_preoperation() as observed,
+        ):
             attempt = service.run_once()
         self.assertEqual(str(attempt.state), "applied", attempt)
         self.assertEqual(calls, [True])
@@ -412,10 +516,15 @@ class OwnedPlanningContract:
         service, authorization = self.start()
         with self.case.storage.session(readonly=True) as session, session.read_snapshot():
             session_type = type(session)
-        with patch.object(session_type, "projection_planning_fixed_facts",
-                          OrdinarySession.projection_planning_fixed_facts, create=True), (
-            self.observed_preoperation()
-        ) as observed:
+        with (
+            patch.object(
+                session_type,
+                "projection_planning_fixed_facts",
+                OrdinarySession.projection_planning_fixed_facts,
+                create=True,
+            ),
+            self.observed_preoperation() as observed,
+        ):
             attempt = service.run_once()
             self.assertEqual(str(attempt.state), "applied", attempt)
             self.case.finish(service, authorization)
@@ -437,29 +546,40 @@ class OwnedPlanningContract:
             prepared = values["prepared"]
             if settings:
                 replace_plugin_settings(
-                    home=self.case.home, plugin_source_roots=(self.case.catalog,),
-                    plugin_id=fixture.VECTOR, settings=self.case.settings.settings,
-                    expected_revision=self.case.settings.revision, command_origin="local.cli",
+                    home=self.case.home,
+                    plugin_source_roots=(self.case.catalog,),
+                    plugin_id=fixture.VECTOR,
+                    settings=self.case.settings.settings,
+                    expected_revision=self.case.settings.revision,
+                    command_origin="local.cli",
                     storage_provider=self.case.storage,
                 )
                 with self.case.storage.session(readonly=True) as session, session.read_snapshot():
                     current = session.settings.get(plugin_id=fixture.VECTOR)
-                    self.assert_settings_revisions_advance(session, self.case.settings.revision, current.revision)
+                    self.assert_settings_revisions_advance(
+                        session, self.case.settings.revision, current.revision
+                    )
             else:
                 child = prepared.provider_plan.document_embedding_child
                 selector = ScopedPermissionGrant(
-                    child.binding.caller_plugin_id, MODEL_EMBED_CAPABILITY_NAME,
-                    MODEL_EMBED_REQUIRED_RISK_CLASS, child.authority_scope.schema_id,
+                    child.binding.caller_plugin_id,
+                    MODEL_EMBED_CAPABILITY_NAME,
+                    MODEL_EMBED_REQUIRED_RISK_CLASS,
+                    child.authority_scope.schema_id,
                     child.authority_scope.digest,
                 )
                 with self.case.storage.session() as session, session.transaction() as scope:
                     result = ScopedPermissionGrantService(
-                        grants=session.scoped_permissions, events=session.events, transactions=session,
+                        grants=session.scoped_permissions,
+                        events=session.events,
+                        transactions=session,
                     ).revoke_in_current_transaction(scope=scope, **asdict(selector), actor_id=None)
                     self.assertTrue(result.grant_found)
                     self.assertFalse(result.already_revoked)
                 with self.case.storage.session(readonly=True) as session, session.read_snapshot():
-                    record, _ = session.scoped_permissions.get_current_with_event_revision(**asdict(selector))
+                    record, _ = session.scoped_permissions.get_current_with_event_revision(
+                        **asdict(selector)
+                    )
                     self.assertEqual(record.status.value, "revoked")
             changed.append(True)  # Only after acknowledged mutation and canonical verification.
             try:
@@ -468,17 +588,31 @@ class OwnedPlanningContract:
                 errors.append(error)
                 raise
 
-        with self.observed_fixed() as observed, patch.object(invoker, "invoke", change), patch.object(
-            self.case.resolver, "_source_item_upper_bound", guarded_count,
+        with (
+            self.observed_fixed() as observed,
+            patch.object(invoker, "invoke", change),
+            patch.object(
+                self.case.resolver,
+                "_source_item_upper_bound",
+                guarded_count,
+            ),
         ):
             attempt = service.run_once()
         self.assertEqual(changed, [True])
         self.assertEqual(counts, [])
         self.assertEqual(len(errors), 1)
-        self.assertIsInstance(errors[0], RelevanceHostProjectionMaintenanceUnavailable if settings
-                              else RelevanceEmbeddingPermissionNeeded)
-        self.assertTrue(observed)  # Refusal reached the intended new owner, not an earlier fixture error.
-        self.assertTrue(all((fixed is not NotImplemented) == self.optimized for _, _, fixed in observed))
+        self.assertIsInstance(
+            errors[0],
+            RelevanceHostProjectionMaintenanceUnavailable
+            if settings
+            else RelevanceEmbeddingPermissionNeeded,
+        )
+        self.assertTrue(
+            observed
+        )  # Refusal reached the intended new owner, not an earlier fixture error.
+        self.assertTrue(
+            all((fixed is not NotImplemented) == self.optimized for _, _, fixed in observed)
+        )
         self.assertNotEqual(str(attempt.state), "applied")
         self.assertFalse(self.case.call_log.exists())
 
@@ -490,7 +624,12 @@ class OwnedPlanningContract:
 
     def test_replaced_settings_descriptor_keeps_ordinary_reader(self):
         service, authorization = self.start()
-        invoker, invoke, calls, observed = service._worker_invoker, service._worker_invoker.invoke, [], []
+        invoker, invoke, calls, observed = (
+            service._worker_invoker,
+            service._worker_invoker.invoke,
+            [],
+            [],
+        )
         with self.case.storage.session(readonly=True) as session, session.read_snapshot():
             settings_type = type(session.settings)
         original = settings_type.get
@@ -501,7 +640,10 @@ class OwnedPlanningContract:
             return MethodType(original, owner)
 
         def custom(**values):
-            with patch.object(settings_type, "get", property(restored)), self.observed_fixed() as results:
+            with (
+                patch.object(settings_type, "get", property(restored)),
+                self.observed_fixed() as results,
+            ):
                 result = invoke(**values)
                 observed.extend(results)
                 return result
@@ -524,7 +666,10 @@ class OwnedPlanningContract:
             calls.append(True)
             return original(**values)
 
-        with patch.object(planner, "_revalidate_provider_plan", custom), self.observed_fixed() as observed:
+        with (
+            patch.object(planner, "_revalidate_provider_plan", custom),
+            self.observed_fixed() as observed,
+        ):
             attempt = service.run_once()
         self.assertEqual(str(attempt.state), "applied", attempt)
         self.assertTrue(calls)
@@ -605,26 +750,43 @@ class OwnedPlanningContract:
         planner = service._planner
         self.assertIs(type(planner), RelevanceHostProjectionPlanner)
         self.assertIs(planner._revalidate_provider_plan.__func__, _ORIGINAL_PLAN_REVALIDATOR)
-        self.assertIs(type(planner._revalidate_provider_plan.__self__), _ProductionRelevanceResolver)
+        self.assertIs(
+            type(planner._revalidate_provider_plan.__self__), _ProductionRelevanceResolver
+        )
         discover = sources.discover_activation_manifest_candidates
         original = discover(sources.discover_source_plugins(planner._plugin_source_roots))
-        template = next(value for value in original if value.manifest is not None
-                        and (value.manifest.semantic_facets or value.manifest.domain_record_types))
+        template = next(
+            value
+            for value in original
+            if value.manifest is not None
+            and (value.manifest.semantic_facets or value.manifest.domain_record_types)
+        )
         inert = tuple(
             replace(template, plugin_id=identity, manifest=replace(template.manifest, id=identity))
-            for identity in (f"fixture.inert.declaration_{index}"
-                             for index in range(MAX_ACTIVATED_RELEVANCE_SOURCES + 4))
+            for identity in (
+                f"fixture.inert.declaration_{index}"
+                for index in range(MAX_ACTIVATED_RELEVANCE_SOURCES + 4)
+            )
         )
         with self.case.storage.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(session.lifecycle.current_activation_facts(
-                plugin_ids=tuple(value.plugin_id for value in inert),
-            ), ())
+            self.assertEqual(
+                session.lifecycle.current_activation_facts(
+                    plugin_ids=tuple(value.plugin_id for value in inert),
+                ),
+                (),
+            )
         discovered = []
 
         def candidates(discovery):
             values = (*discover(discovery), *inert)
-            count = len({value.plugin_id for value in values if value.manifest is not None
-                         and (value.manifest.semantic_facets or value.manifest.domain_record_types)})
+            count = len(
+                {
+                    value.plugin_id
+                    for value in values
+                    if value.manifest is not None
+                    and (value.manifest.semantic_facets or value.manifest.domain_record_types)
+                }
+            )
             self.assertGreater(count, MAX_ACTIVATED_RELEVANCE_SOURCES + 3)
             discovered.append(count)
             return values

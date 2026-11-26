@@ -284,10 +284,16 @@ class PublishedCurrentnessTests(unittest.TestCase):
         publication = self.loading._publication_metadata
         facts = self.runtime_changes()
         with (
-            patch.object(type(publication), "source_discovery",
-                         side_effect=AssertionError("unrequested source graph")),
-            patch.object(type(publication), "materialize_activation_candidates",
-                         side_effect=AssertionError("unrequested activation graph")),
+            patch.object(
+                type(publication),
+                "source_discovery",
+                side_effect=AssertionError("unrequested source graph"),
+            ),
+            patch.object(
+                type(publication),
+                "materialize_activation_candidates",
+                side_effect=AssertionError("unrequested activation graph"),
+            ),
             self.borrow_observed(include_source_inputs=False) as borrowed,
         ):
             self.assertIsNone(borrowed.source_inputs)
@@ -303,12 +309,17 @@ class PublishedCurrentnessTests(unittest.TestCase):
 
     def runtime_changes(self):
         state = currentness._mounted_publication_state(self.home, self.mounted, self.loading)
-        return state.reader.read(cursor=self.loading._publication_metadata.cursor, runtime_only=True)
+        return state.reader.read(
+            cursor=self.loading._publication_metadata.cursor, runtime_only=True
+        )
 
     def consume_runtime(self, observation, **overrides):
         values = dict(
-            home=self.home, plugin_source_roots=self.roots, mounted_runtime=self.mounted,
-            selected_plugin_ids=(_SELECTED,), require_unchanged_activation_namespace=True,
+            home=self.home,
+            plugin_source_roots=self.roots,
+            mounted_runtime=self.mounted,
+            selected_plugin_ids=(_SELECTED,),
+            require_unchanged_activation_namespace=True,
             runtime_observation=observation,
         )
         values.update(overrides)
@@ -368,23 +379,35 @@ class PublishedCurrentnessTests(unittest.TestCase):
         state = self.mounted._published_currentness
         original = state.cursor
         with self.borrow_observed() as borrowed:
-            with (borrowed.namespace_observation(facts) as observed,
-                  patch.object(type(state.reader), "read", side_effect=AssertionError("extra SQL"))):
-                self.assertIs(self.consume_runtime(
-                    observed, require_unchanged_activation_namespace=False,
-                ), self.loading)
-            with (borrowed.namespace_observation(facts) as observed,
-                  self.assertRaises(currentness._MountedRuntimeNamespaceChanged)):
+            with (
+                borrowed.namespace_observation(facts) as observed,
+                patch.object(type(state.reader), "read", side_effect=AssertionError("extra SQL")),
+            ):
+                self.assertIs(
+                    self.consume_runtime(
+                        observed,
+                        require_unchanged_activation_namespace=False,
+                    ),
+                    self.loading,
+                )
+            with (
+                borrowed.namespace_observation(facts) as observed,
+                self.assertRaises(currentness._MountedRuntimeNamespaceChanged),
+            ):
                 self.consume_runtime(observed)
             self.disable(_SELECTED)
-            with (borrowed.namespace_observation(self.runtime_changes()) as observed,
-                  self.assertRaises(currentness._MountedRuntimeParticipantChanged)):
+            with (
+                borrowed.namespace_observation(self.runtime_changes()) as observed,
+                self.assertRaises(currentness._MountedRuntimeParticipantChanged),
+            ):
                 self.consume_runtime(observed, require_unchanged_activation_namespace=False)
         self.assertEqual(state.cursor, original)
 
     def test_runtime_facts_preserve_strict_incomplete_namespace_fallback(self):
         narrowed = load_plugin_runtime_providers(
-            home=self.home, plugin_source_roots=self.roots, included_plugin_ids=(_SELECTED,),
+            home=self.home,
+            plugin_source_roots=self.roots,
+            included_plugin_ids=(_SELECTED,),
         )
         mounted = self.mount(narrowed)
         state = currentness._mounted_publication_state(self.home, mounted, narrowed)
@@ -484,8 +507,9 @@ class PublishedCurrentnessTests(unittest.TestCase):
 
         manifest = self.loading._published_source_discovery.records[0].manifest
         original = activation.manifest_contract_digest(manifest)
-        with patch.object(activation, "manifest_contract_payload",
-                          wraps=activation.manifest_contract_payload) as encode:
+        with patch.object(
+            activation, "manifest_contract_payload", wraps=activation.manifest_contract_payload
+        ) as encode:
             self.assertEqual(activation.manifest_contract_digest(manifest), original)
             encode.assert_not_called()
             manifest.settings_schema["properties"]["mode"]["enum"]._values = ("changed",)
@@ -497,14 +521,23 @@ class PublishedCurrentnessTests(unittest.TestCase):
 
         publication = replace(self.loading._publication_metadata)
         with (
-            patch.object(PluginManifest, "from_source_mapping", wraps=PluginManifest.from_source_mapping) as source,
-            patch.object(PluginManifest, "from_mapping", wraps=PluginManifest.from_mapping) as activation,
+            patch.object(
+                PluginManifest, "from_source_mapping", wraps=PluginManifest.from_source_mapping
+            ) as source,
+            patch.object(
+                PluginManifest, "from_mapping", wraps=PluginManifest.from_mapping
+            ) as activation,
             ThreadPoolExecutor(max_workers=4) as pool,
         ):
-            snapshots = tuple(pool.map(
-                lambda _: (publication.source_discovery(), publication.materialize_activation_candidates()),
-                range(16),
-            ))
+            snapshots = tuple(
+                pool.map(
+                    lambda _: (
+                        publication.source_discovery(),
+                        publication.materialize_activation_candidates(),
+                    ),
+                    range(16),
+                )
+            )
         self.assertEqual(source.call_count, len(publication.source_records))
         self.assertEqual(activation.call_count, len(publication.activation_candidates))
         self.assertTrue(all(item == snapshots[0] for item in snapshots))
@@ -533,7 +566,9 @@ class PublishedCurrentnessTests(unittest.TestCase):
             object.__setattr__(publication, "source_records", changed)
             self.assertEqual(publication.source_discovery().records[0].manifest.name, value["name"])
         finally:
-            object.__setattr__(publication, "source_records", self.loading._publication_metadata.source_records)
+            object.__setattr__(
+                publication, "source_records", self.loading._publication_metadata.source_records
+            )
         self.assertEqual(publication.source_discovery(), original)
         replacement = replace(publication)
         self.assertIsNot(replacement._manifests, publication._manifests)
@@ -591,36 +626,60 @@ class PublishedCurrentnessTests(unittest.TestCase):
     def test_writer_observation_neither_borrows_nor_publishes_rolled_back_changes(self):
         self.assertIs(self.inspect(), self.loading)
         state = self.mounted._published_currentness
-        before = (state.cursor, set(state.invalidated), state.namespace_changed, state.invalidate_all)
+        before = (
+            state.cursor,
+            set(state.invalidated),
+            state.namespace_changed,
+            state.invalidate_all,
+        )
         provider = self.loading._publication_metadata.storage_provider
         with (
             provider.phase_session() as owner,
             self.assertRaisesRegex(RuntimeError, "abort fixture"),
             owner.transaction() as (session, scope),
         ):
-            session.events.append(event_type="fixture.local", source="fixture", actor_id=None, payload={})
-            options = dict(
-                home=self.home, plugin_source_roots=self.roots, mounted_runtime=self.mounted,
-                selected_plugin_ids=(_SELECTED,), storage_session=session, transaction_scope=scope,
+            session.events.append(
+                event_type="fixture.local", source="fixture", actor_id=None, payload={}
             )
-            with patch.object(type(state.reader), "read", side_effect=AssertionError("independent read")):
+            options = dict(
+                home=self.home,
+                plugin_source_roots=self.roots,
+                mounted_runtime=self.mounted,
+                selected_plugin_ids=(_SELECTED,),
+                storage_session=session,
+                transaction_scope=scope,
+            )
+            with patch.object(
+                type(state.reader), "read", side_effect=AssertionError("independent read")
+            ):
                 self.assertIs(currentness._require_mounted_runtime_current(**options), self.loading)
                 session.events.append(
-                    event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE, source=PLUGIN_EVENT_SOURCE,
-                    actor_id=None, payload={
-                        "plugin_id": _SELECTED, "name": "Fixture", "version": "0.1.0",
+                    event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+                    source=PLUGIN_EVENT_SOURCE,
+                    actor_id=None,
+                    payload={
+                        "plugin_id": _SELECTED,
+                        "name": "Fixture",
+                        "version": "0.1.0",
                         "manifest_path": str(self.paths[_SELECTED]),
-                        "manifest_digest": manifest_contract_digest(load_manifest(self.paths[_SELECTED])),
-                        "runtime_artifact_revision": self.stages[_SELECTED].runtime_artifact_revision,
+                        "manifest_digest": manifest_contract_digest(
+                            load_manifest(self.paths[_SELECTED])
+                        ),
+                        "runtime_artifact_revision": self.stages[
+                            _SELECTED
+                        ].runtime_artifact_revision,
                     },
                 )
                 with self.assertRaises(currentness._MountedRuntimeParticipantChanged):
                     currentness._require_mounted_runtime_current(**options)
             self.assertEqual(
-                (state.cursor, state.invalidated, state.namespace_changed, state.invalidate_all), before,
+                (state.cursor, state.invalidated, state.namespace_changed, state.invalidate_all),
+                before,
             )
             raise RuntimeError("abort fixture")
-        self.assertEqual((state.cursor, state.invalidated, state.namespace_changed, state.invalidate_all), before)
+        self.assertEqual(
+            (state.cursor, state.invalidated, state.namespace_changed, state.invalidate_all), before
+        )
         self.assertIs(self.inspect(), self.loading)
 
     def test_large_unrelated_configuration_history_does_not_expire_loaded_release(self):
@@ -808,8 +867,11 @@ class PublishedCurrentnessTests(unittest.TestCase):
         before = owner.state()
         with (
             patch.object(type(owner), "_open", side_effect=AssertionError("new transport")),
-            patch.object(fixed_reads, "observe_preparation_current",
-                         wraps=fixed_reads.observe_preparation_current) as observe,
+            patch.object(
+                fixed_reads,
+                "observe_preparation_current",
+                wraps=fixed_reads.observe_preparation_current,
+            ) as observe,
             ThreadPoolExecutor(max_workers=4) as pool,
         ):
             results = tuple(pool.map(lambda _: self.inspect(), range(20)))
@@ -887,8 +949,11 @@ class PublishedCurrentnessTests(unittest.TestCase):
         owner, frontier = state.reader._connection_owner, state.cursor
         before = owner.state()
         with (
-            patch.object(admission_rows, "read_current_preparation_frontier",
-                         side_effect=sqlite3.OperationalError),
+            patch.object(
+                admission_rows,
+                "read_current_preparation_frontier",
+                side_effect=sqlite3.OperationalError,
+            ),
             self.assertRaises(ValueError),
         ):
             self.inspect()
@@ -911,21 +976,27 @@ class PublishedCurrentnessTests(unittest.TestCase):
 
     def publication(self, plugin_id=_SELECTED, *, runtime=None, mounted=None):
         return currentness._capture_published_runtime_participant(
-            home=self.home, plugin_source_roots=self.roots,
+            home=self.home,
+            plugin_source_roots=self.roots,
             runtime_snapshot=runtime or self.loading,
-            mounted_runtime=mounted or self.mounted, selected_plugin_ids=(plugin_id,),
+            mounted_runtime=mounted or self.mounted,
+            selected_plugin_ids=(plugin_id,),
         )
 
     def require_publication(self, publication, observation=None):
         publication._require_current(
-            runtime_snapshot=self.loading, home=self.home, plugin_source_roots=self.roots,
+            runtime_snapshot=self.loading,
+            home=self.home,
+            plugin_source_roots=self.roots,
             runtime_observation=observation,
         )
 
     def test_publication_phase_shares_one_read_and_retires_its_observation(self):
         publications = (self.publication(), self.publication(_OTHER))
         reader = publications[0]._state.reader
-        with patch.object(type(reader), "read", autospec=True, side_effect=type(reader).read) as read:
+        with patch.object(
+            type(reader), "read", autospec=True, side_effect=type(reader).read
+        ) as read:
             with observe_runtime_publications(publications) as observation:
                 for _ in range(3):
                     for publication in publications:
@@ -942,7 +1013,9 @@ class PublishedCurrentnessTests(unittest.TestCase):
         self.require_publication(first)
         self.assertNotEqual(first._state.cursor, second._state.cursor)
         reader = first._state.reader
-        with patch.object(type(reader), "read", autospec=True, side_effect=type(reader).read) as read:
+        with patch.object(
+            type(reader), "read", autospec=True, side_effect=type(reader).read
+        ) as read:
             with observe_runtime_publications((first, second)) as observation:
                 self.require_publication(first, observation)
                 self.require_publication(second, observation)
@@ -991,7 +1064,10 @@ class PublishedCurrentnessTests(unittest.TestCase):
             def changed(owner, mutate=mutate, **values):
                 return mutate(read(owner, **values))
 
-            with (patch.object(type(reader), "read", changed), self.assertRaises(ValueError),
-                  observe_runtime_publications((publication,))):
+            with (
+                patch.object(type(reader), "read", changed),
+                self.assertRaises(ValueError),
+                observe_runtime_publications((publication,)),
+            ):
                 pass
             self.assertEqual(publication._state.cursor, before)

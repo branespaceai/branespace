@@ -26,7 +26,7 @@ class AppDocumentTool:
     def accepts_arguments(self, encoded: str) -> bool:
         try:
             self.request.parse_arguments(encoded)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return False
         return True
 

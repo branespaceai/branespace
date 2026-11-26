@@ -3,12 +3,29 @@
 from importlib import import_module
 
 _ACTIVATION_COLUMNS = (
-    "plugin_id", "name", "version", "state", "source_root", "manifest_path",
-    "installed_at", "updated_at", "activation_event_id", "activation_event_sequence",
+    "plugin_id",
+    "name",
+    "version",
+    "state",
+    "source_root",
+    "manifest_path",
+    "installed_at",
+    "updated_at",
+    "activation_event_id",
+    "activation_event_sequence",
     "activation_projection_complete",
-    *("activation_e_" + name for name in (
-        "sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at",
-    )),
+    *(
+        "activation_e_" + name
+        for name in (
+            "sequence",
+            "id",
+            "event_type",
+            "actor_id",
+            "source",
+            "payload_json",
+            "created_at",
+        )
+    ),
 )
 
 
@@ -20,19 +37,30 @@ def frontiers(request):
 
 
 def activation_part(request, *, dialect):
-    module = import_module(f"branespace.data_layer.{dialect}.extensions." + (
-        "plugins.store" if dialect == "sqlite" else "plugins"
-    ))
-    columns = _ACTIVATION_COLUMNS + (("plugin_key",) if dialect in {"mysql", "oracle", "sqlserver"} else ())
-    sql, parameters = module.activation_facts_query(plugin_ids=request.authority.settings_plugin_ids)
+    module = import_module(
+        f"branespace.data_layer.{dialect}.extensions."
+        + ("plugins.store" if dialect == "sqlite" else "plugins")
+    )
+    columns = _ACTIVATION_COLUMNS + (
+        ("plugin_key",) if dialect in {"mysql", "oracle", "sqlserver"} else ()
+    )
+    sql, parameters = module.activation_facts_query(
+        plugin_ids=request.authority.settings_plugin_ids
+    )
     key = "SELECT 'memory_activation' AS record_role,'1' AS record_key,"
     key += "CAST(NULL AS bigint)" if dialect == "postgresql" else "NULL"
     key += " AS record_position" + (" FROM dual" if dialect == "oracle" else "")
     return (
-        ["memory_activation AS (" + sql + ")"], [key],
-        ["a." + name + " AS memory_activation_" + name for name in columns],
-        ["LEFT JOIN memory_activation a ON k.record_role='memory_activation'"], parameters,
-    ), module, columns
+        (
+            ["memory_activation AS (" + sql + ")"],
+            [key],
+            ["a." + name + " AS memory_activation_" + name for name in columns],
+            ["LEFT JOIN memory_activation a ON k.record_role='memory_activation'"],
+            parameters,
+        ),
+        module,
+        columns,
+    )
 
 
 def decode_activation(rows, *, request, module, columns):

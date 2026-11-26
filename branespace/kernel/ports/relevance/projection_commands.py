@@ -27,14 +27,24 @@ from branespace.kernel.ports.relevance.relevance_projections import (
 )
 
 _RECORDS = (
-    CoreHistoryAdmission, CoreStoreIdentity, PrincipalScope,
-    RelevanceHostProjectionCoordinationRecord, RelevanceHostProjectionJobAuthorization,
-    RelevanceHostProjectionCheckpoint, RelevanceHostProjectionOperation,
-    RelevanceHostProjectionPromotionMetadata, RelevanceHostProjectionMaintenanceAuthorityScope,
-    RelevanceHostProjectionFacetSet, RelevanceHostProjectionFacetDeclaration,
+    CoreHistoryAdmission,
+    CoreStoreIdentity,
+    PrincipalScope,
+    RelevanceHostProjectionCoordinationRecord,
+    RelevanceHostProjectionJobAuthorization,
+    RelevanceHostProjectionCheckpoint,
+    RelevanceHostProjectionOperation,
+    RelevanceHostProjectionPromotionMetadata,
+    RelevanceHostProjectionMaintenanceAuthorityScope,
+    RelevanceHostProjectionFacetSet,
+    RelevanceHostProjectionFacetDeclaration,
 )
-_STATES = (RelevanceHostProjectionCoverageState, RelevanceHostProjectionLifecycleState,
-           RelevanceHostProjectionOperationKind, RelevanceHostProjectionReadinessState)
+_STATES = (
+    RelevanceHostProjectionCoverageState,
+    RelevanceHostProjectionLifecycleState,
+    RelevanceHostProjectionOperationKind,
+    RelevanceHostProjectionReadinessState,
+)
 
 
 class ProjectionCommandPermissionDenied(ValueError):
@@ -62,12 +72,14 @@ def _inert(value):
 
 
 def _require_common(command):
-    if (type(command.expected_history) is not CoreHistoryAdmission
-            or type(command.principal) is not PrincipalScope
-            or type(command.record) is not RelevanceHostProjectionCoordinationRecord
-            or command.authority_scope is not None
-            and type(command.authority_scope) is not RelevanceHostProjectionMaintenanceAuthorityScope
-            or type(command.now) is not str):
+    if (
+        type(command.expected_history) is not CoreHistoryAdmission
+        or type(command.principal) is not PrincipalScope
+        or type(command.record) is not RelevanceHostProjectionCoordinationRecord
+        or command.authority_scope is not None
+        and type(command.authority_scope) is not RelevanceHostProjectionMaintenanceAuthorityScope
+        or type(command.now) is not str
+    ):
         raise ValueError("Projection command has foreign selectors.")
     for field in fields(command):
         _inert(getattr(command, field.name))
@@ -77,9 +89,10 @@ def _require_common(command):
     _timestamp("now", command.now)
     if command.authority_scope is not None:
         command.authority_scope.__post_init__()
-        if command.authority_scope.digest != command.record.authorization.payload[
-            "maintenance_authority_scope_digest"
-        ]:
+        if (
+            command.authority_scope.digest
+            != command.record.authorization.payload["maintenance_authority_scope_digest"]
+        ):
             raise ValueError("Projection command authority differs from its sealed Job.")
 
 
@@ -115,14 +128,16 @@ class ProjectionReceiptSettlement:
 
     def __post_init__(self):
         self.require_inert_data()
-        if (type(self.operation) is not RelevanceHostProjectionOperation
-                or type(self.indexed_through_revision) is not int
-                or not 0 <= self.indexed_through_revision <= 2**53 - 1
-                or type(self.coverage) is not RelevanceHostProjectionCoverageState
-                or type(self.provider_receipt_digest) is not str
-                or type(self.recovered) is not bool
-                or self.operation != self.record.inflight_operation
-                or (self.authority_scope is None) != self.recovered):
+        if (
+            type(self.operation) is not RelevanceHostProjectionOperation
+            or type(self.indexed_through_revision) is not int
+            or not 0 <= self.indexed_through_revision <= 2**53 - 1
+            or type(self.coverage) is not RelevanceHostProjectionCoverageState
+            or type(self.provider_receipt_digest) is not str
+            or type(self.recovered) is not bool
+            or self.operation != self.record.inflight_operation
+            or (self.authority_scope is None) != self.recovered
+        ):
             raise ValueError("Projection receipt differs from its sealed operation.")
         self.operation.__post_init__()
         _digest("provider_receipt_digest", self.provider_receipt_digest)

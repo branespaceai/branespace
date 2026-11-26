@@ -111,7 +111,14 @@ class MemoryFanoutSnapshotTests(unittest.TestCase):
             )
 
     def test_local_custody_mutations_and_actual_participant_admission(self):
-        for mutation in ("no_change", "source", "handler", "lane_tuple", "revocation", "host_after_refresh"):
+        for mutation in (
+            "no_change",
+            "source",
+            "handler",
+            "lane_tuple",
+            "revocation",
+            "host_after_refresh",
+        ):
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as tmpdir:
                 joined = _build_profile_fixture(Path(tmpdir), recall_count=1, observe_count=1)
                 recall = observe = None
@@ -189,18 +196,23 @@ class MemoryFanoutSnapshotTests(unittest.TestCase):
                                 app_home=joined.fixture.memory.app_home,
                                 plugin_source_roots=(joined.fixture.memory.source_root,),
                                 mounted_runtime=joined.fixture.mounted_runtime,
-                                prepared_owner=recall, text_inputs=("fixture recall",),
+                                prepared_owner=recall,
+                                text_inputs=("fixture recall",),
                                 parent_operation_id=str(uuid4()),
-                                command_origin=LOCAL_CLI_COMMAND_ORIGIN, vault=None,
+                                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                                vault=None,
                                 revalidate_outer_flow=lambda: None,
                             )
                             self.assertEqual(len(result.lanes), 1)
                             # ADR-016/118 retains the loaded release after an
                             # unactivated source edit. Live handler substitution
                             # is rejected before disclosure to that participant.
-                            self.assertEqual(result.lanes[0].invocation_state,
-                                             "succeeded" if mutation in {"no_change", "source"}
-                                             else "unavailable")
+                            self.assertEqual(
+                                result.lanes[0].invocation_state,
+                                "succeeded"
+                                if mutation in {"no_change", "source"}
+                                else "unavailable",
+                            )
                         else:
                             with self.assertRaises(_MemoryProfileCoordinationUnavailable):
                                 _collect(joined, recall)

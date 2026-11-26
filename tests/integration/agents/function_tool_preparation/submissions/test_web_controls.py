@@ -65,20 +65,39 @@ class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpo
         profile = self.f.roles.profile
         endpoint = AppFunctionToolPresetEndpoint(
             storage_provider=profile.agent.generation._publication_metadata.storage_provider,
-            app_home=self.h.home, plugin_source_roots=profile.source_roots,
-            mounted_runtime=profile.mounted_runtime, presenter_registry=self.f.registry,
+            app_home=self.h.home,
+            plugin_source_roots=profile.source_roots,
+            mounted_runtime=profile.mounted_runtime,
+            presenter_registry=self.f.registry,
             shell_origin=self.surface["shell_origin"],
         )
         self.addCleanup(endpoint.close)
-        client = self.enterContext(TestClient(create_asgi_app(services=replace(
-            services(endpoint, verifier=FakeAuthorityVerifier(
-                authority_scope=self.surface["authority_scope"],
-            )), remote_tool_endpoint=endpoint.remote_tools,
-        ))))
-        metadata = dict(scenarios=dict(tool_preset_id=profile.record.preset_id,
-                                       tool_revision=profile.record.revision))
-        prepare_send(SimpleNamespace(client=client), metadata,
-                     scenario="fixed_tools", headers=AUTHORIZATION | {"Idempotency-Key": "queued-turn-key"})
+        client = self.enterContext(
+            TestClient(
+                create_asgi_app(
+                    services=replace(
+                        services(
+                            endpoint,
+                            verifier=FakeAuthorityVerifier(
+                                authority_scope=self.surface["authority_scope"],
+                            ),
+                        ),
+                        remote_tool_endpoint=endpoint.remote_tools,
+                    )
+                )
+            )
+        )
+        metadata = dict(
+            scenarios=dict(
+                tool_preset_id=profile.record.preset_id, tool_revision=profile.record.revision
+            )
+        )
+        prepare_send(
+            SimpleNamespace(client=client),
+            metadata,
+            scenario="fixed_tools",
+            headers=AUTHORIZATION | {"Idempotency-Key": "queued-turn-key"},
+        )
 
     def setUp(self, *, with_memory=False, tool_names=("first", "second")):
         super().setUp(with_memory=with_memory, tool_names=tool_names)
@@ -122,10 +141,14 @@ class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpo
                     invalid = group["rendering"] + character
                     digest = "sha256:" + hashlib.sha256(invalid.encode()).hexdigest()
                     with self.assertRaises(ValidationError) as caught:
-                        FunctionToolApprovalResponse.model_validate(group | {
-                            "rendering": invalid,
-                            "approval": group["approval"] | {"trusted_rendering_digest": digest},
-                        })
+                        FunctionToolApprovalResponse.model_validate(
+                            group
+                            | {
+                                "rendering": invalid,
+                                "approval": group["approval"]
+                                | {"trusted_rendering_digest": digest},
+                            }
+                        )
                     self.assertEqual(caught.exception.errors()[0]["loc"], ("rendering",))
             self.assertEqual(legacy["approval_id"], modern["approval_id"])
             self.assertEqual(legacy["remember_scopes"], ["conversation", "profile"])
@@ -149,19 +172,27 @@ class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpo
                 )
             )
         context = [item for item in activity if item.kind == "context_compaction"]
-        self.assertEqual([item.payload["phase"] for item in context],
-                         ["measuring", "completed", "measuring", "completed"])
+        self.assertEqual(
+            [item.payload["phase"] for item in context],
+            ["measuring", "completed", "measuring", "completed"],
+        )
         for measuring, completed in (context[:2], context[2:]):
             self.assertEqual((measuring.source_class, completed.source_class), ("core", "core"))
             self.assertEqual(measuring.payload["operation_id"], completed.payload["operation_id"])
             self.assertEqual(completed.payload["count_kind"], "measured")
             self.assertGreater(completed.payload["input_tokens"], 0)
-            self.assertEqual(completed.payload["prepared_tokens"], completed.payload["input_tokens"])
+            self.assertEqual(
+                completed.payload["prepared_tokens"], completed.payload["input_tokens"]
+            )
             self.assertGreater(completed.payload["revision"], measuring.payload["revision"])
         self.assertNotEqual(context[0].payload["operation_id"], context[2].payload["operation_id"])
         self.assertEqual(
-            [(item.kind, item.source_class, to_json_compatible(item.payload))
-             for item in activity if item.kind != "context_compaction"], expected,
+            [
+                (item.kind, item.source_class, to_json_compatible(item.payload))
+                for item in activity
+                if item.kind != "context_compaction"
+            ],
+            expected,
         )
         self.assertEqual([item.sequence for item in activity], list(range(1, len(activity) + 1)))
         self.assertTrue(
@@ -216,7 +247,12 @@ class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpo
             self.assertIsNone(receipt["move_id"])
             self.assertIsNone(receipt["settled_at"])
         self.assertEqual(
-            (denied["reason_code"], denied["effect_certainty"], denied["recovery"], denied["next_action"]),
+            (
+                denied["reason_code"],
+                denied["effect_certainty"],
+                denied["recovery"],
+                denied["next_action"],
+            ),
             ("approval_denied", "no_effect", "user_action_required", "review_authorization"),
         )
         self.assertEqual(disabled["next_action"], "review_tool_settings")
@@ -491,7 +527,9 @@ class FunctionToolWebHttpBoundaryTests(unittest.TestCase):
             delegation_lifetime_seconds=60,
             app_document_grant=grant,
         )
-        with patch.object(self.endpoint, "submit", side_effect=FunctionToolWebEndpointConflict) as submit:
+        with patch.object(
+            self.endpoint, "submit", side_effect=FunctionToolWebEndpointConflict
+        ) as submit:
             result = self.client.post(self.turn_path, json=body, headers=self.headers)
         self.assertEqual(result.status_code, 409, result.text)
         self.assertEqual(submit.call_args.kwargs["app_document_grant"], grant)

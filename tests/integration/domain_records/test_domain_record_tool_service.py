@@ -114,9 +114,14 @@ class DomainRecordToolServiceTests(unittest.TestCase):
 
     def test_preparation_and_validation_join_the_callers_read_without_retaining_it(self):
         provider = sqlite_storage_provider(self.home)
-        with (provider.session(readonly=True) as session, session.read_snapshot(),
-              patch.object(type(provider), "session", side_effect=AssertionError("extra session")),
-              patch.object(type(provider), "phase_session", side_effect=AssertionError("extra phase"))):
+        with (
+            provider.session(readonly=True) as session,
+            session.read_snapshot(),
+            patch.object(type(provider), "session", side_effect=AssertionError("extra session")),
+            patch.object(
+                type(provider), "phase_session", side_effect=AssertionError("extra phase")
+            ),
+        ):
             prepared = self._prepare(storage_session=session)
             prepared.require_current(storage_session=session)
         with self.assertRaises(DomainRecordServiceUnavailable):

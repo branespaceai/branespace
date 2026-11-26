@@ -188,10 +188,13 @@ class ComputerArtifactFacts:
 
     def acknowledge_terminal_commit(self, *, move, intent, terminal):
         """Keep provisional receipt validation separate from committed custody."""
-        if (self.terminal is None or self.relation is None
-                or terminal.terminal_event_ids != (self.terminal.id,)
-                or terminal.relation_id != self.relation.id
-                or intent.intent_event_id != self.intent.id):
+        if (
+            self.terminal is None
+            or self.relation is None
+            or terminal.terminal_event_ids != (self.terminal.id,)
+            or terminal.relation_id != self.relation.id
+            or intent.intent_event_id != self.intent.id
+        ):
             raise SequentialMoveOutcomeUnknown("computer_artifact_terminal_unknown")
         self.move = move
         self._settlement_acknowledged = True
@@ -226,6 +229,8 @@ class ComputerArtifactFacts:
     def _matching(self, event_type, move_id, storage_phase):
         return tuple(
             event
-            for event in self._ledger(storage_phase).list_events_by_type(event_types=(event_type,), move_id=move_id)
+            for event in self._ledger(storage_phase).list_events_by_type(
+                event_types=(event_type,), move_id=move_id
+            )
             if event.payload.get("move_id") == move_id
         )

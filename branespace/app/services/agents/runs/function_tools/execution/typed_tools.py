@@ -102,7 +102,9 @@ def prepare_typed_tool_executor(*, resources, profile, journal, custody, vault):
             typed_authorization_after_revalidation,
         )
 
-        authorization = typed_authorization_after_revalidation(journal, seal, profile, binding, provider)
+        authorization = typed_authorization_after_revalidation(
+            journal, seal, profile, binding, provider
+        )
         return TypedToolOAuthContext(
             journal=journal,
             seal=seal,

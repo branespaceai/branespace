@@ -45,11 +45,13 @@ def capture_command_implementations(namespace):
     from types import FunctionType
 
     bindings, seen = [], set()
+
     def append(owner, name, value):
         key = id(owner), name
         if key not in seen:
             seen.add(key)
             bindings.append((owner, name, value))
+
     for name, value in tuple(namespace.items()):
         if not callable(value):
             continue
@@ -75,8 +77,11 @@ def command_implementations_current(bindings, *, participants=()):
     if not current:
         return False
     for participant in participants:
-        if any(type(vars(cls).get(name)) in (FunctionType, staticmethod, classmethod)
-               for name in vars(participant) for cls in type(participant).__mro__):
+        if any(
+            type(vars(cls).get(name)) in (FunctionType, staticmethod, classmethod)
+            for name in vars(participant)
+            for cls in type(participant).__mro__
+        ):
             return False
     return True
 
@@ -85,17 +90,30 @@ def current_message_content(session, store, *, dialect):
     """Only the selected adapter's unchanged content reader can lend verified bodies."""
     from importlib import import_module
 
-    prefix = {"sqlite": "SQLite", "postgresql": "PostgreSQL", "mysql": "MySQL",
-              "oracle": "Oracle", "sqlserver": "SQLServer"}[dialect]
+    prefix = {
+        "sqlite": "SQLite",
+        "postgresql": "PostgreSQL",
+        "mysql": "MySQL",
+        "oracle": "Oracle",
+        "sqlserver": "SQLServer",
+    }[dialect]
     path = ".substrate.content.store" if dialect == "sqlite" else ".substrate.content"
     module = import_module(f"branespace.data_layer.{dialect}{path}")
-    if store is not session.structured_content or type(store) is not getattr(module, prefix + "StructuredContentStore"):
+    if store is not session.structured_content or type(store) is not getattr(
+        module, prefix + "StructuredContentStore"
+    ):
         return False
     readable = store._require_readable
-    return (store._connection is session._connection and store._transactions is session.transactions
-            and getattr(readable, "__self__", None) is session
-            and getattr(readable, "__func__", None) is getattr(session.require_coherent_read, "__func__", None)
-            and command_implementations_current(module._PROMPT_CONTENT_IMPLEMENTATIONS, participants=(store,)))
+    return (
+        store._connection is session._connection
+        and store._transactions is session.transactions
+        and getattr(readable, "__self__", None) is session
+        and getattr(readable, "__func__", None)
+        is getattr(session.require_coherent_read, "__func__", None)
+        and command_implementations_current(
+            module._PROMPT_CONTENT_IMPLEMENTATIONS, participants=(store,)
+        )
+    )
 
 
 class FixedPromptObservation:
@@ -119,25 +137,40 @@ class FixedPromptObservation:
         self.interval = getattr(self.transactions, "_prompt_write_interval", None)
         self.proofs, self.active, self.writing = {}, False, False
         self.records = TransactionObservations(self._read_witness)
-        if (not domains or getattr(fixed.session, "_prompt_observations", None) is None
-                or type(self.interval) is not _PromptWriteInterval
-                or self.interval.dialect not in ("sqlite", "oracle")
-                or self.interval.session is not fixed.session
-                or self.interval.scope is not fixed.scope or self.interval.depth
-                or self.transactions._storage_phase is not admitted or not program()):
+        if (
+            not domains
+            or getattr(fixed.session, "_prompt_observations", None) is None
+            or type(self.interval) is not _PromptWriteInterval
+            or self.interval.dialect not in ("sqlite", "oracle")
+            or self.interval.session is not fixed.session
+            or self.interval.scope is not fixed.scope
+            or self.interval.depth
+            or self.transactions._storage_phase is not admitted
+            or not program()
+        ):
             return
         admitted.require_scope(fixed.scope)
         batch = getattr(fixed.session, "_observe_prompt_read_set", None)
-        path = ("sqlite.agents.conversation_turns.composition" if self.interval.dialect == "sqlite"
-                else "oracle.agents.composition.session")
+        path = (
+            "sqlite.agents.conversation_turns.composition"
+            if self.interval.dialect == "sqlite"
+            else "oracle.agents.composition.session"
+        )
         native = import_module("branespace.data_layer." + path)
         original_batch = getattr(native, "_PROMPT_READ_SET_OBSERVER", None)
-        original = (original_batch is not None and getattr(batch, "__self__", None) is fixed.session
-                    and getattr(batch, "__func__", None) is original_batch
-                    and observations.observe_prompt_read_set is observations._PROMPT_READ_SET_IMPLEMENTATION)
-        acquired = (batch(domains) if original else {
-            domain: fixed.session.observe_prompt_reads(dependency=domain) for domain in domains
-        })
+        original = (
+            original_batch is not None
+            and getattr(batch, "__self__", None) is fixed.session
+            and getattr(batch, "__func__", None) is original_batch
+            and observations.observe_prompt_read_set is observations._PROMPT_READ_SET_IMPLEMENTATION
+        )
+        acquired = (
+            batch(domains)
+            if original
+            else {
+                domain: fixed.session.observe_prompt_reads(dependency=domain) for domain in domains
+            }
+        )
         self.proofs = {domain: proof for domain, proof in acquired.items() if proof is not None}
         if not self.proofs:
             return
@@ -175,10 +208,14 @@ class FixedPromptObservation:
         if not self.active or self.writing or interval.depth != 1:
             self.records.clear()
             return False
-        if (self.transactions._storage_phase is not phase
-                or getattr(phase, "_prompt_observation_loan", None) is not self
-                or not interval.safe or dependency not in interval.preserved or not self.program()
-                or getattr(getattr(phase, "_exit_owner", None), "_suspended", False)):
+        if (
+            self.transactions._storage_phase is not phase
+            or getattr(phase, "_prompt_observation_loan", None) is not self
+            or not interval.safe
+            or dependency not in interval.preserved
+            or not self.program()
+            or getattr(getattr(phase, "_exit_owner", None), "_suspended", False)
+        ):
             self._retire()
             return False
         phase.require_scope(phase.scope)
@@ -199,14 +236,19 @@ class FixedPromptObservation:
         from .phase import _ClosedCommandPhase, closed_writer_lifetime_active
 
         phase, interval = self.phase, self.interval
-        if (interval.dialect != "oracle" or type(interval) is not _PromptWriteInterval
-                or self.program is not self._program
-                or type(phase) is not _ClosedCommandPhase
-                or getattr(phase, "_invocation_observations", None) is not self
-                or getattr(phase, "_invocation_store", None) is None
-                or any(getattr(getattr(interval, name), "__self__", None) is not interval
-                       or getattr(getattr(interval, name), "__func__", None) is not original
-                       for name, original in _PROMPT_INTERVAL_HANDOFF_METHODS)):
+        if (
+            interval.dialect != "oracle"
+            or type(interval) is not _PromptWriteInterval
+            or self.program is not self._program
+            or type(phase) is not _ClosedCommandPhase
+            or getattr(phase, "_invocation_observations", None) is not self
+            or getattr(phase, "_invocation_store", None) is None
+            or any(
+                getattr(getattr(interval, name), "__self__", None) is not interval
+                or getattr(getattr(interval, name), "__func__", None) is not original
+                for name, original in _PROMPT_INTERVAL_HANDOFF_METHODS
+            )
+        ):
             return False
         return closed_writer_lifetime_active(self.transactions, phase.scope)
 
@@ -245,7 +287,11 @@ def eligible_fixed_observation(transactions, *, dependency="authorization"):
     """Return only the exact enrolled command with a live unchanged proof."""
     phase = getattr(transactions, "_storage_phase", None)
     loan = getattr(phase, "_prompt_observation_loan", None)
-    return phase if type(loan) is FixedPromptObservation and loan.proof(dependency) is not None else None
+    return (
+        phase
+        if type(loan) is FixedPromptObservation and loan.proof(dependency) is not None
+        else None
+    )
 
 
 def read_prompt_authorization(session, observations, key, read, **retention):
@@ -259,7 +305,12 @@ def read_prompt_authorization(session, observations, key, read, **retention):
     # The fixed authorization readers acquire provenance and ceremony facts.
     # Credential release and permission checks use their own current authority.
     return observations.read_in_session(
-        session, key, read, dependency="authorization", allow_snapshot_result=True, **retention,
+        session,
+        key,
+        read,
+        dependency="authorization",
+        allow_snapshot_result=True,
+        **retention,
     )
 
 
@@ -277,9 +328,11 @@ def read_phase_authority(transactions, connection, key, read):
         records = phase._prompt_observation_loan.records
     else:
         return read()
-    if (phase.session.transactions is not transactions
-            or phase.session._connection is not connection
-            or transactions._connection is not connection):
+    if (
+        phase.session.transactions is not transactions
+        or phase.session._connection is not connection
+        or transactions._connection is not connection
+    ):
         raise TransactionScopeError("Current rows belong to another native owner.")
     phase.require_scope(phase.scope)
     return records.read(("direct_authority_rows", key), read)
@@ -307,7 +360,9 @@ class ObservedRuntimeCommands:
     def initialize_running_move(self, identities, **options):
         from branespace.data_layer.agent_custody.terminal.lifecycle import initialize_running_move
 
-        return initialize_running_move(self, identities=identities, program=_INITIAL_COMMAND_PROGRAM, **options)
+        return initialize_running_move(
+            self, identities=identities, program=_INITIAL_COMMAND_PROGRAM, **options
+        )
 
     def advance_sequence_move(self, **options):
         from branespace.data_layer.agent_custody.terminal.lifecycle import advance_sequence_move
@@ -329,13 +384,20 @@ class ObservedRuntimeCommands:
     def finish_observed_single_move(self, *, expected_records, **options):
         from branespace.data_layer.agent_custody.terminal.lifecycle import settle_runtime
 
-        return settle_runtime(self, expected_records=expected_records, program=_INITIAL_COMMAND_PROGRAM, **options)
+        return settle_runtime(
+            self, expected_records=expected_records, program=_INITIAL_COMMAND_PROGRAM, **options
+        )
 
     def finish_validated_agent_run(self, *, closing, expected_records, **options):
         from branespace.data_layer.agent_custody.terminal.lifecycle import settle_runtime
 
-        return settle_runtime(self, expected_records=expected_records, closing=closing,
-                              program=_INITIAL_COMMAND_PROGRAM, **options)
+        return settle_runtime(
+            self,
+            expected_records=expected_records,
+            closing=closing,
+            program=_INITIAL_COMMAND_PROGRAM,
+            **options,
+        )
 
     def _require_participants(self):
         for participant in (self._runtime, self._events):
@@ -353,8 +415,9 @@ class ObservedRuntimeCommands:
         actor_id = validate_optional_actor_id(actor_id)
         actor_id = None if actor_id is None else str.__str__(actor_id)
         self._require_participants()
-        with repository_write(self, scope, history_unchanged=True,
-                              prompt_unchanged=("catalog", "authorization")):
+        with repository_write(
+            self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
+        ):
             return self._service.create_job_in_current_transaction(
                 scope=scope, job_type=job_type, payload=payload, actor_id=actor_id
             )
@@ -365,8 +428,9 @@ class ObservedRuntimeCommands:
         actor_id = validate_optional_actor_id(actor_id)
         actor_id = None if actor_id is None else str.__str__(actor_id)
         self._require_participants()
-        with repository_write(self, scope, history_unchanged=True,
-                              prompt_unchanged=("catalog", "authorization")):
+        with repository_write(
+            self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
+        ):
             return self._service.transition_job_in_current_transaction(
                 scope=scope, job_id=job_id, state=state, actor_id=actor_id
             )
@@ -375,20 +439,27 @@ class ObservedRuntimeCommands:
         job_id = str.__str__(require_non_empty("job_id", job_id))
         actor_id = _actor_id(actor_id)
         self._require_participants()
-        with repository_write(self, scope, history_unchanged=True,
-                              prompt_unchanged=("catalog", "authorization")):
+        with repository_write(
+            self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
+        ):
             return self._service.create_run_in_current_transaction(
-                scope=scope, job_id=job_id, actor_id=actor_id,
+                scope=scope,
+                job_id=job_id,
+                actor_id=actor_id,
             )
 
     def transition_run_in_current_transaction(self, *, scope, run_id, state, actor_id):
         run_id = str.__str__(require_non_empty("run_id", run_id))
         state, actor_id = validate_run_state_value(state), _actor_id(actor_id)
         self._require_participants()
-        with repository_write(self, scope, history_unchanged=True,
-                              prompt_unchanged=("catalog", "authorization")):
+        with repository_write(
+            self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
+        ):
             return self._service.transition_run_in_current_transaction(
-                scope=scope, run_id=run_id, state=state, actor_id=actor_id,
+                scope=scope,
+                run_id=run_id,
+                state=state,
+                actor_id=actor_id,
             )
 
     def create_move_in_current_transaction(self, *, scope, run_id, move_type, payload, actor_id):
@@ -398,26 +469,38 @@ class ObservedRuntimeCommands:
         validate_payload(payload)
         actor_id = _actor_id(actor_id)
         self._require_participants()
-        with repository_write(self, scope, history_unchanged=True,
-                              prompt_unchanged=("catalog", "authorization")):
+        with repository_write(
+            self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
+        ):
             return self._service.create_move_in_current_transaction(
-                scope=scope, run_id=run_id, move_type=move_type, payload=payload, actor_id=actor_id,
+                scope=scope,
+                run_id=run_id,
+                move_type=move_type,
+                payload=payload,
+                actor_id=actor_id,
             )
 
     def transition_move_in_current_transaction(self, *, scope, move_id, state, actor_id):
         move_id = str.__str__(require_non_empty("move_id", move_id))
         state, actor_id = validate_move_state_value(state), _actor_id(actor_id)
         self._require_participants()
-        with repository_write(self, scope, history_unchanged=True,
-                              prompt_unchanged=("catalog", "authorization")):
+        with repository_write(
+            self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
+        ):
             return self._service.transition_move_in_current_transaction(
-                scope=scope, move_id=move_id, state=state, actor_id=actor_id,
+                scope=scope,
+                move_id=move_id,
+                state=state,
+                actor_id=actor_id,
             )
 
 
-_INITIAL_COMMAND_PROGRAM = capture_command_implementations({
-    "commands": ObservedRuntimeCommands, "runtime": RuntimeService,
-})
+_INITIAL_COMMAND_PROGRAM = capture_command_implementations(
+    {
+        "commands": ObservedRuntimeCommands,
+        "runtime": RuntimeService,
+    }
+)
 
 
 class ObservedBraneCommands:
@@ -430,13 +513,19 @@ class ObservedBraneCommands:
         self._transactions = transactions
         self._branes, self._relations, self._events = branes, relations, events
         self._service = BraneRegistryService(
-            branes=branes, relations=relations, events=events, transactions=transactions,
+            branes=branes,
+            relations=relations,
+            events=events,
+            transactions=transactions,
         )
 
     def _require_participants(self):
         for participant in (self._branes, self._relations, self._events):
-            if (participant._connection is not self._transactions._connection
-                    or getattr(participant, "_transactions", self._transactions) is not self._transactions):
+            if (
+                participant._connection is not self._transactions._connection
+                or getattr(participant, "_transactions", self._transactions)
+                is not self._transactions
+            ):
                 raise TransactionScopeError("Graph command participants belong to another owner.")
 
     def create_brane_in_current_transaction(self, *, scope, brane_type, actor_id):
@@ -445,11 +534,20 @@ class ObservedBraneCommands:
         self._require_participants()
         with repository_write(self, scope):
             return self._service.create_brane_in_current_transaction(
-                scope=scope, brane_type=brane_type, actor_id=actor_id,
+                scope=scope,
+                brane_type=brane_type,
+                actor_id=actor_id,
             )
 
     def create_relation_in_current_transaction(
-        self, *, scope, relation_type, participants, actor_id, weight=1.0, schema_version=1,
+        self,
+        *,
+        scope,
+        relation_type,
+        participants,
+        actor_id,
+        weight=1.0,
+        schema_version=1,
     ):
         relation_type = str.__str__(require_non_empty("relation_type", relation_type))
         participants = tuple(participants)
@@ -468,12 +566,20 @@ class ObservedBraneCommands:
             draft = RelationDraft(relation_type, participants, weight, schema_version)
             existing = existing_relation_brane_ids(self._branes, participants)
             return self._write_relation_drafts(
-                scope, (draft,), actor_id, existing=existing, preserved=preserved,
+                scope,
+                (draft,),
+                actor_id,
+                existing=existing,
+                preserved=preserved,
             )[0]
         with repository_write(self, scope, prompt_unchanged=preserved):
             return self._service.create_relation_in_current_transaction(
-                scope=scope, relation_type=relation_type, participants=participants,
-                actor_id=actor_id, weight=weight, schema_version=schema_version,
+                scope=scope,
+                relation_type=relation_type,
+                participants=participants,
+                actor_id=actor_id,
+                weight=weight,
+                schema_version=schema_version,
             )
 
     def supports_linked_brane_creation(self, scope):
@@ -505,23 +611,46 @@ class ObservedBraneCommands:
         if not self.supports_linked_brane_creation(scope):
             return NotImplemented
         self._require_participants()
-        draft = RelationDraft(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
-                              validate_agent_run_model_inference_relation_participants(participants))
-        edge, = prepare_relation_creation_events(drafts=(draft,), existing_brane_ids=(), actor_id=_actor_id(actor_id))
+        draft = RelationDraft(
+            AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
+            validate_agent_run_model_inference_relation_participants(participants),
+        )
+        (edge,) = prepare_relation_creation_events(
+            drafts=(draft,), existing_brane_ids=(), actor_id=_actor_id(actor_id)
+        )
         payload = parse_capability_invocation_trace_payload_union(trace["payload"])
-        trace = dict(trace, actor_id=_actor_id(trace["actor_id"]), payload=to_json_compatible(payload))
-        if ((trace["event_type"], trace["source"]) !=
-                (CAPABILITY_INVOCATION_TRACED_EVENT_TYPE, CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE)
-                or trace["payload"].get("capability_name") != AGENT_RUN_CAPABILITY_NAME
-                or trace["payload"].get("selected_provider_plugin_id") != actor_id
-                or trace["payload"].get("invocation_state") != "succeeded"):
+        trace = dict(
+            trace, actor_id=_actor_id(trace["actor_id"]), payload=to_json_compatible(payload)
+        )
+        if (
+            (trace["event_type"], trace["source"])
+            != (CAPABILITY_INVOCATION_TRACED_EVENT_TYPE, CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE)
+            or trace["payload"].get("capability_name") != AGENT_RUN_CAPABILITY_NAME
+            or trace["payload"].get("selected_provider_plugin_id") != actor_id
+            or trace["payload"].get("invocation_state") != "succeeded"
+        ):
             raise TransactionScopeError("Agent Run trace differs from its successful provenance.")
-        writer = RelationProjectionWriter(self._events._connection, self._transactions, self._dialect)
-        allowed = {(edge[1]["event_type"], edge[1]["source"]), (trace["event_type"], trace["source"])}
-        with (repository_write(self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")),
-              relation_set_savepoint(writer)):
-            result = write_graph(writer, self._events, (edge[1], trace), allowed=allowed, nodes=(),
-                                 links=((edge[0], draft, 0),))
+        writer = RelationProjectionWriter(
+            self._events._connection, self._transactions, self._dialect
+        )
+        allowed = {
+            (edge[1]["event_type"], edge[1]["source"]),
+            (trace["event_type"], trace["source"]),
+        }
+        with (
+            repository_write(
+                self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
+            ),
+            relation_set_savepoint(writer),
+        ):
+            result = write_graph(
+                writer,
+                self._events,
+                (edge[1], trace),
+                allowed=allowed,
+                nodes=(),
+                links=((edge[0], draft, 0),),
+            )
         return NotImplemented if result is NotImplemented else result[0][1]
 
     def supports_preceding_relations(self, scope):
@@ -531,19 +660,50 @@ class ObservedBraneCommands:
         if not self.supports_linked_brane_creation(scope):
             return False
         phase = self._transactions._storage_phase
-        return phase is not None and current_message_content(phase.session, content_store, dialect=self._dialect)
+        return phase is not None and current_message_content(
+            phase.session, content_store, dialect=self._dialect
+        )
 
     def create_linked_branes_in_current_transaction(
-        self, *, scope, nodes, relations, parent, actor_id, preceding_relations=(),
-        preceding_actor_id=None, required_branes=(), structured_content=None,
+        self,
+        *,
+        scope,
+        nodes,
+        relations,
+        parent,
+        actor_id,
+        preceding_relations=(),
+        preceding_actor_id=None,
+        required_branes=(),
+        structured_content=None,
     ):
         """Create named branes and their adjacent relations in canonical order."""
-        return self._publish_linked_graph(scope=scope, nodes=nodes, relations=relations, parent=parent,
-            actor_id=actor_id, preceding_relations=preceding_relations, preceding_actor_id=preceding_actor_id,
-            required_branes=required_branes, structured_content=structured_content)
+        return self._publish_linked_graph(
+            scope=scope,
+            nodes=nodes,
+            relations=relations,
+            parent=parent,
+            actor_id=actor_id,
+            preceding_relations=preceding_relations,
+            preceding_actor_id=preceding_actor_id,
+            required_branes=required_branes,
+            structured_content=structured_content,
+        )
 
-    def _publish_linked_graph(self, *, scope, nodes, relations, parent, actor_id, preceding_relations,
-                              preceding_actor_id, required_branes, structured_content, turn=None):
+    def _publish_linked_graph(
+        self,
+        *,
+        scope,
+        nodes,
+        relations,
+        parent,
+        actor_id,
+        preceding_relations,
+        preceding_actor_id,
+        required_branes,
+        structured_content,
+        turn=None,
+    ):
         from branespace.data_layer.agent_custody.graph_sets.command import GraphBody, write_graph
         from branespace.kernel.domain.substrate.branes import (
             BRANE_CREATED_EVENT_TYPE,
@@ -555,14 +715,24 @@ class ObservedBraneCommands:
         self._require_participants()
         if not self.supports_linked_brane_creation(scope):
             raise TransactionScopeError("Linked graph changed its original writer.")
-        if (type(nodes) is not tuple or not 1 <= len(nodes) <= 2 or type(parent) is not tuple or len(parent) != 2
-                or type(relations) is not tuple or type(preceding_relations) is not tuple
-                or not relations or len(relations) + len(preceding_relations) > 100
-                or type(required_branes) is not tuple or len(required_branes) > 100):
+        if (
+            type(nodes) is not tuple
+            or not 1 <= len(nodes) <= 2
+            or type(parent) is not tuple
+            or len(parent) != 2
+            or type(relations) is not tuple
+            or type(preceding_relations) is not tuple
+            or not relations
+            or len(relations) + len(preceding_relations) > 100
+            or type(required_branes) is not tuple
+            or len(required_branes) > 100
+        ):
             raise BraneValidationError("Linked graph has invalid selectors.")
         for key, kind in (*nodes, parent, *required_branes):
             if type(key) is not str or type(kind) is not str or not key or not kind:
-                raise BraneValidationError("Linked graph branes require exact identities and types.")
+                raise BraneValidationError(
+                    "Linked graph branes require exact identities and types."
+                )
         node_ids = {key for key, _ in nodes}
         if (
             len(node_ids) != len(nodes)
@@ -577,11 +747,25 @@ class ObservedBraneCommands:
             raise BraneValidationError("Relation participant set exceeds its bound.")
         # The mandatory parent and all preexisting brane endpoints are read
         # together. Event/object/Run endpoints retain their normal kernel rules.
-        required = {target for draft in relations for target in relation_brane_target_ids(draft.participants)}
-        earlier = {target for draft in preceding_relations for target in relation_brane_target_ids(draft.participants)}
+        required = {
+            target
+            for draft in relations
+            for target in relation_brane_target_ids(draft.participants)
+        }
+        earlier = {
+            target
+            for draft in preceding_relations
+            for target in relation_brane_target_ids(draft.participants)
+        }
         if earlier & node_ids:
-            raise BraneValidationError("A preceding relation references a brane before its creation.")
-        keys = tuple(sorted(({parent[0]} | required | earlier | {key for key, _ in required_branes}) - node_ids))
+            raise BraneValidationError(
+                "A preceding relation references a brane before its creation."
+            )
+        keys = tuple(
+            sorted(
+                ({parent[0]} | required | earlier | {key for key, _ in required_branes}) - node_ids
+            )
+        )
         from branespace.data_layer.agent_custody.graph_sets.read import graph_target_types
 
         existing = graph_target_types(self._branes, keys, self._transactions._storage_phase)
@@ -597,33 +781,61 @@ class ObservedBraneCommands:
             body = GraphBody.prepare(content_brane, schema, content)
         actor_id = _actor_id(actor_id)
         preceding_actor_id = _actor_id(preceding_actor_id)
-        prefix = prepare_relation_creation_events(drafts=preceding_relations, existing_brane_ids=existing.keys(),
-                                                  actor_id=preceding_actor_id)
-        prepared = prepare_relation_creation_events(drafts=relations, existing_brane_ids=node_ids | existing.keys(),
-                                                   actor_id=actor_id)
-        creations = tuple(dict(event_type=BRANE_CREATED_EVENT_TYPE, source=BRANE_EVENT_SOURCE, actor_id=actor_id,
-                               payload={"brane_id": key, "brane_type": kind}) for key, kind in nodes)
-        writer = RelationProjectionWriter(self._transactions._connection, self._transactions, self._dialect)
-        turn_events = () if turn is None else (
-            (turn.fields,) if turn.construction is None else (turn.construction, turn.fields)
+        prefix = prepare_relation_creation_events(
+            drafts=preceding_relations,
+            existing_brane_ids=existing.keys(),
+            actor_id=preceding_actor_id,
+        )
+        prepared = prepare_relation_creation_events(
+            drafts=relations, existing_brane_ids=node_ids | existing.keys(), actor_id=actor_id
+        )
+        creations = tuple(
+            dict(
+                event_type=BRANE_CREATED_EVENT_TYPE,
+                source=BRANE_EVENT_SOURCE,
+                actor_id=actor_id,
+                payload={"brane_id": key, "brane_type": kind},
+            )
+            for key, kind in nodes
+        )
+        writer = RelationProjectionWriter(
+            self._transactions._connection, self._transactions, self._dialect
+        )
+        turn_events = (
+            ()
+            if turn is None
+            else ((turn.fields,) if turn.construction is None else (turn.construction, turn.fields))
         )
         with repository_write(self, scope), relation_set_savepoint(writer):
             result = write_graph(
                 writer,
                 self._events,
-                (*(fields for _, fields in prefix), *creations, *(fields for _, fields in prepared),
-                 *turn_events),
+                (
+                    *(fields for _, fields in prefix),
+                    *creations,
+                    *(fields for _, fields in prepared),
+                    *turn_events,
+                ),
                 allowed={
                     (BRANE_CREATED_EVENT_TYPE, BRANE_EVENT_SOURCE),
                     (RELATION_CREATED_EVENT_TYPE, RELATION_EVENT_SOURCE),
-                } | {(event["event_type"], event["source"]) for event in turn_events},
+                }
+                | {(event["event_type"], event["source"]) for event in turn_events},
                 nodes=tuple((key, kind, i) for i, (key, kind) in enumerate(nodes, len(prefix))),
-                body=body, turn=turn,
+                body=body,
+                turn=turn,
                 links=tuple(
                     (key, draft, i)
-                    for i, ((key, _), draft) in enumerate(zip(prefix, preceding_relations, strict=True))
-                ) + tuple((key, draft, i) for i, ((key, _), draft) in enumerate(
-                    zip(prepared, relations, strict=True), len(prefix) + len(nodes))),
+                    for i, ((key, _), draft) in enumerate(
+                        zip(prefix, preceding_relations, strict=True)
+                    )
+                )
+                + tuple(
+                    (key, draft, i)
+                    for i, ((key, _), draft) in enumerate(
+                        zip(prepared, relations, strict=True), len(prefix) + len(nodes)
+                    )
+                ),
             )
             if turn is not None:
                 if result is NotImplemented:
@@ -632,18 +844,30 @@ class ObservedBraneCommands:
                 return result[0][event_index], result[3]
             if result is not NotImplemented:
                 _, branes, links = result
-                return tuple(branes[key] for key, _ in nodes), tuple(links[key] for key, _ in prepared)
+                return tuple(branes[key] for key, _ in nodes), tuple(
+                    links[key] for key, _ in prepared
+                )
             # Large valid envelopes keep the same assigned node IDs and kernel
             # relation policy. No application link producer is invoked again.
             if preceding_relations:
-                _create_relation_set(self, preceding_relations, preceding_actor_id, existing=existing.keys())
+                _create_relation_set(
+                    self, preceding_relations, preceding_actor_id, existing=existing.keys()
+                )
             branes = []
             for (key, kind), fields in zip(nodes, creations, strict=True):
                 event = self._events.append(**fields)
-                branes.append(self._branes.create_brane(brane_id=key, brane_type=kind, source_event_id=event.id))
-            links = _create_relation_set(self, relations, actor_id, existing=node_ids | existing.keys())
+                branes.append(
+                    self._branes.create_brane(
+                        brane_id=key, brane_type=kind, source_event_id=event.id
+                    )
+                )
+            links = _create_relation_set(
+                self, relations, actor_id, existing=node_ids | existing.keys()
+            )
             if body is not None:
-                stored = store.publish(brane_id=content_brane, schema_id=schema, content=content, scope=scope)
+                stored = store.publish(
+                    brane_id=content_brane, schema_id=schema, content=content, scope=scope
+                )
                 if stored != body.stored:
                     raise TransactionScopeError("Graph content differs from its publication.")
             return tuple(branes), links
@@ -657,21 +881,31 @@ class ObservedBraneCommands:
         session = getattr(phase, "session", None)
         if phase is None and ordinary_writer and self._transactions._scope is not None:
             session = getattr(self._transactions, "_prompt_session", None)
-        return (session is not None and session.brane_commands is self
-                and type(self._write_program) is ModelSettlementAdapter
-                and self._write_program.dialect == self._dialect and self._write_program.matches(session)
-                and command_implementations_current(_COMMAND_IMPLEMENTATIONS))
+        return (
+            session is not None
+            and session.brane_commands is self
+            and type(self._write_program) is ModelSettlementAdapter
+            and self._write_program.dialect == self._dialect
+            and self._write_program.matches(session)
+            and command_implementations_current(_COMMAND_IMPLEMENTATIONS)
+        )
 
     def _prompt_relation_domains(self, kind, participants):
         # Catalog/authorization graph closures follow BRANE anchors. The exact
         # Memory recall relation has only Move/event targets, so cannot add a
         # touching relation to either closure. A caller's generic BRANE target
         # cannot be assumed to name a Context generation instead of an authority.
-        if (kind == "core.move.attempted_memory_recall" and len(participants) == 3
-                and tuple((item.role, item.target_type.value, item.position) for item in participants)
-                    == (("move", "move", 1), ("memory_recall_intent_event", "event", 2),
-                        ("memory_recall_outcome_event", "event", 3))
-                and self._native_graph_available()):
+        if (
+            kind == "core.move.attempted_memory_recall"
+            and len(participants) == 3
+            and tuple((item.role, item.target_type.value, item.position) for item in participants)
+            == (
+                ("move", "move", 1),
+                ("memory_recall_intent_event", "event", 2),
+                ("memory_recall_outcome_event", "event", 3),
+            )
+            and self._native_graph_available()
+        ):
             return ("catalog", "authorization")
         return ()
 
@@ -713,8 +947,13 @@ class ObservedBraneCommands:
     def _write_relation_drafts(self, scope, drafts, actor_id, *, existing=None, preserved=()):
         phase = self._transactions._storage_phase
         try:
-            writer = RelationProjectionWriter(self._transactions._connection, self._transactions, self._dialect)
-            with repository_write(self, scope, prompt_unchanged=preserved), relation_set_savepoint(writer):
+            writer = RelationProjectionWriter(
+                self._transactions._connection, self._transactions, self._dialect
+            )
+            with (
+                repository_write(self, scope, prompt_unchanged=preserved),
+                relation_set_savepoint(writer),
+            ):
                 return _create_relation_set(self, drafts, actor_id, existing=existing)
         except BaseException:
             # A caught failure may not turn a partial/rolled-back command into
@@ -739,19 +978,32 @@ def _sealed_prompt_writer_exit(interval):
     if type(receipt) is not _ConfirmedWriterExit or type(receipt.issuer) is not _ClosedWriterExit:
         raise TransactionScopeError("Prompt writer exit evidence is invalid.")
     issuer = receipt.issuer
-    if (issuer._receipt is not receipt or not issuer._closed or issuer._suspended
-            or issuer.transactions is not manager or issuer.scope is not scope
-            or issuer.connection is not manager._connection or issuer.thread != get_ident()
-            or receipt.transactions is not manager or receipt.scope is not scope
-            or receipt.connection is not manager._connection or receipt.thread != get_ident()
-            or receipt.native_witness is None or manager._storage_phase is not None
-            or manager._scope is not scope or scope.manager is not manager
-            or scope.connection is not manager._connection or scope.thread_id != get_ident()
-            or scope.outcome != "active" or manager._uncertain
-            or getattr(manager, "_observation_retired", False)
-            or manager._connection.autocommit or not manager._connection.transaction_in_progress
-            or interval.session.transactions is not manager
-            or interval.session._connection is not manager._connection):
+    if (
+        issuer._receipt is not receipt
+        or not issuer._closed
+        or issuer._suspended
+        or issuer.transactions is not manager
+        or issuer.scope is not scope
+        or issuer.connection is not manager._connection
+        or issuer.thread != get_ident()
+        or receipt.transactions is not manager
+        or receipt.scope is not scope
+        or receipt.connection is not manager._connection
+        or receipt.thread != get_ident()
+        or receipt.native_witness is None
+        or manager._storage_phase is not None
+        or manager._scope is not scope
+        or scope.manager is not manager
+        or scope.connection is not manager._connection
+        or scope.thread_id != get_ident()
+        or scope.outcome != "active"
+        or manager._uncertain
+        or getattr(manager, "_observation_retired", False)
+        or manager._connection.autocommit
+        or not manager._connection.transaction_in_progress
+        or interval.session.transactions is not manager
+        or interval.session._connection is not manager._connection
+    ):
         raise TransactionScopeError("Prompt writer exit evidence lost its checked owner.")
     return receipt
 
@@ -764,16 +1016,22 @@ def _fixed_prompt_finish(interval):
     from .fact_readers import clock_components, fixed_fact_program
     from .observations import _PROMPT_INTERVAL_HANDOFF_METHODS, _PromptWriteInterval
 
-    return (type(interval) is _PromptWriteInterval and interval.dialect == "oracle"
-            and type(interval.transactions) is OracleUnitOfWork
-            and interval.transactions._prompt_write_interval is interval
-            and not interval.depth and interval.safe
-            and all(getattr(getattr(interval, name), "__self__", None) is interval
-                    and getattr(getattr(interval, name), "__func__", None) is original
-                    for name, original in _PROMPT_INTERVAL_HANDOFF_METHODS)
-            and command_implementations_current(_COMMAND_IMPLEMENTATIONS)
-            and fixed_fact_program(interval.components)
-            and interval.components.clock == clock_components("oracle"))
+    return (
+        type(interval) is _PromptWriteInterval
+        and interval.dialect == "oracle"
+        and type(interval.transactions) is OracleUnitOfWork
+        and interval.transactions._prompt_write_interval is interval
+        and not interval.depth
+        and interval.safe
+        and all(
+            getattr(getattr(interval, name), "__self__", None) is interval
+            and getattr(getattr(interval, name), "__func__", None) is original
+            for name, original in _PROMPT_INTERVAL_HANDOFF_METHODS
+        )
+        and command_implementations_current(_COMMAND_IMPLEMENTATIONS)
+        and fixed_fact_program(interval.components)
+        and interval.components.clock == clock_components("oracle")
+    )
 
 
 def settle_prompt_write_interval(interval):
@@ -799,15 +1057,18 @@ def finish_prompt_write_interval(interval, *, sealed=None):
         raise TransactionScopeError("Prompt writer cannot borrow this sealed exit.")
     initial = receipt.native_witness if borrowed else None
     preserved = interval.unchanged(_checked=initial)
-    if not borrowed and (receipt is not None or not (interval.safe and interval._counter_value is not None)):
+    if not borrowed and (
+        receipt is not None or not (interval.safe and interval._counter_value is not None)
+    ):
         initial = interval._witness()
     if receipt is not None and initial != receipt.native_witness:
         raise TransactionScopeError("The prompt writer changed after its sealed exit.")
     if interval.safe and interval._counter_value is not None:
         clock = interval._counter_value
     else:
-        sql, parameters = statement((interval.components.clock.parts(),),
-                                    dialect=interval.dialect, maximum_rows=1)
+        sql, parameters = statement(
+            (interval.components.clock.parts(),), dialect=interval.dialect, maximum_rows=1
+        )
         records = interval.components.read(interval.session._connection, sql, parameters)
         clock = interval.components.clock.decode(records)
         final = initial if borrowed else interval._witness()
@@ -846,21 +1107,30 @@ def _existing_targets(writer, drafts):
 
 
 def _create_relation_set(owner, drafts, actor_id, *, existing=None):
-    writer = RelationProjectionWriter(owner._transactions._connection, owner._transactions, owner._dialect)
+    writer = RelationProjectionWriter(
+        owner._transactions._connection, owner._transactions, owner._dialect
+    )
     prepared = prepare_relation_creation_events(
-        drafts=drafts, existing_brane_ids=_existing_targets(writer, drafts) if existing is None else existing,
+        drafts=drafts,
+        existing_brane_ids=_existing_targets(writer, drafts) if existing is None else existing,
         actor_id=actor_id,
     )
     values = prepare_relation_events(writer, owner._events, prepared)
-    event_ids = (tuple(row[0] for row in values) if values is not None else
-                 tuple(owner._events.append(**fields).id for _, fields in prepared))
+    event_ids = (
+        tuple(row[0] for row in values)
+        if values is not None
+        else tuple(owner._events.append(**fields).id for _, fields in prepared)
+    )
     created = tuple(
         (identity, event_id, draft)
         for (identity, _), event_id, draft in zip(prepared, event_ids, drafts, strict=True)
     )
-    return project_relations(writer, created, source_fields=prepared if values is not None else (),
-                             new_events=values or ())
-
+    return project_relations(
+        writer,
+        created,
+        source_fields=prepared if values is not None else (),
+        new_events=values or (),
+    )
 
 
 def _actor_id(value):
@@ -870,10 +1140,14 @@ def _actor_id(value):
 
 def _participant(item):
     captured = RelationParticipant(
-        str.__str__(item.role), item.target_type, str.__str__(item.target_id), item.position,
+        str.__str__(item.role),
+        item.target_type,
+        str.__str__(item.target_id),
+        item.position,
     )
-    return RelationParticipant(captured.role, captured.target_type, captured.target_id,
-                               int.__int__(captured.position))
+    return RelationParticipant(
+        captured.role, captured.target_type, captured.target_id, int.__int__(captured.position)
+    )
 
 
 _COMMAND_IMPLEMENTATIONS = capture_command_implementations(globals())

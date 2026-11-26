@@ -218,7 +218,8 @@ class SelectedRetrievalContract:
         self.authorize_query()
         self.assertEqual(self.query().status_code, 200)
         with patch.object(
-            embedding_plans, "resolve_projection_embedding_binding",
+            embedding_plans,
+            "resolve_projection_embedding_binding",
             side_effect=AssertionError("Repeated planning metadata"),
         ):
             result = self.query()
@@ -260,8 +261,14 @@ class SelectedRetrievalContract:
 
         with (
             patch.object(resolver, "_select_embedding", select_embedding),
-            patch.object(query_binding, "require_relevance_host_projection_maintenance_authorization", check_authority),
-            patch.object(query_binding, "prepare_query_recovery_revalidation", capture_dependencies),
+            patch.object(
+                query_binding,
+                "require_relevance_host_projection_maintenance_authorization",
+                check_authority,
+            ),
+            patch.object(
+                query_binding, "prepare_query_recovery_revalidation", capture_dependencies
+            ),
         ):
             response = self.query()
         self.assertEqual(response.status_code, 200, response.text)
@@ -289,7 +296,9 @@ class SelectedRetrievalContract:
         self.assertEqual(result.status_code, 200, result.text)
         args, kwargs = captured[-1]
         kwargs.pop("storage", None)  # The original phase has already closed.
-        with patch.object(type(self.storage), "phase_session", wraps=self.storage.phase_session) as phases:
+        with patch.object(
+            type(self.storage), "phase_session", wraps=self.storage.phase_session
+        ) as phases:
             self.assertTrue(original(*args, **kwargs))
         self.assertEqual(phases.call_count, 1)
         read = preparation.query_storage_read
@@ -334,10 +343,18 @@ class SelectedRetrievalContract:
             phases.append((response is not None, counts.get(key, 0) - before))
             return result
 
-        with patch.object(ConnectionOwner, "lease", borrow), patch.object(
-            RelevanceQueryValidation, "check", check,
-        ), patch.object(
-            self.composition.query_service, "_matching_active_grant", grant,
+        with (
+            patch.object(ConnectionOwner, "lease", borrow),
+            patch.object(
+                RelevanceQueryValidation,
+                "check",
+                check,
+            ),
+            patch.object(
+                self.composition.query_service,
+                "_matching_active_grant",
+                grant,
+            ),
         ):
             result = self.query()
         self.assertEqual(result.status_code, 200, result.text)
@@ -387,9 +404,7 @@ class SelectedRetrievalContract:
         self.assertEqual(
             [record["state"] for record in receipts], ["prepared", "prepared", "failed"]
         )
-        self.assertEqual(
-            receipts[-1]["failure_code"], "relevance.invocation.focus_archived"
-        )
+        self.assertEqual(receipts[-1]["failure_code"], "relevance.invocation.focus_archived")
         self.assertIsNone(receipts[-1]["nonce_consumed_at"])
         self.assertEqual(self.query_alerts(), before)
 
@@ -431,7 +446,8 @@ class SelectedRetrievalContract:
         )
         receipts = [event.payload["record"] for event in self.query_facts()]
         self.assertEqual(
-            [r["state"] for r in receipts], ["prepared", "prepared", "in_flight", "response_rejected"]
+            [r["state"] for r in receipts],
+            ["prepared", "prepared", "in_flight", "response_rejected"],
         )
         self.assertEqual(receipts[-1]["failure_code"], "relevance.invocation.focus_archived")
         self.assertIsNotNone(receipts[-1]["nonce_consumed_at"])
@@ -447,30 +463,43 @@ class SelectedRetrievalContract:
         with (
             self.archive_during_page_read(),
             patch.object(
-                _RelevanceQueryCompletionEvidence, "_local_work_settled",
-                new_callable=PropertyMock, return_value=False,
+                _RelevanceQueryCompletionEvidence,
+                "_local_work_settled",
+                new_callable=PropertyMock,
+                return_value=False,
             ),
         ):
             response = self.query()
         self.assertEqual(response.status_code, 503, response.text)
         receipt = self.query_facts()[-1].payload["record"]
         self.assertEqual(receipt["state"], "outcome_unknown")
-        self.assertEqual(receipt["failure_code"], "relevance.invocation.local_completion_unconfirmed")
+        self.assertEqual(
+            receipt["failure_code"], "relevance.invocation.local_completion_unconfirmed"
+        )
         reconcile_existing_query_failures(storage_provider=self.storage)
         with self.storage.session(readonly=True) as session:
-            self.assertIsNotNone(session.operational_failures.get_active("relevance-query:" + receipt["operation_id"]))
+            self.assertIsNotNone(
+                session.operational_failures.get_active(
+                    "relevance-query:" + receipt["operation_id"]
+                )
+            )
 
     def test_an_archive_signal_from_another_lookup_cannot_prove_completion(self):
         from branespace.app.services.relevance.sources.query_access import _ArchivedFocusRead
 
         self.prepare_index()
         self.authorize_query()
-        with patch.object(RelevanceQuerySourceAccess, "read_feedback_page",
-                          side_effect=_ArchivedFocusRead(object())):
+        with patch.object(
+            RelevanceQuerySourceAccess,
+            "read_feedback_page",
+            side_effect=_ArchivedFocusRead(object()),
+        ):
             self.assertEqual(self.query().status_code, 503)
         receipt = self.query_facts()[-1].payload["record"]
         self.assertEqual(receipt["state"], "outcome_unknown")
-        self.assertEqual(receipt["failure_code"], "relevance.invocation.local_completion_unconfirmed")
+        self.assertEqual(
+            receipt["failure_code"], "relevance.invocation.local_completion_unconfirmed"
+        )
 
     @contextmanager
     def archive_during_embedding(self, *, legacy=False):
@@ -499,7 +528,9 @@ class SelectedRetrievalContract:
 
         with (
             patch.object(RelevanceQueryProviderContext, "read_feedback_page", embed_then_read),
-            patch.object(invocation_events, "record_model_embedding_terminal_event", archive_before_terminal),
+            patch.object(
+                invocation_events, "record_model_embedding_terminal_event", archive_before_terminal
+            ),
             patch.object(RelevanceQuerySourceAccess, "read_feedback_page", page_read),
         ):
             yield
@@ -510,7 +541,10 @@ class SelectedRetrievalContract:
     def legacy_archive_incident(self):
         self.prepare_index()
         self.authorize_query()
-        with self.archive_during_embedding(legacy=True), self.assertLogs("branespace", level="WARNING"):
+        with (
+            self.archive_during_embedding(legacy=True),
+            self.assertLogs("branespace", level="WARNING"),
+        ):
             self.assertEqual(self.query().status_code, 503)
         receipts = self.query_facts()
         record = receipts[-1].payload["record"]
@@ -527,14 +561,21 @@ class SelectedRetrievalContract:
         reconcile_existing_query_failures(storage_provider=self.storage)
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             self.assertIsNone(session.operational_failures.get_active(original.problem_key))
-            self.assertEqual(session.operational_failures.get(original.failure_id).observation, original.observation)
+            self.assertEqual(
+                session.operational_failures.get(original.failure_id).observation,
+                original.observation,
+            )
             history = session.operational_failures.history(original.failure_id)
             self.assertEqual(len(history), 2)
             resolved = history[-1]
             self.assertTrue(resolved.event_type.endswith(".resolved"))
-            archive, terminal = [session.events.get_event(e["target_id"]) for e in resolved.payload["evidence"]]
-            self.assertEqual((archive.event_type, archive.payload["session_id"]),
-                             ("kernel.conversation.session.archived", self.focus))
+            archive, terminal = [
+                session.events.get_event(e["target_id"]) for e in resolved.payload["evidence"]
+            ]
+            self.assertEqual(
+                (archive.event_type, archive.payload["session_id"]),
+                ("kernel.conversation.session.archived", self.focus),
+            )
             self.assertEqual(terminal.id, receipts[-1].id)
         self.assertEqual(self.query_facts(), receipts)
 
@@ -550,21 +591,29 @@ class SelectedRetrievalContract:
 
         def without_embedding_completion(store, windows):
             return tuple(
-                tuple(event for event in events if event.event_type != MODEL_EMBEDDING_COMPLETED_EVENT_TYPE)
+                tuple(
+                    event
+                    for event in events
+                    if event.event_type != MODEL_EMBEDDING_COMPLETED_EVENT_TYPE
+                )
                 for events in read(store, windows)
             )
 
         with patch.object(event_store, "read_event_windows", without_embedding_completion):
             reconcile_existing_query_failures(storage_provider=self.storage)
         with self.storage.session(readonly=True) as session:
-            self.assertEqual(session.operational_failures.get_active(original.problem_key), original)
+            self.assertEqual(
+                session.operational_failures.get_active(original.problem_key), original
+            )
         self.assertEqual(self.query_facts(), receipts)
 
     def test_archiving_after_a_provider_failure_leaves_its_warning_active(self):
         self.prepare_index()
         self.authorize_query()
         with (
-            patch.object(RelevanceQuerySourceAccess, "read_feedback_page", side_effect=RuntimeError),
+            patch.object(
+                RelevanceQuerySourceAccess, "read_feedback_page", side_effect=RuntimeError
+            ),
             self.assertLogs("branespace", level="WARNING"),
         ):
             self.assertEqual(self.query().status_code, 503)
@@ -572,7 +621,9 @@ class SelectedRetrievalContract:
         sources.SelectedSourcesContract.mutate(self, self.focus, "archive")
         reconcile_existing_query_failures(storage_provider=self.storage)
         with self.storage.session(readonly=True) as session:
-            issue = session.operational_failures.get_active("relevance-query:" + record["operation_id"])
+            issue = session.operational_failures.get_active(
+                "relevance-query:" + record["operation_id"]
+            )
             self.assertIsNotNone(issue)
             self.assertTrue(issue.active)
 
@@ -907,8 +958,11 @@ class SelectedRetrievalContract:
             ("projection", projection_owner.read, projection_owner, "_provider"),
         ):
             with self.subTest(owner=name):
-                with (patch.object(type(provider), "phase_session", unconfirmed),
-                      self.assertRaises(CoreStorageUnavailable), read()):
+                with (
+                    patch.object(type(provider), "phase_session", unconfirmed),
+                    self.assertRaises(CoreStorageUnavailable),
+                    read(),
+                ):
                     pass
                 before = getattr(owner, field)
                 try:

@@ -276,8 +276,10 @@ def _classify_pre_live_commit(*, terminal: object, proof: object) -> str:
             expected_history,
         ) = proof
         try:
-            with (closing(RunStorage(storage_provider, expected_history)) as owner,
-                  owner.read("response_construction.initialize_recovery") as phase):
+            with (
+                closing(RunStorage(storage_provider, expected_history)) as owner,
+                owner.read("response_construction.initialize_recovery") as phase,
+            ):
                 readback = _strict_session_initialization_readback(
                     storage_phase=phase,
                     expected_job=job,

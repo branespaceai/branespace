@@ -96,6 +96,7 @@ class PendingInputTests(unittest.TestCase):
             storage.require_coherent_read()
             self.assertIsNotNone(storage.transactions._scope)
             return {"authority_scope": AUTHORITY_SCOPE}
+
         return PersonalPendingInputAdmission(self.sessions._execution, record, presenter)
 
     def test_durable_fifo_edit_reorder_and_exact_revision(self):
@@ -229,17 +230,25 @@ class PendingInputTests(unittest.TestCase):
         self.enqueue("Next in line")
         claimed = self.inputs.claim(self.session_id)
         accepted = self.sessions.submit_turn(
-            session_id=self.session_id, preset_id=self.profile, preset_revision=self.revision,
-            model_id=None, text_blocks=("Next prompt",), command_origin="local.http",
-            authority_scope=AUTHORITY_SCOPE, idempotency_key="pending-input-" + first.input_id,
+            session_id=self.session_id,
+            preset_id=self.profile,
+            preset_revision=self.revision,
+            model_id=None,
+            text_blocks=("Next prompt",),
+            command_origin="local.http",
+            authority_scope=AUTHORITY_SCOPE,
+            idempotency_key="pending-input-" + first.input_id,
             _pending_input_admission=self.admission(claimed),
         )
         generation = str(uuid4())
         turn = self.sessions.claim_next_turn(generation_id=generation)
         self.assertEqual(turn.turn_id, accepted.turn.turn_id)
         self.sessions.fail_turn(
-            claimed=turn, generation_id=generation, outcome_unknown=False,
-            reason_code="computer_operation_approval_expired", reason="The approval expired.",
+            claimed=turn,
+            generation_id=generation,
+            outcome_unknown=False,
+            reason_code="computer_operation_approval_expired",
+            reason="The approval expired.",
         )
         snapshot = self.inputs.snapshot(self.session_id)
         self.assertTrue(snapshot["control"]["paused"])
@@ -247,7 +256,12 @@ class PendingInputTests(unittest.TestCase):
         items = {item["input_id"]: item for item in snapshot["items"]}
         self.assertEqual(items[first.input_id]["state"], "held")
         self.assertEqual(items[first.input_id]["reason"], "computer_operation_approval_expired")
-        self.assertEqual([item["reason"] for item in items.values()].count("computer_operation_approval_expired"), 1)
+        self.assertEqual(
+            [item["reason"] for item in items.values()].count(
+                "computer_operation_approval_expired"
+            ),
+            1,
+        )
 
     def test_acceptance_links_in_same_transaction_and_cancel_pauses_remaining(self):
         first = self.enqueue()
@@ -556,9 +570,15 @@ class PersonalPendingContract:
             self, root=Path(__file__).resolve().parents[4]
         )
 
-    test_checked_commands_preserve_order_across_batches_and_reject_stale_custody = assert_checked_command_batch
-    test_idle_pending_work_observation_avoids_writer_and_sees_new_work = assert_idle_pending_work_observation
-    test_pending_work_observation_cannot_hide_malformed_inventory = assert_pending_work_observation_rejects_corruption
+    test_checked_commands_preserve_order_across_batches_and_reject_stale_custody = (
+        assert_checked_command_batch
+    )
+    test_idle_pending_work_observation_avoids_writer_and_sees_new_work = (
+        assert_idle_pending_work_observation
+    )
+    test_pending_work_observation_cannot_hide_malformed_inventory = (
+        assert_pending_work_observation_rejects_corruption
+    )
 
     def fixture_execute(self, session, statement, values=()):
         return session._connection.execute(statement, values)
@@ -570,7 +590,8 @@ class PersonalPendingContract:
 
     def conversation(self):
         return turn_fixture.create_session(
-            app_home=self.home, clock=lambda: datetime(2026, 10, 6, tzinfo=UTC),
+            app_home=self.home,
+            clock=lambda: datetime(2026, 10, 6, tzinfo=UTC),
             storage_provider=self.storage,
             authority_scope="personal-native-proof",
             idempotency_key=str(uuid4()),

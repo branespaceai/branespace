@@ -20,26 +20,43 @@ from branespace.kernel.ports.tools.inspection import FunctionToolReceiptRows
 
 class SequentialAgentInspectionPrefixValidationTests(unittest.TestCase):
     def inspect(self, validate):
-        moves = tuple(SimpleNamespace(id=f"move-{i}", run_id="run", sequence=i,
-            move_type=SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE, state=MoveState.COMPLETED)
-            for i in range(1, 258))
-        run, job = SimpleNamespace(id="run"), SimpleNamespace(id="job", payload={"invocation_id": "root"})
+        moves = tuple(
+            SimpleNamespace(
+                id=f"move-{i}",
+                run_id="run",
+                sequence=i,
+                move_type=SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
+                state=MoveState.COMPLETED,
+            )
+            for i in range(1, 258)
+        )
+        run, job = (
+            SimpleNamespace(id="run"),
+            SimpleNamespace(id="job", payload={"invocation_id": "root"}),
+        )
         delegation = SimpleNamespace(delegation_id="delegation")
         receipts = FunctionToolReceiptRows(job, run, delegation, (), (), (), (), (), ())
-        prefix = SimpleNamespace(move_count=257, delegation_id="delegation", last_move_id=moves[-1].id,
-                                 last_move_state=MoveState.COMPLETED)
+        prefix = SimpleNamespace(
+            move_count=257,
+            delegation_id="delegation",
+            last_move_id=moves[-1].id,
+            last_move_state=MoveState.COMPLETED,
+        )
         self.pages = []
 
         def read(*, run_id, after_sequence, limit):
             self.assertEqual(run_id, "run")
             self.assertEqual(limit, 100)
-            page = moves[after_sequence:after_sequence + limit]
+            page = moves[after_sequence : after_sequence + limit]
             self.pages.append(len(page))
             return page
 
         storage = SimpleNamespace(
-            agent_run_policy=SimpleNamespace(read_captured=lambda **_: SimpleNamespace(
-                policy=SimpleNamespace(maximum_model_rounds=300))),
+            agent_run_policy=SimpleNamespace(
+                read_captured=lambda **_: SimpleNamespace(
+                    policy=SimpleNamespace(maximum_model_rounds=300)
+                )
+            ),
             sequential_delegations=SimpleNamespace(get_move_prefix=lambda _: prefix),
             runtime=SimpleNamespace(count_moves_for_run=lambda **_: 257, read_moves_for_run=read),
             events=SimpleNamespace(read_event_windows=lambda windows: tuple(() for _ in windows)),
@@ -48,11 +65,17 @@ class SequentialAgentInspectionPrefixValidationTests(unittest.TestCase):
         )
         with (
             patch.object(selected, "receipt_rows", return_value=receipts),
-            patch.object(selected, "read_move_evidence", side_effect=lambda _storage, chunk, **_: tuple(
-                MoveEvidence((), (), ()) for _ in chunk)),
+            patch.object(
+                selected,
+                "read_move_evidence",
+                side_effect=lambda _storage, chunk, **_: tuple(
+                    MoveEvidence((), (), ()) for _ in chunk
+                ),
+            ),
         ):
-            return selected.read_run_rows(storage, job_id="job", after_sequence=256,
-                                          page_limit=1, validate_move=validate)
+            return selected.read_run_rows(
+                storage, job_id="job", after_sequence=256, page_limit=1, validate_move=validate
+            )
 
     def test_two_hundred_fifty_seven_rows_are_materialized_in_bounded_chunks(self):
         observed = []
@@ -84,12 +107,16 @@ class SQLiteInspectionPrefixValidationTests(unittest.TestCase):
     def validate(self, validator, *, remove_last=False):
         with closing(sqlite3.connect(":memory:")) as database:
             database.row_factory = sqlite3.Row
-            database.execute("CREATE TABLE moves (id, run_id, sequence, move_type, state, "
-                             "payload_json, created_at, updated_at)")
+            database.execute(
+                "CREATE TABLE moves (id, run_id, sequence, move_type, state, "
+                "payload_json, created_at, updated_at)"
+            )
             database.executemany(
                 "INSERT INTO moves VALUES (?, 'run', ?, 'model', 'completed', '{}', ?, ?)",
-                ((f"move-{i}", i, "2026-11-04T00:00:00Z", "2026-11-04T00:00:00Z")
-                 for i in range(1, 258)),
+                (
+                    (f"move-{i}", i, "2026-11-04T00:00:00Z", "2026-11-04T00:00:00Z")
+                    for i in range(1, 258)
+                ),
             )
             if remove_last:
                 database.execute("DELETE FROM moves WHERE sequence = 257")
@@ -106,9 +133,15 @@ class SQLiteInspectionPrefixValidationTests(unittest.TestCase):
                 validator(rows)
 
             validate_full_prefix_in_bounded_chunks(
-                database, run_id="run", invocation_id="invocation", total=257,
-                chunk_size=256, job="job", delegation="delegation",
-                fact_loader=load, validator=validate,
+                database,
+                run_id="run",
+                invocation_id="invocation",
+                total=257,
+                chunk_size=256,
+                job="job",
+                delegation="delegation",
+                fact_loader=load,
+                validator=validate,
             )
 
     def test_real_sqlite_rows_reach_the_validator_in_bounded_chunks(self):

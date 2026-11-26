@@ -22,15 +22,33 @@ from branespace.kernel.ports.tools.native_start import FunctionToolNativeStartCo
 def start_events(command, move_id, selection_id):
     if type(command) is FunctionToolModelStartCommand:
         events = (
-            (SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE, AGENT_RUN_EVENT_SOURCE, command.selection_payload(move_id)),
-            (AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE, AGENT_RUN_EVENT_SOURCE,
-             command.intent_payload(move_id, selection_id)),
-            (MODEL_INVOCATION_STARTED_EVENT_TYPE, MODEL_INVOCATION_EVENT_SOURCE, command.started_payload()),
+            (
+                SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
+                AGENT_RUN_EVENT_SOURCE,
+                command.selection_payload(move_id),
+            ),
+            (
+                AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
+                AGENT_RUN_EVENT_SOURCE,
+                command.intent_payload(move_id, selection_id),
+            ),
+            (
+                MODEL_INVOCATION_STARTED_EVENT_TYPE,
+                MODEL_INVOCATION_EVENT_SOURCE,
+                command.started_payload(),
+            ),
         )
     elif type(command) is FunctionToolNativeStartCommand:
-        events = ((SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE, SEQUENTIAL_NATIVE_TOOL_EVENT_SOURCE,
-                   command.intent_payload(move_id)),)
+        events = (
+            (
+                SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE,
+                SEQUENTIAL_NATIVE_TOOL_EVENT_SOURCE,
+                command.intent_payload(move_id),
+            ),
+        )
     else:
         raise ValueError("Unknown sequential Move intent.")
-    return [dict(event_type=kind, source=source, actor_id=command.actor_id, payload=payload)
-            for kind, source, payload in events]
+    return [
+        dict(event_type=kind, source=source, actor_id=command.actor_id, payload=payload)
+        for kind, source, payload in events
+    ]

@@ -307,7 +307,10 @@ def caught_projection_failure_cannot_commit(case):
         owner.admitted_transaction() as (session, scope, _),
     ):
         session.prepare_context_publication(command.request, scope=scope)
-        with patch.object(publication_graph, "write_links", failed), case.assertRaises(RuntimeError):
+        with (
+            patch.object(publication_graph, "write_links", failed),
+            case.assertRaises(RuntimeError),
+        ):
             session.apply_context_publication(command, scope=scope)
     case.assertEqual(journal.read_status().phase, "measuring")
     case.assertIsNone(readback.read_generation(journal, read_source=case.read_source))
@@ -315,7 +318,9 @@ def caught_projection_failure_cannot_commit(case):
 
 def assert_model_disclosure_reads_scoped_grants_context_and_admission_together(case, *, root):
     owner, context = case.context_request()
-    selected = replace(context.authority, scoped_grants=context.authority.scoped_grants[:1], include_identity=False)
+    selected = replace(
+        context.authority, scoped_grants=context.authority.scoped_grants[:1], include_identity=False
+    )
     provider = owner.storage_provider
     expected = provider.context_currentness_facts(context)
     case.assertTrue(selected.scoped_grants)
@@ -341,8 +346,11 @@ def assert_cold_model_and_context_facts_use_fixed_acquisition(case):
     model_request = CurrentnessFactsContract.request_facts(case)
     owner, context_request = case.context_request()
     provider = owner.storage_provider
-    with patch.object(DeferredStorageSession, "admitted_read",
-                      side_effect=AssertionError("generic callback read owner")):
+    with patch.object(
+        DeferredStorageSession,
+        "admitted_read",
+        side_effect=AssertionError("generic callback read owner"),
+    ):
         model = provider.function_tool_currentness_facts(model_request)
         context = provider.context_currentness_facts(context_request)
     case.assertEqual(model.profile, case.profile.record)
@@ -350,7 +358,9 @@ def assert_cold_model_and_context_facts_use_fixed_acquisition(case):
     case.assertEqual(owner.require_closed_facts(context), case.profile.record)
 
 
-def assert_conversation_sources_return_claim_graph_and_exact_bytes_in_one_acquisition(case, *, root):
+def assert_conversation_sources_return_claim_graph_and_exact_bytes_in_one_acquisition(
+    case, *, root
+):
     from branespace.kernel.domain.substrate.message_content import (
         message_content_payload_from_bytes,
     )
@@ -370,10 +380,21 @@ def assert_conversation_sources_return_claim_graph_and_exact_bytes_in_one_acquis
         result = provider.conversation_source_read_facts(request, sources)
     case.assertIsNot(result, NotImplemented)
     case.assertEqual(owner.require_read_facts(request, result.conversation), owner.profile_record)
-    case.assertEqual(tuple(graph.message.id for graph in result.graphs), tuple(s.source_id for s in sources))
-    case.assertEqual(tuple(message_content_payload_from_bytes(body)["blocks"][0]["text"]
-                           for body in result.contents), ("first source", "second source"))
+    case.assertEqual(
+        tuple(graph.message.id for graph in result.graphs), tuple(s.source_id for s in sources)
+    )
+    case.assertEqual(
+        tuple(
+            message_content_payload_from_bytes(body)["blocks"][0]["text"]
+            for body in result.contents
+        ),
+        ("first source", "second source"),
+    )
     if case.dialect == "sqlite":
         case.assertEqual(meter.report()["windows"]["material"]["product"]["execute"], 1)
-    case.assertIs(provider.conversation_source_read_facts(
-        request, (replace(sources[0], source_revision=sources[1].source_revision),)), NotImplemented)
+    case.assertIs(
+        provider.conversation_source_read_facts(
+            request, (replace(sources[0], source_revision=sources[1].source_revision),)
+        ),
+        NotImplemented,
+    )

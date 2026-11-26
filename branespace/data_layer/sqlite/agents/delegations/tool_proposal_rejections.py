@@ -99,7 +99,9 @@ class SQLiteToolProposalRejectionStore:
                         payload=value,
                     )
                     if self._read(run.id) != prior + (event,):
-                        raise ToolProposalRejectionPersistenceError("tool_rejection_readback_invalid")
+                        raise ToolProposalRejectionPersistenceError(
+                            "tool_rejection_readback_invalid"
+                        )
                     self._connection.execute("RELEASE SAVEPOINT tool_proposal_rejection")
                     return event
                 except BaseException:
@@ -119,7 +121,9 @@ class SQLiteToolProposalRejectionStore:
         ).fetchall()
         if len(rows) > MAX_PROPOSALS:
             raise ToolProposalRejectionPersistenceError("tool_rejection_limit_invalid")
-        return replay_rejections(self, run_id, metadata, (self._events.get_event(row["id"]) for row in rows))
+        return replay_rejections(
+            self, run_id, metadata, (self._events.get_event(row["id"]) for row in rows)
+        )
 
     def _root(self, run_id):
         run = self._runtime.get_run(run_id)
@@ -186,5 +190,7 @@ class SQLiteToolProposalRejectionStore:
 
 
 _REJECTION_READERS = graph_reader_implementations(
-    SQLiteToolProposalRejectionStore, SQLiteRuntimeStore, SQLiteEventStore,
+    SQLiteToolProposalRejectionStore,
+    SQLiteRuntimeStore,
+    SQLiteEventStore,
 )

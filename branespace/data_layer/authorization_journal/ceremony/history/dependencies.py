@@ -38,8 +38,11 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol
 _KEYS = 128
 _ROWS = 2048
 _GRANT_FIELDS = (
-    "caller_plugin_id", "capability_name", "risk_class",
-    "authority_scope_schema_id", "authority_scope_digest",
+    "caller_plugin_id",
+    "capability_name",
+    "risk_class",
+    "authority_scope_schema_id",
+    "authority_scope_digest",
 )
 
 
@@ -56,7 +59,8 @@ def require_single_identity(operation, rows, event):
         ):
             raise AuthorizationCeremonyUnavailable
         old = replay_operation_event(
-            None, OPERATION_RESERVED_EVENT,
+            None,
+            OPERATION_RESERVED_EVENT,
             parse_protocol_json(row["payload_json"].encode(), maximum_bytes=16384),
         ).record.payload
         if (
@@ -141,7 +145,10 @@ class HistoryDependencies:
         requests = {}
         for fact in facts:
             invocation = refresh.get(fact.payload.get("operation_id"))
-            if invocation is not None and fact.event_type in (*EFFECT_EVENT_FIELDS, *PUBLICATION_EVENTS):
+            if invocation is not None and fact.event_type in (
+                *EFFECT_EVENT_FIELDS,
+                *PUBLICATION_EVENTS,
+            ):
                 key = refresh_grant_key(invocation["authority_scope"])
                 coordinate = tuple(key[name] for name in _GRANT_FIELDS)
                 requests[(coordinate, fact.sequence)] = key
@@ -159,7 +166,7 @@ class HistoryDependencies:
         result = {key: [] for key in identities}
         identities = tuple(sorted(identities))
         for offset in range(0, len(identities), _KEYS):
-            keys = identities[offset:offset + _KEYS]
+            keys = identities[offset : offset + _KEYS]
             parameters = {}
             predicate = field + " IN " + self._predicate(keys, parameters)
             if event_type is not None:
@@ -168,8 +175,10 @@ class HistoryDependencies:
             sql = (
                 "SELECT * FROM (SELECT e.*, " + field + " AS dependency_key, "
                 "ROW_NUMBER() OVER (PARTITION BY " + field + " ORDER BY sequence) "
-                "AS dependency_position FROM events e WHERE " + predicate
-                + ") matched WHERE dependency_position<=" + str(count)
+                "AS dependency_position FROM events e WHERE "
+                + predicate
+                + ") matched WHERE dependency_position<="
+                + str(count)
                 + " ORDER BY sequence"
             )
             for row in self._select(sql, parameters, count * len(keys)):
@@ -182,19 +191,21 @@ class HistoryDependencies:
         first = _text(self._dialect, "connection_id")
         second = _text(self._dialect, "operation_record.connection_id")
         for offset in range(0, len(identities), _KEYS):
-            keys = identities[offset:offset + _KEYS]
+            keys = identities[offset : offset + _KEYS]
             parameters = {"kind": OPERATION_RESERVED_EVENT}
             selected = self._predicate(keys, parameters)
             sql = (
                 f"SELECT e.*, {first} AS direct_connection, {second} AS nested_connection "
-                "FROM events e WHERE event_type=" + self._bind("kind")
+                "FROM events e WHERE event_type="
+                + self._bind("kind")
                 + f" AND ({first} IN {selected} OR {second} IN {selected})"
             )
             after = 0
             while True:
                 rows = self._select(
                     sql + " AND sequence>" + self._bind("after") + " ORDER BY sequence",
-                    parameters | {"after": after}, _ROWS,
+                    parameters | {"after": after},
+                    _ROWS,
                 )
                 for row in rows:
                     for key in {row["direct_connection"], row["nested_connection"]} & set(keys):
@@ -208,7 +219,7 @@ class HistoryDependencies:
         result = {request: None for request in requests}
         items = tuple(requests)
         for offset in range(0, len(items), _KEYS):
-            selected = items[offset:offset + _KEYS]
+            selected = items[offset : offset + _KEYS]
             parameters, arms = {}, []
             for index, (coordinate, cutoff) in enumerate(selected):
                 values = (index, cutoff, *coordinate)
@@ -218,7 +229,11 @@ class HistoryDependencies:
                     key = f"request_{index}_{name}"
                     parameters[key] = value
                     columns.append(self._bind(key) + " AS " + name)
-                arms.append("SELECT " + ",".join(columns) + (" FROM dual" if self._dialect == "oracle" else ""))
+                arms.append(
+                    "SELECT "
+                    + ",".join(columns)
+                    + (" FROM dual" if self._dialect == "oracle" else "")
+                )
             predicates = [
                 "e.sequence<r.cutoff",
                 "e.event_type IN (" + self._bind("granted") + "," + self._bind("revoked") + ")",
@@ -236,9 +251,11 @@ class HistoryDependencies:
                 else:
                     predicates.append(f"{field}=r.{name}")
             sql = (
-                "SELECT r.ordinal,e.* FROM (" + " UNION ALL ".join(arms)
+                "SELECT r.ordinal,e.* FROM ("
+                + " UNION ALL ".join(arms)
                 + ") r JOIN events e ON e.sequence="
-                "(SELECT MAX(e.sequence) FROM events e WHERE " + " AND ".join(predicates)
+                "(SELECT MAX(e.sequence) FROM events e WHERE "
+                + " AND ".join(predicates)
                 + ") ORDER BY r.ordinal"
             )
             for row in self._select(sql, parameters, len(selected)):
@@ -271,7 +288,8 @@ class HistoryDependencies:
             )
         row = self._grants[request]
         if (
-            row is None or row["sequence"] != revision
+            row is None
+            or row["sequence"] != revision
             or row["event_type"] != SCOPED_PERMISSION_GRANTED_EVENT_TYPE
             or row["source"] != SCOPED_PERMISSION_EVENT_SOURCE
             or self._decode(row["payload_json"]) != dict(key, authority_scope=authority)

@@ -379,11 +379,16 @@ def sequential_runtime_fixture(
     computer_process_gates = ComputerExecutionProcessGates()
     try:
         child = _preseal_model_inference_child(
-            caller_activation=child.caller_activation, provider=child.provider,
-            provider_activation=child.provider_activation, provider_contract=child.provider_contract,
-            authority_scope=child.authority_scope, loading_result=runtime,
-            app_home=fixture.app_home, plugin_source_roots=(fixture.source_root,),
-            mounted_runtime=mounted, storage_provider=runtime._publication_metadata.storage_provider,
+            caller_activation=child.caller_activation,
+            provider=child.provider,
+            provider_activation=child.provider_activation,
+            provider_contract=child.provider_contract,
+            authority_scope=child.authority_scope,
+            loading_result=runtime,
+            app_home=fixture.app_home,
+            plugin_source_roots=(fixture.source_root,),
+            mounted_runtime=mounted,
+            storage_provider=runtime._publication_metadata.storage_provider,
         )
         records = mounted.computer_resources.inspection_records(
             durable_quarantined_physical_resource_lock_ids=(),
@@ -832,12 +837,19 @@ def _write_computer_plugin(
     call_log_path: Path | None = None,
 ) -> None:
     windows = sys.platform == "win32"
-    contract_id = (COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID if windows
-                   else COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID)
-    contract_digest = (COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_DIGEST if windows
-                       else COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST)
-    contract_reference = dict(_COMPUTER_CONTRACT_REFERENCE,
-                              contract_id=contract_id, contract_digest=contract_digest)
+    contract_id = (
+        COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID
+        if windows
+        else COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID
+    )
+    contract_digest = (
+        COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_DIGEST
+        if windows
+        else COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST
+    )
+    contract_reference = dict(
+        _COMPUTER_CONTRACT_REFERENCE, contract_id=contract_id, contract_digest=contract_digest
+    )
     shell = str(Path(os.environ["SYSTEMROOT"]) / "System32" / "cmd.exe") if windows else "/bin/sh"
     plugin = source_root / "sequential_computer"
     plugin.mkdir()

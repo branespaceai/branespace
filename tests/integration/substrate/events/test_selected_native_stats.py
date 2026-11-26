@@ -210,7 +210,9 @@ class SelectedNativeStatisticsTests(unittest.TestCase):
         for operation in (
             lambda: self.repository.record(observation()),
             lambda: token_usage_summary(self.repository, days=30, today=self.today),
-            lambda: self.repository.read_agent_runs((AgentRunStatsScope(*(str(uuid4()) for _ in range(3))),)),
+            lambda: self.repository.read_agent_runs(
+                (AgentRunStatsScope(*(str(uuid4()) for _ in range(3))),)
+            ),
         ):
             with self.assertRaises(CoreStorageUnavailable):
                 operation()

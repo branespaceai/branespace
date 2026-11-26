@@ -91,8 +91,12 @@ class TypedWebConsentTests(unittest.TestCase):
         statements = [
             # Keep the read bounded: this tests consent across read/write calls,
             # not compaction of CRM schemas in the stand-in model's 4k context.
-            {"operation": "select", "record_type_id": "crm.contact.v2",
-             "fields": ["full_name"], "limit": 1},
+            {
+                "operation": "select",
+                "record_type_id": "crm.contact.v2",
+                "fields": ["full_name"],
+                "limit": 1,
+            },
             {
                 "operation": "insert",
                 "record_type_id": "crm.contact.v2",

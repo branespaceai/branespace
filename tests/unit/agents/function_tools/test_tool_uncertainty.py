@@ -15,10 +15,17 @@ class ToolUncertaintyPhaseTests(unittest.TestCase):
     setUp = fixture.RunStorageTests.setUp
 
     def report(self, **changes):
-        return uncertainty.report_unknown_tool(**(dict(
-            home=None, invocation_id="invocation",
-            storage_provider=self.provider, expected_history=self.history,
-        ) | changes))
+        return uncertainty.report_unknown_tool(
+            **(
+                dict(
+                    home=None,
+                    invocation_id="invocation",
+                    storage_provider=self.provider,
+                    expected_history=self.history,
+                )
+                | changes
+            )
+        )
 
     def test_report_owns_one_phase_without_nested_session_or_transaction(self):
         opened, saved = [], []
@@ -36,9 +43,14 @@ class ToolUncertaintyPhaseTests(unittest.TestCase):
 
             def observe(_observation, *, scope):
                 transactions.require_active(scope)
-                saved.append(session.events.append(
-                    event_type="test.reported", actor_id=None, source="test", payload={},
-                ))
+                saved.append(
+                    session.events.append(
+                        event_type="test.reported",
+                        actor_id=None,
+                        source="test",
+                        payload={},
+                    )
+                )
                 return "reported"
 
             return SimpleNamespace(observe_failure=observe), transactions, None
@@ -46,8 +58,11 @@ class ToolUncertaintyPhaseTests(unittest.TestCase):
         with (
             patch.object(type(self.provider), "phase_session", counted),
             patch.object(type(self.provider), "session", side_effect=AssertionError("raw session")),
-            patch.object(commands._OperationalTransactions, "transaction",
-                         side_effect=AssertionError("nested transaction")),
+            patch.object(
+                commands._OperationalTransactions,
+                "transaction",
+                side_effect=AssertionError("nested transaction"),
+            ),
             patch.object(commands, "service_for_session", side_effect=services),
             patch.object(uncertainty, "_record", return_value=object()),
             patch.object(uncertainty, "_observation", return_value=object()),
@@ -69,9 +84,14 @@ class ToolUncertaintyPhaseTests(unittest.TestCase):
 
             def observe(_observation, *, scope):
                 transactions.require_active(scope)
-                saved.append(session.events.append(
-                    event_type="test.partial_report", actor_id=None, source="test", payload={},
-                ))
+                saved.append(
+                    session.events.append(
+                        event_type="test.partial_report",
+                        actor_id=None,
+                        source="test",
+                        payload={},
+                    )
+                )
                 raise LookupError("report failed")
 
             return SimpleNamespace(observe_failure=observe), transactions, None
@@ -91,7 +111,9 @@ class ToolUncertaintyPhaseTests(unittest.TestCase):
             mark.assert_called_once_with(None)
 
     def test_missing_or_foreign_history_cannot_construct_the_report_service(self):
-        foreign = replace(self.history, identity=replace(self.history.identity, store_id=str(uuid4())))
+        foreign = replace(
+            self.history, identity=replace(self.history.identity, store_id=str(uuid4()))
+        )
         with (
             patch.object(commands, "service_for_session") as construct,
             patch.object(commands, "mark_reporting_unavailable") as unavailable,
@@ -113,7 +135,9 @@ class ToolUncertaintyPhaseTests(unittest.TestCase):
 
         with (
             patch.object(type(self.provider), "phase_session", lost),
-            patch.object(commands.OperationalFailureService, "observe_failure", return_value="report"),
+            patch.object(
+                commands.OperationalFailureService, "observe_failure", return_value="report"
+            ),
             patch.object(uncertainty, "_record", return_value=object()),
             patch.object(uncertainty, "_observation", return_value=object()),
             patch.object(commands, "mark_reporting_unavailable") as unavailable,

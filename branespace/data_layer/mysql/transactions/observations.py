@@ -52,8 +52,14 @@ _MUTATIONS = (
     "Com_load",
 )
 _NATIVE_IMPLEMENTATIONS = tuple(
-    (cls, tuple((name, getattr(cls, name)) for name in dir(cls)
-                if type(getattr(cls, name)) is FunctionType))
+    (
+        cls,
+        tuple(
+            (name, getattr(cls, name))
+            for name in dir(cls)
+            if type(getattr(cls, name)) is FunctionType
+        ),
+    )
     for cls in (Connection, Cursor, DictCursor)
 )
 
@@ -86,14 +92,19 @@ class NativeCustodyObservations:
     @staticmethod
     def _key(connection):
         if type(connection) is not LeaseConnection or any(
-            actual is not original for actual, original in zip(
-                (begin_custody, observe, execute, row, rows), _NATIVE_READERS, strict=True,
+            actual is not original
+            for actual, original in zip(
+                (begin_custody, observe, execute, row, rows),
+                _NATIVE_READERS,
+                strict=True,
             )
         ):
             return None
         return connection.native_observation_key(
-            Connection, implementations=_NATIVE_IMPLEMENTATIONS,
-            cursor_factories=(Cursor, DictCursor), default_cursor_factory="cursorclass",
+            Connection,
+            implementations=_NATIVE_IMPLEMENTATIONS,
+            cursor_factories=(Cursor, DictCursor),
+            default_cursor_factory="cursorclass",
         )
 
     def autocommit(self, connection):

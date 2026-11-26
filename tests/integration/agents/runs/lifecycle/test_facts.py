@@ -102,10 +102,18 @@ class AgentRunFactValidationTests(unittest.TestCase):
     def test_completed_run_uses_scoped_event_reads(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             home, result = _invoke(Path(tmpdir), behavior="success")
-            with (patch.object(SQLiteEventStore, "list_events_by_type",
-                               side_effect=AssertionError("Unscoped event inventory")),
-                  patch.object(SQLiteRuntimeStore, "list_jobs",
-                               side_effect=AssertionError("Unscoped Job inventory"))):
+            with (
+                patch.object(
+                    SQLiteEventStore,
+                    "list_events_by_type",
+                    side_effect=AssertionError("Unscoped event inventory"),
+                ),
+                patch.object(
+                    SQLiteRuntimeStore,
+                    "list_jobs",
+                    side_effect=AssertionError("Unscoped Job inventory"),
+                ),
+            ):
                 validation = _validate(home, result.job_id)
         self.assertEqual(validation.validation_state, "completed")
 
@@ -116,10 +124,16 @@ class AgentRunFactValidationTests(unittest.TestCase):
                 traced = []
                 connection.execute("BEGIN")
                 connection.set_trace_callback(traced.append)
-                validation = validate_agent_run_facts(runtime=SQLiteRuntimeStore(connection),
-                    events=SQLiteEventStore(connection), relations=SQLiteRelationStore(connection), job_id=run.job_id)
+                validation = validate_agent_run_facts(
+                    runtime=SQLiteRuntimeStore(connection),
+                    events=SQLiteEventStore(connection),
+                    relations=SQLiteRelationStore(connection),
+                    job_id=run.job_id,
+                )
                 connection.set_trace_callback(None)
-            with patch.object(SQLiteEventStore, "read_model_run_candidates", return_value=NotImplemented):
+            with patch.object(
+                SQLiteEventStore, "read_model_run_candidates", return_value=NotImplemented
+            ):
                 diagnostic = _validate(home, run.job_id)
         self.assertEqual(validation, diagnostic)
         self.assertEqual(validation.validation_state, "completed")
@@ -134,22 +148,31 @@ class AgentRunFactValidationTests(unittest.TestCase):
                 original = runtime.get_job(result.job_id)
                 for _ in range(101):
                     runtime.create_job(job_type=original.job_type, payload=original.payload)
+
                 class FullInventory:
                     def __getattr__(self, name):
                         if name == "read_jobs_for_agent_invocation":
                             raise AttributeError(name)
                         return getattr(runtime, name)
-                arguments = dict(events=SQLiteEventStore(connection),
-                    relations=SQLiteRelationStore(connection), job_id=result.job_id)
+
+                arguments = dict(
+                    events=SQLiteEventStore(connection),
+                    relations=SQLiteRelationStore(connection),
+                    job_id=result.job_id,
+                )
                 full = validate_agent_run_facts(runtime=FullInventory(), **arguments)
                 scoped = validate_agent_run_facts(runtime=runtime, **arguments)
                 self.assertEqual(scoped, full)
                 self.assertEqual(scoped.validation_state, "invalid")
                 self.assertTrue(any("102" in error for error in scoped.errors))
+
                 class DeclinedInventory(FullInventory):
                     def read_jobs_for_agent_invocation(self, **kwargs):
                         return NotImplemented
-                self.assertEqual(validate_agent_run_facts(runtime=DeclinedInventory(), **arguments), full)
+
+                self.assertEqual(
+                    validate_agent_run_facts(runtime=DeclinedInventory(), **arguments), full
+                )
 
     def test_runtime_windows_keep_overlapping_and_late_contradictions(self) -> None:
         from branespace.kernel.services.agent_runs.parent_facts import _read_runtime_candidates
@@ -159,16 +182,27 @@ class AgentRunFactValidationTests(unittest.TestCase):
             home = initialized_home(Path(tmpdir))
             with closing(connect_database(database_path(home))) as connection:
                 events = SQLiteEventStore(connection)
+
                 def append(kind, payload):
-                    return events.append(event_type=kind, source=RUNTIME_EVENT_SOURCE,
-                                         actor_id=CALLER_PLUGIN_ID, payload=payload)
+                    return events.append(
+                        event_type=kind,
+                        source=RUNTIME_EVENT_SOURCE,
+                        actor_id=CALLER_PLUGIN_ID,
+                        payload=payload,
+                    )
+
                 append(JOB_CREATED_EVENT_TYPE, {"job_id": "unrelated"})
-                expected = [append(RUN_CREATED_EVENT_TYPE, {"job_id": "job", "run_id": "wrong"}),
-                            append(RUN_CREATED_EVENT_TYPE, {"job_id": "wrong", "run_id": "run"})]
-                expected.extend(append(MOVE_STATE_CHANGED_EVENT_TYPE,
-                    {"run_id": "run", "move_id": "move"}) for _ in range(256))
-                expected.append(append(MOVE_CREATED_EVENT_TYPE,
-                    {"run_id": "wrong", "move_id": "move"}))
+                expected = [
+                    append(RUN_CREATED_EVENT_TYPE, {"job_id": "job", "run_id": "wrong"}),
+                    append(RUN_CREATED_EVENT_TYPE, {"job_id": "wrong", "run_id": "run"}),
+                ]
+                expected.extend(
+                    append(MOVE_STATE_CHANGED_EVENT_TYPE, {"run_id": "run", "move_id": "move"})
+                    for _ in range(256)
+                )
+                expected.append(
+                    append(MOVE_CREATED_EVENT_TYPE, {"run_id": "wrong", "move_id": "move"})
+                )
                 actual = _read_runtime_candidates(events, job=job, run=run, move=move)
                 self.assertEqual(actual, tuple(expected))
 
@@ -699,64 +733,138 @@ class AgentCandidateWindowTests(unittest.TestCase):
             home, result = _invoke(Path(directory), behavior="success")
             with closing(connect_database(database_path(home))) as connection:
                 events = SQLiteEventStore(connection)
-                inventory = events.list_events_by_type(event_types=(
-                    AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE, "kernel.relation.created",
-                ))
-                intent = next(event for event in inventory
-                    if event.event_type == AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE)
-                relation = next(event for event in inventory
-                    if event.payload.get("relation_type") == AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE)
+                inventory = events.list_events_by_type(
+                    event_types=(
+                        AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
+                        "kernel.relation.created",
+                    )
+                )
+                intent = next(
+                    event
+                    for event in inventory
+                    if event.event_type == AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE
+                )
+                relation = next(
+                    event
+                    for event in inventory
+                    if event.payload.get("relation_type") == AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE
+                )
                 for label, event, payload in (
-                    ("foreign child reuse", intent, dict(intent.payload) | {
-                        "agent_run_invocation_id": "foreign", "job_id": "foreign",
-                        "run_id": "foreign", "move_id": "foreign",
-                    }),
-                    ("orphan relation", relation, dict(relation.payload) | {"relation_id": "orphan"}),
+                    (
+                        "foreign child reuse",
+                        intent,
+                        dict(intent.payload)
+                        | {
+                            "agent_run_invocation_id": "foreign",
+                            "job_id": "foreign",
+                            "run_id": "foreign",
+                            "move_id": "foreign",
+                        },
+                    ),
+                    (
+                        "orphan relation",
+                        relation,
+                        dict(relation.payload) | {"relation_id": "orphan"},
+                    ),
                 ):
                     with self.subTest(label=label):
-                        events.append(event_type=event.event_type, actor_id=event.actor_id,
-                                      source=event.source, payload=payload)
-                        full_reader = SimpleNamespace(list_events_by_type=events.list_events_by_type,
-                                                      get_event=events.get_event)
-                        full = validate_agent_run_facts(runtime=SQLiteRuntimeStore(connection),
-                            events=full_reader, relations=SQLiteRelationStore(connection), job_id=result.job_id)
-                        scoped = validate_agent_run_facts(runtime=SQLiteRuntimeStore(connection),
-                            events=events, relations=SQLiteRelationStore(connection), job_id=result.job_id)
+                        events.append(
+                            event_type=event.event_type,
+                            actor_id=event.actor_id,
+                            source=event.source,
+                            payload=payload,
+                        )
+                        full_reader = SimpleNamespace(
+                            list_events_by_type=events.list_events_by_type,
+                            get_event=events.get_event,
+                        )
+                        full = validate_agent_run_facts(
+                            runtime=SQLiteRuntimeStore(connection),
+                            events=full_reader,
+                            relations=SQLiteRelationStore(connection),
+                            job_id=result.job_id,
+                        )
+                        scoped = validate_agent_run_facts(
+                            runtime=SQLiteRuntimeStore(connection),
+                            events=events,
+                            relations=SQLiteRelationStore(connection),
+                            job_id=result.job_id,
+                        )
                         self.assertEqual(scoped, full)
                         self.assertEqual(scoped.validation_state, "invalid")
-                self.assertTrue(any("orphan agent model relation" in error for error in scoped.errors))
+                self.assertTrue(
+                    any("orphan agent model relation" in error for error in scoped.errors)
+                )
 
     def test_memory_same_operation_foreign_parent_and_late_duplicate_remain_visible(self):
-        parent = SimpleNamespace(job_metadata={"agent_run_invocation_id": "parent"},
-            job=SimpleNamespace(id="job"), run=SimpleNamespace(id="run"), move=SimpleNamespace(id="move"))
+        parent = SimpleNamespace(
+            job_metadata={"agent_run_invocation_id": "parent"},
+            job=SimpleNamespace(id="job"),
+            run=SimpleNamespace(id="run"),
+            move=SimpleNamespace(id="move"),
+        )
         with tempfile.TemporaryDirectory() as directory:
             home = initialized_home(Path(directory))
             with closing(connect_database(database_path(home))) as connection:
                 events = SQLiteEventStore(connection)
+
                 def append(kind, **payload):
-                    return events.append(event_type=kind, actor_id="fixture.actor",
-                                         source="fixture.test", payload=payload)
+                    return events.append(
+                        event_type=kind,
+                        actor_id="fixture.actor",
+                        source="fixture.test",
+                        payload=payload,
+                    )
+
                 # Irrelevant operations are excluded; contradictory same-operation
                 # evidence is still read, even after a complete first page.
-                append(MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
-                       parent_operation_id="foreign", operation_id="unrelated")
-                expected = [append(MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
-                    parent_operation_id="parent", operation_id="recall")]
-                expected.extend(append(MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
-                    parent_operation_id="parent", operation_id="recall") for _ in range(256))
-                expected.append(append(MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
-                    parent_operation_id="foreign", operation_id="recall"))
-                expected.append(append(MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
-                    parent_operation_id="parent", operation_id="non-recall"))
-                actual = read_agent_candidates(events, parent=parent,
-                                              event_types=_MEMORY_AWARE_AGENT_FACT_EVENT_TYPES)
+                append(
+                    MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
+                    parent_operation_id="foreign",
+                    operation_id="unrelated",
+                )
+                expected = [
+                    append(
+                        MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
+                        parent_operation_id="parent",
+                        operation_id="recall",
+                    )
+                ]
+                expected.extend(
+                    append(
+                        MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
+                        parent_operation_id="parent",
+                        operation_id="recall",
+                    )
+                    for _ in range(256)
+                )
+                expected.append(
+                    append(
+                        MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
+                        parent_operation_id="foreign",
+                        operation_id="recall",
+                    )
+                )
+                expected.append(
+                    append(
+                        MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
+                        parent_operation_id="parent",
+                        operation_id="non-recall",
+                    )
+                )
+                actual = read_agent_candidates(
+                    events, parent=parent, event_types=_MEMORY_AWARE_AGENT_FACT_EVENT_TYPES
+                )
                 self.assertEqual(actual, tuple(expected))
 
     def test_window_read_failure_is_unavailable_and_sanitized(self):
         with tempfile.TemporaryDirectory() as directory:
             home, result = _invoke(Path(directory), behavior="success")
-            with patch.object(SQLiteEventStore, "read_event_windows",
-                              side_effect=RuntimeError("private read details")):
+            with patch.object(
+                SQLiteEventStore,
+                "read_event_windows",
+                side_effect=RuntimeError("private read details"),
+            ):
                 validation = _validate(home, result.job_id)
         self.assertEqual(validation.validation_state, "unavailable")
         self.assertNotIn("private read details", repr(validation))
@@ -876,7 +984,9 @@ def _swap_event_sequences(connection, left_id: str, right_id: str) -> None:
     ).fetchone()[0]
     temporary_sequence = connection.execute("SELECT MAX(sequence) + 100 FROM events").fetchone()[0]
     with _rebuild_event_projections(connection):
-        connection.execute("UPDATE events SET sequence = ? WHERE id = ?", (temporary_sequence, left_id))
+        connection.execute(
+            "UPDATE events SET sequence = ? WHERE id = ?", (temporary_sequence, left_id)
+        )
         connection.execute("UPDATE events SET sequence = ? WHERE id = ?", (left_sequence, right_id))
         connection.execute("UPDATE events SET sequence = ? WHERE id = ?", (right_sequence, left_id))
 

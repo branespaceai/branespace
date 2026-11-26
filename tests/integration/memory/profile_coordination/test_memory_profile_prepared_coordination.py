@@ -114,7 +114,8 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
                         wraps=resources.connect_readonly_database,
                     ) as opened,
                     patch.object(
-                        admission_rows, "read_current_preparation_frontier",
+                        admission_rows,
+                        "read_current_preparation_frontier",
                         wraps=admission_rows.read_current_preparation_frontier,
                     ) as snapshots,
                 ):
@@ -125,7 +126,8 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
 
                 with (
                     patch.object(
-                        admission_rows, "read_current_preparation_frontier",
+                        admission_rows,
+                        "read_current_preparation_frontier",
                         side_effect=RuntimeError("fixture read fault"),
                     ),
                     self.assertRaises(MemoryOperationPlanError),

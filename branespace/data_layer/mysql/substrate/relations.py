@@ -49,8 +49,11 @@ class MySQLRelationStore:
         from branespace.kernel.domain.substrate.branes import RelationDraft
         from branespace.kernel.ports.substrate.relations import RelationProjection
 
-        projection = RelationProjection(relation_id, source_event_id,
-                                       RelationDraft(relation_type, tuple(participants), weight, schema_version))
+        projection = RelationProjection(
+            relation_id,
+            source_event_id,
+            RelationDraft(relation_type, tuple(participants), weight, schema_version),
+        )
         return self.create_relations((projection,))[0]
 
     def read_matches(self, selectors):
@@ -58,7 +61,7 @@ class MySQLRelationStore:
 
         self._transactions.require_readable(self._connection)
         return read_relation_matches(
-            self._connection, selectors, store=self, dialect='mysql', decode=_relation
+            self._connection, selectors, store=self, dialect="mysql", decode=_relation
         )
 
     def get_relations(self, relation_ids) -> dict[str, Relation]:
@@ -115,9 +118,11 @@ class MySQLRelationStore:
 
     def get_relation(self, relation_id: str) -> Relation | None:
         records = read_relation_page(
-            self._connection, "SELECT * FROM relations WHERE id=%(id)s",
+            self._connection,
+            "SELECT * FROM relations WHERE id=%(id)s",
             {"id": require_non_empty("relation_id", relation_id)},
-            dialect="mysql", decode=_relation,
+            dialect="mysql",
+            decode=_relation,
         )
         return records[0] if records else None
 
@@ -128,7 +133,8 @@ class MySQLRelationStore:
             "p WHERE p.relation_id=r.id AND p.target_type='brane' AND p.target_id=%(id)s) "
             "ORDER BY r.created_at,r.id",
             {"id": require_non_empty("brane_id", brane_id)},
-            dialect="mysql", decode=_relation,
+            dialect="mysql",
+            decode=_relation,
         )
 
     def list_relations_for_target_by_types(
@@ -155,7 +161,8 @@ class MySQLRelationStore:
             f"p.relation_id=r.id AND p.target_type=%(target_type)s AND "
             f"p.target_id=%(target_id)s) ORDER BY r.created_at,r.id LIMIT %(page_limit)s",
             {**parameters, **types},
-            dialect="mysql", decode=_relation,
+            dialect="mysql",
+            decode=_relation,
         )
 
     def find_relation_by_type_and_participants(
@@ -199,7 +206,8 @@ class MySQLRelationStore:
             f"{' OR '.join(alternatives)}"
             f"))=%(total)s ORDER BY r.created_at,r.id LIMIT 1",
             parameters,
-            dialect="mysql", decode=_relation,
+            dialect="mysql",
+            decode=_relation,
         )
         return records[0] if records else None
 
@@ -242,7 +250,8 @@ class MySQLRelationStore:
                 self._connection,
                 f"SELECT r.* FROM relations r WHERE {predicate} ORDER BY r.created_at,r.id LIMIT %(page_limit)s",
                 parameters,
-                dialect="mysql", decode=_read_result,
+                dialect="mysql",
+                decode=_read_result,
             )
         except Error, OSError, OverflowError:
             raise RelationReadError(RELATION_READ_FAILED_REASON) from None
@@ -355,7 +364,9 @@ def _read_result(record: dict, participants: list[dict]) -> RelationReadResult:
 
 _MODEL_RELATION_STORE = MySQLRelationStore
 _MODEL_RELATION_READERS = tuple(
-    (name, getattr(MySQLRelationStore, name)) for name in (
-        "read_matches", "list_relations_for_target_by_types",
+    (name, getattr(MySQLRelationStore, name))
+    for name in (
+        "read_matches",
+        "list_relations_for_target_by_types",
     )
 )

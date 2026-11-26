@@ -331,7 +331,9 @@ class QueueHttpContract:
         self.assertEqual(duplicate.json()["input"], first.json()["input"])
         listing = self.client.get(self.path, headers=self.auth())
         self.assertEqual(listing.status_code, 200, listing.text)
-        self.assertEqual([item["input_id"] for item in listing.json()["inputs"]], [body["input_id"]])
+        self.assertEqual(
+            [item["input_id"] for item in listing.json()["inputs"]], [body["input_id"]]
+        )
         self.assertNotIn(body["text_blocks"][0], listing.text)
         detail = self.client.get(self.path + "/" + body["input_id"], headers=self.auth())
         self.assertEqual(detail.status_code, 200, detail.text)

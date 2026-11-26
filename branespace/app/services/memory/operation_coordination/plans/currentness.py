@@ -215,10 +215,14 @@ def _capture_memory_provider_runtime_currentness(
             currentness, _source_discovery=discovery
         )
         currentness = replace(currentness, _published=(published, prepared_source, discovery))
-    with (nullcontext(None) if host_observations is None
-          else host_observations.host_runtime((published,))) as observed:
+    with (
+        nullcontext(None)
+        if host_observations is None
+        else host_observations.host_runtime((published,))
+    ) as observed:
         _revalidate_memory_provider_runtime_currentness(
-            runtime_snapshot=runtime_snapshot, currentness=currentness,
+            runtime_snapshot=runtime_snapshot,
+            currentness=currentness,
             runtime_observation=observed,
         )
     return currentness

@@ -128,7 +128,8 @@ class ProjectionEmbeddingPlanBindings:
         with self._lock:
             previous = (
                 (self._prepared if source_key is None else self._source_inputs.get(source_key))
-                if reuse_prepared else None
+                if reuse_prepared
+                else None
             )
         attempt = _AttemptBindings(get_ident(), seed=previous)
         token = self._retained.set(attempt)
@@ -291,10 +292,14 @@ class ProjectionEmbeddingPlanBindings:
             model_id=target.model_id,
             _mounted_runtime=resolver._mounted_runtime,
             storage_provider=resolver._storage._provider,
-            **({} if capture is None else {
-                "_before_current_read": capture.before_read,
-                "_after_current_read": capture.after_read,
-            }),
+            **(
+                {}
+                if capture is None
+                else {
+                    "_before_current_read": capture.before_read,
+                    "_after_current_read": capture.after_read,
+                }
+            ),
         )
         if attempt is not None and capture is not None:
             attempt.pending_currentness = result, capture.finish(result)
@@ -337,8 +342,10 @@ class ProjectionEmbeddingPlanBindings:
                 currentness = None
                 if attempt.binding is not None and attempt.binding.resolution is resolution:
                     currentness = attempt.binding.embedding_currentness
-                elif (attempt.pending_currentness is not None
-                      and attempt.pending_currentness[0] is resolution):
+                elif (
+                    attempt.pending_currentness is not None
+                    and attempt.pending_currentness[0] is resolution
+                ):
                     currentness = attempt.pending_currentness[1]
                 candidate = _RetainedBinding(facts, target, resolution, state, currentness)
                 if attempt.binding is not None and attempt.binding != candidate:
@@ -354,5 +361,7 @@ class ProjectionEmbeddingPlanBindings:
             attempt.pending_currentness = None
 
 
-_PLANNING_SELECTOR_PROGRAMS = tuple((name, vars(ProjectionEmbeddingPlanBindings)[name])
-    for name in ("planning_selection", "_active_attempt"))
+_PLANNING_SELECTOR_PROGRAMS = tuple(
+    (name, vars(ProjectionEmbeddingPlanBindings)[name])
+    for name in ("planning_selection", "_active_attempt")
+)

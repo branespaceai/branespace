@@ -38,30 +38,44 @@ def read_agent_relation_events(connection, targets, *, dialect, decode):
     try:
         if any(str(UUID(identity)) != identity for identity in identities):
             raise ValueError
-    except (ValueError, TypeError, AttributeError):
+    except ValueError, TypeError, AttributeError:
         identities = None
-    bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else lambda name: f"%({name})s"
+    bind = (
+        (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else lambda name: f"%({name})s"
+    )
     found = {}
-    batches = (None,) if identities is None else tuple(
-        identities[offset:offset + 100] for offset in range(0, len(identities), 100)
+    batches = (
+        (None,)
+        if identities is None
+        else tuple(identities[offset : offset + 100] for offset in range(0, len(identities), 100))
     )
     for batch in batches:
         after = 0
         while True:
             values = {"agent_relation_family": family, "agent_relation_after": after}
-            predicate = "e.event_type='kernel.relation.created' AND e.sequence>" + bind("agent_relation_after")
+            predicate = "e.event_type='kernel.relation.created' AND e.sequence>" + bind(
+                "agent_relation_after"
+            )
             if batch is None:
-                family_match = _correlation("relation_type", bind("agent_relation_family"), dialect, family)
+                family_match = _correlation(
+                    "relation_type", bind("agent_relation_family"), dialect, family
+                )
                 predicate += " AND " + family_match.replace("payload_json", "e.payload_json")
             else:
                 values.pop("agent_relation_family")
             if batch is not None:
                 keys = {f"agent_target_{i}": identity for i, identity in enumerate((*batch, "?"))}
                 values.update(keys)
-                predicate += (" AND e.sequence IN (SELECT event_sequence FROM agent_relation_targets "
-                              "WHERE target_id IN (")
+                predicate += (
+                    " AND e.sequence IN (SELECT event_sequence FROM agent_relation_targets "
+                    "WHERE target_id IN ("
+                )
                 predicate += ",".join(bind(name) for name in keys) + "))"
-            sql = "SELECT " + ("TOP (256) " if dialect == "sqlserver" else "") + "e.* FROM events e WHERE "
+            sql = (
+                "SELECT "
+                + ("TOP (256) " if dialect == "sqlserver" else "")
+                + "e.* FROM events e WHERE "
+            )
             sql += predicate + " ORDER BY e.sequence"
             if dialect == "oracle":
                 sql += " FETCH FIRST 256 ROWS ONLY"
@@ -94,8 +108,9 @@ def _correlation(field, parameter, dialect, content=None):
     # SQL Server's padding and Oracle's typed JSON_EXISTS comparison.
     native = import_module(f"branespace.data_layer.{dialect}.substrate.events")
     placeholder = ":" + field if dialect == "oracle" else f"%({field})s"
-    predicate = (native._correlation(field, content) if dialect == "oracle"
-                 else native._correlation(field))
+    predicate = (
+        native._correlation(field, content) if dialect == "oracle" else native._correlation(field)
+    )
     return predicate.replace(placeholder, parameter)
 
 

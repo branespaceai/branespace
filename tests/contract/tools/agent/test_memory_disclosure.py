@@ -364,16 +364,27 @@ class MemoryDisclosureTests(unittest.TestCase):
         binding, evidence = _pair(active=True)
         validate = sequential_session_metadata._validated_run_binding_object
         for derive, digest in (
-            (lambda: sequential_function_tool_context_egress_scope(binding),
-             "sha256:891bfe3e2928f1f805d787d3df81a29250c7c02f26fe4df079c7923a65ec80ad"),
-            (lambda: sequential_function_tool_context_egress_scope_v4(binding),
-             "sha256:0c6b2b0c955f2526f1ac36e5fe356d2ea7e90e124fe19ee4f5432f3d81a072eb"),
-            (lambda: _scope((binding, evidence)),
-             "sha256:b321fa960955e40ca37f7fc78575001cd1337f9ff0d6fd8fe443f788b2df2a04"),
+            (
+                lambda: sequential_function_tool_context_egress_scope(binding),
+                "sha256:891bfe3e2928f1f805d787d3df81a29250c7c02f26fe4df079c7923a65ec80ad",
+            ),
+            (
+                lambda: sequential_function_tool_context_egress_scope_v4(binding),
+                "sha256:0c6b2b0c955f2526f1ac36e5fe356d2ea7e90e124fe19ee4f5432f3d81a072eb",
+            ),
+            (
+                lambda: _scope((binding, evidence)),
+                "sha256:b321fa960955e40ca37f7fc78575001cd1337f9ff0d6fd8fe443f788b2df2a04",
+            ),
         ):
-            with self.subTest(digest=digest), patch.object(
-                sequential_session_metadata, "_validated_run_binding_object", wraps=validate,
-            ) as checked:
+            with (
+                self.subTest(digest=digest),
+                patch.object(
+                    sequential_session_metadata,
+                    "_validated_run_binding_object",
+                    wraps=validate,
+                ) as checked,
+            ):
                 self.assertEqual(derive().digest, digest)
                 checked.assert_called_once_with(binding.payload)
 
@@ -386,12 +397,22 @@ class MemoryDisclosureTests(unittest.TestCase):
         ):
             self.assertEqual(FunctionToolContextEgressAuthorityScope(scope.payload), scope)
             for change in (
-                {"history_disclosure": {"class": "completed_conversation_text_and_selected_artifacts"}},
-                {"selection_contract": dict(scope.payload["selection_contract"])
-                 | {"schema_id": "conversation.turn.context_selection.v1"}},
-                {"selection_contract": dict(scope.payload["selection_contract"]) | {"digest": OTHER}},
+                {
+                    "history_disclosure": {
+                        "class": "completed_conversation_text_and_selected_artifacts"
+                    }
+                },
+                {
+                    "selection_contract": dict(scope.payload["selection_contract"])
+                    | {"schema_id": "conversation.turn.context_selection.v1"}
+                },
+                {
+                    "selection_contract": dict(scope.payload["selection_contract"])
+                    | {"digest": OTHER}
+                },
             ):
-                with self.subTest(schema=scope.schema_id, change=change), self.assertRaises(
-                    AgentToolContractValidationError
+                with (
+                    self.subTest(schema=scope.schema_id, change=change),
+                    self.assertRaises(AgentToolContractValidationError),
                 ):
                     FunctionToolContextEgressAuthorityScope(dict(scope.payload) | change)

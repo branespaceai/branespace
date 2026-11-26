@@ -289,7 +289,9 @@ class ConversationModelTurnTests(unittest.TestCase):
                 ExitStack() as resources,
             ):
                 app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-                storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
+                storage = resources.enter_context(
+                    select_core_storage(app_home)
+                ).conversation_storage()
                 plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
                 grant_scoped_model_infer(app_home, model_id="deterministic.echo")
                 seed = create_text_message(

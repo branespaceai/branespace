@@ -219,9 +219,13 @@ def _generation_metadata(events, publication, *, has_legacy_units=None, window=N
         )
     # A modern publication cannot also claim a conflicting legacy unit graph.
     if has_legacy_units is None:
-        has_legacy_units = bool(events.list_events_by_type(
-            event_types=(CONTEXT_UNIT_RECORDED,), operation_id=publication.payload["operation_id"], limit=1,
-        ))
+        has_legacy_units = bool(
+            events.list_events_by_type(
+                event_types=(CONTEXT_UNIT_RECORDED,),
+                operation_id=publication.payload["operation_id"],
+                limit=1,
+            )
+        )
     if has_legacy_units:
         raise ContextBudgetError("context generation has competing unit representations")
     return generation_rows(publication, window=window)
@@ -378,7 +382,10 @@ def require_recorded_generation_use(
         links = () if acquired.link is None else (acquired.link,)
     else:
         links = relations.list_relations_for_target_by_types(
-            target_type="event", target_id=terminal_id, relation_types=(GENERATION_MODEL_INPUT,), limit=2,
+            target_type="event",
+            target_id=terminal_id,
+            relation_types=(GENERATION_MODEL_INPUT,),
+            limit=2,
         )
     if not links:
         return False
@@ -393,22 +400,34 @@ def require_recorded_generation_use(
         != RelationParticipant("model_invocation", RelationTargetType.EVENT, terminal_id, 2)
     ):
         raise ContextBudgetError("context generation input relation invalid")
-    generation = acquired.generation if grouped else branes.get_brane(link.participants[0].target_id)
+    generation = (
+        acquired.generation if grouped else branes.get_brane(link.participants[0].target_id)
+    )
     if generation is None or generation.id != link.participants[0].target_id:
         raise ContextBudgetError("context generation unavailable")
-    link_source, generation_source = ((acquired.link_source, acquired.generation_source) if grouped else
-                                     events.get_events((link.source_event_id, generation.source_event_id)))
+    link_source, generation_source = (
+        (acquired.link_source, acquired.generation_source)
+        if grouped
+        else events.get_events((link.source_event_id, generation.source_event_id))
+    )
     require_relation_fact(
-        link, link_source, relation_type=GENERATION_MODEL_INPUT, participants=link.participants,
+        link,
+        link_source,
+        relation_type=GENERATION_MODEL_INPUT,
+        participants=link.participants,
     )
     require_brane_fact(
         generation,
         generation_source,
         brane_type=CONTEXT_GENERATION_BRANE,
     )
-    uses = acquired.uses if grouped else events.list_events_by_type(
-        event_types=(CONTEXT_GENERATION_USED,),
-        invocation_id=terminal.payload["invocation_id"],
+    uses = (
+        acquired.uses
+        if grouped
+        else events.list_events_by_type(
+            event_types=(CONTEXT_GENERATION_USED,),
+            invocation_id=terminal.payload["invocation_id"],
+        )
     )
     if (
         len(uses) != 1
@@ -419,12 +438,19 @@ def require_recorded_generation_use(
     ):
         raise ContextBudgetError("context generation use fact invalid")
     operation_id = uses[0].payload["operation_id"]
-    lifecycle = acquired.lifecycle if grouped else events.list_events_by_type(
-        event_types=(CONTEXT_OPERATION_STARTED, CONTEXT_GENERATION_PUBLISHED),
-        operation_id=operation_id, limit=3,
+    lifecycle = (
+        acquired.lifecycle
+        if grouped
+        else events.list_events_by_type(
+            event_types=(CONTEXT_OPERATION_STARTED, CONTEXT_GENERATION_PUBLISHED),
+            operation_id=operation_id,
+            limit=3,
+        )
     )
     starts = tuple(event for event in lifecycle if event.event_type == CONTEXT_OPERATION_STARTED)
-    publications = tuple(event for event in lifecycle if event.event_type == CONTEXT_GENERATION_PUBLISHED)
+    publications = tuple(
+        event for event in lifecycle if event.event_type == CONTEXT_GENERATION_PUBLISHED
+    )
     if (
         len(starts) != 1
         or len(publications) != 1
@@ -437,7 +463,9 @@ def require_recorded_generation_use(
         raise ContextBudgetError("context generation conversation binding invalid")
     if "record" in publications[0].payload:
         rows = _generation_metadata(
-            events, publications[0], has_legacy_units=acquired.has_legacy_units if grouped else None,
+            events,
+            publications[0],
+            has_legacy_units=acquired.has_legacy_units if grouped else None,
             window=generation_window,
         )
         if publications[0].payload.get("conversation_id") != conversation_id:
@@ -463,7 +491,9 @@ def require_recorded_generation_use(
 def _require_private_owner(owner, identity, ownership, conversation, creation):
     from branespace.kernel.services.branes.identity_facts import require_brane_fact
 
-    if (identity is None or (identity.principal_id, identity.private_space_id)
+    if (
+        identity is None
+        or (identity.principal_id, identity.private_space_id)
         != (owner.principal.principal_id, owner.principal.private_space_id)
         or ownership is None
         or (

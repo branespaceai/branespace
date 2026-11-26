@@ -92,7 +92,9 @@ class MySQLPendingInputContractTests(PersonalPendingContract, SelectedMySQLFixtu
             prior = (None, session.events.head_sequence(), None, 0)
             for input_id in (*reversed(expected), expected[0]):
                 session.events.append(
-                    event_type=INPUT_EVENT, actor_id=None, source="fixture.input",
+                    event_type=INPUT_EVENT,
+                    actor_id=None,
+                    source="fixture.input",
                     payload={"input_id": input_id},
                 )
             self.assertEqual(

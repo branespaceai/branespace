@@ -67,7 +67,9 @@ class SelectedProjectionQueryController:
                     open_snapshot,
                     require_authority,
                     require_selected_authority,
-                    require_authority if require_entry_authority is None else require_entry_authority,
+                    require_authority
+                    if require_entry_authority is None
+                    else require_entry_authority,
                 )
             )
         ):
@@ -277,7 +279,8 @@ class _MessageQuerySnapshot:
             preserved = revision[0] == indexed
             if not preserved:
                 preserved = self.__session.relevance_messages.growth_preserves_messages(
-                    after_revision=indexed, minimum_revision=revision[0],
+                    after_revision=indexed,
+                    minimum_revision=revision[0],
                 )
                 if type(preserved) is not bool:
                     raise ProjectionStorageUnavailable("Message growth proof is invalid.")

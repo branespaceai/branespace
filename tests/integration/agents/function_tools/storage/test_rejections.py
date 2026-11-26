@@ -251,12 +251,17 @@ class SelectedRejectionContract(fixture.SelectedModelFixture):
 
         @contextmanager
         def replace_store(owner, operation):
-            with write(owner, operation) as phase, patch.object(phase.session, "tool_rejections", foreign):
+            with (
+                write(owner, operation) as phase,
+                patch.object(phase.session, "tool_rejections", foreign),
+            ):
                 changed.append(operation)
                 yield phase
 
-        with (patch.object(RunStorage, "write", replace_store),
-              self.assertRaises(TransactionScopeError)):
+        with (
+            patch.object(RunStorage, "write", replace_store),
+            self.assertRaises(TransactionScopeError),
+        ):
             self.record()
         self.assertEqual(changed, ["tool_proposal_rejection"])
         self.assertEqual(self.receipts(), ())
@@ -265,10 +270,16 @@ class SelectedRejectionContract(fixture.SelectedModelFixture):
     def test_foreign_writer_cannot_append_receipt(self):
         self.arrange_rejection()
         event = self.record()
-        with (self.reopen().session() as first, self.reopen().session() as other,
-              other.transaction() as scope, self.assertRaises(TransactionScopeError)):
+        with (
+            self.reopen().session() as first,
+            self.reopen().session() as other,
+            other.transaction() as scope,
+            self.assertRaises(TransactionScopeError),
+        ):
             first.tool_rejections.append(
-                scope=scope, payload=event.payload, expected_job_id=self.claim.job.id,
+                scope=scope,
+                payload=event.payload,
+                expected_job_id=self.claim.job.id,
                 expected_binding_digest=self.claim.binding.digest,
             )
         self.assertEqual(self.receipts(), (event,))
@@ -278,9 +289,11 @@ class SelectedRejectionContract(fixture.SelectedModelFixture):
         with self.reopen().session() as first, self.reopen().session() as other:
             store = first.tool_rejections
             for name in ("_events", "_runtime", "_approvals"):
-                with (self.subTest(participant=name),
-                      patch.object(store, name, getattr(other.tool_rejections, name)),
-                      self.assertRaises(ToolProposalRejectionPersistenceError)):
+                with (
+                    self.subTest(participant=name),
+                    patch.object(store, name, getattr(other.tool_rejections, name)),
+                    self.assertRaises(ToolProposalRejectionPersistenceError),
+                ):
                     store.list_for_run(self.claim.run.id)
         self.assertEqual(self.receipts(), ())
         self.assert_no_tool_effect()
@@ -294,14 +307,20 @@ class SelectedRejectionContract(fixture.SelectedModelFixture):
         def mutate(store, value, metadata):
             result = require(store, value, metadata)
             if not injected:
-                injected.append(store._events.append(
-                    event_type="fixture.unowned.rejection", actor_id=None,
-                    source="fixture", payload={},
-                ))
+                injected.append(
+                    store._events.append(
+                        event_type="fixture.unowned.rejection",
+                        actor_id=None,
+                        source="fixture",
+                        payload={},
+                    )
+                )
             return result
 
-        with (patch.object(store_type, "_require_source", mutate),
-              self.assertRaises(TransactionScopeError)):
+        with (
+            patch.object(store_type, "_require_source", mutate),
+            self.assertRaises(TransactionScopeError),
+        ):
             self.record()
         self.assertEqual(len(injected), 1)
         self.assertEqual(self.receipts(), ())
@@ -330,9 +349,11 @@ class SelectedRejectionContract(fixture.SelectedModelFixture):
                 caught.append(True)
                 return None
 
-        with (patch.object(store_type, "_read", fail_after_append),
-              patch.object(store_type, "append", swallow),
-              self.assertRaises(TransactionScopeError)):
+        with (
+            patch.object(store_type, "_read", fail_after_append),
+            patch.object(store_type, "append", swallow),
+            self.assertRaises(TransactionScopeError),
+        ):
             self.record()
         self.assertEqual((len(inserted), len(caught)), (1, 1))
         self.assertEqual(self.receipts(), ())
@@ -370,17 +391,20 @@ class SelectedRejectionContract(fixture.SelectedModelFixture):
         # Deliberately inject corrupt canonical history below the ordinary
         # resource projection validator; the rejection reader must still
         # see the reservation regardless of its source label.
-        with (self.reopen().session() as writer, writer.transaction(),
-              patch.object(import_module(type(writer.events).__module__),
-                           "project_resource_event")):
+        with (
+            self.reopen().session() as writer,
+            writer.transaction(),
+            patch.object(import_module(type(writer.events).__module__), "project_resource_event"),
+        ):
             writer.events.append(
                 event_type=TOOL_INVOCATION_RESERVED_EVENT,
                 source="fixture.foreign",
                 actor_id=None,
                 payload={"source_model_move_id": self.result.move.id},
             )
-        with self.assertRaisesRegex(ToolProposalRejectionPersistenceError,
-                                    "tool_rejection_source_invoked"):
+        with self.assertRaisesRegex(
+            ToolProposalRejectionPersistenceError, "tool_rejection_source_invoked"
+        ):
             self.record()
         self.assertEqual(self.receipts(), ())
         self.assert_no_tool_effect()
@@ -428,13 +452,21 @@ class SQLiteRejectionTests(SelectedRejectionContract, unittest.TestCase):
                 reader.tool_rejections.list_for_run(self.claim.run.id)
             finally:
                 connection.set_trace_callback(None)
-            queries = [query for query in statements if "json_extract(" in query
-                       and ("$.source_model_move_id" in query or "$.run_id" in query)]
+            queries = [
+                query
+                for query in statements
+                if "json_extract(" in query
+                and ("$.source_model_move_id" in query or "$.run_id" in query)
+            ]
             self.assertEqual(len(queries), 3)
-            ledger, = (query for query in queries if "$.run_id" in query)
+            (ledger,) = (query for query in queries if "$.run_id" in query)
             self.assertIn("LEFT JOIN jobs", ledger)
-            self.assertFalse(any(query.startswith("SELECT * FROM runs") or
-                                 query.startswith("SELECT * FROM jobs") for query in statements))
+            self.assertFalse(
+                any(
+                    query.startswith("SELECT * FROM runs") or query.startswith("SELECT * FROM jobs")
+                    for query in statements
+                )
+            )
             for query in queries:
                 plan = repr(
                     [tuple(row) for row in connection.execute("EXPLAIN QUERY PLAN " + query)]
@@ -500,12 +532,16 @@ class MySQLRejectionTests(_NativeRejectionFixture, SelectedRejectionContract, My
     fixture_type = MySQLRestoreFixture
 
 
-class OracleRejectionTests(_NativeRejectionFixture, SelectedRejectionContract, OracleRestoreFixture):
+class OracleRejectionTests(
+    _NativeRejectionFixture, SelectedRejectionContract, OracleRestoreFixture
+):
     fixture_type = OracleRestoreFixture
 
 
 class SQLServerRejectionTests(
-    _NativeRejectionFixture, SelectedRejectionContract, SQLServerRestoreFixture,
+    _NativeRejectionFixture,
+    SelectedRejectionContract,
+    SQLServerRestoreFixture,
 ):
     fixture_type = SQLServerRestoreFixture
 

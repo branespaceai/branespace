@@ -93,7 +93,8 @@ def require_saved_ceremony_inputs(*, inputs, operation, approval, pending):
         raise OAuthDiscoveryReviewUnavailable
     try:
         require_saved_parent_values(
-            registration=inputs.registration, selection=inputs.selection,
+            registration=inputs.registration,
+            selection=inputs.selection,
             endpoint_projection=inputs.origin.oauth_endpoint_projection,
             metadata_adapter=facets[0].descriptor,
             adapter_activated_manifest_digest=facets[0].activated_manifest_digest,
@@ -104,51 +105,87 @@ def require_saved_ceremony_inputs(*, inputs, operation, approval, pending):
             network_policy_digest=PUBLIC_METADATA_POLICY_DIGEST,
             token_policy_digest=PUBLIC_TOKEN_POLICY_DIGEST,
             bearer_response_guard_digest=BEARER_RESPONSE_GUARD_DIGEST,
-            operation=operation, approval=approval, pending=pending,
+            operation=operation,
+            approval=approval,
+            pending=pending,
         )
-    except (TypeError, ValueError, KeyError):
+    except TypeError, ValueError, KeyError:
         raise OAuthDiscoveryReviewUnavailable from None
 
 
 def prepare_refresh_environment(
-    *, inputs, approval, activation_facts, runtime_cursor, runtime_history,
-    publication_plugin_ids, refresh_provider, refresh_caller,
+    *,
+    inputs,
+    approval,
+    activation_facts,
+    runtime_cursor,
+    runtime_history,
+    publication_plugin_ids,
+    refresh_provider,
+    refresh_caller,
 ):
     """Detach exact expected values; each closed writer still proves currentness."""
     return OAuthRefreshEnvironment(
         **_source_environment_values(
-            inputs=inputs, approval=approval, activation_facts=activation_facts,
-            runtime_cursor=runtime_cursor, runtime_history=runtime_history,
+            inputs=inputs,
+            approval=approval,
+            activation_facts=activation_facts,
+            runtime_cursor=runtime_cursor,
+            runtime_history=runtime_history,
             publication_plugin_ids=publication_plugin_ids,
         ),
-        refresh_provider=refresh_provider, refresh_caller=refresh_caller,
+        refresh_provider=refresh_provider,
+        refresh_caller=refresh_caller,
     )
 
 
 def prepare_source_environment(
-    *, inputs, approval, activation_facts, runtime_cursor, runtime_history,
-    publication_plugin_ids, caller_plugin_id,
+    *,
+    inputs,
+    approval,
+    activation_facts,
+    runtime_cursor,
+    runtime_history,
+    publication_plugin_ids,
+    caller_plugin_id,
 ):
     """Detach the source and caller expectations for the fixed direct command."""
     if type(caller_plugin_id) is not str or not caller_plugin_id:
         raise OAuthDiscoveryReviewUnavailable
-    return OAuthSourceEnvironment(**_source_environment_values(
-        inputs=inputs, approval=approval, activation_facts=activation_facts,
-        runtime_cursor=runtime_cursor, runtime_history=runtime_history,
-        publication_plugin_ids=publication_plugin_ids, caller_plugin_id=caller_plugin_id,
-    ))
+    return OAuthSourceEnvironment(
+        **_source_environment_values(
+            inputs=inputs,
+            approval=approval,
+            activation_facts=activation_facts,
+            runtime_cursor=runtime_cursor,
+            runtime_history=runtime_history,
+            publication_plugin_ids=publication_plugin_ids,
+            caller_plugin_id=caller_plugin_id,
+        )
+    )
 
 
 def _source_environment_values(
-    *, inputs, approval, activation_facts, runtime_cursor, runtime_history,
-    publication_plugin_ids, caller_plugin_id=None,
+    *,
+    inputs,
+    approval,
+    activation_facts,
+    runtime_cursor,
+    runtime_history,
+    publication_plugin_ids,
+    caller_plugin_id=None,
 ):
     from branespace.kernel.domain.tools.remote.sources import CustomRemoteSource
 
-    if type(inputs) is not OAuthDiscoverySourceInputs or type(approval) is not OAuthCeremonyApproval:
+    if (
+        type(inputs) is not OAuthDiscoverySourceInputs
+        or type(approval) is not OAuthCeremonyApproval
+    ):
         raise OAuthDiscoveryReviewUnavailable
     choice = approval.payload["parents"]["adapter_choice"]
-    facets = tuple(f for f in inputs.adapter_options if f.descriptor.digest == choice["descriptor_digest"])
+    facets = tuple(
+        f for f in inputs.adapter_options if f.descriptor.digest == choice["descriptor_digest"]
+    )
     if len(facets) != 1:
         raise OAuthDiscoveryReviewUnavailable
     facet, origin = facets[0], inputs.origin
@@ -160,19 +197,26 @@ def _source_environment_values(
     if provenance["origin_class"] == "plugin_declaration":
         owners.add(provenance["declaring_plugin_id"])
     if origin.consumer_class == "typed_capability":
-        owners.update((
-            origin.consumer_binding["provider_plugin_id"],
-            origin.consumer_binding["contract_steward_plugin_id"],
-        ))
+        owners.update(
+            (
+                origin.consumer_binding["provider_plugin_id"],
+                origin.consumer_binding["contract_steward_plugin_id"],
+            )
+        )
     return dict(
-        registration=inputs.registration, selection=inputs.selection,
-        endpoint_projection=origin.oauth_endpoint_projection, metadata_adapter=facet.descriptor,
+        registration=inputs.registration,
+        selection=inputs.selection,
+        endpoint_projection=origin.oauth_endpoint_projection,
+        metadata_adapter=facet.descriptor,
         adapter_activated_manifest_digest=facet.activated_manifest_digest,
         adapter_runtime_artifact_revision=facet.runtime_artifact_revision,
         source_coordinates=refresh_source_coordinates(source),
-        activation_coordinates=refresh_activation_coordinates(activation_facts, tuple(sorted(owners))),
+        activation_coordinates=refresh_activation_coordinates(
+            activation_facts, tuple(sorted(owners))
+        ),
         publication_plugin_ids=publication_plugin_ids,
-        runtime_cursor=runtime_cursor, runtime_history=runtime_history,
+        runtime_cursor=runtime_cursor,
+        runtime_history=runtime_history,
         network_policy_digest=PUBLIC_METADATA_POLICY_DIGEST,
         token_policy_digest=PUBLIC_TOKEN_POLICY_DIGEST,
         bearer_response_guard_digest=BEARER_RESPONSE_GUARD_DIGEST,

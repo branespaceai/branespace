@@ -125,7 +125,9 @@ def require_consumed_consent(storage, consent, packet, *, plan_presenter_expiry)
         raise ValueError("The original command approval could not be confirmed.")
 
 
-def append_command_consent(storage, scope, packet, *, presenter, source=None, target_kind=REQUEST_TARGET):
+def append_command_consent(
+    storage, scope, packet, *, presenter, source=None, target_kind=REQUEST_TARGET
+):
     plan = packet.plan.payload
     return storage.events.append_in_current_transaction(
         scope=scope,
@@ -139,7 +141,11 @@ def append_command_consent(storage, scope, packet, *, presenter, source=None, ta
             "approval_plan_commitment": packet.approval_plan_commitment,
             "presenter_session_id": presenter.presenter_session_id,
             "decision": "remember" if source is None else "reuse",
-            **({"target_kind": FOLDER_TARGET} if target_kind == FOLDER_TARGET or source and source.folder else {}),
+            **(
+                {"target_kind": FOLDER_TARGET}
+                if target_kind == FOLDER_TARGET or source and source.folder
+                else {}
+            ),
             "source_event_id": None if source is None else source.event.id,
         },
     )

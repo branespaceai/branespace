@@ -155,11 +155,16 @@ def invocation_query_part(session, plugin_ids, *, bind, dialect):
     )
     from branespace.data_layer.transactions.observations import native_readers_match
 
-    if (not catalog_program_current() or type(plugin_ids) is not tuple
-            or not 0 < len(plugin_ids) <= _MAX_PLUGINS or any(type(key) is not str for key in plugin_ids)):
+    if (
+        not catalog_program_current()
+        or type(plugin_ids) is not tuple
+        or not 0 < len(plugin_ids) <= _MAX_PLUGINS
+        or any(type(key) is not str for key in plugin_ids)
+    ):
         return None
     readers, bindings = _adapter(dialect)._ACTIVATION_READERS
-    if (not native_readers_match((session.lifecycle,), readers, session._connection)
-            or not provenance_readers_match(bindings)):
+    if not native_readers_match(
+        (session.lifecycle,), readers, session._connection
+    ) or not provenance_readers_match(bindings):
         return None
     return query_parts(plugin_ids, bind=bind, dialect=dialect)

@@ -39,8 +39,11 @@ def require_physical_mutation_profile(connection, destination):
     # must be protected from runtime writes but are not part of the data clock.
     managed = {"managed_namespace_history", "managed_migration_steps"}
     all_tables = {item["table_name"] for item in records}
-    require_runtime_privileges(connection, destination,
-        protected_tables=(*CORE_PROTECTED_TABLES, *sorted(all_tables & managed)))
+    require_runtime_privileges(
+        connection,
+        destination,
+        protected_tables=(*CORE_PROTECTED_TABLES, *sorted(all_tables & managed)),
+    )
     tables, verified = all_tables - managed, set()
     for item in records:
         if item["table_name"] in managed:
@@ -52,12 +55,26 @@ def require_physical_mutation_profile(connection, destination):
         trigger = record.pop("tgname")
         if type(record["prosrc"]) is str:
             record["prosrc"] = record["prosrc"].strip()
-        if (table in verified or trigger not in (TRIGGER_NAME, table + "_c") or record != {
-            "tgtype": 30, "tgenabled": "O", "tgnargs": 0, "tgargs": b"", "tgqual": None,
-            "proname": FUNCTION_NAME, "pronargs": 0, "trigger_function": True,
-            "prosecdef": True, "proconfig": ["search_path=pg_catalog"], "prosrc": body,
-            "lanname": "plpgsql", "same_namespace": True,
-        }):
+        if (
+            table in verified
+            or trigger not in (TRIGGER_NAME, table + "_c")
+            or record
+            != {
+                "tgtype": 30,
+                "tgenabled": "O",
+                "tgnargs": 0,
+                "tgargs": b"",
+                "tgqual": None,
+                "proname": FUNCTION_NAME,
+                "pronargs": 0,
+                "trigger_function": True,
+                "prosecdef": True,
+                "proconfig": ["search_path=pg_catalog"],
+                "prosrc": body,
+                "lanname": "plpgsql",
+                "same_namespace": True,
+            }
+        ):
             raise TransactionScopeError("PostgreSQL committed-change trigger profile differs.")
         verified.add(table)
     if not tables or tables != verified:
@@ -121,8 +138,10 @@ def revision_query_parts():
             "NULL::integer AS record_position FROM committed_change_input"
         ],
         ["committed_clock.revision AS committed_change_revision"],
-        [f"LEFT JOIN {CLOCK_TABLE} committed_clock "
-         "ON k.record_role='committed_change' AND committed_clock.singleton=1"],
+        [
+            f"LEFT JOIN {CLOCK_TABLE} committed_clock "
+            "ON k.record_role='committed_change' AND committed_clock.singleton=1"
+        ],
         {},
     )
 

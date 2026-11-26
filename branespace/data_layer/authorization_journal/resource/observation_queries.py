@@ -122,8 +122,11 @@ def _resource_parts(invocation_id, binding_digest, *, bind, dialect):
     )
     rejected = _bounded(
         "SELECT binding_digest FROM oauth_recipient_rejections WHERE binding_digest="
-        + (bind("resource_binding") if binding_digest is not None
-           else "(SELECT binding_digest FROM resource_input_roots)"),
+        + (
+            bind("resource_binding")
+            if binding_digest is not None
+            else "(SELECT binding_digest FROM resource_input_roots)"
+        ),
         1,
         dialect,
     )

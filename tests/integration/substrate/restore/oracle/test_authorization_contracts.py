@@ -57,7 +57,6 @@ class OracleCeremonyStoreContractTests(CeremonyStoreContract, _OracleAuthorizati
         native_fixture_execute(session, "DELETE FROM relations WHERE id = ?", (relation_id,))
 
 
-
 # Run the same mounted consent, callback, publication and ambiguous-outcome
 # scenarios as SQLite/PostgreSQL against each explicitly provisioned fixture.
 class OracleDiscoveryWriterTests(DiscoveryWriterContract, _OracleAuthorizationFixture):
@@ -72,7 +71,8 @@ class OracleDiscoveryWriterTests(DiscoveryWriterContract, _OracleAuthorizationFi
         original = discovery.open_oauth_metadata_discovery
         for renewal in range(3):
             with patch.object(
-                discovery, "open_oauth_metadata_discovery",
+                discovery,
+                "open_oauth_metadata_discovery",
                 side_effect=lambda renewal=renewal, **kw: original(
                     **(kw | {"replace_existing": renewal > 0})
                 ),
@@ -84,8 +84,10 @@ class OracleDiscoveryWriterTests(DiscoveryWriterContract, _OracleAuthorizationFi
         # hidden by the direct per-subject prefix or by the current head.
         with self.reopen().session() as session, session.transaction():
             session.events.append(
-                event_type="fixture.foreign_subject", source="kernel.connection_authorizations.oauth",
-                actor_id=None, payload={
+                event_type="fixture.foreign_subject",
+                source="kernel.connection_authorizations.oauth",
+                actor_id=None,
+                payload={
                     "subject_id": operation_id,
                     "operation_id": operation_id,
                     "authorization_id": str(uuid4()),
@@ -93,7 +95,8 @@ class OracleDiscoveryWriterTests(DiscoveryWriterContract, _OracleAuthorizationFi
             )
         with (
             self.assertRaises(AuthorizationCeremonyUnavailable),
-            self.reopen().session(readonly=True) as session, session.read_snapshot(),
+            self.reopen().session(readonly=True) as session,
+            session.read_snapshot(),
         ):
             session.authorization_ceremony_store(
                 require_parents_current=lambda *_: self.fail("readback attempted authority"),
@@ -904,8 +907,10 @@ class OracleRetainedOwnerTests(selected_fixture.OracleRestoreFixture):
                 measured = reads[start:]
                 self.assertEqual(len(measured), 8)
                 return tuple(
-                    {key: sum(item[key] for item in group)
-                     for key in ("logical_reads", "cpu_centiseconds")}
+                    {
+                        key: sum(item[key] for item in group)
+                        for key in ("logical_reads", "cpu_centiseconds")
+                    }
                     for group in (measured[:1], measured[1:2], measured[2:5], measured[5:8])
                 )
 

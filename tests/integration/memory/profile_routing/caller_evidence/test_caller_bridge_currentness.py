@@ -34,8 +34,11 @@ from tests.support.memory.profiles.profile_scoped_callers import (
 def _runtime_reads(outer):
     captured = getattr(outer, type(outer).__name__ + "__evidence")
     source = getattr(captured, "source_preparation", None)
-    target = (discover_source_plugins.__code__ if source is None
-              else source.publication._state.reader.read.__func__.__code__)
+    target = (
+        discover_source_plugins.__code__
+        if source is None
+        else source.publication._state.reader.read.__func__.__code__
+    )
     previous = sys.getprofile()
     calls = []
 
@@ -153,7 +156,8 @@ class CallerBridgeCurrentnessTests(unittest.TestCase):
             # Loaded publications are pinned; a normal lifecycle change must
             # invalidate the next observation, without rescanning source files.
             disable_plugin(
-                home=captured.app_home, plugin_source_roots=captured.source_roots,
+                home=captured.app_home,
+                plugin_source_roots=captured.source_roots,
                 plugin_id=captured.agent.activation.plugin_id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
@@ -162,7 +166,9 @@ class CallerBridgeCurrentnessTests(unittest.TestCase):
                     read()
         else:
             manifest = next(
-                path for root in captured.source_roots for path in root.glob("*/plugin.json")
+                path
+                for root in captured.source_roots
+                for path in root.glob("*/plugin.json")
                 if json.loads(path.read_text())["id"] == captured.agent.activation.plugin_id
             )
             before = manifest.read_bytes()

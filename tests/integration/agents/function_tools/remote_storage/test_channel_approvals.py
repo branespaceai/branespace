@@ -334,9 +334,16 @@ class SQLiteChannelApprovalTests(SelectedChannelApprovalContract, unittest.TestC
 
         self.arrange_channel()
         storage = self.run_storage
-        owners = tuple(self.enterContext(PreparationObservations(
-            provider=storage.provider, history=storage.history, require_local=lambda: None,
-        )) for _ in range(2))
+        owners = tuple(
+            self.enterContext(
+                PreparationObservations(
+                    provider=storage.provider,
+                    history=storage.history,
+                    require_local=lambda: None,
+                )
+            )
+            for _ in range(2)
+        )
         self.enterContext(storage.observe_prompt(owners[0]))
         self.enterContext(patch.object(self.gate, "_prompt_observations", owners[0]))
         self.enterContext(patch.object(self.gate, "_history_observations", owners[1]))
@@ -345,10 +352,16 @@ class SQLiteChannelApprovalTests(SelectedChannelApprovalContract, unittest.TestC
 
         def warmed_refresh():
             result = refresh()
-            with (storage.provider.phase_session(readonly=True, expected_history=storage.history) as native,
-                  native.admitted_read() as (session, _)):
+            with (
+                storage.provider.phase_session(
+                    readonly=True, expected_history=storage.history
+                ) as native,
+                native.admitted_read() as (session, _),
+            ):
                 for owner, domain in zip(owners, ("catalog", "history"), strict=True):
-                    owner.read_in_session(session, domain, session.connections.list_records, dependency=domain)
+                    owner.read_in_session(
+                        session, domain, session.connections.list_records, dependency=domain
+                    )
                     self.assertTrue(owner._prompt_answers)
             return result
 
@@ -360,8 +373,10 @@ class SQLiteChannelApprovalTests(SelectedChannelApprovalContract, unittest.TestC
             entered.append(True)
             raise RemoteChannelUnavailable("fixture_no_human_reply")
 
-        with (patch.object(self.owner, "_refresh", warmed_refresh),
-              patch.object(self.remote, "present", present)):
+        with (
+            patch.object(self.owner, "_refresh", warmed_refresh),
+            patch.object(self.remote, "present", present),
+        ):
             result = self.owner.decide_from_remote_channel()
         self.assertEqual(entered, [True])
         self.assertEqual(result.observation.payload["diagnostic_code"], "presenter_unavailable")

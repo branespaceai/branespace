@@ -65,9 +65,13 @@ class SQLiteConnectionOwner:
         self._bound = None
         self._changed = False
         self._physical_revisions = {}
-        self._owner = ConnectionOwner(binding=self._binding, opener=self._open,
-            storage_identity=expected_identity or getattr(expected_revision, "identity", None)
-            or getattr(expected_history, "identity", None))
+        self._owner = ConnectionOwner(
+            binding=self._binding,
+            opener=self._open,
+            storage_identity=expected_identity
+            or getattr(expected_revision, "identity", None)
+            or getattr(expected_history, "identity", None),
+        )
         self.fact_retention = self._owner.fact_retention
         self.changes = self._owner.changes
         self._owner._physical_profile_owner = self
@@ -145,13 +149,21 @@ class SQLiteConnectionOwner:
                 with sqlite_read_snapshot(connection):
                     schema_revision = None
                     if _head(connection, "sqlite")["complete"] == 1:
-                        observation = read_current_admission(connection, expected_identity=self._pins[0],
-                            expected_revision=self._pins[1], expected_history=self._pins[2])
+                        observation = read_current_admission(
+                            connection,
+                            expected_identity=self._pins[0],
+                            expected_revision=self._pins[1],
+                            expected_history=self._pins[2],
+                        )
                         if not change_tracking_eligible(connection):
-                            raise CoreStorageUnavailable("SQLite committed-change structure is unavailable.")
+                            raise CoreStorageUnavailable(
+                                "SQLite committed-change structure is unavailable."
+                            )
                         schema_revision = observation.schema_revision
                 if generation != self.changes.structure_generation:
-                    raise CoreStorageUnavailable("SQLite structure changed while opening a transport.")
+                    raise CoreStorageUnavailable(
+                        "SQLite structure changed while opening a transport."
+                    )
                 self._physical_revisions[id(connection)] = connection, generation, schema_revision
             connection.set_authorizer(_deny)
             yield connection
@@ -165,11 +177,18 @@ class SQLiteConnectionOwner:
         connection._require_live()
         native = connection._lease.connection
         profile = self._physical_revisions.get(id(native))
-        if (profile is None or profile[0] is not native
-                or profile[1] != self.changes.structure_generation or profile[2] is None or profile[2] != revision):
+        if (
+            profile is None
+            or profile[0] is not native
+            or profile[1] != self.changes.structure_generation
+            or profile[2] is None
+            or profile[2] != revision
+        ):
             connection._lease.discard()
             self.changes.invalidate_structure()
-            raise TransactionScopeError("SQLite structural admission changed; reopen the physical connection.")
+            raise TransactionScopeError(
+                "SQLite structural admission changed; reopen the physical connection."
+            )
 
     def connection(
         self,
@@ -198,8 +217,12 @@ class SQLiteConnectionOwner:
         )
 
     def _closed_write_connection(self, *, wait_for_locks, retirement):
-        return self._connection(wait_for_locks=wait_for_locks, retirement=retirement,
-            closed_read=False, closed_write=True)
+        return self._connection(
+            wait_for_locks=wait_for_locks,
+            retirement=retirement,
+            closed_read=False,
+            closed_write=True,
+        )
 
     @contextmanager
     def _connection(
@@ -224,8 +247,9 @@ class SQLiteConnectionOwner:
         if type(timeout) is not int or not 0 <= timeout <= DATABASE_BUSY_TIMEOUT_MS:
             raise ValueError("database busy timeout is invalid")
         with self._owner.lease(
-            _SQLiteConnectionProfile(readonly, confirmation, timeout, closed_read,
-                timeout if closed_write else None),
+            _SQLiteConnectionProfile(
+                readonly, confirmation, timeout, closed_read, timeout if closed_write else None
+            ),
             readonly=readonly,
             confirmation=confirmation,
             nonblocking=not wait_for_locks,
@@ -256,8 +280,12 @@ class SQLiteConnectionOwner:
             def authorize(action, first, second, database, source):
                 if not active or get_ident() != thread or action in _DDL:
                     return sqlite3.SQLITE_DENY
-                if (action == sqlite3.SQLITE_PRAGMA and isinstance(first, str)
-                        and first.lower() == "busy_timeout" and second is not None):
+                if (
+                    action == sqlite3.SQLITE_PRAGMA
+                    and isinstance(first, str)
+                    and first.lower() == "busy_timeout"
+                    and second is not None
+                ):
                     facade._invalidate_writer_settings()
                 if closed_read and action in (
                     sqlite3.SQLITE_PRAGMA,

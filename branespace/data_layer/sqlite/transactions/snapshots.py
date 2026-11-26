@@ -81,10 +81,16 @@ def _admitted_writer(transactions, *, defer_unstarted, entry_clock=None):
     """Defer only contention proven to have occurred before writer admission."""
     with ExitStack() as lifetime:
         try:
-            with (defer_unstarted_write(transactions._connection) if defer_unstarted else nullcontext()):
+            with (
+                defer_unstarted_write(transactions._connection)
+                if defer_unstarted
+                else nullcontext()
+            ):
                 transactions._pending_entry_clock = entry_clock
                 try:
-                    scope = lifetime.enter_context(transactions.transaction(defer_unstarted=defer_unstarted))
+                    scope = lifetime.enter_context(
+                        transactions.transaction(defer_unstarted=defer_unstarted)
+                    )
                 finally:
                     transactions._pending_entry_clock = None
         except SQLiteWriteAdmissionBusy as error:
@@ -130,9 +136,11 @@ def sqlite_observation_phase(session, acquire, confirm, *, writer=False, defer_u
         or transactions._storage_phase is not None
         or connection.in_transaction
         or type(writer) is not bool
-        or type(defer_unstarted) is not bool or (defer_unstarted and not writer)
+        or type(defer_unstarted) is not bool
+        or (defer_unstarted and not writer)
         or not callable(acquire)
-        or (writer or confirm is not None) and not callable(confirm)
+        or (writer or confirm is not None)
+        and not callable(confirm)
     ):
         raise TransactionScopeError("Storage observation requires a fresh owned phase.")
     session._require_read_participants()
@@ -163,7 +171,11 @@ def sqlite_observation_phase(session, acquire, confirm, *, writer=False, defer_u
     if not writer and session._idle_proof is not None:
         session._idle_proof.begin_snapshot()
     try:
-        entry_clock = (visit_clock_program(session) if writer and native_visit_reader(acquire, session) else None)
+        entry_clock = (
+            visit_clock_program(session)
+            if writer and native_visit_reader(acquire, session)
+            else None
+        )
         boundary = (
             _admitted_writer(transactions, defer_unstarted=defer_unstarted, entry_clock=entry_clock)
             if writer
@@ -171,8 +183,13 @@ def sqlite_observation_phase(session, acquire, confirm, *, writer=False, defer_u
         )
         with boundary as scope:
             initial = witness()
-            with _read_acquisition_scope(session, scope=scope, witness=witness, initial=initial,
-                                         active=lambda: connection.in_transaction):
+            with _read_acquisition_scope(
+                session,
+                scope=scope,
+                witness=witness,
+                initial=initial,
+                active=lambda: connection.in_transaction,
+            ):
                 observation, facts = acquire(scope)
                 require_observation(observation, **expected)
                 if witness() != initial:
@@ -189,7 +206,12 @@ def sqlite_observation_phase(session, acquire, confirm, *, writer=False, defer_u
             if writer and phase._entry_visit is observation:
                 phase._receipt_reader = acquire.__self__
             interval = getattr(transactions, "_prompt_write_interval", None)
-            if writer and phase._entry_visit is observation and interval is not None and interval.entry_pending:
+            if (
+                writer
+                and phase._entry_visit is observation
+                and interval is not None
+                and interval.entry_pending
+            ):
                 interval.accept_admission_clock(observation.visit_clock)
             transactions._storage_phase = phase
             session._preparation_snapshot_active = not writer

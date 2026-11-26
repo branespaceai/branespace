@@ -66,13 +66,21 @@ def record_observation(home, observation, *, storage_provider, expected_history=
     except Exception as error:
         reference = None
         for item in observation.evidence:
-            candidate = (item.target_id if item.target_type.value == "object"
-                         else f"{item.target_type.value}:{item.target_id}")
+            candidate = (
+                item.target_id
+                if item.target_type.value == "object"
+                else f"{item.target_type.value}:{item.target_id}"
+            )
             reference = _report_reference(candidate)
             if reference is not None:
                 break
-        report_publication_failure(home, error, stage="observation", report_digest=observation.receipt_id,
-                                   report_reference=reference)
+        report_publication_failure(
+            home,
+            error,
+            stage="observation",
+            report_digest=observation.receipt_id,
+            report_reference=reference,
+        )
         return None
 
 
@@ -143,18 +151,32 @@ def report_publication_failure(home, error, *, stage, report_digest=None, report
     diagnostics = ("unavailable", "unavailable", "unavailable")
     with suppress(Exception):
         diagnostics = failure_evidence(error)
-    mark_reporting_unavailable(home, stage=stage, report_digest=report_digest, diagnostics=diagnostics,
-                               report_reference=report_reference)
+    mark_reporting_unavailable(
+        home,
+        stage=stage,
+        report_digest=report_digest,
+        diagnostics=diagnostics,
+        report_reference=report_reference,
+    )
     with suppress(Exception):
         logging.getLogger(__name__).warning(
             "operational_reporting_failure stage=%s report=%s exception_families=%s "
-            "host_sites=%s database_errors=%s", stage, report_digest or "unavailable", *diagnostics,
+            "host_sites=%s database_errors=%s",
+            stage,
+            report_digest or "unavailable",
+            *diagnostics,
         )
 
 
-def mark_reporting_unavailable(home, *, storage_provider=None, stage="unknown",
-                               report_digest=None, diagnostics=("unavailable", "unavailable", "unavailable"),
-                               report_reference=None):
+def mark_reporting_unavailable(
+    home,
+    *,
+    storage_provider=None,
+    stage="unknown",
+    report_digest=None,
+    diagnostics=("unavailable", "unavailable", "unavailable"),
+    report_reference=None,
+):
     import logging
 
     from branespace.data_layer.sqlite.operational_failures.reporting_health import (
@@ -164,8 +186,13 @@ def mark_reporting_unavailable(home, *, storage_provider=None, stage="unknown",
     # This negative local marker is separate custody from either selected Core
     # database. Failure never opens or creates a fallback SQLite authority.
     try:
-        mark(home, stage=stage, report_digest=report_digest, diagnostics=diagnostics,
-             report_reference=report_reference)
+        mark(
+            home,
+            stage=stage,
+            report_digest=report_digest,
+            diagnostics=diagnostics,
+            report_reference=report_reference,
+        )
     except OSError:
         # No storage guarantee is possible when both the ledger and local
         # completeness marker are unwritable. Never expose the exception/path.

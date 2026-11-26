@@ -152,7 +152,10 @@ class RememberedToolApproval:
     def __post_init__(self):
         try:
             value = bounded_json_value(self.payload, maximum_bytes=16_384)
-            group = isinstance(value, Mapping) and value.get("schema_id") == REQUEST_CONNECTION_APPROVAL_SCHEMA
+            group = (
+                isinstance(value, Mapping)
+                and value.get("schema_id") == REQUEST_CONNECTION_APPROVAL_SCHEMA
+            )
             if (
                 not isinstance(value, Mapping)
                 or set(value)
@@ -208,7 +211,11 @@ class RememberedToolApproval:
                 or source.payload["schema_id"] != TOOL_OPERATION_APPROVAL_SCHEMA_ID
                 or source.payload["state"] != "approved"
                 or value["schema_id"]
-                not in (standing_schema, REQUEST_REMEMBERED_TOOL_APPROVAL_SCHEMA, REQUEST_CONNECTION_APPROVAL_SCHEMA)
+                not in (
+                    standing_schema,
+                    REQUEST_REMEMBERED_TOOL_APPROVAL_SCHEMA,
+                    REQUEST_CONNECTION_APPROVAL_SCHEMA,
+                )
                 or source.payload["source_class"] not in ("typed_capability", "remote_mcp")
                 or typed
                 and (

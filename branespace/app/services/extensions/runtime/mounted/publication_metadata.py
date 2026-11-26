@@ -93,20 +93,27 @@ def matches_validated_metadata(witness, value):
     if isinstance(value, Enum):
         return matches_validated_metadata(expected, value.value)
     if kind in (dict, MappingProxyType):
-        return len(value) == len(expected) and all(type(key) is str for key in value) and all(
-            key in value and matches_validated_metadata(item, value[key])
-            for key, item in expected
+        return (
+            len(value) == len(expected)
+            and all(type(key) is str for key in value)
+            and all(
+                key in value and matches_validated_metadata(item, value[key])
+                for key, item in expected
+            )
         )
     if kind in (tuple, FrozenJsonArray):
         values = object.__getattribute__(value, "_values") if kind is FrozenJsonArray else value
-        return type(values) is tuple and len(values) == len(expected) and all(
-            matches_validated_metadata(item, actual)
-            for item, actual in zip(expected, values, strict=True)
+        return (
+            type(values) is tuple
+            and len(values) == len(expected)
+            and all(
+                matches_validated_metadata(item, actual)
+                for item, actual in zip(expected, values, strict=True)
+            )
         )
     if kind is frozenset:
         return len(value) == len(expected) and all(
-            any(matches_validated_metadata(item, actual) for item in expected)
-            for actual in value
+            any(matches_validated_metadata(item, actual) for item in expected) for actual in value
         )
     return all(
         matches_validated_metadata(item, object.__getattribute__(value, name))
@@ -132,7 +139,9 @@ def _copy_validated_metadata(value):
     if is_dataclass(value) and not isinstance(value, type):
         copied = object.__new__(type(value))
         for item in fields(value):
-            object.__setattr__(copied, item.name, _copy_validated_metadata(getattr(value, item.name)))
+            object.__setattr__(
+                copied, item.name, _copy_validated_metadata(getattr(value, item.name))
+            )
         if type(value) is PluginManifest:
             # The immutable witness is independent of either detached DTO graph.
             manifest_contract_digest(value)
@@ -176,8 +185,9 @@ def _private_metadata_guard(value):
             if item.value is not None and type(item.value) not in (str, int, bool, float):
                 return None
         elif is_dataclass(item) and not isinstance(item, type):
-            attributes = tuple((field.name, object.__getattribute__(item, field.name))
-                               for field in fields(item))
+            attributes = tuple(
+                (field.name, object.__getattribute__(item, field.name)) for field in fields(item)
+            )
         else:
             return None
         records.append((item, kind, attributes))
@@ -193,10 +203,16 @@ def _private_metadata_unchanged(guard):
     if guard is None:
         return False
     records, mappings, roots, witness = guard
-    return owned_mapping_bindings_unchanged(mappings) and owned_json_unchanged(witness, roots) and all(
-        type(item) is kind and all(object.__getattribute__(item, name) is original
-                                  for name, original in attributes)
-        for item, kind, attributes in records
+    return (
+        owned_mapping_bindings_unchanged(mappings)
+        and owned_json_unchanged(witness, roots)
+        and all(
+            type(item) is kind
+            and all(
+                object.__getattribute__(item, name) is original for name, original in attributes
+            )
+            for item, kind, attributes in records
+        )
     )
 
 
@@ -213,18 +229,27 @@ class PreparedMetadataWitness:
         guard = _private_metadata_guard(value)
         # Capture bindings before comparing: a mutation between comparison and
         # capture must not become the accepted baseline for subsequent reads.
-        self._guard = guard if (
-            guard is not None and matcher(witness, value) and _private_metadata_unchanged(guard)
-        ) else None
+        self._guard = (
+            guard
+            if (
+                guard is not None and matcher(witness, value) and _private_metadata_unchanged(guard)
+            )
+            else None
+        )
 
     def matches(self, witness, value, *, matcher):
         same = value is self._value or (
-            type(value) is tuple and type(self._value) is tuple
+            type(value) is tuple
+            and type(self._value) is tuple
             and len(value) == len(self._value)
             and all(left is right for left, right in zip(value, self._value, strict=True))
         )
-        if (witness is not self._witness or matcher is not self._matcher or not same
-                or matches_validated_metadata is not self._matcher):
+        if (
+            witness is not self._witness
+            or matcher is not self._matcher
+            or not same
+            or matches_validated_metadata is not self._matcher
+        ):
             return matcher(witness, value)
         if _private_metadata_unchanged(self._guard):
             return True
@@ -246,13 +271,23 @@ class _PublicationManifests:
     def host_inputs(self, publication):
         """Private host graphs: guard mutable fields, fully compare replacements."""
         with self._lock:
-            key = (publication.source_records, publication.source_errors,
-                   publication.source_conflicts, publication.activation_candidates)
+            key = (
+                publication.source_records,
+                publication.source_errors,
+                publication.source_conflicts,
+                publication.activation_candidates,
+            )
             if self._host_inputs is None or self._host_inputs[0] != key:
                 private = _private_materializers_original(self, publication)
-                value = (publication.source_discovery(), publication.materialize_activation_candidates())
-                guard = (_private_metadata_guard(value)
-                         if private and _private_materializers_original(self, publication) else None)
+                value = (
+                    publication.source_discovery(),
+                    publication.materialize_activation_candidates(),
+                )
+                guard = (
+                    _private_metadata_guard(value)
+                    if private and _private_materializers_original(self, publication)
+                    else None
+                )
                 self._host_inputs = key, value, capture_validated_metadata(value), guard
             _, value, witness, guard = self._host_inputs
             if not _private_metadata_unchanged(guard):
@@ -276,13 +311,17 @@ class _PublicationManifests:
         with self._lock:
             if self._source is None or self._source[0] != records:
                 parsed = tuple(
-                    SourcePluginRecord(root, path, PluginManifest.from_source_mapping(json.loads(value)))
+                    SourcePluginRecord(
+                        root, path, PluginManifest.from_source_mapping(json.loads(value))
+                    )
                     for root, path, value in records
                 )
                 self._source = records, parsed
             parsed = self._source[1]
-        selected = parsed if plugin_ids is None else tuple(
-            item for item in parsed if item.manifest.id in plugin_ids
+        selected = (
+            parsed
+            if plugin_ids is None
+            else tuple(item for item in parsed if item.manifest.id in plugin_ids)
         )
         return _copy_validated_metadata(selected)
 
@@ -291,20 +330,28 @@ class _PublicationManifests:
             if self._activation is None or self._activation[0] != candidates:
                 parsed = tuple(
                     ActivationManifestCandidate(
-                        plugin_id, path,
+                        plugin_id,
+                        path,
                         None if value is None else PluginManifest.from_mapping(json.loads(value)),
-                        error, missing,
+                        error,
+                        missing,
                     )
                     for plugin_id, path, value, error, missing in candidates
                 )
                 self._activation = candidates, parsed
             parsed = self._activation[1]
         selected = tuple(
-            item for item in parsed
+            item
+            for item in parsed
             if (plugin_ids is None or item.plugin_id in plugin_ids)
-            and (connection_type_id is None or item.manifest is not None and any(
-                declaration.id == connection_type_id for declaration in item.manifest.connection_types
-            ))
+            and (
+                connection_type_id is None
+                or item.manifest is not None
+                and any(
+                    declaration.id == connection_type_id
+                    for declaration in item.manifest.connection_types
+                )
+            )
         )
         return _copy_validated_metadata(selected)
 
@@ -327,7 +374,10 @@ class RuntimePublicationMetadata:
     )
     activation_event_ids: tuple[tuple[str, str], ...] = ()
     _manifests: _PublicationManifests = field(
-        default_factory=_PublicationManifests, init=False, repr=False, compare=False,
+        default_factory=_PublicationManifests,
+        init=False,
+        repr=False,
+        compare=False,
     )
 
     def model_fact_discovery(self):
@@ -346,7 +396,10 @@ class RuntimePublicationMetadata:
         )
 
     def materialize_activation_candidates(
-        self, *, plugin_ids=None, connection_type_id=None,
+        self,
+        *,
+        plugin_ids=None,
+        connection_type_id=None,
     ) -> tuple[ActivationManifestCandidate, ...]:
         """Select before copying, including every declarer of an exact connection type.
 
@@ -354,7 +407,9 @@ class RuntimePublicationMetadata:
         Duplicate declarations remain visible to the contract owner.
         """
         return self._manifests.activations(
-            self.activation_candidates, plugin_ids, connection_type_id,
+            self.activation_candidates,
+            plugin_ids,
+            connection_type_id,
         )
 
 
@@ -362,20 +417,30 @@ _PRIVATE_INPUT_MATERIALIZERS = (
     (_PublicationManifests, "sources", _PublicationManifests.sources),
     (_PublicationManifests, "activations", _PublicationManifests.activations),
     (RuntimePublicationMetadata, "source_discovery", RuntimePublicationMetadata.source_discovery),
-    (RuntimePublicationMetadata, "materialize_activation_candidates",
-     RuntimePublicationMetadata.materialize_activation_candidates),
+    (
+        RuntimePublicationMetadata,
+        "materialize_activation_candidates",
+        RuntimePublicationMetadata.materialize_activation_candidates,
+    ),
 )
 _PRIVATE_INPUT_COPIER = _copy_validated_metadata
 
 
 def _private_materializers_original(owner, publication):
-    return (type(owner) is _PublicationManifests and type(publication) is RuntimePublicationMetadata
-            and _copy_validated_metadata is _PRIVATE_INPUT_COPIER
-            and all(vars(kind).get(name) is original
-                    for kind, name, original in _PRIVATE_INPUT_MATERIALIZERS)
-            and all(getattr(getattr(instance, name), "__func__", None) is original
-                    for kind, name, original in _PRIVATE_INPUT_MATERIALIZERS
-                    for instance in (owner if kind is _PublicationManifests else publication,)))
+    return (
+        type(owner) is _PublicationManifests
+        and type(publication) is RuntimePublicationMetadata
+        and _copy_validated_metadata is _PRIVATE_INPUT_COPIER
+        and all(
+            vars(kind).get(name) is original
+            for kind, name, original in _PRIVATE_INPUT_MATERIALIZERS
+        )
+        and all(
+            getattr(getattr(instance, name), "__func__", None) is original
+            for kind, name, original in _PRIVATE_INPUT_MATERIALIZERS
+            for instance in (owner if kind is _PublicationManifests else publication,)
+        )
+    )
 
 
 def capture_runtime_publication_metadata(

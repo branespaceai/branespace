@@ -89,7 +89,9 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
             self.assertIn(clause, local)
         register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
         self.assertIn("owner-approved 2026-10-17 record-storage amendment", register)
-        self.assertIn("No feature SQL, runtime DDL, JSON/EAV fallback or new online exception", register)
+        self.assertIn(
+            "No feature SQL, runtime DDL, JSON/EAV fallback or new online exception", register
+        )
         for number in ("013", "150", "154", "175"):
             self.assertNotIn("Normative companion:", markdown_section(records[number], "Status"))
 

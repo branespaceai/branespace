@@ -244,7 +244,10 @@ class RelevanceHostProjectionPlanner:
             source_corpus_id=coordinate.source_corpus_id,
             source_plugin_id=source.source_plugin_id,
         )
-        if build is not None and build.lifecycle_state is RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN:
+        if (
+            build is not None
+            and build.lifecycle_state is RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN
+        ):
             from .contracts import RelevanceFrozenProjectionObserved
 
             raise RelevanceFrozenProjectionObserved(build.job_id)

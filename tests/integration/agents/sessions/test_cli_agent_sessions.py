@@ -579,10 +579,16 @@ class CliContextualFunctionToolSessionTests(LocalCliTestCase):
                 changed.append(identity)
 
         with (
-            patch.object(_BoundFunctionToolModel, "_require_current_boundary",
-                         _BoundFunctionToolModel._require_closed_current_boundary),
-            patch.object(SelectedFunctionToolCurrentness, "_require_participant_callbacks",
-                         remove_after_callback),
+            patch.object(
+                _BoundFunctionToolModel,
+                "_require_current_boundary",
+                _BoundFunctionToolModel._require_closed_current_boundary,
+            ),
+            patch.object(
+                SelectedFunctionToolCurrentness,
+                "_require_participant_callbacks",
+                remove_after_callback,
+            ),
         ):
             (code, out, error), calls = self.exercise()
         self.assertEqual(code, 1, (out, error))
@@ -614,7 +620,9 @@ class CliContextualFunctionToolSessionTests(LocalCliTestCase):
 
         with (
             patch.object(_BoundFunctionToolModel, "_require_current_boundary", boundary),
-            patch.object(SelectedFunctionToolCurrentness, "_require_participant_callbacks", replace_binding),
+            patch.object(
+                SelectedFunctionToolCurrentness, "_require_participant_callbacks", replace_binding
+            ),
         ):
             (code, out, error), calls = self.exercise()
         self.assertEqual(code, 1, (out, error))

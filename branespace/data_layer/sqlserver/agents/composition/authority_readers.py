@@ -13,7 +13,9 @@ class SessionAuthorityReaders:
         history = self.require_observed_history(self._expected_history)
         if history.history_id != history.identity.history_id:
             raise CoreStorageUnavailable("Restored browser authority is not admitted.")
-        return _verified_binding_by_column(self._connection, self.transactions, "binding_id", binding_id)
+        return _verified_binding_by_column(
+            self._connection, self.transactions, "binding_id", binding_id
+        )
 
     def oauth_resource_reader(self):
         from branespace.data_layer.authorization_journal.phase.components import components

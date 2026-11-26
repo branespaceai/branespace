@@ -483,7 +483,9 @@ def _read_in_child(destination, digest, result):
 
 class ProcessDestinationTests(unittest.TestCase):
     @unittest.skipUnless(
-        all(importlib.util.find_spec(name) for name in ("psycopg", "oracledb", "pymysql", "pyodbc")),
+        all(
+            importlib.util.find_spec(name) for name in ("psycopg", "oracledb", "pymysql", "pyodbc")
+        ),
         "requires native driver fixtures",
     )
     def test_every_native_destination_keeps_only_a_temporary_reference(self):
@@ -493,8 +495,10 @@ class ProcessDestinationTests(unittest.TestCase):
         from branespace.data_layer.sqlserver.database.connection import SQLServerDestination
 
         secret = secrets.token_urlsafe(24)
+
         def password():
             return secret
+
         destinations = (
             PostgreSQLDestination("127.0.0.1", 5432, "fixture", "fixture", "fixture", password),
             OracleDestination("127.0.0.1", 1522, "FREEPDB1", "FIXTURE", "FIXTURE", password),
@@ -509,8 +513,10 @@ class ProcessDestinationTests(unittest.TestCase):
                 with process_destination(original) as destination:
                     self.assertNotIn(secret.encode(), pickle.dumps(destination))
                     self.assertEqual(replace(destination, password=original.password), original)
-                    child = process.Process(target=_read_in_child,
-                        args=(destination, sha256(secret.encode()).hexdigest(), results))
+                    child = process.Process(
+                        target=_read_in_child,
+                        args=(destination, sha256(secret.encode()).hexdigest(), results),
+                    )
                     child.start()
                 child.join(10)
                 if child.is_alive():
@@ -520,16 +526,24 @@ class ProcessDestinationTests(unittest.TestCase):
                 self.assertEqual(child.exitcode, 0)
                 self.assertIs(results.get(timeout=5), True)
                 results.close()
-                self.assertEqual({key for key in os.environ
-                    if key.startswith("BRANESPACE_TEST_CHILD_PASSWORD_")}, before)
+                self.assertEqual(
+                    {
+                        key
+                        for key in os.environ
+                        if key.startswith("BRANESPACE_TEST_CHILD_PASSWORD_")
+                    },
+                    before,
+                )
 
     @unittest.skipUnless(importlib.util.find_spec("pymysql"), "requires the MySQL driver fixture")
     def test_exception_retires_the_parent_reference(self):
         from branespace.data_layer.mysql.database.connection import MySQLDestination
 
         destination = MySQLDestination("127.0.0.1", 3306, "fixture", "fixture", lambda: "unused")
-        with (self.assertRaisesRegex(RuntimeError, "fixture"),
-              process_destination(destination) as forwarded):
+        with (
+            self.assertRaisesRegex(RuntimeError, "fixture"),
+            process_destination(destination) as forwarded,
+        ):
             reference = forwarded.password.args[0]
             raise RuntimeError("fixture")
         self.assertNotIn(reference, os.environ)

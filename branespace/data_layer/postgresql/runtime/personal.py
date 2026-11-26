@@ -219,7 +219,9 @@ class PostgreSQLPersonalCoreBackup:
                 _require_personal_namespace(connection)
                 transactions = PostgreSQLUnitOfWork(connection)
                 with transactions.transaction() as scope:
-                    require_selected_revision(connection, self._revision, migrations=self._migrations)
+                    require_selected_revision(
+                        connection, self._revision, migrations=self._migrations
+                    )
                     require_maintenance_privileges(connection, self._runtime)
                     return PostgreSQLHistoryStore(connection, transactions).enroll_anchor(
                         enrollment, scope=scope

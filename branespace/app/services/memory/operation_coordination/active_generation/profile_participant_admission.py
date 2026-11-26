@@ -487,7 +487,9 @@ def _admit_memory_recall_profile_participant(
                 evidence=evidence,
             )
             embedding_currentness = ()
-        _current_memory_profile_runtime_evidence(fence, provider_currentness, host_observations=fence.host_observations)
+        _current_memory_profile_runtime_evidence(
+            fence, provider_currentness, host_observations=fence.host_observations
+        )
         return _MemoryProfileLaneAdmission(
             lane=lane,
             selection=selection,
@@ -579,7 +581,9 @@ def _admit_memory_observe_profile_participant(
                 require_resolver_absent=False,
             )
             embedding_currentness = ()
-        _current_memory_profile_runtime_evidence(fence, provider_currentness, host_observations=fence.host_observations)
+        _current_memory_profile_runtime_evidence(
+            fence, provider_currentness, host_observations=fence.host_observations
+        )
         return _MemoryProfileLaneAdmission(
             lane=lane,
             selection=selection,
@@ -648,8 +652,11 @@ def _resolve_memory_profile_lane_currentness(
         host_observations=fence.host_observations,
     )
     published = provider_currentness._published
-    with (nullcontext(None) if fence.host_observations is None
-          else fence.host_observations.host_runtime((None if published is None else published[0],))) as observed:
+    with (
+        nullcontext(None)
+        if fence.host_observations is None
+        else fence.host_observations.host_runtime((None if published is None else published[0],))
+    ) as observed:
         retention_currentness = (
             None
             if retention_inference is None
@@ -678,7 +685,9 @@ def _seal_memory_profile_admitted_lanes_without_callbacks(
     read_settings = False
     for admission in admissions:
         participant = _require_memory_profile_lane_matches_sealed_selection(admission)
-        read_settings |= participant.selection.dependency.desired_embedding_settings_revision is not None
+        read_settings |= (
+            participant.selection.dependency.desired_embedding_settings_revision is not None
+        )
         published = admission.provider_currentness._published
         publications.append(None if published is None else published[0])
         publications.extend(seal._route._publication for seal in admission.embedding_currentness)
@@ -686,11 +695,16 @@ def _seal_memory_profile_admitted_lanes_without_callbacks(
     # their admitted database read; neither grants a later provider callback.
     with fence.host_read(publications, read_settings=read_settings) as (session, observation):
         _validate_memory_profile_admitted_lanes(
-            fence=fence, admissions=admissions, runtime_observation=observation, storage_session=session,
+            fence=fence,
+            admissions=admissions,
+            runtime_observation=observation,
+            storage_session=session,
         )
 
 
-def _validate_memory_profile_admitted_lanes(*, fence, admissions, runtime_observation, storage_session=None):
+def _validate_memory_profile_admitted_lanes(
+    *, fence, admissions, runtime_observation, storage_session=None
+):
     discovery = discover_source_plugins(fence.plugin_source_roots) if admissions else None
     for admission in admissions:
         participant = _require_memory_profile_lane_matches_sealed_selection(admission)
@@ -731,7 +745,9 @@ def _validate_memory_profile_admitted_lanes(*, fence, admissions, runtime_observ
         fence.revalidate(runtime_observation=runtime_observation)
 
 
-def _inspect_profile_lane_authority(self, *, custody, ordinal, storage_session=None, transaction_scope=None):
+def _inspect_profile_lane_authority(
+    self, *, custody, ordinal, storage_session=None, transaction_scope=None
+):
     """One closed acquisition owns this lane's runtime and exact grant facts."""
     from branespace.app.services.memory.operation_coordination.plans.participant_read import (
         _MemoryParticipantRead,
@@ -745,7 +761,9 @@ def _inspect_profile_lane_authority(self, *, custody, ordinal, storage_session=N
         raise _pin_unavailable()
     plan = self._profile_plan_metadata_snapshot()
     participant = _require_memory_profile_lane_admission_custody_current(
-        admission=custody.admission, custody=custody, plan_snapshot=plan,
+        admission=custody.admission,
+        custody=custody,
+        plan_snapshot=plan,
     )
     metadata = participant if plan is None else plan._participant(participant)._materialize()
     caller = self._VolatileMemoryProfilePlanCoordinationCapsule__caller_activation
@@ -759,25 +777,39 @@ def _inspect_profile_lane_authority(self, *, custody, ordinal, storage_session=N
         home=self._VolatileMemoryProfilePlanCoordinationCapsule__app_home,
         roots=self._VolatileMemoryProfilePlanCoordinationCapsule__plugin_source_roots,
         runtime=self._VolatileMemoryProfilePlanCoordinationCapsule__runtime,
-        original=metadata, participant=metadata, provider=admission.provider_currentness,
-        retention=admission.retention_currentness, publication=None if published is None else published[0],
+        original=metadata,
+        participant=metadata,
+        provider=admission.provider_currentness,
+        retention=admission.retention_currentness,
+        publication=None if published is None else published[0],
     )
-    reader.embedding = admission.embedding_currentness[0] if admission.embedding_currentness else None
+    reader.embedding = (
+        admission.embedding_currentness[0] if admission.embedding_currentness else None
+    )
 
     def validate(session=None, *, runtime_observation=None, settings_observation=None):
         self._validate_profile_lane_runtime_currentness_after_static(
-            custody=custody, ordinal=ordinal, runtime_observation=runtime_observation,
-            storage_session=session, settings_observation=settings_observation,
+            custody=custody,
+            ordinal=ordinal,
+            runtime_observation=runtime_observation,
+            storage_session=session,
+            settings_observation=settings_observation,
         )
 
     if storage_session is None:
         if transaction_scope is not None:
             raise _pin_unavailable()
         result = reader.inspect(
-            metadata, home=reader.home, roots=reader.roots, runtime=reader.runtime, validate=validate,
+            metadata,
+            home=reader.home,
+            roots=reader.roots,
+            runtime=reader.runtime,
+            validate=validate,
         )
     else:
-        result = reader.inspect_in_session(storage_session, scope=transaction_scope, validate=validate)
+        result = reader.inspect_in_session(
+            storage_session, scope=transaction_scope, validate=validate
+        )
     self._validate_static_custody()
     return result
 
@@ -793,7 +825,10 @@ def _profile_embedding_inputs(lane, identity, *, outer_in_session):
 
     capsule, owner, seal, ordinal = identity
     custody = capsule._profile_lane_admission_custody(
-        prepared_owner=owner, lane_custody=lane, participant_seal=seal, ordinal=ordinal,
+        prepared_owner=owner,
+        lane_custody=lane,
+        participant_seal=seal,
+        ordinal=ordinal,
     )
     seals = custody.admission.embedding_currentness
     if len(seals) != 1 or not callable(outer_in_session):
@@ -809,8 +844,12 @@ def _profile_embedding_inputs(lane, identity, *, outer_in_session):
             return state
         return lane._revalidate_claimed_semantic_currentness(
             _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-            prepared_owner=owner, app_home=home, plugin_source_roots=roots,
-            mounted_runtime=mounted, storage_session=session, transaction_scope=scope,
+            prepared_owner=owner,
+            app_home=home,
+            plugin_source_roots=roots,
+            mounted_runtime=mounted,
+            storage_session=session,
+            transaction_scope=scope,
         )
 
     return _EmbeddingOperationInputs(home, roots, runtime, seals[0], inspect)

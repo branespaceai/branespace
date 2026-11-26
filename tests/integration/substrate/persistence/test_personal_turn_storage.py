@@ -164,10 +164,14 @@ class PersonalTurnContract:
     def test_claim_restart_recovery_and_history_use_exact_canonical_facts(self):
         first, still_queued = self.create(), self.create()
         with self.storage.session() as session, session.transaction() as scope:
-            self.assertEqual(session.personal_turns.queued_for_claim(**self.args(scope)), (first, True))
+            self.assertEqual(
+                session.personal_turns.queued_for_claim(**self.args(scope)), (first, True)
+            )
         running = self.claim(first)
         with self.storage.session() as session, session.transaction() as scope:
-            self.assertEqual(session.personal_turns.queued_for_claim(**self.args(scope)), (still_queued, False))
+            self.assertEqual(
+                session.personal_turns.queued_for_claim(**self.args(scope)), (still_queued, False)
+            )
             self.assertEqual(
                 session.personal_turns.list_running(limit=100, **self.args(scope)), (running,)
             )
@@ -289,9 +293,7 @@ class PersonalTurnContract:
             with self.assertRaises(AgentSessionTurnValidationError):
                 session.personal_turns.get(turn.turn_id, **self.args())
             with self.assertRaises(AgentSessionTurnValidationError):
-                session.personal_turns.active_for_conversation(
-                    turn.conversation_id, **self.args()
-                )
+                session.personal_turns.active_for_conversation(turn.conversation_id, **self.args())
             self.assertIsNone(session.personal_turns.get(str(uuid4()), **self.args()))
 
     def assert_terminal_omission_rejected(
@@ -567,9 +569,7 @@ class PersonalTurnContract:
             with self.assertRaises(AgentSessionTurnValidationError):
                 session.personal_turns.next_queued(**self.args())
             with self.assertRaises(AgentSessionTurnValidationError):
-                session.personal_turns.active_for_conversation(
-                    turn.conversation_id, **self.args()
-                )
+                session.personal_turns.active_for_conversation(turn.conversation_id, **self.args())
 
     def test_bad_dispatch_generation_rolls_back_the_actual_claim(self):
         turn = self.create()
@@ -809,8 +809,11 @@ class PersonalTurnContract:
 
     def test_other_session_participant_is_not_accepted(self):
         # Reject the foreign participant and require the poisoned lease to fail cleanup.
-        with (self.assertRaises(TransactionScopeError),
-              self.storage.session() as first, self.storage.session() as other):
+        with (
+            self.assertRaises(TransactionScopeError),
+            self.storage.session() as first,
+            self.storage.session() as other,
+        ):
             first.personal_turns._identities = other.local_identity
             with self.assertRaises(TransactionScopeError):
                 first.personal_turns.next_queued(**self.args())
@@ -927,10 +930,16 @@ class SQLitePersonalTurnTests(PersonalTurnContract, unittest.TestCase):
             frontier, prior, page = admitted_worker_rows(personal)
             self.assertIsNotNone(frontier)
             self.assertEqual(len({row["selected_turn_id"] for row in page}), 4)
-            records = changed_worker_candidates(personal, self.principal, history, prior, dialect="sqlite")
+            records = changed_worker_candidates(
+                personal, self.principal, history, prior, dialect="sqlite"
+            )
             self.assertEqual({record.turn_id for record in records}, expected)
             current.session.events.append_in_current_transaction(
-                scope=current.scope, event_type="worker.test_change", source="test", actor_id=None, payload={},
+                scope=current.scope,
+                event_type="worker.test_change",
+                source="test",
+                actor_id=None,
+                payload={},
             )
             self.assertIsNone(admitted_worker_rows(personal))
 
@@ -944,12 +953,19 @@ class SQLitePersonalTurnTests(PersonalTurnContract, unittest.TestCase):
         self.assertFalse(self.storage.queued_turn_work_available())
         with self.storage.session() as session, session.transaction():
             session.events.append(
-                event_type="kernel.conversation.turn.cancelled", source="invalid.source",
-                actor_id="local.node.operator", payload=turn_event_payload({
-                    "turn_id": closed.turn_id, "conversation_id": closed.conversation_id,
-                    "previous_revision": 2, "reason_code": "operator_cancelled"}))
+                event_type="kernel.conversation.turn.cancelled",
+                source="invalid.source",
+                actor_id="local.node.operator",
+                payload=turn_event_payload(
+                    {
+                        "turn_id": closed.turn_id,
+                        "conversation_id": closed.conversation_id,
+                        "previous_revision": 2,
+                        "reason_code": "operator_cancelled",
+                    }
+                ),
+            )
         self.assertTrue(self.storage.queued_turn_work_available())
-
 
 
 class PostgreSQLPersonalTurnTests(PersonalTurnContract, restore_fixture.PostgreSQLRestoreFixture):

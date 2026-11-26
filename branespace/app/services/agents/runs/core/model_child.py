@@ -130,9 +130,11 @@ def execute_strict_model_child(
         return unavailable_attempt_result()
     try:
         publication = prepared.runtime_loading_result._publication_metadata
-        if (publication.storage_provider is not prepared._storage_provider
-                or intent_actor_id != context.caller_plugin_id
-                or (context_journal is None) != (prepared_context is None)):
+        if (
+            publication.storage_provider is not prepared._storage_provider
+            or intent_actor_id != context.caller_plugin_id
+            or (context_journal is None) != (prepared_context is None)
+        ):
             raise ValueError("Model child owner differs from its captured publication.")
         # Caller metadata is captured before opening storage. It confers no authority.
         payload = intent_payload_factory(child_invocation_id)
@@ -142,19 +144,35 @@ def execute_strict_model_child(
 
     with closing(storage):
         return _execute_owned_model_child(
-            prepared=prepared, context=context, intent_payload=payload, storage=storage,
-            pre_provider_revalidation=pre_provider_revalidation, activity_sink=activity_sink,
-            native_model_request=native_model_request, native_authority_guard=native_authority_guard,
+            prepared=prepared,
+            context=context,
+            intent_payload=payload,
+            storage=storage,
+            pre_provider_revalidation=pre_provider_revalidation,
+            activity_sink=activity_sink,
+            native_model_request=native_model_request,
+            native_authority_guard=native_authority_guard,
             reasoning_effort=reasoning_effort,
             connection_record_validator=connection_record_validator,
-            context_journal=context_journal, prepared_context=prepared_context,
+            context_journal=context_journal,
+            prepared_context=prepared_context,
         )
 
 
 def _execute_owned_model_child(
-    *, prepared, context, intent_payload, storage, pre_provider_revalidation,
-    activity_sink, native_model_request, native_authority_guard, reasoning_effort,
-    connection_record_validator, context_journal, prepared_context,
+    *,
+    prepared,
+    context,
+    intent_payload,
+    storage,
+    pre_provider_revalidation,
+    activity_sink,
+    native_model_request,
+    native_authority_guard,
+    reasoning_effort,
+    connection_record_validator,
+    context_journal,
+    prepared_context,
 ):
     child_invocation_id = context.invocation_id
     try:
@@ -163,19 +181,24 @@ def _execute_owned_model_child(
             if failure is not None:
                 return incomplete_attempt(failure, child_model_invocation_id=child_invocation_id)
             intent, started = append_model_start_in_current_transaction(
-                session=phase.session, scope=phase.scope, context=context, intent_payload=intent_payload,
+                session=phase.session,
+                scope=phase.scope,
+                context=context,
+                intent_payload=intent_payload,
             )
-    except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
+    except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
         return incomplete_attempt("outcome_unknown", child_model_invocation_id=child_invocation_id)
     except Exception:
         return incomplete_attempt("unavailable", child_model_invocation_id=child_invocation_id)
 
     model_activity_sink = None
     if activity_sink is not None:
+
         def emit_model_activity(kind: str, payload: Mapping[str, Any]) -> None:
             if kind != "output_text_delta":
                 raise ValueError("model provider activity is unsupported.")
             activity_sink(kind, payload)
+
         model_activity_sink = emit_model_activity
 
     def admit_provider():
@@ -203,42 +226,60 @@ def _execute_owned_model_child(
         )
     except Exception:
         return incomplete_attempt(
-            "unavailable", child_model_invocation_id=child_invocation_id,
-            intent_event=intent, started_event=started,
+            "unavailable",
+            child_model_invocation_id=child_invocation_id,
+            intent_event=intent,
+            started_event=started,
         )
     if result.invocation_state == "outcome_unknown":
         return incomplete_attempt(
-            "outcome_unknown", child_model_invocation_id=child_invocation_id,
-            intent_event=intent, started_event=started,
+            "outcome_unknown",
+            child_model_invocation_id=child_invocation_id,
+            intent_event=intent,
+            started_event=started,
         )
     if result.invocation_state not in {"succeeded", "provider_failed", "response_invalid"}:
         return incomplete_attempt(
             "authority_denied" if result.invocation_state == "admission_denied" else "unavailable",
-            child_model_invocation_id=child_invocation_id, intent_event=intent, started_event=started,
+            child_model_invocation_id=child_invocation_id,
+            intent_event=intent,
+            started_event=started,
         )
     try:
         with storage.write("single_model.settle") as phase:
             result, terminal, trace = append_model_terminal_and_trace_in_current_transaction(
-                session=phase.session, scope=phase.scope, context=context, result=result,
-                context_journal=context_journal, prepared_context=prepared_context,
+                session=phase.session,
+                scope=phase.scope,
+                context=context,
+                result=result,
+                context_journal=context_journal,
+                prepared_context=prepared_context,
             )
-    except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
+    except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
         return incomplete_attempt(
-            "outcome_unknown", child_model_invocation_id=child_invocation_id,
-            intent_event=intent, started_event=started,
+            "outcome_unknown",
+            child_model_invocation_id=child_invocation_id,
+            intent_event=intent,
+            started_event=started,
         )
     except Exception:
         return incomplete_attempt(
-            "provenance_invalid", child_model_invocation_id=child_invocation_id,
-            intent_event=intent, started_event=started,
+            "provenance_invalid",
+            child_model_invocation_id=child_invocation_id,
+            intent_event=intent,
+            started_event=started,
         )
     attempt_state = {"succeeded": "succeeded", "response_invalid": "response_invalid"}.get(
         result.invocation_state, "failed"
     )
     return AgentRunBoundModelAttemptResult(
-        attempt_state=attempt_state, provider_result=bound_provider_result(result, trace=trace),
-        child_model_invocation_id=child_invocation_id, intent_event=intent,
-        started_event=started, terminal_event=terminal, trace_event=trace,
+        attempt_state=attempt_state,
+        provider_result=bound_provider_result(result, trace=trace),
+        child_model_invocation_id=child_invocation_id,
+        intent_event=intent,
+        started_event=started,
+        terminal_event=terminal,
+        trace_event=trace,
     )
 
 
@@ -248,47 +289,80 @@ def revalidate_strict_model_prepared(prepared, *, storage_phase) -> str | None:
         storage_phase.require()
         request, runtime = prepared.request_envelope, prepared.runtime_loading_result
         decision = decide_capability_invocation_command(command_origin=request.command_origin)
-        if (not decision.allowed or prepared.preparation.command_allowed is not True
-                or request.command_name != decision.command_name
-                or prepared.preparation.command_origin != request.command_origin
-                or prepared.preparation.command_name != request.command_name
-                or prepared.preparation.caller_plugin_id != request.caller_plugin_id):
+        if (
+            not decision.allowed
+            or prepared.preparation.command_allowed is not True
+            or request.command_name != decision.command_name
+            or prepared.preparation.command_origin != request.command_origin
+            or prepared.preparation.command_name != request.command_name
+            or prepared.preparation.caller_plugin_id != request.caller_plugin_id
+        ):
             return "unavailable"
         context = model_invocation_context_from_prepared(prepared)
-        if context is None or runtime_admission_unavailable_reason(
-            runtime, caller_plugin_id=context.caller_plugin_id,
-        ) is not None:
+        if (
+            context is None
+            or runtime_admission_unavailable_reason(
+                runtime,
+                caller_plugin_id=context.caller_plugin_id,
+            )
+            is not None
+        ):
             return "unavailable"
-        if not runtime.active_capabilities.plugin_requires(context.caller_plugin_id, MODEL_INFER_CAPABILITY_NAME):
+        if not runtime.active_capabilities.plugin_requires(
+            context.caller_plugin_id, MODEL_INFER_CAPABILITY_NAME
+        ):
             return "unavailable"
         plan = plan_model_inference_provider_bindings(
-            active_capabilities=handler_ready_active_capabilities(runtime, capability_name=MODEL_INFER_CAPABILITY_NAME),
-            primary_provider_id=context.selected_provider_id, downstream_provider_id=None,
+            active_capabilities=handler_ready_active_capabilities(
+                runtime, capability_name=MODEL_INFER_CAPABILITY_NAME
+            ),
+            primary_provider_id=context.selected_provider_id,
+            downstream_provider_id=None,
             downstream_requirements=runtime.model_inference_downstream_requirements,
         )
         binding = model_inference_provider_binding_context_from_plan(plan)
-        if (binding is None or binding != prepared.operation_binding_context or binding.downstream_required
-                or request.selected_risk_class != RiskClass.HIGH.value
-                or request.capability_name != MODEL_INFER_CAPABILITY_NAME
-                or binding.primary.provider_plugin_id != context.selected_provider_plugin_id):
+        if (
+            binding is None
+            or binding != prepared.operation_binding_context
+            or binding.downstream_required
+            or request.selected_risk_class != RiskClass.HIGH.value
+            or request.capability_name != MODEL_INFER_CAPABILITY_NAME
+            or binding.primary.provider_plugin_id != context.selected_provider_plugin_id
+        ):
             return "unavailable"
-        request_type = (ModelInferenceRequest if context.request_schema_id == MODEL_INFER_REQUEST_SCHEMA_ID
-                        else ContextualModelInferenceRequest)
+        request_type = (
+            ModelInferenceRequest
+            if context.request_schema_id == MODEL_INFER_REQUEST_SCHEMA_ID
+            else ContextualModelInferenceRequest
+        )
         request_type.from_payload(request.payload)
         authority = ModelInferenceAuthorityScope.from_parts(
-            provider_id=context.selected_provider_id, provider_plugin_id=context.selected_provider_plugin_id,
-            provider_class=context.provider_class, model_id=context.selected_model_id,
-            data_egress_class=context.data_egress_class, connection_type_id=context.connection_type_id,
+            provider_id=context.selected_provider_id,
+            provider_plugin_id=context.selected_provider_plugin_id,
+            provider_class=context.provider_class,
+            model_id=context.selected_model_id,
+            data_egress_class=context.data_egress_class,
+            connection_type_id=context.connection_type_id,
         )
         (record,) = read_exact_model_inference_grant(
-            app_home=prepared.preparation.app_home, storage_provider=prepared._storage_provider,
+            app_home=prepared.preparation.app_home,
+            storage_provider=prepared._storage_provider,
             runtime_loading_result=runtime,
-            expected=ScopedPermissionGrant(context.caller_plugin_id, MODEL_INFER_CAPABILITY_NAME,
-                                           RiskClass.HIGH, authority.schema_id, authority.digest),
-            storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
+            expected=ScopedPermissionGrant(
+                context.caller_plugin_id,
+                MODEL_INFER_CAPABILITY_NAME,
+                RiskClass.HIGH,
+                authority.schema_id,
+                authority.digest,
+            ),
+            storage_session=storage_phase.session,
+            transaction_scope=storage_phase.scope,
         )
-        if (record is None or record.status is not ScopedPermissionGrantStatus.ACTIVE
-                or record.authority_scope != authority.payload):
+        if (
+            record is None
+            or record.status is not ScopedPermissionGrantStatus.ACTIVE
+            or record.authority_scope != authority.payload
+        ):
             return "authority_denied"
         storage_phase.require()
     except Exception:
@@ -299,7 +373,8 @@ def revalidate_strict_model_prepared(prepared, *, storage_phase) -> str | None:
 def _model_intent_payload(context, intent_payload):
     parser = (
         parse_agent_run_memory_aware_model_inference_intent_payload
-        if intent_payload.get("schema_id") == AGENT_RUN_MEMORY_AWARE_MODEL_INFERENCE_INTENT_SCHEMA_ID
+        if intent_payload.get("schema_id")
+        == AGENT_RUN_MEMORY_AWARE_MODEL_INFERENCE_INTENT_SCHEMA_ID
         else parse_agent_run_model_inference_intent_payload
     )
     payload = parser(intent_payload)
@@ -321,18 +396,28 @@ def _model_intent_payload(context, intent_payload):
 def append_model_start_in_current_transaction(*, session, scope, context, intent_payload):
     """The acknowledged intent and model start belong to the same pre-dispatch writer."""
     session.require_participants(scope)
-    started = dict(event_type=MODEL_INVOCATION_STARTED_EVENT_TYPE, source=MODEL_INVOCATION_EVENT_SOURCE,
-                   actor_id=context.caller_plugin_id, payload=_model_started_payload(context))
-    intent = dict(event_type=AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE, source=AGENT_RUN_EVENT_SOURCE,
-                  actor_id=context.caller_plugin_id, payload=_model_intent_payload(context, intent_payload))
+    started = dict(
+        event_type=MODEL_INVOCATION_STARTED_EVENT_TYPE,
+        source=MODEL_INVOCATION_EVENT_SOURCE,
+        actor_id=context.caller_plugin_id,
+        payload=_model_started_payload(context),
+    )
+    intent = dict(
+        event_type=AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
+        source=AGENT_RUN_EVENT_SOURCE,
+        actor_id=context.caller_plugin_id,
+        payload=_model_intent_payload(context, intent_payload),
+    )
     append = getattr(session, "append_single_model_start", None)
     if callable(append):
         result = append(intent, started, scope=scope)
         if result is not NotImplemented:
             session.require_participants(scope)
             return result
-    return tuple(_append_event_in_current_transaction(session=session, scope=scope, **event)
-                 for event in (intent, started))
+    return tuple(
+        _append_event_in_current_transaction(session=session, scope=scope, **event)
+        for event in (intent, started)
+    )
 
 
 def append_model_intent_in_current_transaction(
@@ -392,16 +477,26 @@ def append_model_terminal_and_trace_in_current_transaction(
     _validate_result_identity(context, result)
     normalized, terminal_reason = validate_model_result(result)
     metadata = terminal_metadata_from_result(normalized, terminal_reason=terminal_reason)
-    trace_fields = dict(event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE, actor_id=context.caller_plugin_id,
-                        source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE, payload=trace_payload_from_result(normalized))
+    trace_fields = dict(
+        event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+        actor_id=context.caller_plugin_id,
+        source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+        payload=trace_payload_from_result(normalized),
+    )
     if context_journal is not None:
         from branespace.app.services.models.context.journal import publish_model_return
 
-        fields = model_terminal_fields(context=context, terminal_state=metadata.terminal_state,
-            terminal_reason=metadata.terminal_reason, provider_error_type=metadata.provider_error_type,
-            provider_error_reason=metadata.provider_error_reason, response_error=metadata.response_error)
-        published = publish_model_return(context_journal, prepared_context, (fields, trace_fields),
-                                         session=session, scope=scope)
+        fields = model_terminal_fields(
+            context=context,
+            terminal_state=metadata.terminal_state,
+            terminal_reason=metadata.terminal_reason,
+            provider_error_type=metadata.provider_error_type,
+            provider_error_reason=metadata.provider_error_reason,
+            response_error=metadata.response_error,
+        )
+        published = publish_model_return(
+            context_journal, prepared_context, (fields, trace_fields), session=session, scope=scope
+        )
         if published is not NotImplemented:
             return normalized, *published
     terminal = _append_model_terminal_in_current_transaction(
@@ -416,7 +511,9 @@ def append_model_terminal_and_trace_in_current_transaction(
     )
     trace = _append_event_in_current_transaction(session=session, scope=scope, **trace_fields)
     if context_journal is not None:
-        context_journal.record_model_use_in_session(prepared_context, terminal, session=session, scope=scope)
+        context_journal.record_model_use_in_session(
+            prepared_context, terminal, session=session, scope=scope
+        )
     return normalized, terminal, trace
 
 

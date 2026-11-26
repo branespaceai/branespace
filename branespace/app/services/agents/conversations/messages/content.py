@@ -85,7 +85,9 @@ class MessageContentDecode:
     def blocks(self, content):
         if content in self._blocks:
             return self._blocks[content]
-        blocks = tuple(block["text"] for block in message_content_payload_from_bytes(content)["blocks"])
+        blocks = tuple(
+            block["text"] for block in message_content_payload_from_bytes(content)["blocks"]
+        )
         if len(self._blocks) < 64 and self._bytes + len(content) <= 1024 * 1024:
             self._blocks[content] = blocks
             self._bytes += len(content)
@@ -99,7 +101,11 @@ class MessageContentDecode:
         blocks = self.blocks(content)
         text = "\n\n".join(blocks)
         encoded = text.encode("utf-8")
-        value = blocks, (len(text), len(encoded), sha256(encoded).hexdigest()), sum(map(len, blocks))
+        value = (
+            blocks,
+            (len(text), len(encoded), sha256(encoded).hexdigest()),
+            sum(map(len, blocks)),
+        )
         if content in self._blocks:
             self._summaries[content] = value
         return value
@@ -109,8 +115,9 @@ _SCALAR_MESSAGE_READ = MessageContentReader.get_bounded
 
 
 def _same_reader(actual, original):
-    return (getattr(actual, "__self__", None) is getattr(original, "__self__", None)
-            and getattr(actual, "__func__", actual) is getattr(original, "__func__", original))
+    return getattr(actual, "__self__", None) is getattr(original, "__self__", None) and getattr(
+        actual, "__func__", actual
+    ) is getattr(original, "__func__", original)
 
 
 class _MessageContentBatch:
@@ -144,21 +151,28 @@ class _MessageContentBatch:
     def read(self, *, brane_id, schema_id, object_id, max_bytes):
         if self._closed:
             raise TransactionScopeError("Message content batch is closed.")
-        values = dict(brane_id=brane_id, schema_id=schema_id, object_id=object_id, max_bytes=max_bytes)
+        values = dict(
+            brane_id=brane_id, schema_id=schema_id, object_id=object_id, max_bytes=max_bytes
+        )
         selected = self._requests[self._index] if self._index < len(self._requests) else None
-        if (self._disabled or selected is None
-                or (brane_id, schema_id, object_id) != (selected.brane_id, selected.schema_id, selected.object_id)
-                or type(max_bytes) is not int or max_bytes < MAX_CONTENT_BATCH_ITEM_BYTES
-                or MessageContentReader.get_bounded is not _SCALAR_MESSAGE_READ
-                or not _same_reader(self._store.read, self._scalar)
-                or not _same_reader(getattr(self._store, "read_set", None), self._set)
-                or not _same_reader(getattr(self._store, "read_batch", None), self._batch)):
+        if (
+            self._disabled
+            or selected is None
+            or (brane_id, schema_id, object_id)
+            != (selected.brane_id, selected.schema_id, selected.object_id)
+            or type(max_bytes) is not int
+            or max_bytes < MAX_CONTENT_BATCH_ITEM_BYTES
+            or MessageContentReader.get_bounded is not _SCALAR_MESSAGE_READ
+            or not _same_reader(self._store.read, self._scalar)
+            or not _same_reader(getattr(self._store, "read_set", None), self._set)
+            or not _same_reader(getattr(self._store, "read_batch", None), self._batch)
+        ):
             self._disabled = True
             self._discard()
             return self._store.read(**values)
         if self._pending is None:
             size = MAX_CONTENT_SET_ITEMS if callable(self._set) else MAX_CONTENT_BATCH_ITEMS
-            remaining = self._requests[self._index:self._index + size]
+            remaining = self._requests[self._index : self._index + size]
             if len(remaining) == 1:
                 self._index += 1
                 return self._store.read(**values)
@@ -188,14 +202,19 @@ def message_content_batch(store, selectors):
     Each selector is (message_id, object_id). No bytes are read on construction.
     Large bodies use their original bound only when the consumer reaches them.
     """
-    if (type(selectors) is not tuple or len(selectors) < 2
-            or MessageContentReader.get_bounded is not _SCALAR_MESSAGE_READ
-            or not callable(getattr(store, "read_batch", None))):
+    if (
+        type(selectors) is not tuple
+        or len(selectors) < 2
+        or MessageContentReader.get_bounded is not _SCALAR_MESSAGE_READ
+        or not callable(getattr(store, "read_batch", None))
+    ):
         yield store
         return
     try:
-        requests = tuple(StructuredContentReadRequest(identity, MESSAGE_CONTENT_SCHEMA_ID, ObjectId(value))
-                         for identity, value in selectors)
+        requests = tuple(
+            StructuredContentReadRequest(identity, MESSAGE_CONTENT_SCHEMA_ID, ObjectId(value))
+            for identity, value in selectors
+        )
     except TypeError, ValueError:
         # A malformed later selector must still fail at its original scalar call.
         yield store

@@ -215,8 +215,14 @@ class RoutingSubmissionTests(unittest.TestCase):
         )
 
         with (
-            patch.object(PrivateSchedules, "occurrences", side_effect=AssertionError("schedule inventory")),
-            patch.object(SQLitePersonalPendingInputStore, "list", side_effect=AssertionError("queue inventory")),
+            patch.object(
+                PrivateSchedules, "occurrences", side_effect=AssertionError("schedule inventory")
+            ),
+            patch.object(
+                SQLitePersonalPendingInputStore,
+                "list",
+                side_effect=AssertionError("queue inventory"),
+            ),
         ):
             self.owner.submit(**self.command)
             self.assertEqual(self.wait()["state"], "submitted")
@@ -264,7 +270,9 @@ class RoutingSubmissionTests(unittest.TestCase):
         with self.assertRaises(RoutingSubmissionUnavailable):
             self.owner.submit(**self.command)
         with self.assertRaises(RoutingSubmissionNotFound):
-            self.owner.read_submission(session_id=self.session, idempotency_key="routed-request", **self.surface)
+            self.owner.read_submission(
+                session_id=self.session, idempotency_key="routed-request", **self.surface
+            )
         self.assertEqual(self.calls, [])
         self.gate.resume_after_update(hold)
         self.owner.submit(**self.command)
@@ -381,9 +389,12 @@ class RoutingSubmissionTests(unittest.TestCase):
         receipt = self.owner.submit(**self.command)
         self.assertTrue(self.started.wait(5))
         # Another process can commit cancellation without this owner's Event.
-        self.owner._transaction(lambda store, _: store.advance(
-            store.get(receipt["attempt_id"]), cancellation_requested=True,
-        ))
+        self.owner._transaction(
+            lambda store, _: store.advance(
+                store.get(receipt["attempt_id"]),
+                cancellation_requested=True,
+            )
+        )
         with self.owner._lock:
             self.assertFalse(self.owner._owners[receipt["attempt_id"]][0].is_set())
         self.assertEqual(self.wait()["state"], "cancelled")
@@ -571,13 +582,17 @@ class RoutingSubmissionTests(unittest.TestCase):
         with (
             self.function_tool_target(FUNCTION_TOOLS_PROFILE),
             patch.object(self.owner, "_prepare_catalogs"),
-            patch.object(self.owner, "_dispatch", side_effect=FunctionToolWebEndpointToolsChanged()) as dispatch,
+            patch.object(
+                self.owner, "_dispatch", side_effect=FunctionToolWebEndpointToolsChanged()
+            ) as dispatch,
         ):
             self.owner.submit(**self.command)
             self.assertTrue(self.started.wait(5))
             final = self.wait()
             duplicate = self.owner.submit(**self.command)
-        self.assertEqual((final["state"], final["reason_code"]), ("failed", "routing_catalog_tools_changed"))
+        self.assertEqual(
+            (final["state"], final["reason_code"]), ("failed", "routing_catalog_tools_changed")
+        )
         self.assertEqual(duplicate["attempt_id"], final["attempt_id"])
         self.assertEqual(len(self.calls), 1)
         dispatch.assert_called_once()
@@ -585,11 +600,15 @@ class RoutingSubmissionTests(unittest.TestCase):
 
     def test_late_target_receipt_can_prove_tools_changed_without_a_second_submission(self):
         self.tools.read_submission = Mock(side_effect=FunctionToolWebEndpointToolsChanged())
-        with patch.object(self.owner, "_dispatch", side_effect=FunctionToolWebEndpointOutcomeUnknown()) as dispatch:
+        with patch.object(
+            self.owner, "_dispatch", side_effect=FunctionToolWebEndpointOutcomeUnknown()
+        ) as dispatch:
             self.owner.submit(**self.command)
             self.assertTrue(self.started.wait(5))
             final = self.wait()
-        self.assertEqual((final["state"], final["reason_code"]), ("failed", "routing_catalog_tools_changed"))
+        self.assertEqual(
+            (final["state"], final["reason_code"]), ("failed", "routing_catalog_tools_changed")
+        )
         self.assertIsNone(final["submission"])
         dispatch.assert_called_once()
         self.tools.read_submission.assert_called_once()
@@ -642,20 +661,28 @@ class RoutingSubmissionTests(unittest.TestCase):
         self.profile.document.candidates = (self.candidate,)
         return patch(
             "branespace.app.services.agents.routing_profiles.candidates.resolve_routing_candidates",
-            return_value=(SimpleNamespace(
-                family=self.candidate.family, execution_profile=execution_profile, record=None
-            ),),
+            return_value=(
+                SimpleNamespace(
+                    family=self.candidate.family, execution_profile=execution_profile, record=None
+                ),
+            ),
         )
 
     def set_image_follow_up(self, media_type="image/png"):
         attachment = dict(
-            position=1, artifact_id="00000000-0000-4000-8000-000000000001",
+            position=1,
+            artifact_id="00000000-0000-4000-8000-000000000001",
             artifact_version_id="00000000-0000-4000-8000-000000000002",
-            content_object_id="a" * 64, display_name="forecast",
-            media_type=media_type, size_bytes=123,
+            content_object_id="a" * 64,
+            display_name="forecast",
+            media_type=media_type,
+            size_bytes=123,
         )
-        self.command.update(text_blocks=("Put the data in a table.",), attachments=[attachment],
-                            attachment_egress_confirmed=True)
+        self.command.update(
+            text_blocks=("Put the data in a table.",),
+            attachments=[attachment],
+            attachment_egress_confirmed=True,
+        )
 
     def test_image_follow_up_uses_one_text_handoff_on_legacy_profile(self):
         self.set_image_follow_up()
@@ -694,7 +721,9 @@ class RoutingSubmissionTests(unittest.TestCase):
         received = []
 
         def inspect(record, selected, command, surface):
-            received.append((record.reason_code, command["attachments"], command["attachment_egress_confirmed"]))
+            received.append(
+                (record.reason_code, command["attachments"], command["attachment_egress_confirmed"])
+            )
             raise FunctionToolWebEndpointConflict()
 
         with (
@@ -763,11 +792,17 @@ class RoutingSubmissionTests(unittest.TestCase):
             resolve_routing_candidates,
         )
 
-        with self.service._execution.provider.session(readonly=True) as session, session.read_snapshot():
-            selected, = resolve_routing_candidates((self.candidate,), session=session)
+        with (
+            self.service._execution.provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            (selected,) = resolve_routing_candidates((self.candidate,), session=session)
         record = SimpleNamespace(
-            attempt_id="guarded-attempt", state="dispatching", cancellation_requested=False,
-            selected_target=self.candidate, router_profile_id=self.profile.profile_id,
+            attempt_id="guarded-attempt",
+            state="dispatching",
+            cancellation_requested=False,
+            selected_target=self.candidate,
+            router_profile_id=self.profile.profile_id,
             router_profile_revision=self.profile.revision,
         )
         started = Event()
@@ -778,13 +813,27 @@ class RoutingSubmissionTests(unittest.TestCase):
                 session.require_coherent_read()
                 self.assertIs(presenter.call_args.kwargs["_storage_session"], session)
 
-        with (ThreadPoolExecutor(1) as pool, patch.object(PrivateRoutingAttempts, "get", return_value=record),
-              patch.object(self.tools, "require_surface", wraps=self.tools.require_surface) as presenter,
-              patch(_OWNER + ".refresh_routed_catalogs", side_effect=refresh), self.owner._lock):
+        with (
+            ThreadPoolExecutor(1) as pool,
+            patch.object(PrivateRoutingAttempts, "get", return_value=record),
+            patch.object(
+                self.tools, "require_surface", wraps=self.tools.require_surface
+            ) as presenter,
+            patch(_OWNER + ".refresh_routed_catalogs", side_effect=refresh),
+            self.owner._lock,
+        ):
             # A committing writer can hold the owner lock while it waits for
             # another conversation's read snapshot to close.
-            read = pool.submit(self.owner._prepare_catalogs, record, self.profile, self.candidate,
-                               selected, self.surface, Event(), monotonic_ns() + 10_000_000_000)
+            read = pool.submit(
+                self.owner._prepare_catalogs,
+                record,
+                self.profile,
+                self.candidate,
+                selected,
+                self.surface,
+                Event(),
+                monotonic_ns() + 10_000_000_000,
+            )
             self.assertTrue(started.wait(2))
             read.result(timeout=2)
             presenter.assert_called_once()
@@ -810,13 +859,22 @@ class RoutingSubmissionTests(unittest.TestCase):
                 self.fail("Cancelled catalog read reached review.")
 
         record = SimpleNamespace(attempt_id="18b72b81-2df2-4ae2-b3a3-98c9ae7ddc25")
-        with (patch(_OWNER + ".refresh_routed_catalogs", side_effect=refresh),
-              patch(_OWNER + ".plugin_runtime_callback_gate", cancel_on_entry),
-              patch.object(self.owner, "require_surface", side_effect=AssertionError("Late check")) as presenter,
-              self.assertRaises(RoutingCatalogPreflightFailed) as caught):
+        with (
+            patch(_OWNER + ".refresh_routed_catalogs", side_effect=refresh),
+            patch(_OWNER + ".plugin_runtime_callback_gate", cancel_on_entry),
+            patch.object(
+                self.owner, "require_surface", side_effect=AssertionError("Late check")
+            ) as presenter,
+            self.assertRaises(RoutingCatalogPreflightFailed) as caught,
+        ):
             self.owner._prepare_catalogs(
-                record, self.profile, self.candidate, SimpleNamespace(record=None),
-                self.surface, cancelled, monotonic_ns() + 10_000_000_000,
+                record,
+                self.profile,
+                self.candidate,
+                SimpleNamespace(record=None),
+                self.surface,
+                cancelled,
+                monotonic_ns() + 10_000_000_000,
             )
         self.assertEqual(caught.exception.reason_code, "routing_catalog_cancelled")
         presenter.assert_not_called()
@@ -946,18 +1004,28 @@ class QueuedRoutingAcceptanceTests(unittest.TestCase):
                 fixture, host, queue, item = self.fixture(legacy=legacy)
                 self.dispatch(host, queue)
                 with (
-                    patch.object(PrivateSchedules, "occurrences", side_effect=AssertionError("schedule inventory")),
-                    patch.object(SQLitePersonalPendingInputStore, "list",
-                                 side_effect=AssertionError("queue inventory")),
+                    patch.object(
+                        PrivateSchedules,
+                        "occurrences",
+                        side_effect=AssertionError("schedule inventory"),
+                    ),
+                    patch.object(
+                        SQLitePersonalPendingInputStore,
+                        "list",
+                        side_effect=AssertionError("queue inventory"),
+                    ),
                 ):
                     fixture.settle(host)
                 current, route = self.receipt(queue, item)
                 self.assertEqual((current.state, route.state), ("running", "submitted"))
                 self.assertEqual(current.turn_id, route.turn_id)
-                self.assertEqual(host.service.get_session(session_id=host.session).summary.turn_count, 1)
+                self.assertEqual(
+                    host.service.get_session(session_id=host.session).summary.turn_count, 1
+                )
                 queue._owned_sessions.add(host.session)
-                with patch.object(queue.service, "content_transaction",
-                                  wraps=queue.service.content_transaction) as visits:
+                with patch.object(
+                    queue.service, "content_transaction", wraps=queue.service.content_transaction
+                ) as visits:
                     queue._settle_owned_handoffs()
                 self.assertTrue(all(call.kwargs.get("readonly") for call in visits.call_args_list))
                 self.assertNotIn(host.session, queue._owned_sessions)
@@ -973,10 +1041,14 @@ class QueuedRoutingAcceptanceTests(unittest.TestCase):
                         fixture.damage_input(host, item, fact=fact, foreign=foreign)
                         fixture.settle(host)
                         with routing_session(host.owner._execution, readonly=True) as (store, _):
-                            route = store.by_request(routing_digest("pending-input-" + item.input_id))
+                            route = store.by_request(
+                                routing_digest("pending-input-" + item.input_id)
+                            )
                         self.assertNotEqual(route.state, "submitted")
                         self.assertIsNone(route.turn_id)
-                        self.assertEqual(host.service.get_session(session_id=host.session).turns, ())
+                        self.assertEqual(
+                            host.service.get_session(session_id=host.session).turns, ()
+                        )
                         self.assertEqual(len(host.calls), 1)
 
     def test_failed_queue_link_rolls_back_turn_and_route_acceptance(self):
@@ -1027,7 +1099,9 @@ class QueuedRoutingAcceptanceTests(unittest.TestCase):
                 self.assertEqual(current.turn_id, route.turn_id)
                 queue._settle_routing(host.session)
                 self.assertIsNone(queue.service.claim(host.session))
-                self.assertEqual(host.service.get_session(session_id=host.session).summary.turn_count, 1)
+                self.assertEqual(
+                    host.service.get_session(session_id=host.session).summary.turn_count, 1
+                )
                 self.assertEqual(len(host.calls), 1)
 
 

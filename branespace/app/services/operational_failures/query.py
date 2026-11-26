@@ -197,7 +197,8 @@ def reconcile_existing_query_failures(*, storage_provider, expected_history=None
                         continue
                     record = owner.queries.get(evidence[0].target_id[len(prefix) :])
                     if (
-                        record is None or record.operation_kind is not RelevanceQueryOperationKind.QUERY
+                        record is None
+                        or record.operation_kind is not RelevanceQueryOperationKind.QUERY
                         or record.state is not RelevanceQueryOperationState.OUTCOME_UNKNOWN
                     ):
                         continue
@@ -216,8 +217,10 @@ def reconcile_existing_query_failures(*, storage_provider, expected_history=None
                         if archive:
                             with suppress(OperationalFailureConflict):
                                 service.resolve_failure(
-                                    failure_id=failure.failure_id, expected_revision=failure.revision,
-                                    evidence=archive, scope=scope,
+                                    failure_id=failure.failure_id,
+                                    expected_revision=failure.revision,
+                                    evidence=archive,
+                                    scope=scope,
                                 )
                         continue
                     service.observe_failure(
@@ -228,7 +231,9 @@ def reconcile_existing_query_failures(*, storage_provider, expected_history=None
                             evidence=failure.evidence
                             + (
                                 FailureEvidence(
-                                    "object", f"relevance-query:{record.operation_id}", record.terminal_at
+                                    "object",
+                                    f"relevance-query:{record.operation_id}",
+                                    record.terminal_at,
                                 ),
                             ),
                             actions=(),

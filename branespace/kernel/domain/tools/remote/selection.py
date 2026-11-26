@@ -31,7 +31,10 @@ def catalog_inventory(definitions):
 
 def require_catalog_inventory(fact):
     items = fact["tool_definition_digests"]
-    if not isinstance(items, (list, tuple, FrozenJsonArray)) or len(items) != fact["accepted_count"]:
+    if (
+        not isinstance(items, (list, tuple, FrozenJsonArray))
+        or len(items) != fact["accepted_count"]
+    ):
         raise AgentToolContractValidationError("catalog_inventory_invalid")
     digests = [require_digest(item) for item in items]
     if len(digests) > 128 or digests != sorted(set(digests)):

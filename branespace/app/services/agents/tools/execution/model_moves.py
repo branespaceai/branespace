@@ -254,14 +254,23 @@ class FunctionToolModelMoves:
                 self._clock()
                 self._require_snapshot(phase, prefix + (expected,), parents)
 
-            def require_closed_current(*, read_steering_inputs=False, context_request=None, provider_entry=False):
-                if self._closed or get_ident() != self._thread or self._storage.history != self._history:
+            def require_closed_current(
+                *, read_steering_inputs=False, context_request=None, provider_entry=False
+            ):
+                if (
+                    self._closed
+                    or get_ident() != self._thread
+                    or self._storage.history != self._history
+                ):
                     raise SequentialAgentModelCallbackUnavailable("unavailable")
                 self._clock()
                 facts = self._bound._require_closed_currentness(
-                    moves=prefix + (move,), parents=parents,
-                    model_policy=self._model_policy, model_round_ordinal=self._calls,
-                    read_steering_inputs=read_steering_inputs, context_request=context_request,
+                    moves=prefix + (move,),
+                    parents=parents,
+                    model_policy=self._model_policy,
+                    model_round_ordinal=self._calls,
+                    read_steering_inputs=read_steering_inputs,
+                    context_request=context_request,
                     provider_entry=provider_entry,
                 )
                 self._clock()
@@ -282,7 +291,11 @@ class FunctionToolModelMoves:
                     require_closed_current=require_closed_current,
                     steering_pending=steering_pending,
                 )
-            except SequentialMoveOutcomeUnknown, TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
+            except (
+                SequentialMoveOutcomeUnknown,
+                TransactionOutcomeUnknownError,
+                TransactionCommittedCleanupError,
+            ):
                 raise
             except ContextBudgetError:
                 reason = MODEL_CONTEXT_PREPARATION_FAILED_REASON
@@ -302,10 +315,13 @@ class FunctionToolModelMoves:
             self._prefix = prefix + (terminal,)
             if response is None:
                 raise SequentialAgentModelCallbackUnavailable(
-                    callback_reason or (result.invocation_state
-                    if result is not None
-                    and result.invocation_state in {"provider_failed", "response_invalid"}
-                    else "unavailable")
+                    callback_reason
+                    or (
+                        result.invocation_state
+                        if result is not None
+                        and result.invocation_state in {"provider_failed", "response_invalid"}
+                        else "unavailable"
+                    )
                 )
             self._clock()
             accepted = self._bound.session.accept_callback_settlement(
@@ -316,7 +332,11 @@ class FunctionToolModelMoves:
             if accepted is not True or self._closed:
                 raise SequentialAgentModelCallbackUnavailable("unavailable")
             return FunctionToolModelResult(terminal, response)
-        except SequentialMoveOutcomeUnknown, TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
+        except (
+            SequentialMoveOutcomeUnknown,
+            TransactionOutcomeUnknownError,
+            TransactionCommittedCleanupError,
+        ):
             self.close()
             raise SequentialMoveOutcomeUnknown("function_tool_model_outcome_unknown") from None
         except SequentialAgentModelCallbackUnavailable:
@@ -338,8 +358,10 @@ class FunctionToolModelMoves:
         captured_inputs = capture_claim_inputs(self._bound)
         phase = None
         try:
-            with (self._storage.model_start_writer() as phase,
-                  owned_claim_inputs(captured_inputs, phase) as claim_inputs):
+            with (
+                self._storage.model_start_writer() as phase,
+                owned_claim_inputs(captured_inputs, phase) as claim_inputs,
+            ):
                 self._require_storage(phase)
                 self._bound.require_current(phase)
                 identity = self._bound.identity
@@ -353,8 +375,10 @@ class FunctionToolModelMoves:
                 )
                 identity = replace(identity, delegation_revision_at_admission=revision)
                 facts = phase.session.prepare_function_tool_model_start(
-                    job_id=identity.job_id, run_id=identity.run_id,
-                    delegation_id=identity.delegation_id, scope=phase.scope,
+                    job_id=identity.job_id,
+                    run_id=identity.run_id,
+                    delegation_id=identity.delegation_id,
+                    scope=phase.scope,
                 )
                 delegation = facts.delegation
                 if delegation is None or delegation.revision != revision:
@@ -377,11 +401,19 @@ class FunctionToolModelMoves:
                 if claim_inputs is not None:
                     claim_inputs.retire()
                 command = FunctionToolModelStartCommand(
-                    self._history, *parents, delegation, prefix, captured, current_policy,
-                    ordinal, identity.agent_provider_plugin_id, model_move_metadata(identity),
+                    self._history,
+                    *parents,
+                    delegation,
+                    prefix,
+                    captured,
+                    current_policy,
+                    ordinal,
+                    identity.agent_provider_plugin_id,
+                    model_move_metadata(identity),
                     model_input_selection_fields(identity=identity, layout=layout),
                     model_inference_intent_fields(
-                        identity=identity, child_model_invocation_id=context.invocation_id,
+                        identity=identity,
+                        child_model_invocation_id=context.invocation_id,
                     ),
                     _started_event_payload(context),
                 )
@@ -396,7 +428,9 @@ class FunctionToolModelMoves:
             if isinstance(error, SequentialAgentModelCallbackUnavailable):
                 raise
             if isinstance(error, FunctionToolAdmissionError):
-                raise SequentialAgentModelCallbackUnavailable(_admission_failure_reason(error)) from None
+                raise SequentialAgentModelCallbackUnavailable(
+                    _admission_failure_reason(error)
+                ) from None
             raise SequentialAgentModelCallbackUnavailable("unavailable") from None
         return (*self._acknowledge_start(result, prefix, parents), steering_pending)
 
@@ -412,16 +446,28 @@ class FunctionToolModelMoves:
         self._bound.prepared._require_loaded_route(self._bound.document)
         self._bound.session.require_model_start_lifetime(identity)
 
-    def _read_receipt(self, move, prefix, parents, invocation_id, *, phase, settled=False, relation=None):
+    def _read_receipt(
+        self, move, prefix, parents, invocation_id, *, phase, settled=False, relation=None
+    ):
         if self._bound._storage is not self._storage or self._bound._history != self._history:
             raise ValueError("function_tool_model_storage_changed")
         request = ModelMoveReceiptRequest(
-            self._history, parents[0].id, parents[1].id, move.id, invocation_id,
-            prefix + (move,), settled, relation,
+            self._history,
+            parents[0].id,
+            parents[1].id,
+            move.id,
+            invocation_id,
+            prefix + (move,),
+            settled,
+            relation,
         )
         facts = self._storage.inspect_model_move_receipt(request, phase=phase)
-        if (self._bound._storage is not self._storage or self._bound._history != self._history
-                or (facts.job, facts.run) != parents or facts.moves != request.expected_moves):
+        if (
+            self._bound._storage is not self._storage
+            or self._bound._history != self._history
+            or (facts.job, facts.run) != parents
+            or facts.moves != request.expected_moves
+        ):
             raise ValueError("function_tool_model_prefix_changed")
         return facts
 
@@ -430,20 +476,28 @@ class FunctionToolModelMoves:
         try:
             result.require_exact_result()
             move, selection, intent, started = (
-                result.move, result.selection, result.intent, result.started,
+                result.move,
+                result.selection,
+                result.intent,
+                result.started,
             )
-            if result.command.prefix != prefix or (result.command.job, result.command.run) != parents:
+            if (
+                result.command.prefix != prefix
+                or (result.command.job, result.command.run) != parents
+            ):
                 raise ValueError("function_tool_model_start_receipt_invalid")
-            self._records.append(SequentialMoveRecord(
-                callback_ordinal=move.sequence,
-                role=SequentialMoveRole.MODEL_INFERENCE,
-                move=move,
-                intent=SequentialMoveIntentEvidence(
+            self._records.append(
+                SequentialMoveRecord(
+                    callback_ordinal=move.sequence,
                     role=SequentialMoveRole.MODEL_INFERENCE,
-                    intent_event_id=intent.id,
-                    supporting_event_ids=(selection.id,),
-                ),
-            ))
+                    move=move,
+                    intent=SequentialMoveIntentEvidence(
+                        role=SequentialMoveRole.MODEL_INFERENCE,
+                        intent_event_id=intent.id,
+                        supporting_event_ids=(selection.id,),
+                    ),
+                )
+            )
         except Exception:
             raise SequentialMoveOutcomeUnknown(
                 "function_tool_model_start_result_unavailable"
@@ -484,8 +538,11 @@ class FunctionToolModelMoves:
             move_types = (*move_types, COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE)
         if moves[: len(self._prefix)] != self._prefix:
             raise ValueError("function_tool_model_prefix_changed")
-        identities = tuple(move.payload["invocation_id"] for move in moves
-                           if move.move_type == TOOL_INVOCATION_MOVE_TYPE)
+        identities = tuple(
+            move.payload["invocation_id"]
+            for move in moves
+            if move.move_type == TOOL_INVOCATION_MOVE_TYPE
+        )
         get_many = getattr(phase.session.tool_invocations, "get_many", None) if identities else None
         records = None
         if callable(get_many):
@@ -497,8 +554,11 @@ class FunctionToolModelMoves:
             if move.sequence != ordinal or move.state is not MoveState.COMPLETED:
                 raise ValueError("function_tool_model_prefix_incomplete")
             if move.move_type == TOOL_INVOCATION_MOVE_TYPE:
-                record = (next(records) if records is not None
-                          else phase.session.tool_invocations.get(move.payload["invocation_id"]))
+                record = (
+                    next(records)
+                    if records is not None
+                    else phase.session.tool_invocations.get(move.payload["invocation_id"])
+                )
                 if (
                     record is None
                     or record.settlement is None
@@ -527,25 +587,37 @@ class FunctionToolModelMoves:
         ):
             raise ValueError("function_tool_model_prefix_changed")
 
-    def _settlement_writes(self, phase, move, prefix, parents, context, started, intent,
-                           result, response, reason):
+    def _settlement_writes(
+        self, phase, move, prefix, parents, context, started, intent, result, response, reason
+    ):
         apply = getattr(phase.session, "apply_function_tool_model_settlement", None)
         if response is not None and result is not None and started is not None and callable(apply):
             metadata = terminal_metadata_from_result(result, terminal_reason=reason)
             if metadata.terminal_state == "completed":
                 command = FunctionToolModelSettlementCommand(
-                    history=self._history, job=parents[0], run=parents[1], prefix=prefix + (move,),
-                    actor_id=context.caller_plugin_id, intent_id=intent.id, started_id=started.id,
-                    terminal_payload=_terminal_event_payload(context=context,
-                        terminal_state=metadata.terminal_state, terminal_reason=metadata.terminal_reason,
+                    history=self._history,
+                    job=parents[0],
+                    run=parents[1],
+                    prefix=prefix + (move,),
+                    actor_id=context.caller_plugin_id,
+                    intent_id=intent.id,
+                    started_id=started.id,
+                    terminal_payload=_terminal_event_payload(
+                        context=context,
+                        terminal_state=metadata.terminal_state,
+                        terminal_reason=metadata.terminal_reason,
                         provider_error_type=metadata.provider_error_type,
                         provider_error_reason=metadata.provider_error_reason,
-                        response_error=metadata.response_error),
+                        response_error=metadata.response_error,
+                    ),
                     trace_payload=trace_payload_from_result(result),
                 )
                 settled = apply(command, scope=phase.scope)
                 if settled is not None:
-                    if type(settled) is not FunctionToolModelSettlementResult or settled.command is not command:
+                    if (
+                        type(settled) is not FunctionToolModelSettlementResult
+                        or settled.command is not command
+                    ):
                         raise ValueError("function_tool_model_settlement_command_invalid")
                     self._require_storage(phase)
                     return settled.move, (settled.terminal, settled.trace), settled.relation
@@ -641,19 +713,38 @@ class FunctionToolModelMoves:
                 scope = phase.scope
                 self._require_storage(phase)
                 terminal, events, relation = self._settlement_writes(
-                    phase, move, prefix, parents, context, started, intent, result, response, reason,
+                    phase,
+                    move,
+                    prefix,
+                    parents,
+                    context,
+                    started,
+                    intent,
+                    result,
+                    response,
+                    reason,
                 )
-                self._bound.record_context_use(context, terminal=events[0] if events else None, phase=phase)
+                self._bound.record_context_use(
+                    context, terminal=events[0] if events else None, phase=phase
+                )
                 self._require_storage(phase)
                 checkpoint = phase.session.transactions.phase_checkpoint(scope)
                 facts = self._read_receipt(
-                    terminal, prefix, parents, context.invocation_id, phase=phase,
-                    settled=True, relation=relation,
+                    terminal,
+                    prefix,
+                    parents,
+                    context.invocation_id,
+                    phase=phase,
+                    settled=True,
+                    relation=relation,
                 )
                 expected_relations = () if relation is None else (relation,)
-                if (facts.started != (() if started is None else (started,))
-                        or facts.terminal != events[:1] or facts.trace != events[1:]
-                        or any(values != expected_relations for _, _, values in facts.relations)):
+                if (
+                    facts.started != (() if started is None else (started,))
+                    or facts.terminal != events[:1]
+                    or facts.trace != events[1:]
+                    or any(values != expected_relations for _, _, values in facts.relations)
+                ):
                     raise ValueError("function_tool_model_settlement_receipt_invalid")
                 record = self._records[-1]
                 if record.move != move or record.intent.intent_event_id != intent.id:
@@ -684,6 +775,12 @@ class FunctionToolModelMoves:
 
 def _admission_failure_reason(error: FunctionToolAdmissionError) -> str:
     # An unavailable observation is not an observed grant denial.
-    return "authority_denied" if error.args in (
-        ("tool_scoped_grant_required",), ("tool_scoped_grant_invalid",),
-    ) else "unavailable"
+    return (
+        "authority_denied"
+        if error.args
+        in (
+            ("tool_scoped_grant_required",),
+            ("tool_scoped_grant_invalid",),
+        )
+        else "unavailable"
+    )

@@ -41,7 +41,15 @@ _UNSET_SCOPE = object()
 class RunStoragePhase:
     """One explicit coherent callback, never an authority transferable by a seal."""
 
-    __slots__ = ("_owner", "_session", "_scope", "_adapter", "_active", "_rollback_proven", "operation")
+    __slots__ = (
+        "_owner",
+        "_session",
+        "_scope",
+        "_adapter",
+        "_active",
+        "_rollback_proven",
+        "operation",
+    )
 
     def __init__(self, owner, session, scope, operation, *, adapter: ToolReadbackPhase | None):
         self._owner, self._session, self._scope = owner, session, scope
@@ -77,7 +85,9 @@ class RunStoragePhase:
 
     def supports_stable_reads(self):
         self._require_active()
-        return self._adapter is not None and self._adapter.supports_stable_reads(self._session, self._scope)
+        return self._adapter is not None and self._adapter.supports_stable_reads(
+            self._session, self._scope
+        )
 
     def require(self, *, scope=_UNSET_SCOPE):
         """Check local custody; operation boundaries own storage admission."""
@@ -112,8 +122,16 @@ class RunStorage:
     implicit joining, or transaction-manager interface.
     """
 
-    __slots__ = ("_provider", "_history", "_thread", "_phase", "_observing", "_closing", "_closed",
-                 "_prompt_observations")
+    __slots__ = (
+        "_provider",
+        "_history",
+        "_thread",
+        "_phase",
+        "_observing",
+        "_closing",
+        "_closed",
+        "_prompt_observations",
+    )
 
     def __init__(self, provider, history):
         if type(history) is not CoreHistoryAdmission or not all(
@@ -134,9 +152,12 @@ class RunStorage:
         )
 
         self._require_available("prompt_observation")
-        if (type(observations) is not PreparationObservations
-                or observations.provider is not self._provider or observations.history != self._history
-                or self._prompt_observations is not None):
+        if (
+            type(observations) is not PreparationObservations
+            or observations.provider is not self._provider
+            or observations.history != self._history
+            or self._prompt_observations is not None
+        ):
             raise TransactionScopeError("Run prompt observation belongs to another owner.")
         observations.require_open()
         self._prompt_observations = observations
@@ -199,15 +220,23 @@ class RunStorage:
         """Independently confirm an ordinary tool receipt in a fresh statement."""
         from branespace.app.runtime.storage.managed_history import has_native_phase_reader
 
-        if (type(self) is not RunStorage or not has_native_phase_reader(self._provider)
-                or any(getattr(method := getattr(self, name), "__func__", None) is not original
-                       or getattr(method, "__self__", None) is not self for name, original in _TOOL_RECEIPT_READERS)):
+        if (
+            type(self) is not RunStorage
+            or not has_native_phase_reader(self._provider)
+            or any(
+                getattr(method := getattr(self, name), "__func__", None) is not original
+                or getattr(method, "__self__", None) is not self
+                for name, original in _TOOL_RECEIPT_READERS
+            )
+        ):
             return NotImplemented
         self._require_available("tool_committed_receipt")
         self._observing = True
         try:
             with plugin_runtime_callback_gate(), self._decoded_events():
-                result = self._provider.read_committed_tool_receipt(self._history, identity, approval=approval)
+                result = self._provider.read_committed_tool_receipt(
+                    self._history, identity, approval=approval
+                )
         except BaseException:
             self._discard_prompt_observations()
             raise
@@ -220,7 +249,8 @@ class RunStorage:
         """One closed acquisition; no fake phase or participant escapes cleanup."""
         self._require_available("model_currentness_facts")
         if (
-            type(request) not in (FunctionToolCurrentnessRequest, FunctionToolMoveCurrentnessRequest)
+            type(request)
+            not in (FunctionToolCurrentnessRequest, FunctionToolMoveCurrentnessRequest)
             or request.history != self._history
         ):
             raise TransactionScopeError("Run observation differs from its captured history.")
@@ -228,7 +258,9 @@ class RunStorage:
         try:
             with plugin_runtime_callback_gate():
                 facts = self._provider.function_tool_currentness_facts(request)
-            catalogs = request.public_catalogs if type(request) is FunctionToolCurrentnessRequest else ()
+            catalogs = (
+                request.public_catalogs if type(request) is FunctionToolCurrentnessRequest else ()
+            )
             if (
                 type(facts) is not FunctionToolCurrentnessFacts
                 or type(facts.request) is not type(request)
@@ -237,12 +269,15 @@ class RunStorage:
                 or facts.history != self._history
                 or type(facts.public_catalogs) is not tuple
                 or len(facts.public_catalogs) != len(catalogs)
-                or any(type(value) is not PublicSavedBindingFacts
-                       or value.readiness_revision != selector.readiness_revision
-                       for selector, value in zip(catalogs, facts.public_catalogs, strict=True))
+                or any(
+                    type(value) is not PublicSavedBindingFacts
+                    or value.readiness_revision != selector.readiness_revision
+                    for selector, value in zip(catalogs, facts.public_catalogs, strict=True)
+                )
                 or (
-                    facts.context is not None if request.context is None else
-                    type(facts.context) is not ContextCurrentnessFacts
+                    facts.context is not None
+                    if request.context is None
+                    else type(facts.context) is not ContextCurrentnessFacts
                     or facts.context.request != request.context
                     or facts.context.authority.request != request.context.authority
                 )
@@ -259,10 +294,7 @@ class RunStorage:
         if type(command) is not FunctionToolModelStartCommand or command.history != self._history:
             raise TransactionScopeError("Model start differs from its captured history.")
         result = phase.session.apply_function_tool_model_start(command, scope=phase.scope)
-        if (
-            type(result) is not FunctionToolModelStartResult
-            or result.command is not command
-        ):
+        if type(result) is not FunctionToolModelStartResult or result.command is not command:
             raise TransactionScopeError("Provisional model start returned different facts.")
         return result
 
@@ -277,8 +309,11 @@ class RunStorage:
             raise TransactionScopeError("Model receipt differs from its selected Run history.")
         facts = phase.session.inspect_model_move_receipt(request, scope=phase.scope)
         self.require_phase(phase)
-        if (type(facts) is not ModelMoveReceiptFacts or facts.request != request
-                or tuple((kind, target) for kind, target, _ in facts.relations) != request.targets):
+        if (
+            type(facts) is not ModelMoveReceiptFacts
+            or facts.request != request
+            or tuple((kind, target) for kind, target, _ in facts.relations) != request.targets
+        ):
             raise TransactionScopeError("Model receipt differs from its exact selectors.")
         return facts
 
@@ -315,7 +350,9 @@ class RunStorage:
                     with self._admission(owner, writer=True) as (session, scope, history):
                         if history != self._history:
                             raise TransactionScopeError("Run writer changed its history.")
-                        phase = self._phase = RunStoragePhase(self, session, scope, operation, adapter=adapter)
+                        phase = self._phase = RunStoragePhase(
+                            self, session, scope, operation, adapter=adapter
+                        )
                         try:
                             phase._validate()
                             with self._observed_session(session):
@@ -341,7 +378,9 @@ class RunStorage:
             raise
         except BaseException as error:
             if committed:
-                raise TransactionCommittedCleanupError("Committed Run cleanup is unconfirmed.") from error
+                raise TransactionCommittedCleanupError(
+                    "Committed Run cleanup is unconfirmed."
+                ) from error
             raise
         finally:
             if not completed:
@@ -362,7 +401,11 @@ class RunStorage:
                 self._admission(owner) as (session, _),
             ):
                 phase = self._phase = RunStoragePhase(
-                    self, session, None, operation, adapter=selected_tool_phase(owner),
+                    self,
+                    session,
+                    None,
+                    operation,
+                    adapter=selected_tool_phase(owner),
                 )
                 try:
                     phase._validate()
@@ -414,12 +457,17 @@ class RunStorage:
                             runtime, profile = self._prompt_observations.preparation_cursors
                             hints = dict(runtime_hint=runtime, profile_hint=profile)
                         admission = adapter.admitted_readback_transaction(
-                            invocation_id=invocation_id, grants=grants, catalog=catalog, **hints,
+                            invocation_id=invocation_id,
+                            grants=grants,
+                            catalog=catalog,
+                            **hints,
                         )
                     with admission as (session, scope, history):
                         if history != self._history:
                             raise TransactionScopeError("Tool readback changed its history.")
-                        phase = self._phase = RunStoragePhase(self, session, scope, operation, adapter=adapter)
+                        phase = self._phase = RunStoragePhase(
+                            self, session, scope, operation, adapter=adapter
+                        )
                         try:
                             phase._validate()
                             with self._observed_session(session):
@@ -487,10 +535,19 @@ def open_function_tool_execution_storage(resources, prepared):
 
 
 _PUBLIC_CURRENTNESS_DISPATCH = tuple(
-    (name, value) for name, value in vars(RunStorage).items()
+    (name, value)
+    for name, value in vars(RunStorage).items()
     if type(value) in (FunctionType, staticmethod, classmethod, property)
 )
 
-_TOOL_RECEIPT_READERS = tuple((name, getattr(RunStorage, name)) for name in (
-    "read", "_admission", "_observed_session", "require_phase", "_require_available", "_decoded_events",
-))
+_TOOL_RECEIPT_READERS = tuple(
+    (name, getattr(RunStorage, name))
+    for name in (
+        "read",
+        "_admission",
+        "_observed_session",
+        "require_phase",
+        "_require_available",
+        "_decoded_events",
+    )
+)

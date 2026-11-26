@@ -429,13 +429,16 @@ class SQLiteSelectedOwnerTests(unittest.TestCase):
             provider = self.provider if pooled else replace(self.provider, connection_owner=None)
             for readonly in (False, True):
                 label = f"{pooled}_{readonly}"
-                with self.subTest(pooled=pooled, readonly=readonly), provider.session(
-                    readonly=readonly
-                ) as session:
+                with (
+                    self.subTest(pooled=pooled, readonly=readonly),
+                    provider.session(readonly=readonly) as session,
+                ):
                     boundary = session.read_snapshot if readonly else session.transaction
                     with boundary() as scope:
                         first = session.history.current()
-                        checkpoint = None if readonly else session.transactions.phase_checkpoint(scope)
+                        checkpoint = (
+                            None if readonly else session.transactions.phase_checkpoint(scope)
+                        )
                         with meter.enabled(), meter.measure(label):
                             for _ in range(3):
                                 self.assertEqual(session.history.current(), first)
@@ -467,7 +470,9 @@ class SQLiteSelectedOwnerTests(unittest.TestCase):
             with self.assertRaises(TransactionScopeError):
                 session.transactions.require_phase_unchanged(scope, checkpoint)
             with patch.object(
-                SQLiteHistoryStore, "_inspect", autospec=True,
+                SQLiteHistoryStore,
+                "_inspect",
+                autospec=True,
                 side_effect=SQLiteHistoryStore._inspect,
             ) as read:
                 self.assertEqual(session.history.current(), expected)
@@ -477,8 +482,12 @@ class SQLiteSelectedOwnerTests(unittest.TestCase):
 
     def test_ordinary_transaction_owner_rejects_unowned_boundaries_and_ddl(self):
         for statement in ("COMMIT", "ROLLBACK", "DROP TABLE events", "PRAGMA schema_version=9"):
-            with (self.subTest(statement=statement), self.assertRaises(TransactionScopeError),
-                  self.provider.session() as session, session.transaction() as scope):
+            with (
+                self.subTest(statement=statement),
+                self.assertRaises(TransactionScopeError),
+                self.provider.session() as session,
+                session.transaction() as scope,
+            ):
                 checkpoint = session.transactions.phase_checkpoint(scope)
                 with self.assertRaises(sqlite3.DatabaseError):
                     session._connection.execute(statement)
@@ -487,27 +496,39 @@ class SQLiteSelectedOwnerTests(unittest.TestCase):
         self.assertEqual(self.owner.state().active, 0)
 
     def test_ordinary_fact_reuse_rejects_an_escaped_native_profile(self):
-        with (self.assertRaises(TransactionScopeError),
-              self.provider.session(readonly=True) as session, session.read_snapshot()):
+        with (
+            self.assertRaises(TransactionScopeError),
+            self.provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
             session.history.current()
             session._connection.create_function("fixture_escape", 0, lambda: 1)
             session.history.current()
         self.assertEqual(self.owner.state().owned, 0)
 
     def test_ordinary_repositories_can_own_reads_outside_an_outer_snapshot(self):
-        selectors = dict(caller_plugin_id="fixture.reader", capability_name="fixture.read", risk_class="low")
+        selectors = dict(
+            caller_plugin_id="fixture.reader", capability_name="fixture.read", risk_class="low"
+        )
         identity = str(uuid4())
         for provider in (self.provider, replace(self.provider, connection_owner=None)):
             with provider.session(readonly=True) as session:
                 reads = (
                     ("permission", lambda: session.permissions.get(**selectors)),
-                    ("scoped_permission", lambda: session.scoped_permissions.get(
-                        **selectors, authority_scope_schema_id="fixture.scope.v1",
-                        authority_scope_digest="sha256:" + "1" * 64,
-                    )),
+                    (
+                        "scoped_permission",
+                        lambda: session.scoped_permissions.get(
+                            **selectors,
+                            authority_scope_schema_id="fixture.scope.v1",
+                            authority_scope_digest="sha256:" + "1" * 64,
+                        ),
+                    ),
                     ("connection", lambda: session.connections.get(identity)),
                     ("routing", lambda: session.routing_profiles.get("preset_" + uuid4().hex)),
-                    ("registry", lambda: session.registry_sources.get("registry_source_" + uuid4().hex)),
+                    (
+                        "registry",
+                        lambda: session.registry_sources.get("registry_source_" + uuid4().hex),
+                    ),
                     ("relevance", lambda: session.relevance_queries.get(identity)),
                 )
                 for name, read in reads:
@@ -525,38 +546,59 @@ class SQLiteSelectedOwnerTests(unittest.TestCase):
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
         for wait in (False, True):
             label = "waiting" if wait else "nonblocking"
-            with (self.provider.phase_session(wait_for_locks=wait) as owner,
-                  patch.object(write_queue, "monotonic", return_value=10.0),
-                  meter.enabled(), meter.measure(label),
-                  owner.admitted_transaction() as (session, _, _)):
+            with (
+                self.provider.phase_session(wait_for_locks=wait) as owner,
+                patch.object(write_queue, "monotonic", return_value=10.0),
+                meter.enabled(),
+                meter.measure(label),
+                owner.admitted_transaction() as (session, _, _),
+            ):
                 with meter.fixture("inspect_timeout"):
                     timeout = session._connection.execute("PRAGMA busy_timeout").fetchone()[0]
                 self.assertEqual(timeout, 5000 if wait else 0)
         report = meter.report()
         self.assertTrue(report["valid"])
         for label in ("nonblocking", "waiting"):
-            calls = [call for call in report["calls"] if call["window"] == label
-                     and call["method"] == "execute" and not call["fixture"]
-                     and any("/write_queue.py:" in site and site.endswith((
-                         ":_file_admission", ":_change_timeout",
-                     )) for site in call["sites"])]
+            calls = [
+                call
+                for call in report["calls"]
+                if call["window"] == label
+                and call["method"] == "execute"
+                and not call["fixture"]
+                and any(
+                    "/write_queue.py:" in site
+                    and site.endswith(
+                        (
+                            ":_file_admission",
+                            ":_change_timeout",
+                        )
+                    )
+                    for site in call["sites"]
+                )
+            ]
             self.assertEqual(calls, [])
 
     def test_selected_writer_setting_changes_discard_even_after_value_restoration(self):
         for statement in ("PRAGMA busy_timeout=7", "PRAGMA main.busy_timeout(7)"):
             with self.subTest(statement=statement):
-                with (self.provider.phase_session(wait_for_locks=False) as owner,
-                      owner.admitted_transaction() as (session, _, _)):
+                with (
+                    self.provider.phase_session(wait_for_locks=False) as owner,
+                    owner.admitted_transaction() as (session, _, _),
+                ):
                     native = session._connection.native_for_validation()
                     session._connection.execute(statement).close()
                     session._connection.execute("PRAGMA busy_timeout=0").close()
                     self.assertIsNone(session.transactions._writer_timeout)
                 with self.assertRaises(sqlite3.ProgrammingError):
                     native.execute("SELECT 1")
-                with (self.provider.phase_session(wait_for_locks=False) as next_owner,
-                      next_owner.admitted_transaction() as (session, _, _)):
+                with (
+                    self.provider.phase_session(wait_for_locks=False) as next_owner,
+                    next_owner.admitted_transaction() as (session, _, _),
+                ):
                     self.assertIsNot(session._connection.native_for_validation(), native)
-                    self.assertEqual(session._connection.execute("PRAGMA busy_timeout").fetchone()[0], 0)
+                    self.assertEqual(
+                        session._connection.execute("PRAGMA busy_timeout").fetchone()[0], 0
+                    )
 
     def test_selected_writer_keeps_the_original_queue_deadline_and_restores_timeout(self):
         from branespace.data_layer.sqlite.transactions import write_queue
@@ -566,9 +608,13 @@ class SQLiteSelectedOwnerTests(unittest.TestCase):
             statements = []
             native.set_trace_callback(statements.append)
             try:
-                with (patch.object(write_queue, "monotonic", side_effect=[0.0, 0.0, 0.25]),
-                      owner.admitted_transaction() as (session, _, _)):
-                    self.assertEqual(session._connection.execute("PRAGMA busy_timeout").fetchone()[0], 5000)
+                with (
+                    patch.object(write_queue, "monotonic", side_effect=[0.0, 0.0, 0.25]),
+                    owner.admitted_transaction() as (session, _, _),
+                ):
+                    self.assertEqual(
+                        session._connection.execute("PRAGMA busy_timeout").fetchone()[0], 5000
+                    )
             finally:
                 native.set_trace_callback(None)
         changes = [sql for sql in statements if sql.startswith("PRAGMA busy_timeout =")]
@@ -595,17 +641,23 @@ class SQLiteSelectedOwnerTests(unittest.TestCase):
                     if sql == "PRAGMA busy_timeout = 5000":
                         raise sqlite3.OperationalError("synthetic timeout restoration failure")
                     return operation(sql, *args, **kwargs)
+
                 return execute
 
-            with (patch.object(write_queue, "monotonic", side_effect=[0.0, 0.0, 0.25]),
-                  patch.object(LeaseConnection, "__getattr__", method), owner.admitted_transaction()):
+            with (
+                patch.object(write_queue, "monotonic", side_effect=[0.0, 0.0, 0.25]),
+                patch.object(LeaseConnection, "__getattr__", method),
+                owner.admitted_transaction(),
+            ):
                 entered = True
         self.assertFalse(entered)
         self.assertEqual(self.owner.state().active, 0)
         with self.assertRaises(sqlite3.ProgrammingError):
             native.execute("SELECT 1")
-        with (self.provider.phase_session(wait_for_locks=False) as next_owner,
-              next_owner.admitted_transaction() as (session, _, _)):
+        with (
+            self.provider.phase_session(wait_for_locks=False) as next_owner,
+            next_owner.admitted_transaction() as (session, _, _),
+        ):
             self.assertIsNot(session._connection.native_for_validation(), native)
 
     def test_selected_writer_does_not_adopt_settings_changed_before_guard_handoff(self):
@@ -617,9 +669,11 @@ class SQLiteSelectedOwnerTests(unittest.TestCase):
                 connection.execute("PRAGMA busy_timeout=37").close()
                 yield connection
 
-        with (patch.object(self.owner, "connection", changed_before_handoff),
-              self.provider.phase_session(wait_for_locks=False) as owner,
-              owner.admitted_transaction() as (session, _, _)):
+        with (
+            patch.object(self.owner, "connection", changed_before_handoff),
+            self.provider.phase_session(wait_for_locks=False) as owner,
+            owner.admitted_transaction() as (session, _, _),
+        ):
             self.assertIsNone(session.transactions._writer_settings)
             self.assertEqual(session._connection.execute("PRAGMA busy_timeout").fetchone()[0], 37)
 
@@ -636,8 +690,10 @@ class SQLiteSelectedOwnerTests(unittest.TestCase):
 
             native.set_trace_callback(interleave)
             try:
-                with (patch.object(write_queue, "monotonic", side_effect=[0.0, 0.0, 0.25]),
-                      owner.admitted_transaction()):
+                with (
+                    patch.object(write_queue, "monotonic", side_effect=[0.0, 0.0, 0.25]),
+                    owner.admitted_transaction(),
+                ):
                     entered = True
             finally:
                 native.set_trace_callback(None)

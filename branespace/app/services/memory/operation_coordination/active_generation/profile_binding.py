@@ -425,7 +425,8 @@ class _MemoryProfileBindingMixin:
                     execution_identity=execution_identity,
                     caller_seal=caller_seal,
                     participant_seals=participant_seals,
-                    runtime_observation=observed, storage_session=session,
+                    runtime_observation=observed,
+                    storage_session=session,
                 )
                 with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
                     if (
@@ -446,12 +447,16 @@ class _MemoryProfileBindingMixin:
                         type(self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan)
                         is PreparedMemoryRecallPlan
                     ):
-                        lane_custody_type = self._memory_recall_profile_lane_execution_custody_type()
+                        lane_custody_type = (
+                            self._memory_recall_profile_lane_execution_custody_type()
+                        )
                     elif (
                         type(self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan)
                         is PreparedMemoryObservePlan
                     ):
-                        lane_custody_type = self._memory_observe_profile_lane_execution_custody_type()
+                        lane_custody_type = (
+                            self._memory_observe_profile_lane_execution_custody_type()
+                        )
                     else:
                         raise _pin_unavailable()
                     lane_execution_custodies = tuple(
@@ -464,7 +469,9 @@ class _MemoryProfileBindingMixin:
                         )
                         for ordinal, participant_seal in enumerate(participant_seals)
                     )
-                    self._VolatileMemoryProfilePlanCoordinationCapsule__prepared_owner = prepared_owner
+                    self._VolatileMemoryProfilePlanCoordinationCapsule__prepared_owner = (
+                        prepared_owner
+                    )
                     self._VolatileMemoryProfilePlanCoordinationCapsule__lane_execution_custodies = (
                         lane_execution_custodies
                     )
@@ -475,7 +482,8 @@ class _MemoryProfileBindingMixin:
                     execution_identity=execution_identity,
                     caller_seal=caller_seal,
                     participant_seals=participant_seals,
-                    runtime_observation=observed, storage_session=session,
+                    runtime_observation=observed,
+                    storage_session=session,
                 )
         except _MemoryActiveGenerationPinUnavailable:
             self._revoke_no_raise()
@@ -758,7 +766,8 @@ class _MemoryProfileBindingMixin:
         plugin_source_roots: tuple[Path, ...],
         mounted_runtime: MountedPluginRuntime,
         inspect_authority: bool = False,
-        storage_session=None, transaction_scope=None,
+        storage_session=None,
+        transaction_scope=None,
     ) -> str | None:
         if _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD:
             raise _pin_unavailable()
@@ -816,8 +825,11 @@ class _MemoryProfileBindingMixin:
             from .profile_participant_admission import _inspect_profile_lane_authority
 
             authority_state = _inspect_profile_lane_authority(
-                self, custody=custody, ordinal=ordinal,
-                storage_session=storage_session, transaction_scope=transaction_scope,
+                self,
+                custody=custody,
+                ordinal=ordinal,
+                storage_session=storage_session,
+                transaction_scope=transaction_scope,
             )
         else:
             self._validate_profile_lane_runtime_currentness(custody=custody, ordinal=ordinal)

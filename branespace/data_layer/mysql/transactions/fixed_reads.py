@@ -26,13 +26,23 @@ from branespace.kernel.ports.substrate.transactions import (
 
 
 def _profile_observation(connection):
-    records = rows(connection,
+    records = rows(
+        connection,
         "SELECT core_schema_current.*,DATABASE() AS profile_database,"
         "CURRENT_USER() AS profile_principal,CURRENT_ROLE() AS profile_roles "
-        "FROM core_schema_current LIMIT 2")
-    contexts = tuple(tuple(record.pop(name) for name in (
-        "profile_database", "profile_principal", "profile_roles",
-    )) for record in records)
+        "FROM core_schema_current LIMIT 2",
+    )
+    contexts = tuple(
+        tuple(
+            record.pop(name)
+            for name in (
+                "profile_database",
+                "profile_principal",
+                "profile_roles",
+            )
+        )
+        for record in records
+    )
     head = decode_head(records)
     context = contexts[0]
     if any(type(value) is not str or not value for value in context):
@@ -51,22 +61,34 @@ def _physical_profile(transactions):
 
 def _native_profile_observation(connection, *, completed=False):
     """Fresh context, plus the post-rollback revision needed without read locks."""
-    records = rows(connection, "SELECT " +
-        ("revision,complete," if completed else "") +
-        "DATABASE() AS profile_database,CURRENT_USER() AS profile_principal,"
-        "CURRENT_ROLE() AS profile_roles" +
-        (" FROM core_schema_current WHERE singleton=1 LIMIT 2" if completed else ""))
+    records = rows(
+        connection,
+        "SELECT "
+        + ("revision,complete," if completed else "")
+        + "DATABASE() AS profile_database,CURRENT_USER() AS profile_principal,"
+        "CURRENT_ROLE() AS profile_roles"
+        + (" FROM core_schema_current WHERE singleton=1 LIMIT 2" if completed else ""),
+    )
     if len(records) != 1:
         raise TransactionScopeError("Fixed MySQL native profile is ambiguous.")
     record = records[0]
-    context = tuple(record[name] for name in (
-        "profile_database", "profile_principal", "profile_roles",
-    ))
+    context = tuple(
+        record[name]
+        for name in (
+            "profile_database",
+            "profile_principal",
+            "profile_roles",
+        )
+    )
     if any(type(value) is not str or not value for value in context):
         raise TransactionScopeError("Fixed MySQL profile has no native context.")
     revision = record.get("revision") if completed else None
-    if completed and (type(revision) is not int or not 1 <= revision < 2**63 - 1
-            or type(record["complete"]) is not int or record["complete"] != 1):
+    if completed and (
+        type(revision) is not int
+        or not 1 <= revision < 2**63 - 1
+        or type(record["complete"]) is not int
+        or record["complete"] != 1
+    ):
         raise TransactionScopeError("Fixed MySQL schema revision is unavailable.")
     return revision, context
 
@@ -88,8 +110,11 @@ def read_boundary(session):
     try:
         physical = _physical_profile(transactions)
         with _snapshot(transactions):
-            profile = (_profile_observation(connection) if physical is None
-                       else _native_profile_observation(connection))
+            profile = (
+                _profile_observation(connection)
+                if physical is None
+                else _native_profile_observation(connection)
+            )
             if physical is not None and profile[1] != physical.context:
                 raise TransactionScopeError("Fixed MySQL native profile changed.")
             yield profile
@@ -126,8 +151,11 @@ def currentness_snapshot(session, components):
         return value
 
     with read_boundary(session) as (head, context):
-        eligible = (True if head is None
-                    else retained_clock_profile(transactions, components, head, context))
+        eligible = (
+            True
+            if head is None
+            else retained_clock_profile(transactions, components, head, context)
+        )
         observation, clock = _current_clock(session, components, eligible=eligible)
         yield observation, clock, witness
 
@@ -201,11 +229,15 @@ def confirm_admission(owner, *, cursor=None, frontier_runtime_only=None):
                     )
 
                     observation, changes = read_current_preparation_frontier(
-                        owner._connection, dialect="mysql", runtime_only=frontier_runtime_only, **inputs,
+                        owner._connection,
+                        dialect="mysql",
+                        runtime_only=frontier_runtime_only,
+                        **inputs,
                     )
-                require_current_confirmation(observation, **(
-                    inputs if frontier_runtime_only is None else dict(inputs, cursor=None)
-                ))
+                require_current_confirmation(
+                    observation,
+                    **(inputs if frontier_runtime_only is None else dict(inputs, cursor=None)),
+                )
             return observation if frontier_runtime_only is None else changes
         except BaseException as error:
             if not isinstance(error, Exception):

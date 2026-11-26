@@ -38,26 +38,51 @@ def approve_tool(fixture, current, *, before_decision=None):
     job = current["job_id"]
     metadata = fixture.endpoint.tool_session(**fixture.surface, job_id=job)["session"]
     parent = base64.urlsafe_b64decode(fixture.f.session.presenter_session_key + "=")
-    key = hmac.digest(parent, b"agent.run.web_shell_tool_operation_session_key.v1\0"
-                      + canonical_json_bytes(metadata) + b"\x01", "sha256")
+    key = hmac.digest(
+        parent,
+        b"agent.run.web_shell_tool_operation_session_key.v1\0"
+        + canonical_json_bytes(metadata)
+        + b"\x01",
+        "sha256",
+    )
     session = WebShellPresenterSession(
         presenter_session_key=base64.urlsafe_b64encode(key).rstrip(b"=").decode(),
-        **{name: metadata[name] for name in ("presenter_session_id", "shell_origin", "actor_id",
-                                            "authority_scope", "issued_at", "expires_at")})
-    surface = dict(**fixture.surface, job_id=job, tool_presenter_session_id=session.presenter_session_id)
+        **{
+            name: metadata[name]
+            for name in (
+                "presenter_session_id",
+                "shell_origin",
+                "actor_id",
+                "authority_scope",
+                "issued_at",
+                "expires_at",
+            )
+        },
+    )
+    surface = dict(
+        **fixture.surface, job_id=job, tool_presenter_session_id=session.presenter_session_id
+    )
     pending = fixture.endpoint.tool_approval(**surface, after_revision=0, wait_ms=30_000)
     if pending["state"] != "pending":
         return False
     if before_decision is not None:
         before_decision()
-    review = FunctionToolOperationReview(ToolOperationApproval(pending["approval"]), pending["rendering"])
+    review = FunctionToolOperationReview(
+        ToolOperationApproval(pending["approval"]), pending["rendering"]
+    )
     signer = run_fixture.approval_fixture.RemoteToolOperationReviewTests()
     signer.session = session
-    result = fixture.endpoint.decide_tool(**surface,
-        run_id=review.approval.payload["run_id"], worker_generation=review.approval.payload["worker_generation"],
-        approval_id=pending["approval_id"], approval_revision=pending["approval_revision"],
-        decision="approve", presenter_proof=to_json_compatible(signer.proof(review).payload),
-        idempotency_key=str(uuid4()), wait_ms=30_000)
+    result = fixture.endpoint.decide_tool(
+        **surface,
+        run_id=review.approval.payload["run_id"],
+        worker_generation=review.approval.payload["worker_generation"],
+        approval_id=pending["approval_id"],
+        approval_revision=pending["approval_revision"],
+        decision="approve",
+        presenter_proof=to_json_compatible(signer.proof(review).payload),
+        idempotency_key=str(uuid4()),
+        wait_ms=30_000,
+    )
     if result["state"] != "approved":
         raise RuntimeError("The disposable tool request was not approved.")
     return True
@@ -109,35 +134,58 @@ def run(*, memory=False, without_tools=False, mcp=False, routed=False, samples=1
             )
 
             harness = FunctionToolProfilePreparationTests.harness
+
             def configured(owner, **values):
                 result = harness(owner, **(values | {"native": memory}))
                 if routed:
                     from tools.development.prompt_visit_routing import install_router
+
                     install_router(result)
                 return result
 
             with patch.object(FunctionToolProfilePreparationTests, "harness", configured):
-                fixture.setUp(with_memory=memory, tool_names=() if without_tools else ("first", "second", "third"))
+                fixture.setUp(
+                    with_memory=memory,
+                    tool_names=() if without_tools else ("first", "second", "third"),
+                )
         else:
             fixture.setUp(tool_names=() if without_tools else ("first", "second"))
         submit = fixture.submit
         if routed:
             from tools.development.prompt_visit_routing import routing_submitter
+
             submit = routing_submitter(fixture)
         fixture.h.set_response(run_fixture.worker_fixture.FINAL)
         results = []
-        with (ExitStack() as stack, patch.object(ConnectionOwner, "lease", captured),
-              patch.object(model, "_invoke_provider_handler_membrane", provider_entry),
-              patch.object(FunctionToolModelMoves, "_acknowledge_start", model_claim)):
+        with (
+            ExitStack() as stack,
+            patch.object(ConnectionOwner, "lease", captured),
+            patch.object(model, "_invoke_provider_handler_membrane", provider_entry),
+            patch.object(FunctionToolModelMoves, "_acknowledge_start", model_claim),
+        ):
             if mcp:
-                binding = next(item for item in fixture.f.roles.profile.record.document.function_tool_bindings.bindings
-                               if item.payload["source_class"] == "remote_mcp")
+                binding = next(
+                    item
+                    for item in fixture.f.roles.profile.record.document.function_tool_bindings.bindings
+                    if item.payload["source_class"] == "remote_mcp"
+                )
                 alias = binding.definition.payload["tool_alias"]
-                stack.enter_context(patch.object(run_fixture.FunctionToolWorkerHostSession,
-                    "invoke_bound_tool_model_inference", model_response))
-                seen = stack.enter_context(run_fixture.fault_server(fixture.f.f.f.http,
-                    lambda body, _: run_fixture.reply(body,
-                        {"content": [{"type": "text", "text": "disposable metadata result"}]})))
+                stack.enter_context(
+                    patch.object(
+                        run_fixture.FunctionToolWorkerHostSession,
+                        "invoke_bound_tool_model_inference",
+                        model_response,
+                    )
+                )
+                seen = stack.enter_context(
+                    run_fixture.fault_server(
+                        fixture.f.f.f.http,
+                        lambda body, _: run_fixture.reply(
+                            body,
+                            {"content": [{"type": "text", "text": "disposable metadata result"}]},
+                        ),
+                    )
+                )
             for ordinal in range(samples):
                 counter = StorageVisitCounter()
                 first.clear()
@@ -145,9 +193,17 @@ def run(*, memory=False, without_tools=False, mcp=False, routed=False, samples=1
                 claim_elapsed.clear()
                 approved = False
                 if mcp:
-                    responses[:] = [{"schema_version": 1, "response_kind": "tool_proposal",
-                        "proposal": {"tool_alias": alias, "arguments_json": '{"message":"metadata test"}'}},
-                        run_fixture.worker_fixture.FINAL]
+                    responses[:] = [
+                        {
+                            "schema_version": 1,
+                            "response_kind": "tool_proposal",
+                            "proposal": {
+                                "tool_alias": alias,
+                                "arguments_json": '{"message":"metadata test"}',
+                            },
+                        },
+                        run_fixture.worker_fixture.FINAL,
+                    ]
                     before_calls = len(seen)
                 started = perf_counter()
                 submitted = submit(text_blocks=("Reply READY.",), idempotency_key=str(uuid4()))
@@ -162,11 +218,19 @@ def run(*, memory=False, without_tools=False, mcp=False, routed=False, samples=1
                     raise RuntimeError("Disposable prompt did not reach a settled model call.")
                 if mcp and (not approved or len(seen) != before_calls + 1 or responses):
                     raise RuntimeError("Disposable MCP call did not settle exactly once.")
-                results.append(dict(sample=ordinal, memory=memory, without_tools=without_tools,
-                                    mcp=mcp, routed=routed,
-                                    claim_ms=round(claim_elapsed[0], 3),
-                                    through_model_claim=claimed[0],
-                                    through_first_model=first[0], complete_turn=counter.snapshot()))
+                results.append(
+                    dict(
+                        sample=ordinal,
+                        memory=memory,
+                        without_tools=without_tools,
+                        mcp=mcp,
+                        routed=routed,
+                        claim_ms=round(claim_elapsed[0], 3),
+                        through_model_claim=claimed[0],
+                        through_first_model=first[0],
+                        complete_turn=counter.snapshot(),
+                    )
+                )
         return results[0] if samples == 1 else {"warmup": results[0], "samples": results[1:]}
     finally:
         fixture.doCleanups()
@@ -174,14 +238,32 @@ def run(*, memory=False, without_tools=False, mcp=False, routed=False, samples=1
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--memory", action="store_true", help="Use Web, bound Memory and three MCP tools.")
+    parser.add_argument(
+        "--memory", action="store_true", help="Use Web, bound Memory and three MCP tools."
+    )
     parser.add_argument("--without-tools", action="store_true", help="Prepare no MCP bindings.")
     parser.add_argument("--mcp", action="store_true", help="Execute one disposable MCP tool call.")
-    parser.add_argument("--routed", action="store_true",
-                        help="Use the real router and classifier before Agent acceptance.")
-    parser.add_argument("--matrix", action="store_true", help="Run one warm-up and three consecutive samples.")
+    parser.add_argument(
+        "--routed",
+        action="store_true",
+        help="Use the real router and classifier before Agent acceptance.",
+    )
+    parser.add_argument(
+        "--matrix", action="store_true", help="Run one warm-up and three consecutive samples."
+    )
     args = parser.parse_args()
     if args.mcp and args.without_tools:
         parser.error("--mcp requires tool bindings")
-    print(json.dumps(run(memory=args.memory, without_tools=args.without_tools, mcp=args.mcp, routed=args.routed,
-                         samples=4 if args.matrix else 1), indent=2, sort_keys=True))
+    print(
+        json.dumps(
+            run(
+                memory=args.memory,
+                without_tools=args.without_tools,
+                mcp=args.mcp,
+                routed=args.routed,
+                samples=4 if args.matrix else 1,
+            ),
+            indent=2,
+            sort_keys=True,
+        )
+    )

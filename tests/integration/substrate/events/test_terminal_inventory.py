@@ -47,7 +47,8 @@ class TerminalInventoryContract:
         intent = self.append(
             facts.AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
             invocation_id="root",
-            child_model_invocation_id=child_id, move_id=move_id,
+            child_model_invocation_id=child_id,
+            move_id=move_id,
         )
         child = tuple(
             self.append(kind, invocation_id=child_id)
@@ -58,7 +59,11 @@ class TerminalInventoryContract:
             )
         )
         record = retained(SequentialMoveRole.MODEL_INFERENCE, intent, (selection.id,), child[1:])
-        record = replace(record, callback_ordinal=ordinal, move=replace(record.move, id=move_id, sequence=ordinal))
+        record = replace(
+            record,
+            callback_ordinal=ordinal,
+            move=replace(record.move, id=move_id, sequence=ordinal),
+        )
         return record, (selection, intent, *child)
 
     def test_complete_model_inventory_retains_duplicate_child_witness(self):
@@ -235,13 +240,21 @@ class SQLiteTerminalInventoryTests(TerminalInventoryContract, unittest.TestCase)
         with self.storage.read_snapshot():
             for size in (1, 8, 32):
                 with meter.enabled(), meter.measure(str(size)):
-                    actual = read_move_evidence(self.storage, tuple(record.move for record, _ in records[:size]),
-                                               invocation_id="root")
-                self.assertEqual(tuple(row.events for row in actual), tuple(events for _, events in records[:size]))
+                    actual = read_move_evidence(
+                        self.storage,
+                        tuple(record.move for record, _ in records[:size]),
+                        invocation_id="root",
+                    )
+                self.assertEqual(
+                    tuple(row.events for row in actual),
+                    tuple(events for _, events in records[:size]),
+                )
                 self.assertTrue(all(row.relations == row.runtime == () for row in actual))
         report = meter.report()
         self.assertTrue(report["valid"])
-        self.assertEqual([report["windows"][str(size)]["product"]["execute"] for size in (1, 8, 32)], [3, 3, 6])
+        self.assertEqual(
+            [report["windows"][str(size)]["product"]["execute"] for size in (1, 8, 32)], [3, 3, 6]
+        )
 
     def test_parent_query_uses_the_sqlite_index(self):
         self.arrange()
@@ -256,9 +269,13 @@ class SQLiteTerminalInventoryTests(TerminalInventoryContract, unittest.TestCase)
 
         with self.storage.read_snapshot(), patch.object(selected, "_query", capture):
             self.read()
-        (statement, parameters), = observed
-        plan = " ".join(str(tuple(row)) for row in self.storage._connection.execute(
-            "EXPLAIN QUERY PLAN " + statement, parameters))
+        ((statement, parameters),) = observed
+        plan = " ".join(
+            str(tuple(row))
+            for row in self.storage._connection.execute(
+                "EXPLAIN QUERY PLAN " + statement, parameters
+            )
+        )
         self.assertIn("events_memory_parent_lineage", plan)
 
 

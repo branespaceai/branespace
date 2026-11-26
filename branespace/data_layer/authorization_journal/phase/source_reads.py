@@ -63,8 +63,11 @@ class SourceReadResult:
 def read_current(owner, *, operation_id, plugin_ids, runtime_cursor, **selectors):
     identity(operation_id)
     if (
-        type(owner) is not DeferredStorageSession or not owner._source_only
-        or owner._refresh_only or owner._closed or owner._entered
+        type(owner) is not DeferredStorageSession
+        or not owner._source_only
+        or owner._refresh_only
+        or owner._closed
+        or owner._entered
         or owner._thread != get_ident()
     ):
         raise TransactionScopeError("Fixed sign-in read requires its private source owner.")
@@ -83,8 +86,10 @@ def read_current(owner, *, operation_id, plugin_ids, runtime_cursor, **selectors
         if proof is not None:
             proof.begin_snapshot()
         arguments = dict(
-            operation_id=operation_id, plugin_ids=plugin_ids,
-            runtime_cursor=runtime_cursor, **selectors,
+            operation_id=operation_id,
+            plugin_ids=plugin_ids,
+            runtime_cursor=runtime_cursor,
+            **selectors,
         )
         if reader._components.dialect == "oracle":
             from branespace.data_layer.oracle.transactions.refresh_reads import read_source_current
@@ -129,33 +134,44 @@ def _read_source_facts(session, reader, *, operation_id, plugin_ids, runtime_cur
             reader, session, plugin_ids=plugin_ids, runtime_cursor=runtime_cursor, **selectors
         )
         rows, events, graph = ceremony.load(
-            operation_id=operation_id, read=access.read, event=access.event,
-            bind=access.bind, dialect=access.dialect,
+            operation_id=operation_id,
+            read=access.read,
+            event=access.event,
+            bind=access.bind,
+            dialect=access.dialect,
         )
     else:
         roots = reader._roots(session, plugin_ids, runtime_cursor, selectors)
         part = ceremony.current_query_parts(
-            operation_id=operation_id, bind=access.bind, dialect=access.dialect,
+            operation_id=operation_id,
+            bind=access.bind,
+            dialect=access.dialect,
         )
         records = reader._records(
-            session._connection, roots, plugin_ids, runtime_cursor, extra_parts=(part,),
+            session._connection,
+            roots,
+            plugin_ids,
+            runtime_cursor,
+            extra_parts=(part,),
         )
         grouped = queries.split_records(records)
         _, facts = reader._decode(
             session._connection,
             tuple(row for name, values in grouped.items() if name != "ceremony" for row in values),
-            roots, plugin_ids, runtime_cursor,
+            roots,
+            plugin_ids,
+            runtime_cursor,
         )
         rows, events, graph = ceremony.decode_current_records(
-            grouped["ceremony"], event=access.event, parameters=part[4],
+            grouped["ceremony"],
+            event=access.event,
+            parameters=part[4],
         )
     if len(rows[schema.HEAD]) != 1:
         raise AuthorizationCeremonyUnavailable
     authorization_id = next(iter(rows[schema.HEAD]))
     state = codec.decode_state(rows, events, authorization_id=authorization_id)
-    CurrentCeremonyGraph(
-        None, read=access.read, bind=access.bind, dialect=access.dialect
-    ).validate(state, facts=graph)
-    return SourceReadResult(
-        AuthorizationCurrentFacts.from_state(authorization_id, state), facts
+    CurrentCeremonyGraph(None, read=access.read, bind=access.bind, dialect=access.dialect).validate(
+        state, facts=graph
     )
+    return SourceReadResult(AuthorizationCurrentFacts.from_state(authorization_id, state), facts)

@@ -215,7 +215,11 @@ class SequentialWebComputerOperationApprovalPresenter:
             ):
                 return None
             choice = self._command_consents.folder_for(path, presenter=self._context.session)
-        if choice is not None and choice.folder != path and self._current_session() == choice.presenter:
+        if (
+            choice is not None
+            and choice.folder != path
+            and self._current_session() == choice.presenter
+        ):
             return choice
         return None
 
@@ -375,7 +379,11 @@ class SequentialWebComputerOperationApprovalPresenter:
                 state=SequentialHttpOperationApprovalQueryState.PENDING,
                 approval_id=packet.plan.payload["approval_id"],
                 packet=packet,
-                folder=(reviewed_listing_folder(packet.plan.payload["request"]) if self._folder_source else None),
+                folder=(
+                    reviewed_listing_folder(packet.plan.payload["request"])
+                    if self._folder_source
+                    else None
+                ),
             )
 
     def _inspection_attestation(
@@ -464,7 +472,8 @@ class SequentialWebComputerOperationApprovalPresenter:
                     or reviewed_listing_folder(packet.plan.payload["request"]) is None
                 ):
                     return _decision_result(
-                        command.approval_id, SequentialHttpOperationApprovalDecisionState.UNAVAILABLE
+                        command.approval_id,
+                        SequentialHttpOperationApprovalDecisionState.UNAVAILABLE,
                     )
                 target = _target_from_packet(
                     packet,
@@ -677,7 +686,12 @@ class SequentialWebComputerOperationApprovalPresenter:
                         raise RuntimeError("operation approval decision CAS is uncertain.")
                     if presenter is not None:
                         event = append_command_consent(
-                            storage, scope, packet, presenter=presenter, source=source, target_kind=target_kind
+                            storage,
+                            scope,
+                            packet,
+                            presenter=presenter,
+                            source=source,
+                            target_kind=target_kind,
                         )
                     transitioned = True
                 else:

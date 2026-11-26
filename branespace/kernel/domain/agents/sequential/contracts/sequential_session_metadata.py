@@ -673,7 +673,8 @@ def sequential_function_tool_context_egress_scope_v4(
     fields["schema_version"] = 4
     fields["agent_run_disclosure_binding_v1_digest"] = _domain_separated_digest(
         protocol="agent.run.function_tool_disclosure_binding.v1",
-        field_name="binding", payload=disclosure,
+        field_name="binding",
+        payload=disclosure,
     )
     return FunctionToolContextEgressAuthorityScope(fields)
 

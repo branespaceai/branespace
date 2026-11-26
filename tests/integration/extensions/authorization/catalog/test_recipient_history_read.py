@@ -46,17 +46,25 @@ class RecipientHistoryReadTests(unittest.TestCase):
         latest = self.f.catalog._read(refreshed.operation_id)
         with sqlite_storage_provider(self.f.home).session() as session:
             history = session.history.current()
-            terminal, = session.events.list_events_by_type(
-                event_types=("kernel.agent_tool.catalog.observed",), operation_id=refreshed.operation_id,
+            (terminal,) = session.events.list_events_by_type(
+                event_types=("kernel.agent_tool.catalog.observed",),
+                operation_id=refreshed.operation_id,
             )
             next_revision = terminal.sequence
         provider = sqlite_storage_provider(self.f.home, expected_history=history)
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-        with (provider.phase_session(readonly=True) as visit, visit.admitted_read() as (session, _),
-              meter.enabled(), meter.measure("catalog_pair")):
+        with (
+            provider.phase_session(readonly=True) as visit,
+            visit.admitted_read() as (session, _),
+            meter.enabled(),
+            meter.measure("catalog_pair"),
+        ):
             pair = read_historical_catalog(
-                session.catalog_operations, self.revision, readiness_revision=next_revision,
-                dialect="sqlite", implementations=remote_catalog._GRAPH_READERS,
+                session.catalog_operations,
+                self.revision,
+                readiness_revision=next_revision,
+                dialect="sqlite",
+                implementations=remote_catalog._GRAPH_READERS,
                 event_decoder=remote_catalog.event_from_row,
             )
         self.assertEqual(pair, (self.journal, latest))

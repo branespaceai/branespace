@@ -60,7 +60,8 @@ def _original_sources(execution, profile, provider):
         and _CHECK_TYPED_AUTHORIZATIONS is profile_module._require_typed_authorizations
         and _CHECK_TYPED_AUTHORIZATIONS is tool_services._require_typed_authorizations
         and _initial_profile_sources(profile, provider, consumer_local=True, native_metadata=True)
-        and execution.expected_history in (None, profile.agent.generation._publication_metadata.history)
+        and execution.expected_history
+        in (None, profile.agent.generation._publication_metadata.history)
     )
 
 
@@ -108,7 +109,9 @@ class _PersonalSubmissionOwner:
             # profile_read_session previously owned this publication check in
             # a separate snapshot. The accepting writer now owns it as well.
             runtime = session.preparation_changes.read(
-                cursor=self._publication.cursor, runtime_only=True, scope=scope,
+                cursor=self._publication.cursor,
+                runtime_only=True,
+                scope=scope,
             )
             if runtime.invalidate_all or runtime.changed_keys:
                 raise FunctionToolProfileUnavailable("profile_runtime_publication_changed")
@@ -117,7 +120,9 @@ class _PersonalSubmissionOwner:
             observations = {}
             for tool in profile.remote_tools:
                 tool._require_current_with_observations(
-                    observations, _storage_session=session, _transaction_scope=scope,
+                    observations,
+                    _storage_session=session,
+                    _transaction_scope=scope,
                 )
             self._readiness.extend(observations.values())
             configuration.lease.require_local_configuration(configuration)
@@ -144,15 +149,25 @@ class _PersonalSubmissionOwner:
                 # Only the selected complete command requests observation custody.
                 # Its excluded/replay paths leave without writing and start a new
                 # ordinary owner; generic callbacks retain their original guards.
-                boundary = (owner.admitted_transaction(runtime_hint=self._publication.cursor,
-                                profile_hint=self._observations[0].cursor) if admitted else owner.transaction())
+                boundary = (
+                    owner.admitted_transaction(
+                        runtime_hint=self._publication.cursor,
+                        profile_hint=self._observations[0].cursor,
+                    )
+                    if admitted
+                    else owner.transaction()
+                )
                 with boundary as acquired:
                     session, scope = acquired[:2]
                     self._require_current(session, scope, self._observations[0])
                     principal = require_personal_scope(session)
                     yield PersonalTurnSession(
-                        session, scope, principal,
-                        PersonalTurnAccess(session.personal_turns, principal, (execution_profile,), scope),
+                        session,
+                        scope,
+                        principal,
+                        PersonalTurnAccess(
+                            session.personal_turns, principal, (execution_profile,), scope
+                        ),
                         session.brane_commands,
                     )
                     self._require_current(session, scope, self._observations[1])
@@ -162,9 +177,11 @@ class _PersonalSubmissionOwner:
                 raise TransactionCommittedCleanupError("Submission cleanup is unconfirmed.")
             self._require_metadata()
             require_profile_readiness_after_read(self._profile, self._readiness)
-        except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
+        except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
             raise
         except BaseException as error:
             if committed:
-                raise TransactionCommittedCleanupError("Committed submission cleanup is unconfirmed.") from error
+                raise TransactionCommittedCleanupError(
+                    "Committed submission cleanup is unconfirmed."
+                ) from error
             raise

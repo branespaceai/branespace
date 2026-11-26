@@ -19,7 +19,10 @@ def require_local_notification_scope(storage):
 @contextmanager
 def notification_session(provider, *, readonly=False, expected_history=None, require_active=None):
     with notification_storage(
-        provider, readonly=readonly, expected_history=expected_history, require_active=require_active
+        provider,
+        readonly=readonly,
+        expected_history=expected_history,
+        require_active=require_active,
     ) as (storage, scope, _):
         yield notification_service(storage), scope
 
@@ -37,8 +40,13 @@ def notification_service(storage):
 
 @contextmanager
 def notification_storage(
-    provider, *, readonly=False, expected_history=None, require_active=None,
-    private_read=None, publishing=False,
+    provider,
+    *,
+    readonly=False,
+    expected_history=None,
+    require_active=None,
+    private_read=None,
+    publishing=False,
 ):
     """Keep each inbox operation with one selected storage owner."""
     if not readonly and require_active is None:
@@ -49,7 +57,7 @@ def notification_storage(
             # Publication accounts for its writes in an observed phase. Read and
             # dismiss append their event and update the inbox in an ordinary writer.
             admitted = getattr(type(owner), "admitted_transaction", None) if publishing else None
-            with (owner.transaction() if admitted is None else admitted(owner)) as opened:
+            with owner.transaction() if admitted is None else admitted(owner) as opened:
                 if admitted is None:
                     storage, scope = opened
                 else:
@@ -63,9 +71,9 @@ def notification_storage(
     admitted_read = readonly and expected_history is not None and require_active is None
     with ExitStack() as resources:
         if admitted_read:
-            owner = resources.enter_context(provider.phase_session(
-                readonly=True, expected_history=expected_history
-            ))
+            owner = resources.enter_context(
+                provider.phase_session(readonly=True, expected_history=expected_history)
+            )
             storage, _ = resources.enter_context(owner.admitted_read())
             scope = None
         else:

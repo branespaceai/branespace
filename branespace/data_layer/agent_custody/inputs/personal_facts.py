@@ -32,19 +32,29 @@ def input_relations(rows, links):
     for row in rows:
         if row["id"] in wanted:
             members.setdefault(row["id"], []).append(row)
-    return {key: Relation(**{name: items[0][name] for name in _HEADER},
-                          participants=tuple(RelationParticipant(**{name: row[name] for name in _MEMBER})
-                                             for row in sorted(items, key=lambda row: row["position"])))
-            for key, items in members.items()}
+    return {
+        key: Relation(
+            **{name: items[0][name] for name in _HEADER},
+            participants=tuple(
+                RelationParticipant(**{name: row[name] for name in _MEMBER})
+                for row in sorted(items, key=lambda row: row["position"])
+            ),
+        )
+        for key, items in members.items()
+    }
 
 
 def require_omitted_input(first, rows, decode, session_id):
     """A terminal projection may omit an input only after its entire canonical stream agrees."""
     record = PendingInput(**{field: first["input_" + field] for field in _FIELDS})
-    start, end = require_personal_input_facts(record, (
-        decode({field: row["fact_" + field] for field in _EVENT}) for row in rows))
-    if (first["input_latest_event_id"] != end.id or record.input_id != first["selector_identity"]
-            or record.session_id != session_id):
+    start, end = require_personal_input_facts(
+        record, (decode({field: row["fact_" + field] for field in _EVENT}) for row in rows)
+    )
+    if (
+        first["input_latest_event_id"] != end.id
+        or record.input_id != first["selector_identity"]
+        or record.session_id != session_id
+    ):
         raise PendingInputConflict("Personal input inventory is unavailable.")
     return start.sequence, end.sequence
 
@@ -101,9 +111,7 @@ def decode_input(row, first, rest, decode):
     ):
         raise PendingInputConflict("Personal input graph differs from canonical facts.")
     turn_sequence = None
-    expected = [
-        relation_fields(record.input_id, "conversation", record.session_id, first.id)
-    ]
+    expected = [relation_fields(record.input_id, "conversation", record.session_id, first.id)]
     for key, role in (("command_object_id", "content"), ("turn_id", "turn")):
         value = getattr(record, key)
         if value is None:
@@ -121,9 +129,7 @@ def decode_input(row, first, rest, decode):
         if role == "turn" and source_record.state not in {"running", "applied"}:
             raise PendingInputConflict("Personal input turn provenance is unavailable.")
         relation_role = "content:" + str(source_record.revision) if role == "content" else role
-        expected.append(
-            relation_fields(record.input_id, relation_role, value, source.id)
-        )
+        expected.append(relation_fields(record.input_id, relation_role, value, source.id))
         if role == "turn":
             turn_sequence = source.sequence
     return record, first.sequence, latest.sequence, expected, turn_sequence

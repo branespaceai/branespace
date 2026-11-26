@@ -415,10 +415,12 @@ class RelevanceQueryCompletionCustodyTests(SelectedInvocationFixture):
         )
 
         _, sealed = self.sealed_route(
-            handler=lambda _request, _context: self.response, authority_kind="core_query",
+            handler=lambda _request, _context: self.response,
+            authority_kind="core_query",
         )
         operation = query_invocations._operation_binding_context(
-            request=self.request, sealed_route=sealed,
+            request=self.request,
+            sealed_route=sealed,
         )
         calls = []
 
@@ -426,8 +428,9 @@ class RelevanceQueryCompletionCustodyTests(SelectedInvocationFixture):
             calls.append(True)
             return False
 
-        context = self.binding._open(operation, query_text_inputs=("query",),
-                                     operation_authority_guard=denied)
+        context = self.binding._open(
+            operation, query_text_inputs=("query",), operation_authority_guard=denied
+        )
         self.addCleanup(context._revoke)
         database = context.projection_storage
         self.assertEqual(context.vector_space, self.binding.vector_space)

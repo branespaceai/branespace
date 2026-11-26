@@ -7,8 +7,8 @@ from branespace.data_layer.relevance.vectors.records import SPACE_COLUMNS
 
 
 class SQLiteMemoryCorpusStore(SelectedMemoryCorpusStore):
-    _wording_bind = '?'
-    _wording_equals = 'r.proposition_text = {} COLLATE BINARY'
+    _wording_bind = "?"
+    _wording_equals = "r.proposition_text = {} COLLATE BINARY"
     _snapshot_binds = ("?", "?")
     _observation_binds = ("?", "?")
     _encode = staticmethod(bytes)
@@ -18,8 +18,12 @@ class SQLiteMemoryCorpusStore(SelectedMemoryCorpusStore):
         from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 
         manager = self._transactions
-        if (type(manager) is SQLiteUnitOfWork and manager._connection is self._connection
-                and manager._scope is scope and manager._phase_guard is not None):
+        if (
+            type(manager) is SQLiteUnitOfWork
+            and manager._connection is self._connection
+            and manager._scope is scope
+            and manager._phase_guard is not None
+        ):
             return manager.mutation_witness()
         return None
 

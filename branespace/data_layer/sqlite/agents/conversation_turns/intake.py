@@ -150,7 +150,8 @@ class SQLiteDirectIntakeGuard:
             lambda sql, params: self._connection.execute(sql, params).fetchall(),
             conversation_id,
             dialect="sqlite",
-            claims=claims, command=command,
+            claims=claims,
+            command=command,
         )
         events = [event_from_row(row) for row in raw_events]
         for row in rows[0]:
@@ -161,7 +162,9 @@ class SQLiteDirectIntakeGuard:
         events, rows[2] = SQLiteScheduleStore(self._connection, self._transactions)._current_intake(
             events, rows[2]
         )
-        return current_personal_inputs(self._connection, self._transactions, events, rows, boundary=boundary)
+        return current_personal_inputs(
+            self._connection, self._transactions, events, rows, boundary=boundary
+        )
 
 
 _CLAIM_INTAKE = (SQLiteDirectIntakeGuard, SQLiteDirectIntakeGuard._facts)

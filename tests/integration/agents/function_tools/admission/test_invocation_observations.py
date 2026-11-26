@@ -36,7 +36,9 @@ class _RollbackFixture(Exception):
     pass
 
 
-class InvocationReadbackContract(ScopedGrantReadbackContract, journal_fixture.SelectedJournalFixture):
+class InvocationReadbackContract(
+    ScopedGrantReadbackContract, journal_fixture.SelectedJournalFixture
+):
     def test_direct_approval_read_is_one_query_and_custom_readers_keep_dispatch(self):
         from tests.integration.extensions.authorization.costs.portable_driver_calls import (
             PortableDriverCalls,
@@ -54,7 +56,10 @@ class InvocationReadbackContract(ScopedGrantReadbackContract, journal_fixture.Se
             self.assertEqual(meter.report()["windows"]["approval"]["product"]["execute"], 1)
             self.assertIsNone(store.get_by_id(str(uuid4())))
             for owner, name in ((store, "_lineage"), (store._branes, "get_brane")):
-                with self.subTest(method=name), patch.object(owner, name, wraps=getattr(owner, name)) as reader:
+                with (
+                    self.subTest(method=name),
+                    patch.object(owner, name, wraps=getattr(owner, name)) as reader,
+                ):
                     self.assertEqual(store.get_by_id(identity), approved)
                     reader.assert_called_once_with(identity)
 
@@ -66,11 +71,20 @@ class InvocationReadbackContract(ScopedGrantReadbackContract, journal_fixture.Se
         identity = approved.payload["approval_id"]
         wrong_source = self.event_rows()[0].id
         for table, key, field, value in (
-            ("agent_tool_operation_approvals", "approval_id", "record_digest", "sha256:" + "a" * 64),
+            (
+                "agent_tool_operation_approvals",
+                "approval_id",
+                "record_digest",
+                "sha256:" + "a" * 64,
+            ),
             ("branes", "id", "source_event_id", wrong_source),
         ):
-            with (self.subTest(table=table), self.provider.session() as session,
-                  self.assertRaises(_RollbackFixture), session.transaction()):
+            with (
+                self.subTest(table=table),
+                self.provider.session() as session,
+                self.assertRaises(_RollbackFixture),
+                session.transaction(),
+            ):
                 session._connection.execute(
                     f"UPDATE {table} SET {field}={self.parameter} WHERE {key}={self.parameter}",
                     (value, identity),
@@ -114,11 +128,19 @@ class InvocationReadbackContract(ScopedGrantReadbackContract, journal_fixture.Se
         wrong_move = self.prepared.payload["source_model_move_id"]
         wrong_approval = self.create().payload["approval_id"]
         for role, target in (("tool_move", wrong_move), ("operation_approval", wrong_approval)):
-            with (self.subTest(role=role), self.provider.session() as session,
-                  self.assertRaises(_RollbackFixture), session.transaction()):
+            with (
+                self.subTest(role=role),
+                self.provider.session() as session,
+                self.assertRaises(_RollbackFixture),
+                session.transaction(),
+            ):
                 session._connection.execute(
-                    "UPDATE relation_participants SET target_id=" + self.parameter
-                    + " WHERE relation_id=" + self.parameter + " AND role=" + self.parameter,
+                    "UPDATE relation_participants SET target_id="
+                    + self.parameter
+                    + " WHERE relation_id="
+                    + self.parameter
+                    + " AND role="
+                    + self.parameter,
                     (target, identity, role),
                 )
                 with self.assertRaises(ToolInvocationPersistenceError):
@@ -130,18 +152,28 @@ class InvocationReadbackContract(ScopedGrantReadbackContract, journal_fixture.Se
         expected = self.reserved_record()
         identity = expected.reservation.payload["invocation_id"]
         for role in ("operation_approval", "tool_move", "source_model_move"):
-            with (self.subTest(role=role), self.provider.session() as session,
-                  self.assertRaises(_RollbackFixture), session.transaction()):
+            with (
+                self.subTest(role=role),
+                self.provider.session() as session,
+                self.assertRaises(_RollbackFixture),
+                session.transaction(),
+            ):
                 session._connection.execute(
-                    "DELETE FROM relation_participants WHERE relation_id=" + self.parameter
-                    + " AND role=" + self.parameter, (identity, role),
+                    "DELETE FROM relation_participants WHERE relation_id="
+                    + self.parameter
+                    + " AND role="
+                    + self.parameter,
+                    (identity, role),
                 )
                 with self.assertRaises(ToolInvocationPersistenceError):
                     session.tool_invocations.get(identity)
                 raise _RollbackFixture
         self.next_proposal()
-        with (self.provider.session() as session, self.assertRaises(_RollbackFixture),
-              session.transaction()):
+        with (
+            self.provider.session() as session,
+            self.assertRaises(_RollbackFixture),
+            session.transaction(),
+        ):
             session._connection.execute(
                 "INSERT INTO relation_participants (relation_id,position,role,target_type,target_id) "
                 "VALUES (" + ",".join([self.parameter] * 5) + ")",
@@ -156,17 +188,22 @@ class InvocationReadbackContract(ScopedGrantReadbackContract, journal_fixture.Se
         identity = expected.reservation.payload["invocation_id"]
         with self.provider.session() as session, session.transaction():
             session._connection.execute(
-                "UPDATE moves SET state='completed' WHERE id=" + self.parameter, (expected.move.id,),
+                "UPDATE moves SET state='completed' WHERE id=" + self.parameter,
+                (expected.move.id,),
             )
-        with (self.run_storage.read("fixture_corrupt_move") as phase,
-              self.assertRaises(ToolInvocationPersistenceError)):
+        with (
+            self.run_storage.read("fixture_corrupt_move") as phase,
+            self.assertRaises(ToolInvocationPersistenceError),
+        ):
             phase.session.tool_invocations.get(identity)
 
     def test_substituted_approval_reader_keeps_its_original_dispatch(self):
         expected = self.reserved_record()
         with self.run_storage.write("fixture_custom_approval") as phase:
             store = phase.session.tool_invocations
-            with patch.object(store._approvals, "get_by_id", wraps=store._approvals.get_by_id) as custom:
+            with patch.object(
+                store._approvals, "get_by_id", wraps=store._approvals.get_by_id
+            ) as custom:
                 self.assertEqual(store.get(expected.reservation.payload["invocation_id"]), expected)
             custom.assert_called_once_with(expected.reservation.approval.payload["approval_id"])
 
@@ -186,7 +223,10 @@ class SQLiteInvocationReadbackTests(InvocationReadbackContract, unittest.TestCas
         approval = expected.reservation.approval.payload["approval_id"]
         with self.run_storage.read("fixture_expected_approval") as phase:
             consumed = phase.session.tool_approvals.get_by_id(approval)
-        for identity, is_approval, value in ((invocation, False, expected), (approval, True, consumed)):
+        for identity, is_approval, value in (
+            (invocation, False, expected),
+            (approval, True, consumed),
+        ):
             with self.subTest(approval=is_approval):
                 read = self.run_storage.committed_tool_receipt
                 self.assertEqual(read(identity, approval=is_approval), value)
@@ -209,16 +249,23 @@ class SQLiteInvocationReadbackTests(InvocationReadbackContract, unittest.TestCas
             compiled.assert_called_once()
             sql, parameters = statement(
                 original(*compiled.call_args.args, **compiled.call_args.kwargs),
-                dialect="sqlite", maximum_rows=readback._MAX_ROWS,
+                dialect="sqlite",
+                maximum_rows=readback._MAX_ROWS,
             )
-            plan = tuple(row["detail"] for row in phase.session._connection.execute(
-                "EXPLAIN QUERY PLAN " + sql, parameters,
-            ))
+            plan = tuple(
+                row["detail"]
+                for row in phase.session._connection.execute(
+                    "EXPLAIN QUERY PLAN " + sql,
+                    parameters,
+                )
+            )
         for index in ("agent_tool_invocation_event_lineage", "agent_tool_approval_event_lineage"):
             self.assertTrue(any("SEARCH events USING INDEX " + index in row for row in plan), plan)
 
 
-@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required")
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
 class PostgreSQLInvocationReadbackTests(InvocationReadbackContract, unittest.TestCase):
     setUp = journal_fixture.PostgreSQLJournalTests.setUp
     reopen = journal_fixture.PostgreSQLJournalTests.reopen
@@ -297,15 +344,26 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
         )
 
         self.arrange_runtime()
-        with self.assertRaises(TransactionScopeError), self.run_storage.write("fixture_getters") as phase:
+        with (
+            self.assertRaises(TransactionScopeError),
+            self.run_storage.write("fixture_getters") as phase,
+        ):
             transfer = self.make_transfer(phase)
             self.addCleanup(transfer.close)
             transfer.owner._prompt_observations = object()
-            with patch.object(transfer, "require_native", side_effect=AssertionError("lookup probed")):
-                self.assertIs(borrowed_prompt_observations(transfer.acquired), transfer.owner._prompt_observations)
-                self.assertIsNone(borrowed_source_inputs(transfer.acquired, transfer.tools[0]._catalog))
-            phase.session.events.append(event_type="fixture.lookup_mutation",
-                                        source="fixture", actor_id=None, payload={})
+            with patch.object(
+                transfer, "require_native", side_effect=AssertionError("lookup probed")
+            ):
+                self.assertIs(
+                    borrowed_prompt_observations(transfer.acquired),
+                    transfer.owner._prompt_observations,
+                )
+                self.assertIsNone(
+                    borrowed_source_inputs(transfer.acquired, transfer.tools[0]._catalog)
+                )
+            phase.session.events.append(
+                event_type="fixture.lookup_mutation", source="fixture", actor_id=None, payload={}
+            )
             transfer.require_native()
 
     def test_equal_proof_reuses_raw_facts_and_expires(self):
@@ -336,10 +394,16 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
             for ordinal in range(2):
                 if ordinal:
                     with self.provider.session() as other, other.transaction():
-                        other.events.append(event_type="fixture.binding_clock_changed",
-                                            source="fixture", actor_id=None, payload={})
-                with (meter.measure(f"entry-{ordinal}"),
-                      self.run_storage.write("fixture_binding_proof_counts") as phase):
+                        other.events.append(
+                            event_type="fixture.binding_clock_changed",
+                            source="fixture",
+                            actor_id=None,
+                            payload={},
+                        )
+                with (
+                    meter.measure(f"entry-{ordinal}"),
+                    self.run_storage.write("fixture_binding_proof_counts") as phase,
+                ):
                     observed = phase.session.transactions._storage_phase
                     self.assertIsNotNone(observed.observation.visit_clock)
                     clock = observed.observation.visit_clock[1]
@@ -627,12 +691,16 @@ class InvocationParentObservationTests(
                 reader = phase.session.preparation_changes
                 with (
                     patch.object(type(selected), "composition", wraps=selected.composition)
-                    if custom else nullcontext(),
+                    if custom
+                    else nullcontext(),
                     patch.object(reader, "read", wraps=reader.read) as reads,
                 ):
                     self.outer._read_composition(self.claim.delegation, (), phase=phase)
-                profile_reads = [call for call in reads.call_args_list
-                                 if not call.kwargs.get("runtime_only", False)]
+                profile_reads = [
+                    call
+                    for call in reads.call_args_list
+                    if not call.kwargs.get("runtime_only", False)
+                ]
                 self.assertEqual(len(profile_reads), 2 if custom else 1)
 
     def test_owned_configuration_rejects_callback_writes_even_after_savepoint_rollback(self):
@@ -644,30 +712,41 @@ class InvocationParentObservationTests(
         original = selected_currentness._require_typed_authorizations
         for rollback in (False, True):
             with (
-                self.subTest(rollback=rollback), self.assertRaises(TransactionScopeError),
+                self.subTest(rollback=rollback),
+                self.assertRaises(TransactionScopeError),
                 self.storage.write("fixture_configuration_mutation") as phase,
             ):
+
                 def mutate(*args, rollback=rollback, **kwargs):
                     original(*args, **kwargs)
                     connection = phase.session._connection
                     if rollback:
                         connection.execute("SAVEPOINT configuration_callback")
                     phase.session.events.append(
-                        event_type="fixture.configuration_callback", source="fixture",
-                        actor_id=None, payload={},
+                        event_type="fixture.configuration_callback",
+                        source="fixture",
+                        actor_id=None,
+                        payload={},
                     )
                     if rollback:
                         connection.execute("ROLLBACK TO configuration_callback")
                         connection.execute("RELEASE configuration_callback")
 
-                with (patch.object(selected_currentness, "_require_typed_authorizations", mutate),
-                      invocation_parent_rows(self.outer, phase) as rows):
+                with (
+                    patch.object(selected_currentness, "_require_typed_authorizations", mutate),
+                    invocation_parent_rows(self.outer, phase) as rows,
+                ):
                     self.outer._rows(phase=phase, row_read=rows)
-                    self.outer._read_composition(self.claim.delegation, (), phase=phase, _parent_rows=rows)
+                    self.outer._read_composition(
+                        self.claim.delegation, (), phase=phase, _parent_rows=rows
+                    )
         with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(session.events.list_events_by_type(
-                event_types=("fixture.configuration_callback",),
-            ), ())
+            self.assertEqual(
+                session.events.list_events_by_type(
+                    event_types=("fixture.configuration_callback",),
+                ),
+                (),
+            )
 
     def test_composition_borrows_only_its_exact_parent_entry(self):
         import sys
@@ -675,29 +754,50 @@ class InvocationParentObservationTests(
         from branespace.app.services.agents.tools.execution import model_claim_inputs
 
         self.arrange()
-        with self.storage.write("fixture_parent_entry") as phase, invocation_parent_rows(self.outer, phase) as rows:
+        with (
+            self.storage.write("fixture_parent_entry") as phase,
+            invocation_parent_rows(self.outer, phase) as rows,
+        ):
             self.outer._rows(phase=phase, row_read=rows)
             transactions = phase.session.transactions
             original, callers = transactions.phase_checkpoint, []
+
             def checkpoint(scope):
                 callers.append(sys._getframe(1).f_code)
                 return original(scope)
+
             code = self.outer._read_composition.__func__.__code__
             with patch.object(transactions, "phase_checkpoint", checkpoint):
-                self.outer._read_composition(self.claim.delegation, (), phase=phase, _parent_rows=rows)
+                self.outer._read_composition(
+                    self.claim.delegation, (), phase=phase, _parent_rows=rows
+                )
                 self.assertNotIn(code, callers)
-                self.outer._read_composition(self.claim.delegation, (), phase=phase, _parent_rows=object())
+                self.outer._read_composition(
+                    self.claim.delegation, (), phase=phase, _parent_rows=object()
+                )
                 self.assertEqual(callers.count(code), 1)
             native, exits = transactions.require_phase_unchanged, []
+
             def unchanged(*args):
                 exits.append(sys._getframe(1).f_code)
                 return native(*args)
-            with (patch.object(model_claim_inputs, "current_claim_inputs", return_value=SimpleNamespace(rows=rows)),
-                  patch.object(transactions, "require_phase_unchanged", unchanged)):
+
+            with (
+                patch.object(
+                    model_claim_inputs,
+                    "current_claim_inputs",
+                    return_value=SimpleNamespace(rows=rows),
+                ),
+                patch.object(transactions, "require_phase_unchanged", unchanged),
+            ):
                 rows.require_native()  # The existing claim path deliberately omits its own probe.
                 self.assertEqual(exits, [])
-                self.outer._read_composition(self.claim.delegation, (), phase=phase, _parent_rows=rows)
-                self.assertIn(code, exits)  # Composition must still close its native callback boundary.
+                self.outer._read_composition(
+                    self.claim.delegation, (), phase=phase, _parent_rows=rows
+                )
+                self.assertIn(
+                    code, exits
+                )  # Composition must still close its native callback boundary.
 
     def request(self):
         turn = self.outer._turn
@@ -752,11 +852,13 @@ class InvocationParentObservationTests(
                 original = self.outer._rows(phase=phase, row_read=rows)
                 with (
                     patch.object(
-                        type(session), "observe_core_writer_reads",
+                        type(session),
+                        "observe_core_writer_reads",
                         side_effect=AssertionError("Parent facts opened a second observation"),
                     ),
                     patch.object(
-                        type(session), "read_function_tool_invocation_currentness",
+                        type(session),
+                        "read_function_tool_invocation_currentness",
                         wraps=session.read_function_tool_invocation_currentness,
                     ) as read,
                 ):
@@ -765,7 +867,8 @@ class InvocationParentObservationTests(
                         rows.read()
                     read.assert_not_called()
                 with patch.object(
-                    type(session), "observe_core_writer_reads",
+                    type(session),
+                    "observe_core_writer_reads",
                     side_effect=AssertionError("Parent facts opened a second observation"),
                 ):
                     self.assertEqual(self.outer._rows(phase=phase, row_read=rows), original)

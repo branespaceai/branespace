@@ -38,15 +38,26 @@ class EventBackedSettingStore:
             self._transactions._connection is not self._db or not self._db.in_transaction
         ):
             raise ValueError("canonical_setting_snapshot_required")
-        with nullcontext() if self._db.in_transaction else sqlite_read_snapshot(
-            self._db, transactions=self._transactions
+        with (
+            nullcontext()
+            if self._db.in_transaction
+            else sqlite_read_snapshot(self._db, transactions=self._transactions)
         ):
             from branespace.data_layer.transactions.setting_facts import current_setting
 
-            if (type(self._settings) is SQLiteSettingsStore and self._settings._connection is self._db
-                    and getattr(self._settings.get, "__func__", None) is _SETTING_GET):
-                observed = current_setting(self, self._coordinate, dialect="sqlite", decode_setting=setting_from_row,
-                                           decode_event=event_from_row, encode=encode_canonical_json)
+            if (
+                type(self._settings) is SQLiteSettingsStore
+                and self._settings._connection is self._db
+                and getattr(self._settings.get, "__func__", None) is _SETTING_GET
+            ):
+                observed = current_setting(
+                    self,
+                    self._coordinate,
+                    dialect="sqlite",
+                    decode_setting=setting_from_row,
+                    decode_event=event_from_row,
+                    encode=encode_canonical_json,
+                )
                 if observed is not NotImplemented:
                     return observed
             setting = self._settings.get(**self._coordinate)

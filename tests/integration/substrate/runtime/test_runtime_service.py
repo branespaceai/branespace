@@ -270,28 +270,52 @@ class InitialMoveContract:
 
         provider, history = self.selected()
         allocation = RuntimeAllocation()
-        with (provider.phase_session(expected_history=history) as owner,
-              owner.admitted_transaction() as (session, scope, _)):
+        with (
+            provider.phase_session(expected_history=history) as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
             self.start(session, scope, allocation)
-        with (provider.phase_session(readonly=True, expected_history=history) as owner,
-              owner.admitted_read() as (session, _)):
+        with (
+            provider.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             before = session.runtime.single_move_rows(allocation.job.id)
-            events = session.events.list_events_for_job_or_run(job_id=before.job.id, run_id=before.run.id)
-
-        with (self.assertRaises(TransactionScopeError),
-              provider.phase_session(expected_history=history) as owner,
-              owner.admitted_transaction() as (session, scope, _)):
-            session.runtime_commands.finish_observed_single_move(
-                scope=scope, job_id=before.job.id, run_id=before.run.id, move_id=before.move.id,
-                expected_records=(replace(before.job, payload={"foreign": True}), before.run, before.move),
-                job_state=JobState.COMPLETED, run_state=RunState.COMPLETED, move_state=MoveState.COMPLETED,
-                job_actor="fixture.submitter", run_actor="fixture.worker",
+            events = session.events.list_events_for_job_or_run(
+                job_id=before.job.id, run_id=before.run.id
             )
-        with (provider.phase_session(readonly=True, expected_history=history) as owner,
-              owner.admitted_read() as (session, _)):
+
+        with (
+            self.assertRaises(TransactionScopeError),
+            provider.phase_session(expected_history=history) as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
+            session.runtime_commands.finish_observed_single_move(
+                scope=scope,
+                job_id=before.job.id,
+                run_id=before.run.id,
+                move_id=before.move.id,
+                expected_records=(
+                    replace(before.job, payload={"foreign": True}),
+                    before.run,
+                    before.move,
+                ),
+                job_state=JobState.COMPLETED,
+                run_state=RunState.COMPLETED,
+                move_state=MoveState.COMPLETED,
+                job_actor="fixture.submitter",
+                run_actor="fixture.worker",
+            )
+        with (
+            provider.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             self.assertEqual(session.runtime.single_move_rows(allocation.job.id), before)
-            self.assertEqual(session.events.list_events_for_job_or_run(job_id=before.job.id, run_id=before.run.id),
-                             events)
+            self.assertEqual(
+                session.events.list_events_for_job_or_run(
+                    job_id=before.job.id, run_id=before.run.id
+                ),
+                events,
+            )
 
     def selected(self):
         provider = self.provider()
@@ -301,9 +325,15 @@ class InitialMoveContract:
 
     def start(self, session, scope, allocation):
         result = session.runtime_commands.initialize_first_move(
-            allocation, scope=scope, job_type="fixture.job", move_type="fixture.move",
-            job_payload={"marker": "雪"}, move_payload={"choice": [3, 7]},
-            job_actor="fixture.submitter", run_actor="fixture.worker")
+            allocation,
+            scope=scope,
+            job_type="fixture.job",
+            move_type="fixture.move",
+            job_payload={"marker": "雪"},
+            move_payload={"choice": [3, 7]},
+            job_actor="fixture.submitter",
+            run_actor="fixture.worker",
+        )
         self.assertIs(result, True)
 
     def test_move_receipt_reads_its_actual_parents_and_exact_moves_in_one_call(self):
@@ -317,21 +347,33 @@ class InitialMoveContract:
 
         provider, history = self.selected()
         allocated = RuntimeAllocation()
-        with provider.phase_session(expected_history=history) as owner, owner.admitted_transaction() as (session, scope, _):
+        with (
+            provider.phase_session(expected_history=history) as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
             self.start(session, scope, allocated)
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
-        with provider.phase_session(readonly=True, expected_history=history) as owner, owner.admitted_read() as (session, _):
+        with (
+            provider.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             store = session.runtime
             job = store.get_job(allocated.job.id)
             run = store.get_run(allocated.run.id)
             move = store.get_move(allocated.move.id)
             missing = str(uuid4())
             with meter.enabled(), meter.measure("receipt"):
-                self.assertEqual(store.get_job_run_moves(job.id, run.id, (missing, move.id)),
-                                 (job, run, (None, move)))
+                self.assertEqual(
+                    store.get_job_run_moves(job.id, run.id, (missing, move.id)),
+                    (job, run, (None, move)),
+                )
             with meter.enabled(), meter.measure("prefix"):
-                self.assertEqual(store.get_job_run_moves(job.id, run.id, prefix_limit=2), (job, run, (move,)))
-            self.assertEqual(store.get_job_run_moves(missing, missing, prefix_limit=1), (None, None, ()))
+                self.assertEqual(
+                    store.get_job_run_moves(job.id, run.id, prefix_limit=2), (job, run, (move,))
+                )
+            self.assertEqual(
+                store.get_job_run_moves(missing, missing, prefix_limit=1), (None, None, ())
+            )
             with patch.object(store, "get_move", wraps=store.get_move):
                 self.assertIs(store.get_job_run_moves(job.id, run.id, (move.id,)), NotImplemented)
         for window in ("receipt", "prefix"):
@@ -345,16 +387,28 @@ class InitialMoveContract:
         provider, history = self.selected()
         allocated = RuntimeAllocation()
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
-        kinds = (JOB_CREATED_EVENT_TYPE, JOB_STATE_CHANGED_EVENT_TYPE, RUN_CREATED_EVENT_TYPE,
-                 RUN_STATE_CHANGED_EVENT_TYPE, MOVE_CREATED_EVENT_TYPE, MOVE_STATE_CHANGED_EVENT_TYPE)
+        kinds = (
+            JOB_CREATED_EVENT_TYPE,
+            JOB_STATE_CHANGED_EVENT_TYPE,
+            RUN_CREATED_EVENT_TYPE,
+            RUN_STATE_CHANGED_EVENT_TYPE,
+            MOVE_CREATED_EVENT_TYPE,
+            MOVE_STATE_CHANGED_EVENT_TYPE,
+        )
         with (
             provider.phase_session(expected_history=history) as owner,
             owner.admitted_transaction() as (session, scope, _),
-            meter.enabled(), meter.measure("open"),
+            meter.enabled(),
+            meter.measure("open"),
         ):
             self.start(session, scope, allocated)
-        calls = [call for call in meter.calls if call["method"] == "execute" and not call["driver_internal"]
-                 and any("/terminal/runtime_batch.py:" in site for site in call["sites"])]
+        calls = [
+            call
+            for call in meter.calls
+            if call["method"] == "execute"
+            and not call["driver_internal"]
+            and any("/terminal/runtime_batch.py:" in site for site in call["sites"])
+        ]
         self.assertEqual(len(calls), 4)
         self.assertTrue(meter.report()["valid"])
         with (
@@ -368,13 +422,26 @@ class InitialMoveContract:
             self.assertEqual(allocated.job.state.value, "queued")
             self.assertEqual(read_job_and_run(session.runtime, str(uuid4()), run.id), (None, run))
             self.assertEqual(read_job_and_run(session.runtime, job.id, str(uuid4())), (job, None))
-            events = [event for event in session.events.list_events_by_type(event_types=kinds)
-                      if any(event.payload.get(key) == identity for key, identity in
-                             (("job_id", job.id), ("run_id", run.id), ("move_id", move.id)))]
+            events = [
+                event
+                for event in session.events.list_events_by_type(event_types=kinds)
+                if any(
+                    event.payload.get(key) == identity
+                    for key, identity in (
+                        ("job_id", job.id),
+                        ("run_id", run.id),
+                        ("move_id", move.id),
+                    )
+                )
+            ]
             self.assertEqual(tuple(event.event_type for event in events), kinds)
-            self.assertEqual(tuple(event.actor_id for event in events),
-                             ("fixture.submitter",) * 2 + ("fixture.worker",) * 4)
-            self.assertEqual([event.sequence for event in events], sorted({event.sequence for event in events}))
+            self.assertEqual(
+                tuple(event.actor_id for event in events),
+                ("fixture.submitter",) * 2 + ("fixture.worker",) * 4,
+            )
+            self.assertEqual(
+                [event.sequence for event in events], sorted({event.sequence for event in events})
+            )
 
     def test_aborted_owner_rolls_back_runtime_rows_and_written_events(self):
         provider, history = self.selected()
@@ -391,10 +458,15 @@ class InitialMoveContract:
             provider.phase_session(readonly=True, expected_history=history) as owner,
             owner.admitted_read() as (session, _),
         ):
-            self.assertEqual(read_job_and_run(session.runtime, allocated.job.id, allocated.run.id), (None, None))
+            self.assertEqual(
+                read_job_and_run(session.runtime, allocated.job.id, allocated.run.id), (None, None)
+            )
             self.assertIsNone(session.runtime.get_move(allocated.move.id))
-            self.assertFalse(session.events.list_events_for_job_or_run(
-                job_id=allocated.job.id, run_id=allocated.run.id))
+            self.assertFalse(
+                session.events.list_events_for_job_or_run(
+                    job_id=allocated.job.id, run_id=allocated.run.id
+                )
+            )
 
     def test_terminal_batch_observes_fresh_parents_and_preserves_actor_and_order(self):
         provider, history = self.selected()
@@ -409,9 +481,16 @@ class InitialMoveContract:
             owner.admitted_transaction() as (session, scope, _),
         ):
             result = session.runtime_commands.finish_single_move(
-                scope=scope, job_id=allocation.job.id, run_id=allocation.run.id, move_id=allocation.move.id,
-                job_state=JobState.COMPLETED, run_state=RunState.COMPLETED, move_state=MoveState.COMPLETED,
-                job_actor="fixture.submitter", run_actor="fixture.worker")
+                scope=scope,
+                job_id=allocation.job.id,
+                run_id=allocation.run.id,
+                move_id=allocation.move.id,
+                job_state=JobState.COMPLETED,
+                run_state=RunState.COMPLETED,
+                move_state=MoveState.COMPLETED,
+                job_actor="fixture.submitter",
+                run_actor="fixture.worker",
+            )
             self.assertIsNot(result, NotImplemented)
             self.assertEqual(tuple(record.state.value for record in result), ("completed",) * 3)
         with (
@@ -420,14 +499,23 @@ class InitialMoveContract:
         ):
             rows = session.runtime.single_move_rows(allocation.job.id)
             self.assertEqual((rows.move, rows.run, rows.job), result)
-            kinds = (MOVE_STATE_CHANGED_EVENT_TYPE, RUN_STATE_CHANGED_EVENT_TYPE, JOB_STATE_CHANGED_EVENT_TYPE)
+            kinds = (
+                MOVE_STATE_CHANGED_EVENT_TYPE,
+                RUN_STATE_CHANGED_EVENT_TYPE,
+                JOB_STATE_CHANGED_EVENT_TYPE,
+            )
             ids = {allocation.move.id, allocation.run.id, allocation.job.id}
-            events = [event for event in session.events.list_events_by_type(event_types=kinds)
-                      if event.payload["to_state"] == "completed" and
-                      any(event.payload.get(key) in ids for key in ("move_id", "run_id", "job_id"))]
+            events = [
+                event
+                for event in session.events.list_events_by_type(event_types=kinds)
+                if event.payload["to_state"] == "completed"
+                and any(event.payload.get(key) in ids for key in ("move_id", "run_id", "job_id"))
+            ]
             self.assertEqual(tuple(e.event_type for e in events), kinds)
-            self.assertEqual(tuple(e.actor_id for e in events),
-                             ("fixture.worker", "fixture.worker", "fixture.submitter"))
+            self.assertEqual(
+                tuple(e.actor_id for e in events),
+                ("fixture.worker", "fixture.worker", "fixture.submitter"),
+            )
 
     def test_ambiguous_run_inventory_keeps_the_individual_read_path(self):
         provider, history = self.selected()
@@ -438,7 +526,8 @@ class InitialMoveContract:
         ):
             self.start(session, scope, allocation)
             session.runtime_commands.create_run_in_current_transaction(
-                scope=scope, job_id=allocation.job.id, actor_id="fixture.submitter")
+                scope=scope, job_id=allocation.job.id, actor_id="fixture.submitter"
+            )
             self.assertIs(session.runtime.single_move_rows(allocation.job.id), NotImplemented)
             missing = session.runtime.single_move_rows(str(uuid4()))
             self.assertEqual((missing.move, missing.run, missing.job), (None, None, None))
@@ -462,7 +551,8 @@ class SQLiteInitialMoveTests(InitialMoveContract, unittest.TestCase):
             fixture.execute(
                 "CREATE TRIGGER reject_third_event BEFORE INSERT ON events "
                 "WHEN NEW.event_type='kernel.run.created' BEGIN "
-                "SELECT RAISE(ABORT,'fixture middle event'); END")
+                "SELECT RAISE(ABORT,'fixture middle event'); END"
+            )
         rejected = False
         with (
             self.assertRaises(ConversationStorageError),
@@ -476,12 +566,17 @@ class SQLiteInitialMoveTests(InitialMoveContract, unittest.TestCase):
                 rejected = True
                 raise
         self.assertTrue(rejected)
-        with (provider.phase_session(readonly=True, expected_history=history) as owner,
-              owner.admitted_read() as (session, _)):
+        with (
+            provider.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             for table in ("jobs", "runs", "moves"):
-                self.assertEqual(session._connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
-            self.assertFalse(session.events.list_events_by_type(event_types=(JOB_CREATED_EVENT_TYPE,)))
-
+                self.assertEqual(
+                    session._connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0
+                )
+            self.assertFalse(
+                session.events.list_events_by_type(event_types=(JOB_CREATED_EVENT_TYPE,))
+            )
 
 
 class PostgreSQLInitialMoveTests(InitialMoveContract, PostgreSQLRestoreFixture):
@@ -490,13 +585,18 @@ class PostgreSQLInitialMoveTests(InitialMoveContract, PostgreSQLRestoreFixture):
         with provider.session() as session, session.transaction():
             lease = session._connection._lease
             native = lease.connection
-            with self.assertRaisesRegex(ValueError, "discard fragment"), session.transactions.savepoint():
-                discarded = session.events.append(event_type="fixture.savepoint", actor_id=None, source="fixture",
-                                                  payload={})
+            with (
+                self.assertRaisesRegex(ValueError, "discard fragment"),
+                session.transactions.savepoint(),
+            ):
+                discarded = session.events.append(
+                    event_type="fixture.savepoint", actor_id=None, source="fixture", payload={}
+                )
                 raise ValueError("discard fragment")
             with session.transactions.savepoint():
-                kept = session.events.append(event_type="fixture.savepoint", actor_id=None, source="fixture",
-                                             payload={})
+                kept = session.events.append(
+                    event_type="fixture.savepoint", actor_id=None, source="fixture", payload={}
+                )
             self.assertFalse(lease.discarded)
         with provider.session() as session, session.transaction():
             self.assertIs(session._connection._lease.connection, native)

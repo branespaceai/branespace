@@ -261,7 +261,9 @@ def create_server_app(
         enable_local_shell_authority_handoff or local_shell_authority_handoff_shell_url is not None
     )
     with local_storage.storage_for_composition(app_home) as (
-        selected_storage, conversation_storage, database_is_current
+        selected_storage,
+        conversation_storage,
+        database_is_current,
     ):
         from branespace.app.services.extensions.registry_acquisition.sources import (
             acquired_source_roots,
@@ -269,7 +271,9 @@ def create_server_app(
 
         if database_is_current:
             source_roots = acquired_source_roots(
-                app_home, source_roots, storage_provider=selected_storage.plugin_configuration_storage()
+                app_home,
+                source_roots,
+                storage_provider=selected_storage.plugin_configuration_storage(),
             )
         native_statistics = local_storage.optional_native_statistics(selected_storage)
         memory_native_layouts = (
@@ -367,7 +371,8 @@ def create_server_app(
         trusted_shell_origin = None
         if should_create_shell_authority_handoff:
             create_initial_handoff = (
-                local_shell_authority_handoff_shell_url is None or issue_initial_trusted_shell_launch
+                local_shell_authority_handoff_shell_url is None
+                or issue_initial_trusted_shell_launch
             )
             handoff_code = (
                 _require_valid_shell_authority_handoff_code(_generate_shell_handoff_secret())
@@ -422,10 +427,14 @@ def create_server_app(
                     handoff_code=presenter_handoff_code,
                     create_initial_handoff=issue_initial_trusted_shell_launch,
                     binding_observation_validator=(
-                        None if browser_binding_gate is None else browser_binding_gate.allows_preliminary
+                        None
+                        if browser_binding_gate is None
+                        else browser_binding_gate.allows_preliminary
                     ),
                     binding_snapshot_validator=(
-                        None if browser_binding_gate is None else browser_binding_gate.allows_in_storage
+                        None
+                        if browser_binding_gate is None
+                        else browser_binding_gate.allows_in_storage
                     ),
                     binding_authority_validator=(
                         None if browser_binding_gate is None else browser_binding_gate.allows
@@ -477,7 +486,9 @@ def create_server_app(
                         authority_gate=browser_binding_gate,
                         trusted_launch_issuer=trusted_shell_launch_issuer,
                     )
-                    browser_binding_endpoint = AppBrowserBindingEndpoint(browser_binding_coordinator)
+                    browser_binding_endpoint = AppBrowserBindingEndpoint(
+                        browser_binding_coordinator
+                    )
                 if handoff_code is not None and presenter_handoff_code is not None:
                     shell_authority_handoff_url = shell_authority_handoff_launch_url(
                         shell_url=local_shell_authority_handoff_shell_url,
@@ -524,7 +535,9 @@ def create_server_app(
             authority_scope=authority_scope,
             challenge_custody=sequential_http_challenge_custody,
             command_coordinator=sequential_http_commands,
-            response_construction_command_coordinator=(sequential_http_response_construction_commands),
+            response_construction_command_coordinator=(
+                sequential_http_response_construction_commands
+            ),
             execution_lanes=sequential_http_execution_lanes,
             shell_origin=trusted_shell_origin,
             function_tool_control=agent_run_endpoints["function_tool_web_endpoint"],
@@ -548,22 +561,26 @@ def create_server_app(
             if trusted_shell_origin is not None and web_shell_presenter_registry is not None
             else None
         )
-        agent_session_worker, agent_work_polling, session_endpoints, routing_close = compose_session_endpoints(
-            app_home=app_home,
-            source_roots=source_roots,
-            mounted_runtime=mounted_runtime,
-            database_is_current=database_is_current,
-            service=agent_session_service,
-            command=agent_run_command,
-            sequential_runner=agent_session_sequential_runner,
-            agent_run_endpoints=agent_run_endpoints,
-            activity_hub=agent_session_activity_hub,
-            authority_scope=authority_scope,
-            lifecycle_admission=lifecycle_admission,
-            presenter_registry=web_shell_presenter_registry,
-            shell_origin=trusted_shell_origin,
-            storage_provider=conversation_storage,
-            relevance_maintenance=None if production_relevance is None else production_relevance.maintenance_runtime,
+        agent_session_worker, agent_work_polling, session_endpoints, routing_close = (
+            compose_session_endpoints(
+                app_home=app_home,
+                source_roots=source_roots,
+                mounted_runtime=mounted_runtime,
+                database_is_current=database_is_current,
+                service=agent_session_service,
+                command=agent_run_command,
+                sequential_runner=agent_session_sequential_runner,
+                agent_run_endpoints=agent_run_endpoints,
+                activity_hub=agent_session_activity_hub,
+                authority_scope=authority_scope,
+                lifecycle_admission=lifecycle_admission,
+                presenter_registry=web_shell_presenter_registry,
+                shell_origin=trusted_shell_origin,
+                storage_provider=conversation_storage,
+                relevance_maintenance=None
+                if production_relevance is None
+                else production_relevance.maintenance_runtime,
+            )
         )
 
         def reconcile_runtime_ready_profiles() -> None:
@@ -642,9 +659,12 @@ def create_server_app(
             response_construction_selection_endpoint=AppResponseConstructionSelectionEndpoint(
                 storage_provider=conversation_storage
             ),
-            feedback_endpoint=LocalFeedbackCommands(app_home, storage_provider=conversation_storage),
+            feedback_endpoint=LocalFeedbackCommands(
+                app_home, storage_provider=conversation_storage
+            ),
             notification_center_endpoint=AppNotificationCenterEndpoint(
-                app_home=app_home, storage_provider=conversation_storage,
+                app_home=app_home,
+                storage_provider=conversation_storage,
                 expected_history=mounted_runtime.loading_result._publication_metadata.history,
             ),
             operational_endpoint=AppOperationalEndpoint(
@@ -760,7 +780,9 @@ def create_server_app(
             ),
             relevance_federation_endpoint=AppRelevanceFederationEndpoint(
                 maintenance_runtime=(
-                    None if production_relevance is None else production_relevance.maintenance_runtime
+                    None
+                    if production_relevance is None
+                    else production_relevance.maintenance_runtime
                 ),
                 query_service=(
                     relevance_federation_query_service

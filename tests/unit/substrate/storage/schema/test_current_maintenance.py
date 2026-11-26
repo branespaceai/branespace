@@ -139,7 +139,11 @@ class CurrentSchemaMaintenanceTests(unittest.TestCase):
                     )
                 )
             self.assertEqual(
-                tuple(connection.execute("SELECT revision,complete FROM core_schema_current").fetchone()),
+                tuple(
+                    connection.execute(
+                        "SELECT revision,complete FROM core_schema_current"
+                    ).fetchone()
+                ),
                 (0, 0),
             )
 
@@ -417,11 +421,16 @@ class CurrentSchemaMaintenanceTests(unittest.TestCase):
         for statement, parameters in (
             ("DELETE FROM core_bootstrap_receipt", ()),
             ("UPDATE core_bootstrap_receipt SET schema_checksum=?", ("0" * 64,)),
-            ("UPDATE events SET event_type='fixture.other' WHERE event_type=?",
-             (CORE_STORE_INITIALIZED_EVENT,)),
-            ("INSERT INTO events(id,event_type,actor_id,source,payload_json,created_at) "
-             "SELECT ?,event_type,actor_id,source,payload_json,created_at FROM events "
-             "WHERE event_type=?", (str(uuid4()), CORE_STORE_INITIALIZED_EVENT)),
+            (
+                "UPDATE events SET event_type='fixture.other' WHERE event_type=?",
+                (CORE_STORE_INITIALIZED_EVENT,),
+            ),
+            (
+                "INSERT INTO events(id,event_type,actor_id,source,payload_json,created_at) "
+                "SELECT ?,event_type,actor_id,source,payload_json,created_at FROM events "
+                "WHERE event_type=?",
+                (str(uuid4()), CORE_STORE_INITIALIZED_EVENT),
+            ),
         ):
             with self.subTest(statement=statement):
                 with (
@@ -432,9 +441,7 @@ class CurrentSchemaMaintenanceTests(unittest.TestCase):
                     for row in self.connection.execute(
                         "SELECT name FROM sqlite_master WHERE type='trigger'"
                     ).fetchall():
-                        self.connection.execute(
-                            'DROP TRIGGER "' + row[0].replace('"', '""') + '"'
-                        )
+                        self.connection.execute('DROP TRIGGER "' + row[0].replace('"', '""') + '"')
                     self.connection.execute(statement, parameters)
                     with self.assertRaises(CoreStorageUnavailable):
                         reader.current()

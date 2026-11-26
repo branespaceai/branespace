@@ -81,7 +81,9 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
         self.presenter = self.session = None
         self.hosts = []
 
-    def execute(self, *, decision="approve", behavior=None, remember_scope=None, additional_decisions=()):
+    def execute(
+        self, *, decision="approve", behavior=None, remember_scope=None, additional_decisions=()
+    ):
         initial_requests = list(self.h.requests())
         attached = Event()
         original = FunctionToolWorkerHostSession.invoke_bound_tool_model_inference
@@ -112,9 +114,13 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
                 for choice, scope in ((decision, remember_scope), *additional_decisions):
                     while True:
                         snapshot = self.presenter.wait_for_approval(
-                            **selectors, after_revision=revision, wait_ms=30_000,
+                            **selectors,
+                            after_revision=revision,
+                            wait_ms=30_000,
                         )
-                        self.assertGreater(snapshot.approval_revision, revision, "Expected a fresh tool review")
+                        self.assertGreater(
+                            snapshot.approval_revision, revision, "Expected a fresh tool review"
+                        )
                         revision = snapshot.approval_revision
                         if snapshot.state == "pending":
                             break
@@ -296,8 +302,10 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         self.addCleanup(self.f.doCleanups)
         if public_submission is None:
             setup_context_worker(
-                self.f, lambda case: case.setUp(public_submission=True),
-                expand_tool_result=False, context_limit=65536,
+                self.f,
+                lambda case: case.setUp(public_submission=True),
+                expand_tool_result=False,
+                context_limit=65536,
             )
         else:
             # Callers that supply their own providers choose the submission path.
@@ -505,7 +513,9 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         )
 
     def test_completed_run_publishes_its_object_backed_answer_and_turn_graph(self):
-        with patch.object(FunctionToolWorkerHostSession, "terminal_cancellation_requested") as check:
+        with patch.object(
+            FunctionToolWorkerHostSession, "terminal_cancellation_requested"
+        ) as check:
             completed, _ = self.execute(runner=execute_function_tool_cli_turn)
         check.assert_not_called()
         self.assertIs(completed.state, AgentSessionTurnState.COMPLETED)

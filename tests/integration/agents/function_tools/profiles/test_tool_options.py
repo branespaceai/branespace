@@ -364,8 +364,11 @@ def register(context):
             self.assertNotEqual(saved.payload["binding_id"], current.binding_id)
             self.assertEqual(
                 metadata,
-                {"selection_key": current.selection_key, "review_digest": current.review_digest,
-                 "tool_scope_digest": current.tool_scope_digest},
+                {
+                    "selection_key": current.selection_key,
+                    "review_digest": current.review_digest,
+                    "tool_scope_digest": current.tool_scope_digest,
+                },
             )
         value = dict(selected.bindings[0].payload)
         original = tool_selection_metadata(value)
@@ -384,7 +387,8 @@ def register(context):
                 self.assertNotEqual(metadata["review_digest"], original["review_digest"])
                 self.assertEqual(
                     metadata["tool_scope_digest"] == original["tool_scope_digest"],
-                    field in {"model_tool_compatibility_digest", "model_options_observation_digest"},
+                    field
+                    in {"model_tool_compatibility_digest", "model_options_observation_digest"},
                 )
         other_account = tool_selection_metadata(
             {**value, "connection_binding_digest": "sha256:" + "c" * 64}

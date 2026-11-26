@@ -55,10 +55,13 @@ if TYPE_CHECKING:
 
 
 def _profile_generation_current(mounted, generation):
-    return mounted.loading_result_for_host(
-        app_home=mounted._host_identity.app_home,
-        source_roots=mounted._host_identity.source_roots,
-    ) is generation
+    return (
+        mounted.loading_result_for_host(
+            app_home=mounted._host_identity.app_home,
+            source_roots=mounted._host_identity.source_roots,
+        )
+        is generation
+    )
 
 
 _PROFILE_GENERATION_CURRENT = _profile_generation_current

@@ -201,11 +201,14 @@ def _preseal_external_domain_record_route(
     try:
         if activated_catalog is None and storage_session is not None:
             publication = mounted_runtime.loading_result_for_host(
-                app_home=app_home, source_roots=plugin_source_roots,
+                app_home=app_home,
+                source_roots=plugin_source_roots,
             )._publication_metadata
             activated_catalog = list_activated_domain_record_types(
-                app_home=app_home, plugin_source_roots=plugin_source_roots,
-                storage_session=storage_session, publication=publication,
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                storage_session=storage_session,
+                publication=publication,
             )
         catalog = _catalog_evidence(
             app_home=app_home,

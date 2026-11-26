@@ -323,7 +323,8 @@ class PostgreSQLRecordSchemaMaintenance:
         from branespace.data_layer.transactions.connections import fence_local_storage_mutation
 
         with (
-            fence_local_storage_mutation(self.revision.identity), open_connection(self.operator) as connection,
+            fence_local_storage_mutation(self.revision.identity),
+            open_connection(self.operator) as connection,
             _initialization_lock(connection, self.operator.namespace),
         ):
 

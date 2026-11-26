@@ -103,7 +103,9 @@ class OraclePhaseCompositionTests(unittest.TestCase):
         sql, parameters = queries.statement(self.parts, dialect=dialect)
         # Only the final row-limit spelling is native in these small fragments.
         sql = sql.replace(f"FETCH FIRST {queries.MAX_PHASE_ROWS + 1} ROWS ONLY", "")
-        sql = sql.replace("FETCH FIRST :closed_maximum_rows ROWS ONLY", "LIMIT :closed_maximum_rows")
+        sql = sql.replace(
+            "FETCH FIRST :closed_maximum_rows ROWS ONLY", "LIMIT :closed_maximum_rows"
+        )
         sql = sql.replace(f"TOP ({queries.MAX_PHASE_ROWS + 1}) ", "")
         return tuple(dict(row) for row in self.db.execute(sql, parameters))
 
@@ -125,8 +127,10 @@ class OraclePhaseCompositionTests(unittest.TestCase):
         self.assertNotIn("LEFT JOIN second_rows", branches[0])
         self.assertNotIn("LEFT JOIN first_rows", branches[1])
         self.assertTrue(sql.endswith("FETCH FIRST :closed_maximum_rows ROWS ONLY"))
-        self.assertEqual(parameters, {"first_id": "a", "second_id": "a",
-                                      "closed_maximum_rows": queries.MAX_PHASE_ROWS + 1})
+        self.assertEqual(
+            parameters,
+            {"first_id": "a", "second_id": "a", "closed_maximum_rows": queries.MAX_PHASE_ROWS + 1},
+        )
 
     def test_sqlserver_owner_branches_preserve_the_same_evidence_and_bound(self):
         expected, actual = self.rows("sqlite"), self.rows("sqlserver")
@@ -188,7 +192,9 @@ class OraclePhaseCompositionTests(unittest.TestCase):
         access = ProjectionAccess(self.db, "sqlite", None)
 
         def read(sql, parameters, maximum):
-            sql = sql.replace("FETCH FIRST :closed_maximum_rows ROWS ONLY", "LIMIT :closed_maximum_rows")
+            sql = sql.replace(
+                "FETCH FIRST :closed_maximum_rows ROWS ONLY", "LIMIT :closed_maximum_rows"
+            )
             sql = sql.replace(f"FETCH FIRST {maximum + 1} ROWS ONLY", f"LIMIT {maximum + 1}")
             return access.read(sql, parameters, maximum)
 
@@ -851,10 +857,17 @@ class NativePhaseWitnessTests(unittest.TestCase):
 
     def test_writer_cannot_omit_confirmation(self):
         boundary = Mock()
-        with self.assertRaises(TransactionScopeError), native_observation_phase(
-            self.session, lambda scope: (self.observation, "facts"), None,
-            writer=True, boundary=boundary, read_active=lambda: True,
-            write_active=self.transactions.require_active,
+        with (
+            self.assertRaises(TransactionScopeError),
+            native_observation_phase(
+                self.session,
+                lambda scope: (self.observation, "facts"),
+                None,
+                writer=True,
+                boundary=boundary,
+                read_active=lambda: True,
+                write_active=self.transactions.require_active,
+            ),
         ):
             self.fail("unconfirmed writer admitted")
         boundary.assert_not_called()

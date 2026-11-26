@@ -13,11 +13,17 @@ class OperationalUnavailable(OperationalStatusUnavailable):
     def __init__(self, message="", *, reason="operational_status_unavailable"):
         super().__init__(message)
         # Only these host-owned facts may cross the HTTP boundary, never prose.
-        self.reason = reason if type(reason) is str and reason in {
-            "operational_reporting_incomplete",
-            "operational_startup_check_failed",
-            "operational_reporting_pending",
-        } else "operational_status_unavailable"
+        self.reason = (
+            reason
+            if type(reason) is str
+            and reason
+            in {
+                "operational_reporting_incomplete",
+                "operational_startup_check_failed",
+                "operational_reporting_pending",
+            }
+            else "operational_status_unavailable"
+        )
 
 
 class OperationalNotFound(Exception):

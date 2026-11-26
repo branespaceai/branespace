@@ -41,7 +41,9 @@ class AgentRunCompositionPresetStore(Protocol):
 
     def latest_event(self, preset_id: str) -> Event | None: ...
 
-    def get_with_latest_event(self, preset_id: str) -> tuple[AgentRunCompositionPresetRecord | None, Event | None]:
+    def get_with_latest_event(
+        self, preset_id: str
+    ) -> tuple[AgentRunCompositionPresetRecord | None, Event | None]:
         return self.get(preset_id), self.latest_event(preset_id)
 
     def list_latest_events(self, *, limit: int, after_preset_id: str | None) -> tuple[Event, ...]:

@@ -35,16 +35,15 @@ def _snapshot(store):
     )
 
 
-PROFILE_EVENT_MATCH = (
-    '(payload_json::jsonb->>\'preset_id\') COLLATE "C" = w.preset_id'
-)
+PROFILE_EVENT_MATCH = "(payload_json::jsonb->>'preset_id') COLLATE \"C\" = w.preset_id"
 
 
 def _currents(store, identities):
     return iter_current_profiles(
-        store, identities, dialect='postgresql', event_match=(
-            PROFILE_EVENT_MATCH
-        ),
+        store,
+        identities,
+        dialect="postgresql",
+        event_match=(PROFILE_EVENT_MATCH),
         event_decoder=_event,
     )
 

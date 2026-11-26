@@ -63,7 +63,9 @@ class SQLiteFunctionToolTurnStore:
         return read_turn_consent(self, turn_id, caller_session=caller_session)
 
     def consent_facts_for_claim(self, turn_id, *, caller_session, claimed, grants=()):
-        return read_turn_consent(self, turn_id, caller_session=caller_session, hint=claimed, grants=grants)
+        return read_turn_consent(
+            self, turn_id, caller_session=caller_session, hint=claimed, grants=grants
+        )
 
     def by_id(self, turn_id):
         return function_tool_turn_by_id(self._connection, turn_id=turn_id)
@@ -90,8 +92,9 @@ class SQLiteFunctionToolTurnStore:
     def mark_run_bound(self, *, scope, **transition):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         # The native UPDATE requires state=running; no eligible earlier turn changes.
-        with repository_write(self, scope, history_unchanged=True,
-                              prompt_unchanged=("catalog", "authorization")):
+        with repository_write(
+            self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
+        ):
             return SQLiteAgentSessionTurnStore(self._connection).mark_function_tool_run_bound(
                 **transition
             )

@@ -115,11 +115,16 @@ class FunctionToolModelMoveLimitTests(unittest.TestCase):
             text_inputs=tuple(f"private input {i}" for i in range(17)),
         )
         self.assertIs(harness.invoke(layout=layout).move.state, MoveState.COMPLETED)
-        self.assertEqual(harness.requests()[0]["input"],
-                         [{"type": "text", "text": text} for text in layout.text_inputs])
+        self.assertEqual(
+            harness.requests()[0]["input"],
+            [{"type": "text", "text": text} for text in layout.text_inputs],
+        )
         (selection,) = harness.events.list_events_by_type(
-            event_types=(SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,))
-        self.assertEqual(selection.payload["schema_id"], "agent.run.sequential.model_input_selection.v1")
+            event_types=(SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,)
+        )
+        self.assertEqual(
+            selection.payload["schema_id"], "agent.run.sequential.model_input_selection.v1"
+        )
         self.assertNotIn("text_composition", selection.payload)
         self.assertEqual(len(selection.payload["layout_entries"]), len(layout.references))
         self.assertNotIn(layout.text_inputs[0], repr(harness.events.list_events()))

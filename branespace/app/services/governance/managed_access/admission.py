@@ -15,8 +15,19 @@ from .config import ManagedAuthenticationError
 
 
 def inspect_managed_human(
-    *, storage, namespace, authentication, authorization, contract, expected_contract,
-    store_id, history_id, kind, conversation_id=None, limit=50, include_archived=False,
+    *,
+    storage,
+    namespace,
+    authentication,
+    authorization,
+    contract,
+    expected_contract,
+    store_id,
+    history_id,
+    kind,
+    conversation_id=None,
+    limit=50,
+    include_archived=False,
 ):
     """Fixed metadata input composition; current authorization stays in its owner.
 
@@ -25,33 +36,69 @@ def inspect_managed_human(
     namespace or database custody. No external proof or bearer enters storage.
     """
     request, _ = _verified_request(
-        namespace=namespace, authentication=authentication, authorization=authorization,
-        contract=contract, expected_contract=expected_contract, store_id=store_id,
-        history_id=history_id, kind=kind, conversation_id=conversation_id,
-        limit=limit, include_archived=include_archived,
+        namespace=namespace,
+        authentication=authentication,
+        authorization=authorization,
+        contract=contract,
+        expected_contract=expected_contract,
+        store_id=store_id,
+        history_id=history_id,
+        kind=kind,
+        conversation_id=conversation_id,
+        limit=limit,
+        include_archived=include_archived,
     )
     return storage.inspect_managed_conversations(request, namespace=namespace)
 
 
 def execute_managed_conversation(
-    *, storage, namespace, authentication, authorization, contract, expected_contract,
-    store_id, history_id, conversation_id, operation,
+    *,
+    storage,
+    namespace,
+    authentication,
+    authorization,
+    contract,
+    expected_contract,
+    store_id,
+    history_id,
+    conversation_id,
+    operation,
 ):
     """Fixed initial facts, followed by the existing ordinary application body."""
     request, proof = _verified_request(
-        namespace=namespace, authentication=authentication, authorization=authorization,
-        contract=contract, expected_contract=expected_contract, store_id=store_id,
-        history_id=history_id, kind="get", conversation_id=conversation_id,
+        namespace=namespace,
+        authentication=authentication,
+        authorization=authorization,
+        contract=contract,
+        expected_contract=expected_contract,
+        store_id=store_id,
+        history_id=history_id,
+        kind="get",
+        conversation_id=conversation_id,
     )
-    with storage.managed_conversation_entry(request, namespace=namespace) as (session, scope, facts):
+    with storage.managed_conversation_entry(request, namespace=namespace) as (
+        session,
+        scope,
+        facts,
+    ):
         if not facts.records:
             raise ManagedEndpointError("not_found")
         return operation(session, scope, facts.membership, proof, facts.records[0])
 
 
 def _verified_request(
-    *, namespace, authentication, authorization, contract, expected_contract,
-    store_id, history_id, kind, conversation_id=None, limit=50, include_archived=False,
+    *,
+    namespace,
+    authentication,
+    authorization,
+    contract,
+    expected_contract,
+    store_id,
+    history_id,
+    kind,
+    conversation_id=None,
+    limit=50,
+    include_archived=False,
 ):
     if contract != expected_contract:
         raise ManagedEndpointError("upgrade_required")
@@ -60,10 +107,17 @@ def _verified_request(
     if (store_id, history_id) != (stamp.store_id, stamp.history_id):
         raise ManagedEndpointError("workspace_changed")
     request = ManagedConversationInspectionRequest(
-        None, stamp, ManagedHumanSelectors(
+        None,
+        stamp,
+        ManagedHumanSelectors(
             ExternalIdentityKey(proof.context_id, proof.issuer, proof.subject),
-            proof.issued_at, proof.expires_at,
-        ), kind, conversation_id, limit, include_archived,
+            proof.issued_at,
+            proof.expires_at,
+        ),
+        kind,
+        conversation_id,
+        limit,
+        include_archived,
     )
     return request, proof
 

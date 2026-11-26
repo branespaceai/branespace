@@ -167,7 +167,9 @@ class SelectedMaintenancePlanningContract:
         self.assertEqual(
             tuple(item for group in records.values() for item in group), expected_records
         )
-        self.assertLessEqual(read.call_count, 1, "The two catalogs must not reload activation facts.")
+        self.assertLessEqual(
+            read.call_count, 1, "The two catalogs must not reload activation facts."
+        )
         disable_plugin(**self.arguments)
         self.assertEqual(self.planner.source_catalogs(), ((), {}))
 

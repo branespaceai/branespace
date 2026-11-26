@@ -54,19 +54,29 @@ from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 def definition(identity, description="Selected definition"):
-    schema = AgentToolArgumentsSchema({
-        "type": "object", "properties": {}, "required": [], "additionalProperties": False,
-    })
+    schema = AgentToolArgumentsSchema(
+        {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": False,
+        }
+    )
     return {
-        "remote_tool_id": identity, "public_name": "Example", "public_description": description,
-        "arguments_schema_canonical_json": schema.canonical_json, "arguments_schema_digest": schema.digest,
+        "remote_tool_id": identity,
+        "public_name": "Example",
+        "public_description": description,
+        "arguments_schema_canonical_json": schema.canonical_json,
+        "arguments_schema_digest": schema.digest,
     }
 
 
 def selected(definitions):
     response = McpCatalogReadResponse.from_definitions(definitions)
-    return tuple((item["remote_tool_id"], item["definition_digest"])
-                 for item in json.loads(response.payload["catalog_canonical_json"]))
+    return tuple(
+        (item["remote_tool_id"], item["definition_digest"])
+        for item in json.loads(response.payload["catalog_canonical_json"])
+    )
 
 
 class SelectedCatalogEquivalenceContract:
@@ -74,13 +84,21 @@ class SelectedCatalogEquivalenceContract:
         self.prepare()
         chosen, other = definition("chosen"), definition("other")
         original, revision = self.observe(definitions=(chosen, other))
-        for definitions in ((chosen,), (chosen, definition("other", "Changed unselected")),
-                            (chosen, other, definition("new"))):
+        for definitions in (
+            (chosen,),
+            (chosen, definition("other", "Changed unselected")),
+            (chosen, other, definition("new")),
+        ):
             self.fresh_record()
             refreshed, latest = self.observe(definitions=definitions)
-            self.assertEqual(self.read(
-                "saved_observation_with_readiness", revision, selected_definitions=selected([chosen]),
-            ), (original, latest, refreshed))
+            self.assertEqual(
+                self.read(
+                    "saved_observation_with_readiness",
+                    revision,
+                    selected_definitions=selected([chosen]),
+                ),
+                (original, latest, refreshed),
+            )
         # Whole-catalog consumers retain their earlier stricter contract.
         with self.assertRaises(CatalogObservationChanged):
             self.read("require_observation_current", original)
@@ -91,9 +109,14 @@ class SelectedCatalogEquivalenceContract:
         wide, wide_revision = self.observe(definitions=full)
         self.fresh_record()
         refreshed, latest = self.observe(definitions=full)
-        self.assertEqual(self.read(
-            "saved_observation_with_readiness", wide_revision, selected_definitions=selected(full),
-        ), (wide, latest, refreshed))
+        self.assertEqual(
+            self.read(
+                "saved_observation_with_readiness",
+                wide_revision,
+                selected_definitions=selected(full),
+            ),
+            (wide, latest, refreshed),
+        )
 
     def test_selected_catalog_change_and_removal_survive_change_back(self):
         self.prepare()
@@ -104,7 +127,11 @@ class SelectedCatalogEquivalenceContract:
         self.fresh_record()
         self.observe(definitions=(chosen,))
         with self.assertRaises(CatalogObservationChanged):
-            self.read("saved_observation_with_readiness", revision, selected_definitions=selected([chosen]))
+            self.read(
+                "saved_observation_with_readiness",
+                revision,
+                selected_definitions=selected([chosen]),
+            )
         # A new reviewed selection may start a new lineage; removal then also
         # permanently invalidates that newly selected lineage.
         reviewed_revision = self.events()[-1].sequence
@@ -113,7 +140,11 @@ class SelectedCatalogEquivalenceContract:
         self.fresh_record()
         self.observe(definitions=(chosen,))
         with self.assertRaises(CatalogObservationChanged):
-            self.read("saved_observation_with_readiness", reviewed_revision, selected_definitions=selected([chosen]))
+            self.read(
+                "saved_observation_with_readiness",
+                reviewed_revision,
+                selected_definitions=selected([chosen]),
+            )
         self.assertEqual(self.read("historical_observation_at", revision), original)
 
     def test_selected_catalog_rejects_legacy_mismatch(self):
@@ -126,8 +157,11 @@ class SelectedCatalogEquivalenceContract:
 
         def legacy(*args, **kwargs):
             fact = create(*args, **kwargs)
-            return {key: (1 if key == "schema_version" else value) for key, value in fact.items()
-                    if key not in {"tool_definition_digests", "tool_inventory_digest"}}
+            return {
+                key: (1 if key == "schema_version" else value)
+                for key, value in fact.items()
+                if key not in {"tool_definition_digests", "tool_inventory_digest"}
+            }
 
         self.fresh_record()
         with patch.object(module, "catalog_observed_fact", side_effect=legacy):
@@ -135,32 +169,60 @@ class SelectedCatalogEquivalenceContract:
         self.fresh_record()
         self.observe(definitions=(chosen,))
         with self.assertRaises(CatalogObservationChanged):
-            self.read("saved_observation_with_readiness", revision, selected_definitions=selected([chosen]))
+            self.read(
+                "saved_observation_with_readiness",
+                revision,
+                selected_definitions=selected([chosen]),
+            )
         self.assertEqual(self.read("historical_observation_at", revision), original)
 
-    def _corrupt_catalog_between_valid_observations(self, revision, definitions, change, *, append_valid=True):
+    def _corrupt_catalog_between_valid_observations(
+        self, revision, definitions, change, *, append_valid=True
+    ):
         class RollbackFixture(Exception):
             pass
 
-        with (self.assertRaises(RollbackFixture), self.reopen().session() as storage,
-              storage.transaction() as scope):
+        with (
+            self.assertRaises(RollbackFixture),
+            self.reopen().session() as storage,
+            storage.transaction() as scope,
+        ):
             store = storage.catalog_operations
             original = store.historical_observation_at(revision)
             head = storage.events.head_sequence()
 
             def dispatched():
-                record = CatalogOperationRecord(dict(self.record.payload) | {
-                    "operation_id": str(uuid4()), "nonce": str(uuid4()),
-                })
-                return store.mark_dispatch_started(scope=scope, expected=store.reserve(scope=scope, record=record),
-                                                   dispatched_at_epoch_ms=1_000_001)
+                record = CatalogOperationRecord(
+                    dict(self.record.payload)
+                    | {
+                        "operation_id": str(uuid4()),
+                        "nonce": str(uuid4()),
+                    }
+                )
+                return store.mark_dispatch_started(
+                    scope=scope,
+                    expected=store.reserve(scope=scope, record=record),
+                    dispatched_at_epoch_ms=1_000_001,
+                )
 
             response = McpCatalogReadResponse.from_definitions(definitions)
-            fact = catalog_observed_fact(dispatched(), response=response, observed_at_epoch_ms=1_000_002,
-                                         response_admission_digest=None)
+            fact = catalog_observed_fact(
+                dispatched(),
+                response=response,
+                observed_at_epoch_ms=1_000_002,
+                response_admission_digest=None,
+            )
             fact.update(change(fact))
-            later = (catalog_observed_fact(dispatched(), response=response, observed_at_epoch_ms=1_000_002,
-                                            response_admission_digest=None) if append_valid else None)
+            later = (
+                catalog_observed_fact(
+                    dispatched(),
+                    response=response,
+                    observed_at_epoch_ms=1_000_002,
+                    response_admission_digest=None,
+                )
+                if append_valid
+                else None
+            )
             # Adversarial storage fixture bypasses the closed catalog writer;
             # a later valid observation must not hide this malformed fact.
             for value in (fact, later) if later is not None else (fact,):
@@ -168,11 +230,15 @@ class SelectedCatalogEquivalenceContract:
                     "INSERT INTO events(id,event_type,actor_id,source,payload_json,created_at) "
                     "SELECT ?,?,actor_id,source,?,created_at FROM events WHERE sequence=?"
                 )
-                values = (str(uuid4()), CATALOG_EVENTS[2], json.dumps(value, separators=(",", ":")),
-                          storage.events.head_sequence())
-                if (type(storage.transactions).__module__.split(".")[2] == "postgresql"
-                        and any(type(item) is str and "\0" in item
-                                for item in value["tool_definition_digests"])):
+                values = (
+                    str(uuid4()),
+                    CATALOG_EVENTS[2],
+                    json.dumps(value, separators=(",", ":")),
+                    storage.events.head_sequence(),
+                )
+                if type(storage.transactions).__module__.split(".")[2] == "postgresql" and any(
+                    type(item) is str and "\0" in item for item in value["tool_definition_digests"]
+                ):
                     from psycopg.errors import UntranslatableCharacter
 
                     # The canonical event's generated JSONB columns reject NUL
@@ -183,7 +249,9 @@ class SelectedCatalogEquivalenceContract:
                 write_graph_fixture(storage, statement, values)
             with patch.object(store, "get", wraps=store.get) as get:
                 with self.assertRaises(CatalogPersistenceUnavailable):
-                    store.saved_observation_with_readiness(revision, selected_definitions=selected([definitions[0]]))
+                    store.saved_observation_with_readiness(
+                        revision, selected_definitions=selected([definitions[0]])
+                    )
                 # Require this malformed intermediate to be the first rejected
                 # journal, rather than merely failing the later fixture graph.
                 if type(fact["schema_version"]) is float:
@@ -202,11 +270,14 @@ class SelectedCatalogEquivalenceContract:
         _, revision = self.observe(definitions=definitions)
         chosen_hash = selected([definitions[0]])[0][1]
         changes = (
-            lambda fact: {"tool_definition_digests": list(reversed(fact["tool_definition_digests"]))},
+            lambda fact: {
+                "tool_definition_digests": list(reversed(fact["tool_definition_digests"]))
+            },
             lambda fact: {"tool_definition_digests": [chosen_hash] * 2},
             lambda fact: {"tool_definition_digests": [7, chosen_hash]},
-            lambda fact: {"tool_definition_digests": ["sha256:" + "1" * 31 + "\0" + "1" * 32,
-                                                       chosen_hash]},
+            lambda fact: {
+                "tool_definition_digests": ["sha256:" + "1" * 31 + "\0" + "1" * 32, chosen_hash]
+            },
             lambda fact: {"accepted_count": "2"},
             lambda fact: {"schema_version": 2.0},
         )
@@ -219,7 +290,10 @@ class SelectedCatalogEquivalenceContract:
         chosen = definition("chosen")
         _, revision = self.observe(definitions=(chosen,))
         self._corrupt_catalog_between_valid_observations(
-            revision, [chosen], lambda fact: {"tool_inventory_digest": "sha256:" + "0" * 64}, append_valid=False,
+            revision,
+            [chosen],
+            lambda fact: {"tool_inventory_digest": "sha256:" + "0" * 64},
+            append_valid=False,
         )
 
 
@@ -389,29 +463,60 @@ class SelectedCatalogJournalContract(SelectedCatalogEquivalenceContract):
         self.prepare()
         observed, revision = self.observe()
         meter = PortableDriverCalls(root=REPOSITORY_ROOT)
-        with self.reopen().phase_session(readonly=True) as owner, owner.admitted_read() as (storage, _):
+        with (
+            self.reopen().phase_session(readonly=True) as owner,
+            owner.admitted_read() as (storage, _),
+        ):
             store = storage.catalog_operations
-            self.assertEqual(store.saved_observation_lineage(revision), (observed, revision, observed))
+            self.assertEqual(
+                store.saved_observation_lineage(revision), (observed, revision, observed)
+            )
             self.assertIsNone(store.require_saved_observation_authorization(observed))
-        with self.reopen().phase_session(readonly=True) as owner, owner.admitted_read() as (storage, _):
+        with (
+            self.reopen().phase_session(readonly=True) as owner,
+            owner.admitted_read() as (storage, _),
+        ):
             store = storage.catalog_operations
             with meter.enabled(), meter.measure("binding"):
                 before = store.saved_binding_guard(observed)
                 self.assertEqual(store.saved_binding_guard(observed), before)
-                self.assertEqual(storage.connections.get_active_with_event_revision(self.connection.connection_id),
-                    (before.connection, before.connection_revision))
+                self.assertEqual(
+                    storage.connections.get_active_with_event_revision(
+                        self.connection.connection_id
+                    ),
+                    (before.connection, before.connection_revision),
+                )
             self.assertIs(type(before), CatalogBindingRows)
             self.assertEqual(before.connection.connection_id, self.connection.connection_id)
-        self.assertEqual(graph_acquisitions(
-            meter, "binding", "/graph_sets/catalog_bindings.py:", "_read_binding_rows",
-        ), 1)
-        self.assertEqual(graph_acquisitions(
-            meter, "binding", "/governance/connections/store.py:", "_read_active_with_event_revision",
-        ), 0)
+        self.assertEqual(
+            graph_acquisitions(
+                meter,
+                "binding",
+                "/graph_sets/catalog_bindings.py:",
+                "_read_binding_rows",
+            ),
+            1,
+        )
+        self.assertEqual(
+            graph_acquisitions(
+                meter,
+                "binding",
+                "/governance/connections/store.py:",
+                "_read_active_with_event_revision",
+            ),
+            0,
+        )
         saved = self.authority._options.read_selection(**self.query)
-        self.authority._options.clear_selection(**self.query, expected_revision=saved.payload["revision"],
-            idempotency_key=str(uuid4()), command_origin="local.cli")
-        with self.reopen().phase_session(readonly=True) as owner, owner.admitted_read() as (storage, _):
+        self.authority._options.clear_selection(
+            **self.query,
+            expected_revision=saved.payload["revision"],
+            idempotency_key=str(uuid4()),
+            command_origin="local.cli",
+        )
+        with (
+            self.reopen().phase_session(readonly=True) as owner,
+            owner.admitted_read() as (storage, _),
+        ):
             after = storage.catalog_operations.saved_binding_guard(observed)
             self.assertIs(type(after), CatalogBindingRows)
             self.assertEqual(after.connection, before.connection)
@@ -421,18 +526,30 @@ class SelectedCatalogJournalContract(SelectedCatalogEquivalenceContract):
         self.prepare()
         observed, _ = self.observe()
         meter = PortableDriverCalls(root=REPOSITORY_ROOT)
-        binding_read_args = (meter, "writer", "/graph_sets/catalog_bindings.py:", "_read_binding_rows")
-        with (self.assertRaisesRegex(RuntimeError, "fixture rollback"), self.reopen().phase_session() as owner,
-              owner.admitted_transaction() as (storage, _, _),
-              meter.enabled(), meter.measure("writer")):
+        binding_read_args = (
+            meter,
+            "writer",
+            "/graph_sets/catalog_bindings.py:",
+            "_read_binding_rows",
+        )
+        with (
+            self.assertRaisesRegex(RuntimeError, "fixture rollback"),
+            self.reopen().phase_session() as owner,
+            owner.admitted_transaction() as (storage, _, _),
+            meter.enabled(),
+            meter.measure("writer"),
+        ):
             store = storage.catalog_operations
             first = store.saved_binding_guard(observed)
             self.assertEqual(store.saved_binding_guard(observed), first)
             before_change = graph_acquisitions(*binding_read_args)
             # Only the SQLite fixture excludes all writers through BEGIN IMMEDIATE.
             self.assertEqual(before_change, 1 if isinstance(self, SQLiteCatalogJournalTests) else 2)
-            write_graph_fixture(storage, "UPDATE connections SET display_name=? WHERE connection_id=?",
-                ("Unpublished change", self.connection.connection_id))
+            write_graph_fixture(
+                storage,
+                "UPDATE connections SET display_name=? WHERE connection_id=?",
+                ("Unpublished change", self.connection.connection_id),
+            )
             with self.assertRaises(CatalogPersistenceUnavailable):
                 store.saved_binding_guard(observed)
             self.assertEqual(graph_acquisitions(*binding_read_args) - before_change, 1)
@@ -440,7 +557,10 @@ class SelectedCatalogJournalContract(SelectedCatalogEquivalenceContract):
                 storage.connections.get_active_with_event_revision(self.connection.connection_id)
             raise RuntimeError("fixture rollback")
         self.assertEqual(graph_acquisitions(*binding_read_args), before_change + 1)
-        with self.reopen().phase_session(readonly=True) as owner, owner.admitted_read() as (storage, _):
+        with (
+            self.reopen().phase_session(readonly=True) as owner,
+            owner.admitted_read() as (storage, _),
+        ):
             self.assertEqual(storage.catalog_operations.saved_binding_guard(observed), first)
 
     def test_interrupted_dispatch_reopens_and_rejection_never_claims_no_request(self):
@@ -659,9 +779,15 @@ class SelectedCatalogJournalContract(SelectedCatalogEquivalenceContract):
                             previous = actual
                             expected_reads = int(index == 0 or not readonly and dialect == "mysql")
                             with self.subTest(readonly=readonly, method=method, index=index):
-                                self.assertEqual(graph_acquisitions(
-                                    meter, window, "/graph_sets/catalogs.py:", "_acquire",
-                                ), expected_reads)
+                                self.assertEqual(
+                                    graph_acquisitions(
+                                        meter,
+                                        window,
+                                        "/graph_sets/catalogs.py:",
+                                        "_acquire",
+                                    ),
+                                    expected_reads,
+                                )
         self.assertTrue(meter.report()["valid"])
 
     def test_owned_catalog_writer_refuses_same_head_projection_damage(self):
@@ -673,26 +799,44 @@ class SelectedCatalogJournalContract(SelectedCatalogEquivalenceContract):
             pass
 
         with self.reopen().phase_session() as owner:
-            with self.assertRaises(RollbackFixture), owner.admitted_transaction() as (storage, scope, _):
+            with (
+                self.assertRaises(RollbackFixture),
+                owner.admitted_transaction() as (storage, scope, _),
+            ):
                 checkpoint = storage.transactions.phase_checkpoint(scope)
                 head = storage.events.head_sequence()
                 self.assertEqual(storage.catalog_operations.get_many((identity,)), (expected,))
-                self.assertEqual(storage.catalog_operations.historical_observation_at(revision), expected)
-                write_graph_fixture(storage,
-                    "DELETE FROM relation_participants WHERE relation_id=?", (identity,),
+                self.assertEqual(
+                    storage.catalog_operations.historical_observation_at(revision), expected
+                )
+                write_graph_fixture(
+                    storage,
+                    "DELETE FROM relation_participants WHERE relation_id=?",
+                    (identity,),
                 )
                 self.assertEqual(storage.events.head_sequence(), head)
-                for method, argument in (("get_many", (identity,)), ("historical_observation_at", revision)):
-                    with self.subTest(method=method), self.assertRaises(CatalogPersistenceUnavailable):
+                for method, argument in (
+                    ("get_many", (identity,)),
+                    ("historical_observation_at", revision),
+                ):
+                    with (
+                        self.subTest(method=method),
+                        self.assertRaises(CatalogPersistenceUnavailable),
+                    ):
                         getattr(storage.catalog_operations, method)(argument)
                 with self.assertRaises(TransactionScopeError):
                     storage.transactions.require_phase_unchanged(scope, checkpoint)
                 raise RollbackFixture
             storage.transactions.require_rolled_back(scope)
-        with self.reopen().phase_session(readonly=True) as owner, owner.admitted_read() as (storage, _):
+        with (
+            self.reopen().phase_session(readonly=True) as owner,
+            owner.admitted_read() as (storage, _),
+        ):
             self.assertEqual(storage.events.head_sequence(), head)
             self.assertEqual(storage.catalog_operations.get_many((identity,)), (expected,))
-            self.assertEqual(storage.catalog_operations.historical_observation_at(revision), expected)
+            self.assertEqual(
+                storage.catalog_operations.historical_observation_at(revision), expected
+            )
 
     def test_parent_projection_locators_cannot_replace_canonical_revisions(self):
         self.prepare()
@@ -714,9 +858,15 @@ class SelectedCatalogJournalContract(SelectedCatalogEquivalenceContract):
                     (wrong_parent, identity, part.role),
                 )
                 try:
-                    for method, args in (("get", (identity,)), ("get_many", ((identity,),)),
-                                         ("historical_observation_at", (revision,))):
-                        with self.subTest(method=method), self.assertRaises(CatalogPersistenceUnavailable):
+                    for method, args in (
+                        ("get", (identity,)),
+                        ("get_many", ((identity,),)),
+                        ("historical_observation_at", (revision,)),
+                    ):
+                        with (
+                            self.subTest(method=method),
+                            self.assertRaises(CatalogPersistenceUnavailable),
+                        ):
                             self.read(method, *args)
                 finally:
                     self.raw(
@@ -978,7 +1128,9 @@ class PostgreSQLCatalogJournalTests(SelectedCatalogJournalContract, unittest.Tes
                 )
             self.assertEqual(meter.report()["windows"]["batch"]["product"]["execute"], 1)
             with meter.enabled(), meter.measure("history"):
-                self.assertEqual(storage.catalog_operations.historical_observation_at(revision), second)
+                self.assertEqual(
+                    storage.catalog_operations.historical_observation_at(revision), second
+                )
             self.assertEqual(meter.report()["windows"]["history"]["product"]["execute"], 1)
             # Commit under a separate root while this exact snapshot stays open.
             with ThreadPoolExecutor(max_workers=1) as pool:

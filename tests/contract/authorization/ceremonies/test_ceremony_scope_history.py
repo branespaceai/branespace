@@ -122,7 +122,9 @@ class CeremonyScopeHistoryTests(unittest.TestCase):
         self.assertNotEqual(copied.digest, first)
         self.assertEqual(copied.digest, value_digest(CEREMONY_APPROVAL_SCHEMA_ID, copied.payload))
         self.assertEqual(review.digest, first)
-        with patch.object(ceremony_approvals, "value_digest", return_value="substituted") as encoder:
+        with patch.object(
+            ceremony_approvals, "value_digest", return_value="substituted"
+        ) as encoder:
             self.assertEqual(review.digest, "substituted")
             encoder.assert_called_once()
         changed = dict(review.payload) | {"revision": 123}
@@ -135,7 +137,9 @@ class CeremonyScopeHistoryTests(unittest.TestCase):
         first = review.digest
         original = FrozenJsonArray.__iter__
         with patch.object(FrozenJsonArray, "__iter__", lambda self: iter(("changed",))):
-            self.assertEqual(review.digest, value_digest(CEREMONY_APPROVAL_SCHEMA_ID, review.payload))
+            self.assertEqual(
+                review.digest, value_digest(CEREMONY_APPROVAL_SCHEMA_ID, review.payload)
+            )
             self.assertNotEqual(review.digest, first)
         self.assertIs(FrozenJsonArray.__iter__, original)
         self.assertEqual(review.digest, first)
@@ -164,19 +168,29 @@ class CeremonyScopeHistoryTests(unittest.TestCase):
                     event = approval_event(previous, incoming)
                     original = OAuthCeremonyApproval.__post_init__
                     with patch.object(
-                        OAuthCeremonyApproval, "__post_init__", autospec=True,
+                        OAuthCeremonyApproval,
+                        "__post_init__",
+                        autospec=True,
                         side_effect=original,
                     ) as validate:
-                        replayed = replay_approval_event(previous, APPROVAL_TRANSITIONED_EVENT, event)
+                        replayed = replay_approval_event(
+                            previous, APPROVAL_TRANSITIONED_EVENT, event
+                        )
                     self.assertEqual(replayed, incoming)
                     self.assertEqual(validate.call_count, 1)
 
     def test_replay_keeps_transition_graph_and_all_immutable_review_fields(self):
-        prepared = OAuthCeremonyApproval(ceremony_payload(current=True) | {
-            "presenter_origin": "local.http", "presenter_session_id": uid(96),
-        })
+        prepared = OAuthCeremonyApproval(
+            ceremony_payload(current=True)
+            | {
+                "presenter_origin": "local.http",
+                "presenter_session_id": uid(96),
+            }
+        )
         approved = prepared.transition(
-            expected=prepared, successor="approved", presenter_proof_digest=DIGEST,
+            expected=prepared,
+            successor="approved",
+            presenter_proof_digest=DIGEST,
         )
         consumed = approved.transition(expected=approved, successor="consumed")
         original = approval_event(approved, consumed)
@@ -193,13 +207,20 @@ class CeremonyScopeHistoryTests(unittest.TestCase):
         for change in changes:
             with self.subTest(change=tuple(change)):
                 incoming = OAuthCeremonyApproval(dict(consumed.payload) | change)
-                forged = dict(original, approval_record=incoming.payload, record_digest=incoming.digest,
-                              to_state=incoming.payload["state"], revision=incoming.payload["revision"],
-                              presenter_proof_digest=incoming.payload["presenter_proof_digest"])
+                forged = dict(
+                    original,
+                    approval_record=incoming.payload,
+                    record_digest=incoming.digest,
+                    to_state=incoming.payload["state"],
+                    revision=incoming.payload["revision"],
+                    presenter_proof_digest=incoming.payload["presenter_proof_digest"],
+                )
                 with self.assertRaises(ValueError):
                     replay_approval_event(approved, APPROVAL_TRANSITIONED_EVENT, forged)
         # Reusing a fully valid terminal event cannot resurrect consumed consent.
-        forged = dict(approval_event(prepared, approved), expected_revision=3, from_state="consumed")
+        forged = dict(
+            approval_event(prepared, approved), expected_revision=3, from_state="consumed"
+        )
         with self.assertRaises(ValueError):
             replay_approval_event(consumed, APPROVAL_TRANSITIONED_EVENT, forged)
 
@@ -208,7 +229,10 @@ class CeremonyScopeHistoryTests(unittest.TestCase):
         class DerivedString(str):
             pass
 
-        for change in ({"schema_version": True}, {"nonce": DerivedString(approved.payload["nonce"])}):
+        for change in (
+            {"schema_version": True},
+            {"nonce": DerivedString(approved.payload["nonce"])},
+        ):
             altered = to_json_compatible(approved.payload)
             altered.update(change)
             impostor = object.__new__(OAuthCeremonyApproval)

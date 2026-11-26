@@ -90,7 +90,9 @@ class PostgreSQLNativeToolsTests(fixture.PostgreSQLRestoreFixture):
             )
         with self.assertRaises(CoreStorageUnavailable):
             normalized_archive_roster(
-                raw.replace(b"core_admit_refresh_writer(text)", b"core_admit_refresh_writer(integer)"),
+                raw.replace(
+                    b"core_admit_refresh_writer(text)", b"core_admit_refresh_writer(integer)"
+                ),
                 self.operator.namespace,
             )
 

@@ -90,12 +90,15 @@ class PostgreSQLConnectionOwnerTests(unittest.TestCase):
         self.password, self.resolutions = "synthetic-password-a", 0
         self.configure = lambda native: None
         self.enterContext(patch.object(connection.psycopg, "connect", side_effect=self.connect))
-        self.profile_audit = self.enterContext(patch.object(change_tracking,
-            "require_physical_mutation_profile", return_value=1))
-        self.enterContext(patch.object(schema, "_initialization_lock",
-            side_effect=lambda *a, **k: nullcontext()))
-        self.enterContext(patch.object(schema, "_custody_lock",
-            side_effect=lambda *a, **k: nullcontext()))
+        self.profile_audit = self.enterContext(
+            patch.object(change_tracking, "require_physical_mutation_profile", return_value=1)
+        )
+        self.enterContext(
+            patch.object(schema, "_initialization_lock", side_effect=lambda *a, **k: nullcontext())
+        )
+        self.enterContext(
+            patch.object(schema, "_custody_lock", side_effect=lambda *a, **k: nullcontext())
+        )
 
     def resolve(self):
         self.resolutions += 1
@@ -120,12 +123,16 @@ class PostgreSQLConnectionOwnerTests(unittest.TestCase):
         def open_session(entry, readonly):
             resources = self.owner()
             provider = composition.PostgreSQLConversationProofProvider(
-                resources.destination, identity.store_id, expected_history=history,
+                resources.destination,
+                identity.store_id,
+                expected_history=history,
                 connection_owner=resources,
             )
             try:
                 with (
-                    patch.object(composition, "require_current_session_admission", return_value=history),
+                    patch.object(
+                        composition, "require_current_session_admission", return_value=history
+                    ),
                     getattr(provider, entry)(readonly=readonly) as yielded,
                 ):
                     session = getattr(yielded, "_session", yielded)
@@ -234,8 +241,9 @@ class PostgreSQLConnectionOwnerTests(unittest.TestCase):
         identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "a" * 64)
         revision = CoreStorageRevision(identity, 1, "b" * 64, identity.bootstrap_digest)
         history = CoreHistoryAdmission(identity, identity.history_id)
-        owner = self.module.PostgreSQLConnectionOwner(self.owner().destination,
-            expected_revision=revision, expected_history=history)
+        owner = self.module.PostgreSQLConnectionOwner(
+            self.owner().destination, expected_revision=revision, expected_history=history
+        )
         self.addCleanup(self.drain, owner)
         return owner
 
@@ -539,11 +547,18 @@ class PostgreSQLConnectionOwnerTests(unittest.TestCase):
                     connection.execute("SELECT expired")
 
     def test_discarded_lease_failed_physical_close_never_confirms_completion(self):
-        for readonly, reports_closed in ((False, False), (True, False), (False, True), (True, True)):
+        for readonly, reports_closed in (
+            (False, False),
+            (True, False),
+            (False, True),
+            (True, True),
+        ):
             with self.subTest(readonly=readonly, reports_closed=reports_closed):
                 owner = self.owner()
                 receipt = self.module.PostgreSQLCleanupReceipt(retirement=lambda: True)
-                expected = self.assertRaises(ConversationStorageError) if readonly else nullcontext()
+                expected = (
+                    self.assertRaises(ConversationStorageError) if readonly else nullcontext()
+                )
                 with (
                     self.assertLogs(self.module.__name__, level="WARNING"),
                     expected,
@@ -552,6 +567,7 @@ class PostgreSQLConnectionOwnerTests(unittest.TestCase):
                     connection.add_notice_handler(lambda _: None)
                     native = self.natives[-1]
                     if reports_closed:
+
                         def close(native=native):
                             native.closed = True
                             raise OSError("synthetic close failure after native closed")

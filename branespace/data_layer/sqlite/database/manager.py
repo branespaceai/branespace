@@ -168,7 +168,8 @@ class SQLiteDatabaseSessionFactory:
     def readonly(self, *, wait_for_locks: bool = True) -> Iterator[DatabaseConnection]:
         yield from self._session(
             lambda path: connect_readonly_database(
-                path, busy_timeout_ms=None if wait_for_locks else 0,
+                path,
+                busy_timeout_ms=None if wait_for_locks else 0,
                 statement_cache=self.statement_cache,
             )
         )
@@ -248,7 +249,10 @@ def connect_database(path: Path) -> sqlite3.Connection:
 
 
 def connect_existing_database(
-    path: Path, *, busy_timeout_ms: int | None = None, statement_cache: bool = True,
+    path: Path,
+    *,
+    busy_timeout_ms: int | None = None,
+    statement_cache: bool = True,
     check_same_thread: bool = True,
 ) -> sqlite3.Connection:
     if type(statement_cache) is not bool:
@@ -276,7 +280,10 @@ def connect_existing_database(
 
 
 def connect_readonly_database(
-    path: Path, *, check_same_thread: bool = True, busy_timeout_ms: int | None = None,
+    path: Path,
+    *,
+    check_same_thread: bool = True,
+    busy_timeout_ms: int | None = None,
     statement_cache: bool = True,
 ) -> sqlite3.Connection:
     """Open read-only while retaining SQLite's live-database locking.

@@ -325,7 +325,9 @@ class CompactionOperation:
 
     def summarize(self, handles, *, instructions, max_output_tokens):
         units = self._summary_units(handles, max_output_tokens)
-        if not self._started or not self._summary_fits_units(units, instructions, max_output_tokens):
+        if not self._started or not self._summary_fits_units(
+            units, instructions, max_output_tokens
+        ):
             raise ContextBudgetError("summary request exceeds its own model budget")
         self._in_effect = True
         try:

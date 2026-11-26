@@ -38,9 +38,13 @@ class RuntimeCatalogContract:
     def install(self, provider, count=3):
         with provider.session() as session, session.transaction():
             for index in range(count):
-                session.lifecycle.install(plugin_id=f"fixture.catalog.p{index}",
-                    name=f"Catalog {index}", version="0.1.0", source_root="/inert",
-                    manifest_path=f"/inert/{index}/plugin.json")
+                session.lifecycle.install(
+                    plugin_id=f"fixture.catalog.p{index}",
+                    name=f"Catalog {index}",
+                    version="0.1.0",
+                    source_root="/inert",
+                    manifest_path=f"/inert/{index}/plugin.json",
+                )
 
     def test_inventory_matches_existing_facts_and_observes_next_mutation(self):
         provider = self.selected_provider()
@@ -50,15 +54,20 @@ class RuntimeCatalogContract:
         self.assertEqual(selected_runtime_facts(provider), expected)
         first = provider.runtime_catalog_facts()
         with provider.session() as session, session.transaction():
-            session.lifecycle.update_state(plugin_id="fixture.catalog.p1",
-                state=PluginLifecycleState.DISABLED)
+            session.lifecycle.update_state(
+                plugin_id="fixture.catalog.p1", state=PluginLifecycleState.DISABLED
+            )
         latest = provider.runtime_catalog_facts()
         self.assertEqual(len(latest.activations), 3)
         self.assertEqual(latest.history, first.history)
-        self.assertTrue(all(item.lifecycle.state is PluginLifecycleState.INSTALLED
-            for item in first.activations))
-        changed = next(item for item in latest.activations
-            if item.lifecycle.plugin_id == "fixture.catalog.p1")
+        self.assertTrue(
+            all(
+                item.lifecycle.state is PluginLifecycleState.INSTALLED for item in first.activations
+            )
+        )
+        changed = next(
+            item for item in latest.activations if item.lifecycle.plugin_id == "fixture.catalog.p1"
+        )
         self.assertIs(changed.lifecycle.state, PluginLifecycleState.DISABLED)
 
     def test_foreign_history_or_participant_cannot_publish_inventory(self):
@@ -141,7 +150,10 @@ class RuntimeCatalogContract:
                 yield next(rows)
                 raise InterruptedRead
 
-        with patch.object(read, "_activation_rows", interrupted), self.assertRaises(InterruptedRead):
+        with (
+            patch.object(read, "_activation_rows", interrupted),
+            self.assertRaises(InterruptedRead),
+        ):
             provider.runtime_catalog_facts()
         self.assertEqual(len(provider.runtime_catalog_facts().activations), 3)
 
@@ -159,8 +171,10 @@ class SQLiteRuntimeCatalogTests(RuntimeCatalogContract, TestCase):
 
     def test_configuration_facet_uses_the_same_captured_selection(self):
         self.install(self.provider())
-        self.assertEqual(self.selected.plugin_configuration_storage().runtime_catalog_facts(),
-            self.provider().runtime_catalog_facts())
+        self.assertEqual(
+            self.selected.plugin_configuration_storage().runtime_catalog_facts(),
+            self.provider().runtime_catalog_facts(),
+        )
 
     def test_initial_selected_revision_and_complete_inventory_across_fetch_batches(self):
         provider = self.provider()
@@ -169,8 +183,10 @@ class SQLiteRuntimeCatalogTests(RuntimeCatalogContract, TestCase):
         self.install(provider, 257)
         with patch.object(type(provider), "session", side_effect=AssertionError("generic session")):
             facts = provider.runtime_catalog_facts()
-        self.assertEqual({item.lifecycle.plugin_id for item in facts.activations},
-            {f"fixture.catalog.p{index}" for index in range(257)})
+        self.assertEqual(
+            {item.lifecycle.plugin_id for item in facts.activations},
+            {f"fixture.catalog.p{index}" for index in range(257)},
+        )
 
 
 class PostgreSQLRuntimeCatalogTests(RuntimeCatalogContract, PostgreSQLRestoreFixture):
@@ -188,7 +204,11 @@ class MySQLRuntimeCatalogTests(RuntimeCatalogContract, MySQLRestoreFixture):
         def changed_after_cleanup(connection):
             head, context = original(connection)
             observations.append(head)
-            return (head | {"revision": head["revision"] + 1}, context) if len(observations) == 2 else (head, context)
+            return (
+                (head | {"revision": head["revision"] + 1}, context)
+                if len(observations) == 2
+                else (head, context)
+            )
 
         with (
             patch.object(fixed_reads, "_profile_observation", changed_after_cleanup),

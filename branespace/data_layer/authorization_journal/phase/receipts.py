@@ -11,15 +11,21 @@ _EVENT = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", 
 def query_parts(expected, *, bind, dialect):
     if type(expected) is not Event:
         raise AuthorizationCeremonyUnavailable
-    key = ("SELECT 'receipt_event' AS record_role," + bind("receipt_event_id")
-           + " AS record_key,NULL AS record_position")
+    key = (
+        "SELECT 'receipt_event' AS record_role,"
+        + bind("receipt_event_id")
+        + " AS record_key,NULL AS record_position"
+    )
     if dialect == "oracle":
         key += " FROM dual"
     return (
-        (), (key,),
+        (),
+        (key,),
         tuple("receipt_event." + name + " AS receipt_event_" + name for name in _EVENT),
-        ("LEFT JOIN events receipt_event ON k.record_role='receipt_event' "
-         "AND receipt_event.id=k.record_key",),
+        (
+            "LEFT JOIN events receipt_event ON k.record_role='receipt_event' "
+            "AND receipt_event.id=k.record_key",
+        ),
         {"receipt_event_id": expected.id},
     )
 
@@ -27,13 +33,15 @@ def query_parts(expected, *, bind, dialect):
 def decode(records, expected, *, event):
     if type(expected) is not Event or len(records) != 1:
         raise AuthorizationCeremonyUnavailable
-    row, = records
+    (row,) = records
     try:
         actual = event({name: row["receipt_event_" + name] for name in _EVENT})
-    except (KeyError, TypeError, ValueError):
+    except KeyError, TypeError, ValueError:
         raise AuthorizationCeremonyUnavailable from None
     if (row["record_role"], row["record_key"], row["record_position"]) != (
-        "receipt_event", expected.id, None,
+        "receipt_event",
+        expected.id,
+        None,
     ) or actual != expected:
         raise AuthorizationCeremonyUnavailable
     return actual

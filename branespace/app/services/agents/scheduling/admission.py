@@ -11,7 +11,16 @@ from branespace.kernel.domain.substrate.objects import ObjectId
 
 
 def selected_schedule(
-    context, *, home, session_id, key, route, selection, content_id, family, model_id=None,
+    context,
+    *,
+    home,
+    session_id,
+    key,
+    route,
+    selection,
+    content_id,
+    family,
+    model_id=None,
     parent_key=None,
 ):
     store = PrivateSchedules(context)
@@ -23,7 +32,9 @@ def selected_schedule(
         if route.turn_id is not None:
             if value.turn_id != route.turn_id:
                 raise ScheduleConflict("Scheduled submission receipt is inconsistent.")
-        elif value.state not in ACTIVE_OCCURRENCES or not store.definition_is_current(value.definition_id):
+        elif value.state not in ACTIVE_OCCURRENCES or not store.definition_is_current(
+            value.definition_id
+        ):
             return None
     elif route is not None:
         records = (

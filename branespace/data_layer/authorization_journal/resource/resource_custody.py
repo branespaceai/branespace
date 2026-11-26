@@ -359,8 +359,11 @@ def require_resource_state(
     approval = next(
         a for a in snapshot.approvals if a.digest == snapshot.binding["ceremony_approval_digest"]
     )
-    selection = (read_selection(approval.payload["parents"]["registration_selection_id"])
-                 if read_approved_selection is None else read_approved_selection(approval))
+    selection = (
+        read_selection(approval.payload["parents"]["registration_selection_id"])
+        if read_approved_selection is None
+        else read_approved_selection(approval)
+    )
     if selection is None:
         raise OAuthResourceUseUnavailable
     commitments = resource_commitments(

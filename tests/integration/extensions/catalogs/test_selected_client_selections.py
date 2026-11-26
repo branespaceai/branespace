@@ -63,14 +63,24 @@ def write_graph_fixture(storage, sql, values):
 
     dialect = type(storage.transactions).__module__.split(".")[2]
     if dialect in ("sqlite", "postgresql"):
-        storage._connection.execute(sql.replace("?", "%s") if dialect == "postgresql" else sql,
-                                    values).close()
+        storage._connection.execute(
+            sql.replace("?", "%s") if dialect == "postgresql" else sql, values
+        ).close()
     else:
         parts = sql.split("?")
-        sql = "".join(part + ((f":{index+1}" if dialect == "oracle" else f"%({index+1})s")
-                              if index < len(values) else "") for index, part in enumerate(parts))
+        sql = "".join(
+            part
+            + (
+                (f":{index + 1}" if dialect == "oracle" else f"%({index + 1})s")
+                if index < len(values)
+                else ""
+            )
+            for index, part in enumerate(parts)
+        )
         import_module(f"branespace.data_layer.{dialect}.database.statements").execute(
-            storage._connection, sql, values,
+            storage._connection,
+            sql,
+            values,
         )
 
 
@@ -80,10 +90,13 @@ def graph_acquisitions(meter, window, source, function):
     Native witness queries beneath a wrapper are separate statement families.
     They remain in meter.calls and in every full timer/acceptance SQL total.
     """
-    return sum(call["window"] == window and call["method"] == "execute"
-               and not call["driver_internal"] and any(
-                   source in site and site.endswith(":" + function) for site in call["sites"]
-               ) for call in meter.calls)
+    return sum(
+        call["window"] == window
+        and call["method"] == "execute"
+        and not call["driver_internal"]
+        and any(source in site and site.endswith(":" + function) for site in call["sites"])
+        for call in meter.calls
+    )
 
 
 class SelectionAcquisitionContract:
@@ -97,7 +110,10 @@ class SelectionAcquisitionContract:
         store = storage.remote_client_selections
         module = import_module(type(store).__module__)
         return read_selection_snapshot(
-            store, identity, dialect=self.dialect, implementations=module._GRAPH_READERS,
+            store,
+            identity,
+            dialect=self.dialect,
+            implementations=module._GRAPH_READERS,
         )
 
     def test_selection_acquisition_streams_complete_history_and_graph_once(self):
@@ -105,8 +121,12 @@ class SelectionAcquisitionContract:
         expected = self.catalog.save_selection(**self.review()).selection
         identity = expected.payload["selection_id"]
         meter = PortableDriverCalls(root=REPOSITORY_ROOT)
-        with (self.reopen().session(readonly=True) as storage, storage.read_snapshot(),
-              meter.enabled(), meter.measure("small")):
+        with (
+            self.reopen().session(readonly=True) as storage,
+            storage.read_snapshot(),
+            meter.enabled(),
+            meter.measure("small"),
+        ):
             self.assertEqual(self.acquire_selection(storage, identity), expected)
             self.assertIsNone(self.acquire_selection(storage, str(uuid4())))
         with self.reopen().session() as storage, storage.transaction() as scope:
@@ -114,20 +134,28 @@ class SelectionAcquisitionContract:
             # the original decoder must still inspect rather than omit.
             for _ in range(180):
                 storage.relations.create_relation(
-                    relation_id=str(uuid4()), relation_type="fixture.unrelated",
+                    relation_id=str(uuid4()),
+                    relation_type="fixture.unrelated",
                     participants=expected.relation_participants,
                     source_event_id=expected.payload["connection_event_id"],
                 )
             # Fixture events are outside the measured window. SQLite also
             # crosses 512 history rows; no production read is truncated.
             for revision in range(2, 521 if self.dialect == "sqlite" else 17):
-                replacement = SavedRemoteClientSelection(dict(
-                    expected.payload, revision=revision,
-                    state="selected" if revision % 2 else "cleared",
-                ))
+                replacement = SavedRemoteClientSelection(
+                    dict(
+                        expected.payload,
+                        revision=revision,
+                        state="selected" if revision % 2 else "cleared",
+                    )
+                )
                 kind, payload = remote_client_selection_event(expected, replacement)
-                storage.events.append(event_type=kind, source=REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
-                                      actor_id="local.node.operator", payload=payload)
+                storage.events.append(
+                    event_type=kind,
+                    source=REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
+                    actor_id="local.node.operator",
+                    payload=payload,
+                )
                 expected = replacement
             storage.remote_client_selections.rebuild(scope=scope, selection_id=identity)
         with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
@@ -138,7 +166,9 @@ class SelectionAcquisitionContract:
             self.assertEqual(second, expected)
             self.assertIsNot(first, second)
             self.assertEqual(storage.remote_client_selections.get(identity), expected)
-            with patch.object(storage.remote_client_selections._events, "get_event", return_value=None) as custom:
+            with patch.object(
+                storage.remote_client_selections._events, "get_event", return_value=None
+            ) as custom:
                 with self.assertRaises(RemoteClientSelectionPersistenceError):
                     storage.remote_client_selections.get(identity)
                 self.assertTrue(custom.called)
@@ -155,24 +185,49 @@ class SelectionAcquisitionContract:
         class RollbackFixture(Exception):
             pass
 
-        corruptions = ("brane", "relation", "participant", "weight", "competing", "unrelated", "actor", "parent")
+        corruptions = (
+            "brane",
+            "relation",
+            "participant",
+            "weight",
+            "competing",
+            "unrelated",
+            "actor",
+            "parent",
+        )
         if self.dialect == "sqlite":
             corruptions += ("adjacency",)
         for defect in corruptions:
-            with (self.subTest(defect=defect), self.assertRaises(RollbackFixture),
-                  self.reopen().session() as storage, storage.transaction()):
+            with (
+                self.subTest(defect=defect),
+                self.assertRaises(RollbackFixture),
+                self.reopen().session() as storage,
+                storage.transaction(),
+            ):
                 if defect == "brane":
-                    write(storage, "UPDATE branes SET brane_type='fixture.foreign' WHERE id=?", (identity,))
+                    write(
+                        storage,
+                        "UPDATE branes SET brane_type='fixture.foreign' WHERE id=?",
+                        (identity,),
+                    )
                 elif defect == "relation":
                     write(storage, "DELETE FROM relations WHERE id=?", (expected.relation_id,))
                 elif defect == "participant":
-                    write(storage, "DELETE FROM relation_participants WHERE relation_id=? AND position=2",
-                          (expected.relation_id,))
+                    write(
+                        storage,
+                        "DELETE FROM relation_participants WHERE relation_id=? AND position=2",
+                        (expected.relation_id,),
+                    )
                 elif defect == "weight":
-                    write(storage, "UPDATE relations SET weight=2 WHERE id=?", (expected.relation_id,))
+                    write(
+                        storage, "UPDATE relations SET weight=2 WHERE id=?", (expected.relation_id,)
+                    )
                 elif defect == "adjacency":
-                    write(storage, "UPDATE relation_adjacency SET peer_role='foreign' WHERE relation_id=?",
-                          (expected.relation_id,))
+                    write(
+                        storage,
+                        "UPDATE relation_adjacency SET peer_role='foreign' WHERE relation_id=?",
+                        (expected.relation_id,),
+                    )
                 elif defect in ("competing", "unrelated"):
                     from branespace.kernel.domain.tools.remote.client_selections import (
                         REMOTE_CLIENT_SELECTION_RELATION,
@@ -181,23 +236,36 @@ class SelectionAcquisitionContract:
                     relation_id = str(uuid4())
                     storage.relations.create_relation(
                         relation_id=relation_id,
-                        relation_type=(REMOTE_CLIENT_SELECTION_RELATION
-                                       if defect == "competing" else "fixture.unrelated"),
+                        relation_type=(
+                            REMOTE_CLIENT_SELECTION_RELATION
+                            if defect == "competing"
+                            else "fixture.unrelated"
+                        ),
                         participants=expected.relation_participants,
                         source_event_id=expected.payload["connection_event_id"],
                     )
                     if defect == "unrelated":
-                        write(storage, "DELETE FROM relation_participants WHERE relation_id=? AND position=2",
-                              (relation_id,))
+                        write(
+                            storage,
+                            "DELETE FROM relation_participants WHERE relation_id=? AND position=2",
+                            (relation_id,),
+                        )
                 else:
-                    replacement = SavedRemoteClientSelection(dict(
-                        expected.payload, revision=2, state="cleared" if defect == "actor" else "selected",
-                        **({"connection_event_id": str(uuid4())} if defect == "parent" else {}),
-                    ))
+                    replacement = SavedRemoteClientSelection(
+                        dict(
+                            expected.payload,
+                            revision=2,
+                            state="cleared" if defect == "actor" else "selected",
+                            **({"connection_event_id": str(uuid4())} if defect == "parent" else {}),
+                        )
+                    )
                     kind, payload = remote_client_selection_event(expected, replacement)
-                    storage.events.append(event_type=kind, source=REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
-                                          actor_id="foreign.actor" if defect == "actor" else "local.node.operator",
-                                          payload=payload)
+                    storage.events.append(
+                        event_type=kind,
+                        source=REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
+                        actor_id="foreign.actor" if defect == "actor" else "local.node.operator",
+                        payload=payload,
+                    )
                 with self.assertRaises((ValueError, RemoteClientSelectionPersistenceError)):
                     self.acquire_selection(storage, identity)
                 # A rejected streaming decode must close its native cursor.
@@ -225,9 +293,15 @@ class SelectionAcquisitionContract:
                         self.assertIsNot(actual, previous)
                         previous = actual
                         expected_reads = int(index == 0 or not readonly and self.dialect == "mysql")
-                        self.assertEqual(graph_acquisitions(
-                            meter, window, "/graph_sets/selections.py:", "read_selection_snapshot",
-                        ), expected_reads)
+                        self.assertEqual(
+                            graph_acquisitions(
+                                meter,
+                                window,
+                                "/graph_sets/selections.py:",
+                                "read_selection_snapshot",
+                            ),
+                            expected_reads,
+                        )
         self.assertTrue(meter.report()["valid"])
 
     def test_owned_selection_writer_refuses_same_head_projection_damage(self):
@@ -238,12 +312,16 @@ class SelectionAcquisitionContract:
         class RollbackFixture(Exception):
             pass
 
-        with (self.assertRaises(RollbackFixture), self.reopen().phase_session() as owner,
-              owner.admitted_transaction() as (storage, scope, _)):
+        with (
+            self.assertRaises(RollbackFixture),
+            self.reopen().phase_session() as owner,
+            owner.admitted_transaction() as (storage, scope, _),
+        ):
             checkpoint = storage.transactions.phase_checkpoint(scope)
             head = storage.events.head_sequence()
             self.assertEqual(storage.remote_client_selections.get(identity), expected)
-            write_graph_fixture(storage,
+            write_graph_fixture(
+                storage,
                 "DELETE FROM relation_participants WHERE relation_id=? AND position=2",
                 (expected.relation_id,),
             )
@@ -254,7 +332,10 @@ class SelectionAcquisitionContract:
                 storage.transactions.require_phase_unchanged(scope, checkpoint)
             raise RollbackFixture
         storage.transactions.require_rolled_back(scope)
-        with self.reopen().phase_session(readonly=True) as owner, owner.admitted_read() as (storage, _):
+        with (
+            self.reopen().phase_session(readonly=True) as owner,
+            owner.admitted_read() as (storage, _),
+        ):
             self.assertEqual(storage.events.head_sequence(), head)
             self.assertEqual(storage.remote_client_selections.get(identity), expected)
 
@@ -267,14 +348,20 @@ class SelectionAcquisitionContract:
         expected = self.catalog.save_selection(**self.review()).selection
         identity = expected.payload["selection_id"]
         meter = PortableDriverCalls(root=REPOSITORY_ROOT)
-        with self.reopen().phase_session() as owner, owner.admitted_transaction() as (storage, _, _):
+        with (
+            self.reopen().phase_session() as owner,
+            owner.admitted_transaction() as (storage, _, _),
+        ):
             store = storage.remote_client_selections
             implementations = import_module(type(store).__module__)._GRAPH_READERS
 
             def read():
                 return read_graph_observation(
-                    store, identity, lambda: store._get_snapshot(identity),
-                    participant="remote_client_selections", implementations=implementations,
+                    store,
+                    identity,
+                    lambda: store._get_snapshot(identity),
+                    participant="remote_client_selections",
+                    implementations=implementations,
                     retain_writer=False,
                 )
 
@@ -282,9 +369,15 @@ class SelectionAcquisitionContract:
                 for index in range(2):
                     with meter.measure(str(index)):
                         self.assertEqual(read(), expected)
-                    self.assertEqual(graph_acquisitions(
-                        meter, str(index), "/graph_sets/selections.py:", "read_selection_snapshot",
-                    ), 1)
+                    self.assertEqual(
+                        graph_acquisitions(
+                            meter,
+                            str(index),
+                            "/graph_sets/selections.py:",
+                            "read_selection_snapshot",
+                        ),
+                        1,
+                    )
             nested = type(store)(storage._connection, transactions=storage.transactions)
             self.assertEqual(nested.get(identity), expected)
             for replacement in (object(), nested):

@@ -184,7 +184,9 @@ class ConnectionSourceObservationTests(unittest.TestCase):
         selected = next(item for item in candidates if item.plugin_id == OPENAI_PLUGIN_ID)
         source = next(item for item in discovery.records if item.manifest.id == OPENAI_PLUGIN_ID)
         other = replace(selected.manifest, id="fixture.duplicate")
-        discovery = replace(discovery, records=(*discovery.records, replace(source, manifest=other)))
+        discovery = replace(
+            discovery, records=(*discovery.records, replace(source, manifest=other))
+        )
         candidates = (*candidates, replace(selected, plugin_id=other.id, manifest=other))
         original = SQLitePluginLifecycleStore.current_activation_facts
         selectors = []
@@ -194,7 +196,9 @@ class ConnectionSourceObservationTests(unittest.TestCase):
             return original(store, plugin_ids=plugin_ids)
 
         with patch.object(SQLitePluginLifecycleStore, "current_activation_facts", read):
-            result = self.resolved_type(_source_discovery=discovery, _activation_candidates=candidates)
+            result = self.resolved_type(
+                _source_discovery=discovery, _activation_candidates=candidates
+            )
         self.assertEqual(result.plugin_id, OPENAI_PLUGIN_ID)
         self.assertEqual(selectors, [tuple(sorted((OPENAI_PLUGIN_ID, other.id)))])
 

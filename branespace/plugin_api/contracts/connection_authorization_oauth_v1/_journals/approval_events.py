@@ -118,7 +118,8 @@ def replay_approval_event(current, event_type, payload):
         # every field, without validating an identical second copy of its large
         # nested discovery/registration evidence. Nothing survives this replay.
         expected = _transition_payload(
-            current, current,
+            current,
+            current,
             successor=value["to_state"],
             presenter_proof_digest=(
                 value["presenter_proof_digest"]

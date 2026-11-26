@@ -649,25 +649,30 @@ class CorpusControllerTests(SQLiteVectorFixture, unittest.TestCase):
                     operation.provider_context.with_transaction(action)
 
     def test_read_transport_release_failure_withholds_result(self):
-        self._release_failure('pin')
+        self._release_failure("pin")
 
     def test_committed_transport_release_failure_withholds_continuation_without_retry(self):
-        self._release_failure('observe')
+        self._release_failure("observe")
 
     def test_primary_interrupt_survives_release_interrupt_and_preserves_rollback(self):
         class Primary(BaseException):
             pass
+
         class Cleanup(BaseException):
             pass
+
         primary = Primary()
+
         @contextmanager
         def session(**kwargs):
             with self.provider.session(**kwargs) as native:
                 yield native
             raise Cleanup()
+
         def work(view):
             view.snapshot()
             raise primary
+
         with (
             self.controller(self.facts(), provider=SimpleNamespace(session=session)) as operation,
             self.assertRaises(Primary) as caught,
@@ -683,12 +688,15 @@ class CorpusControllerTests(SQLiteVectorFixture, unittest.TestCase):
     def test_release_interrupt_is_preserved_and_known_commit_cannot_continue(self):
         class Cleanup(BaseException):
             pass
+
         failure = Cleanup()
+
         @contextmanager
         def session(**kwargs):
             with self.provider.session(**kwargs) as native:
                 yield native
             raise failure
+
         with (
             self.controller(self.facts(), provider=SimpleNamespace(session=session)) as operation,
             self.assertRaises(Cleanup) as caught,
@@ -703,24 +711,31 @@ class CorpusControllerTests(SQLiteVectorFixture, unittest.TestCase):
 
     def _release_failure(self, purpose):
         called = []
+
         @contextmanager
         def session(**kwargs):
             with self.provider.session(**kwargs) as native:
                 yield native
-            raise RuntimeError('synthetic native release acknowledgement failure')
+            raise RuntimeError("synthetic native release acknowledgement failure")
+
         def work(view):
             called.append(True)
-            return view.reserve() if purpose == 'observe' else view.snapshot()
+            return view.reserve() if purpose == "observe" else view.snapshot()
+
         with (
-            self.controller(self.facts(), purpose=purpose, provider=SimpleNamespace(session=session)) as operation,
+            self.controller(
+                self.facts(), purpose=purpose, provider=SimpleNamespace(session=session)
+            ) as operation,
             self.assertRaises(MemoryCorpusUnavailable),
         ):
             operation.provider_context.with_transaction(work)
         self.assertEqual(called, [True])
 
         snapshot = operation.freeze_and_revoke()
-        self.assertEqual(snapshot.sessions[0].outcome,
-                         Outcome.KNOWN_COMMITTED if purpose == 'observe' else Outcome.KNOWN_READ)
+        self.assertEqual(
+            snapshot.sessions[0].outcome,
+            Outcome.KNOWN_COMMITTED if purpose == "observe" else Outcome.KNOWN_READ,
+        )
         self.assertFalse(snapshot.sessions[0].cleanup_confirmed)
         with self.assertRaises(MemoryCorpusUnavailable):
             operation.provider_context.with_transaction(work)

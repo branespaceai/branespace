@@ -96,10 +96,13 @@ class PreparedFunctionToolRunRoles:
                 _transaction_scope is not None and _storage_session is None
             ):
                 raise ValueError
-            self._scope._run_while_active(lambda: self._require_current(
-                storage_session=_storage_session, transaction_scope=_transaction_scope,
-                readiness=_readiness,
-            ))
+            self._scope._run_while_active(
+                lambda: self._require_current(
+                    storage_session=_storage_session,
+                    transaction_scope=_transaction_scope,
+                    readiness=_readiness,
+                )
+            )
         except FunctionToolProfileToolsChanged:
             raise FunctionToolRunRolesToolsChanged("profile_tools_changed") from None
         except FunctionToolProfileToolsExpired:
@@ -107,26 +110,41 @@ class PreparedFunctionToolRunRoles:
         except Exception:
             raise FunctionToolRunRolesUnavailable(_UNAVAILABLE) from None
 
-    def _require_current(self, *, storage_session=None, transaction_scope=None, readiness=None, preliminary=False):
+    def _require_current(
+        self, *, storage_session=None, transaction_scope=None, readiness=None, preliminary=False
+    ):
         if storage_session is not None:
             if transaction_scope is None:
                 storage_session.require_coherent_read()
             else:
                 storage_session.require_participant_lifetime(transaction_scope)
-        with (nullcontext() if self._observations is None or storage_session is None
-              else self._observations.bind_session(storage_session)):
+        with (
+            nullcontext()
+            if self._observations is None or storage_session is None
+            else self._observations.bind_session(storage_session)
+        ):
             self._require_context_current(storage_session=storage_session, preliminary=preliminary)
             self.profile.require_binding_current(
-                self.binding, computer=self.computer, memory=self.memory,
-                storage_session=storage_session, transaction_scope=transaction_scope,
-                _readiness=readiness, _preliminary=preliminary,
+                self.binding,
+                computer=self.computer,
+                memory=self.memory,
+                storage_session=storage_session,
+                transaction_scope=transaction_scope,
+                _readiness=readiness,
+                _preliminary=preliminary,
             )
 
     def _require_context_current(self, *, storage_session=None, preliminary=False):
         if self._owner_thread != get_ident():
             raise ValueError
-        _require_role_context(self.profile, self.computer, self._surface, self._challenge_expires,
-                              storage_session=storage_session, preliminary=preliminary)
+        _require_role_context(
+            self.profile,
+            self.computer,
+            self._surface,
+            self._challenge_expires,
+            storage_session=storage_session,
+            preliminary=preliminary,
+        )
 
     def __repr__(self):
         return "<private prepared function-tool Run roles>"
@@ -141,21 +159,26 @@ class PreparedFunctionToolRunRoles:
         raise TypeError(_UNAVAILABLE)
 
 
-def _require_role_context(profile, computer, surface, expires, *, storage_session=None, preliminary=False):
+def _require_role_context(
+    profile, computer, surface, expires, *, storage_session=None, preliminary=False
+):
     if datetime.now(UTC) >= expires:
         raise ValueError
-    policy = inspect_computer_delegation_policy(
-        storage_provider=runtime_storage_provider(profile.home, profile.agent.generation),
-    ) if storage_session is None else ComputerDelegationPolicyService(
-        storage_session.computer_delegation_policy
-    ).inspect()
+    policy = (
+        inspect_computer_delegation_policy(
+            storage_provider=runtime_storage_provider(profile.home, profile.agent.generation),
+        )
+        if storage_session is None
+        else ComputerDelegationPolicyService(storage_session.computer_delegation_policy).inspect()
+    )
     policy.policy.require_permits(
         computer_allowance=computer.policy.payload["computer_allowance"],
         delegation_lifetime_seconds=computer.policy.payload["delegation_lifetime_seconds"],
     )
     _surface_authority_scope(surface, app_home=profile.home)
     _resolve_presenter_session(
-        surface, preliminary=preliminary,
+        surface,
+        preliminary=preliminary,
         storage_session=storage_session,
         mounted_runtime=profile.mounted_runtime,
         challenge_expires=expires,
@@ -275,9 +298,12 @@ def _prepare_roles(
 
             def start_observations(profile):
                 nonlocal observations
-                observations = resources.enter_context(PreparationObservations.for_profile(
-                    profile, read_cancellation=_read_cancellation,
-                ))
+                observations = resources.enter_context(
+                    PreparationObservations.for_profile(
+                        profile,
+                        read_cancellation=_read_cancellation,
+                    )
+                )
                 return observations
 
             profile = scope._run_while_active(
@@ -289,8 +315,11 @@ def _prepare_roles(
                     expected_revision=expected_revision,
                     remote_catalog=remote_catalog,
                     _read_cancellation=_read_cancellation,
-                    **({"_start_observations": start_observations}
-                       if prepare_function_tool_profile is _PREPARE_PROFILE else {}),
+                    **(
+                        {"_start_observations": start_observations}
+                        if prepare_function_tool_profile is _PREPARE_PROFILE
+                        else {}
+                    ),
                 )
             )
             _surface_authority_scope(surface, app_home=profile.home)
@@ -298,9 +327,13 @@ def _prepare_roles(
                 seconds=SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS
             )
             catalog = mounted_runtime.computer_resources
-            with (profile_read_session(profile.home, profile.agent.generation, read_cancellation=_read_cancellation)
-                  if surface.remote is None and channel_grant_review is None
-                  else nullcontext()) as computer_read:
+            with (
+                profile_read_session(
+                    profile.home, profile.agent.generation, read_cancellation=_read_cancellation
+                )
+                if surface.remote is None and channel_grant_review is None
+                else nullcontext()
+            ) as computer_read:
                 presenter = _resolve_presenter_session(
                     surface,
                     preliminary=True,
@@ -331,7 +364,9 @@ def _prepare_roles(
                 resources.callback(catalog.revoke_prepared_resource_for_challenge, raw)
                 computer = prepare_sequential_run_computer_resource(
                     app_home=profile.home,
-                    storage_provider=runtime_storage_provider(profile.home, profile.agent.generation),
+                    storage_provider=runtime_storage_provider(
+                        profile.home, profile.agent.generation
+                    ),
                     catalog=catalog,
                     prepared_resource=raw,
                     presenter_id=surface.presenter_id
@@ -370,7 +405,8 @@ def _prepare_roles(
                 # same mounted generation. Enrol their exact selectors as each
                 # is resolved. The native read closes before construction runs.
                 participant = _retain_published_runtime_participant(
-                    home=profile.home, plugin_source_roots=profile.source_roots,
+                    home=profile.home,
+                    plugin_source_roots=profile.source_roots,
                     runtime_snapshot=profile.agent.generation,
                     selected_plugin_ids=(document.agent_provider_plugin_id,),
                     mounted_runtime=mounted_runtime,
@@ -406,14 +442,25 @@ def _prepare_roles(
                 )
 
                 with observations.stage(host_only=True) as stage:
-                    _require_role_context(profile, computer, surface, expires,
-                                          storage_session=stage.session, preliminary=True)
+                    _require_role_context(
+                        profile,
+                        computer,
+                        surface,
+                        expires,
+                        storage_session=stage.session,
+                        preliminary=True,
+                    )
                     if not _grant_review_only:
                         stage.profile(profile)
-                        _require_computer_source(profile, computer, storage_session=stage.session,
-                                                 preliminary=True)
-                    return profile._capture_review_binding(computer=computer, memory=memory,
-                                                           _preliminary=True, storage_session=stage.session)
+                        _require_computer_source(
+                            profile, computer, storage_session=stage.session, preliminary=True
+                        )
+                    return profile._capture_review_binding(
+                        computer=computer,
+                        memory=memory,
+                        _preliminary=True,
+                        storage_session=stage.session,
+                    )
 
             roles = PreparedFunctionToolRunRoles(
                 profile,

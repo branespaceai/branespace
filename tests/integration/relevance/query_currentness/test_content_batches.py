@@ -27,7 +27,10 @@ class FocusContentBatchTests(unittest.TestCase):
         self.case.arrange()
 
     def test_second_consumer_uses_bounded_sets_and_keeps_scalar_page_results(self):
-        expected = {self.case.message(self.case.focus, text=f"Focus content {index}")[0] for index in range(33)}
+        expected = {
+            self.case.message(self.case.focus, text=f"Focus content {index}")[0]
+            for index in range(33)
+        }
         access, calls = self.case.access(), []
         original = SQLiteStructuredContentStore.read_batch
 
@@ -42,7 +45,9 @@ class FocusContentBatchTests(unittest.TestCase):
         self.assertEqual(calls, [(16, 65_536), (16, 65_536)])
         with patch.object(SQLiteStructuredContentStore, "read_batch", None):
             self.assertEqual(access.read_focus_page(limit=128, include_text=True), page)
-        with patch.object(SQLiteStructuredContentStore, "read_batch", side_effect=AssertionError("body access")):
+        with patch.object(
+            SQLiteStructuredContentStore, "read_batch", side_effect=AssertionError("body access")
+        ):
             metadata = access.read_focus_page(include_text=False)
         self.assertEqual(len(metadata["items"]), 33)
         self.assertTrue(all("text" not in item for item in metadata["items"]))
@@ -55,14 +60,22 @@ class FocusContentBatchTests(unittest.TestCase):
         clean = access.read_focus_page(include_text=True)
         self.assertEqual(len(clean["items"]), 2)
         self.assertEqual(clean["next_cursor"], selected[1])
-        original, scalar = SQLiteStructuredContentStore.read_batch, SQLiteStructuredContentStore.read
+        original, scalar = (
+            SQLiteStructuredContentStore.read_batch,
+            SQLiteStructuredContentStore.read,
+        )
         for position in (3, 2):
             failed = selected[position]
 
             def fail_batch(store, requests, *, max_bytes, failed=failed):
                 for result in original(store, requests, max_bytes=max_bytes):
-                    yield (StructuredContentReadResult(result.request, StructuredContentReadState.INVALID)
-                           if result.request.brane_id == failed else result)
+                    yield (
+                        StructuredContentReadResult(
+                            result.request, StructuredContentReadState.INVALID
+                        )
+                        if result.request.brane_id == failed
+                        else result
+                    )
 
             def fail_scalar(store, *, brane_id, failed=failed, **values):
                 if brane_id == failed:
@@ -70,9 +83,17 @@ class FocusContentBatchTests(unittest.TestCase):
                 return scalar(store, brane_id=brane_id, **values)
 
             for batched in (True, False):
-                with self.subTest(position=position, batched=batched), patch.object(
-                    SQLiteStructuredContentStore, "read_batch", fail_batch if batched else None,
-                ), patch.object(SQLiteStructuredContentStore, "read", scalar if batched else fail_scalar):
+                with (
+                    self.subTest(position=position, batched=batched),
+                    patch.object(
+                        SQLiteStructuredContentStore,
+                        "read_batch",
+                        fail_batch if batched else None,
+                    ),
+                    patch.object(
+                        SQLiteStructuredContentStore, "read", scalar if batched else fail_scalar
+                    ),
+                ):
                     if position == 2:
                         with self.assertRaises(ObjectStoreIntegrityError):
                             access.read_focus_page(include_text=True)
@@ -84,9 +105,16 @@ class FocusContentBatchTests(unittest.TestCase):
         self.case.message(self.case.focus)
         access = self.case.access()
         with (
-            patch.object(RelevanceSourceStorage, "require_owned_conversation",
-                         side_effect=CoreStorageUnavailable("Synthetic authority refusal")),
-            patch.object(SQLiteStructuredContentStore, "read_batch", side_effect=AssertionError("body access")),
+            patch.object(
+                RelevanceSourceStorage,
+                "require_owned_conversation",
+                side_effect=CoreStorageUnavailable("Synthetic authority refusal"),
+            ),
+            patch.object(
+                SQLiteStructuredContentStore,
+                "read_batch",
+                side_effect=AssertionError("body access"),
+            ),
             self.assertRaises(CoreStorageUnavailable),
         ):
             access.read_focus_page(include_text=True)
@@ -98,9 +126,14 @@ class FocusContentBatchTests(unittest.TestCase):
         with access._storage() as owner, owner.snapshot():
             owner.require_owned_conversation(self.case.focus)
             messages = owner.messages.focus_page(self.case.focus, limit=2)
-            requests = tuple(StructuredContentReadRequest(
-                message.message_id, MESSAGE_CONTENT_SCHEMA_ID, ObjectId(message.content_object_id),
-            ) for message in messages)
+            requests = tuple(
+                StructuredContentReadRequest(
+                    message.message_id,
+                    MESSAGE_CONTENT_SCHEMA_ID,
+                    ObjectId(message.content_object_id),
+                )
+                for message in messages
+            )
             results = owner.session.structured_content.read_batch(requests, max_bytes=65_536)
             self.assertIsNotNone(next(results).resolve())
         with access._storage() as owner, owner.snapshot(), self.assertRaises(TransactionScopeError):

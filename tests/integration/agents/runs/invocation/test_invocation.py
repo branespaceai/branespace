@@ -497,27 +497,36 @@ class AgentRunInvocationTests(unittest.TestCase):
                 with closing(connect_database(database_path(app_home))) as connection:
                     transactions = SQLiteUnitOfWork(connection)
                     service = ScopedPermissionGrantService(
-                        grants=SQLiteScopedPermissionGrantStore(connection, transactions=transactions),
+                        grants=SQLiteScopedPermissionGrantStore(
+                            connection, transactions=transactions
+                        ),
                         events=SQLiteEventStore(connection, transactions=transactions),
                         transactions=transactions,
                     )
                     with transactions.transaction() as scope:
-                        authority = prepared.authority_scope if swap else prepared.model_authority_scope
+                        authority = (
+                            prepared.authority_scope if swap else prepared.model_authority_scope
+                        )
                         service.revoke_in_current_transaction(
                             scope=scope,
                             caller_plugin_id=CALLER_PLUGIN_ID if swap else AGENT_PLUGIN_ID,
                             capability_name="agent.run" if swap else "model.infer",
-                            risk_class="high", authority_scope_schema_id=authority.schema_id,
-                            authority_scope_digest=authority.digest, actor_id="test-user",
+                            risk_class="high",
+                            authority_scope_schema_id=authority.schema_id,
+                            authority_scope_digest=authority.digest,
+                            actor_id="test-user",
                         )
                         if swap:
                             authority = prepared.model_authority_scope
                             service.grant_in_current_transaction(
-                                scope=scope, caller_plugin_id=AGENT_PLUGIN_ID,
-                                capability_name="model.infer", risk_class="high",
+                                scope=scope,
+                                caller_plugin_id=AGENT_PLUGIN_ID,
+                                capability_name="model.infer",
+                                risk_class="high",
                                 authority_scope_schema_id=authority.schema_id,
                                 authority_scope_digest=authority.digest,
-                                authority_scope=authority.payload, actor_id="test-user",
+                                authority_scope=authority.payload,
+                                actor_id="test-user",
                             )
                             commit_attempted.set()
 
@@ -744,10 +753,13 @@ class AgentRunInvocationTests(unittest.TestCase):
                     yield phase
                 if operation == "single_model.claim":
                     revoke_agent_run_authority(
-                        storage_provider=owner.provider, home=app_home,
+                        storage_provider=owner.provider,
+                        home=app_home,
                         caller_plugin_id=CALLER_PLUGIN_ID,
-                        agent_provider_id=AGENT_PROVIDER_ID, model_provider_id=MODEL_PROVIDER_ID,
-                        model_id=MODEL_ID, command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                        agent_provider_id=AGENT_PROVIDER_ID,
+                        model_provider_id=MODEL_PROVIDER_ID,
+                        model_id=MODEL_ID,
+                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                         plugin_source_roots=(source_root,),
                     )
 

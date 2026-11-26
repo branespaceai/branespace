@@ -341,10 +341,14 @@ class _ProductionRelevanceResolver:
         reuse_record: RelevanceHostProjectionCoordinationRecord | None = None,
     ) -> _SelectedEmbedding:
         return revalidate_query_ranking(
-            self, sealed_route=sealed_route, source_coordinate=source_coordinate,
-            generation=generation, expected_descriptor=expected_descriptor,
+            self,
+            sealed_route=sealed_route,
+            source_coordinate=source_coordinate,
+            generation=generation,
+            expected_descriptor=expected_descriptor,
             expected_target_digest=expected_target_digest,
-            expected_binding_digest=expected_binding_digest, reuse_record=reuse_record,
+            expected_binding_digest=expected_binding_digest,
+            reuse_record=reuse_record,
         )
 
     def _source_item_upper_bound(
@@ -787,9 +791,12 @@ class _ProductionRelevanceResolver:
         publication = runtime_snapshot._publication_metadata
         if publication is None:
             raise ValueError("embedding provider publication unavailable")
-        source_records = publication.source_discovery(plugin_ids=tuple(
-            facet.provider_plugin_id for facet in runtime_snapshot.model_embedding_runtime_artifact_facets
-        )).records
+        source_records = publication.source_discovery(
+            plugin_ids=tuple(
+                facet.provider_plugin_id
+                for facet in runtime_snapshot.model_embedding_runtime_artifact_facets
+            )
+        ).records
         selectors = tuple(
             selector
             for selector in document.model_selectors
@@ -928,7 +935,9 @@ def create_production_relevance_composition(
         max_attempts_per_cycle=max_attempts_per_cycle,
         provider_planning_scope=resolver.planning_scope,
         projection_storage=resolver._storage,
-        inspection_configuration=lambda selected: planner_configuration(resolver, selected_storage=selected),
+        inspection_configuration=lambda selected: planner_configuration(
+            resolver, selected_storage=selected
+        ),
     )
     query_service = ProductionRelevanceQueryService(
         app_home=home,

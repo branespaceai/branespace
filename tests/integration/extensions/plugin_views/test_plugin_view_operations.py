@@ -56,7 +56,9 @@ class PluginViewOperationTests(unittest.TestCase):
         )
         asyncio.run(self.runtime.start())
         self.addCleanup(lambda: asyncio.run(self.runtime.stop()))
-        self.storage_provider = self.enterContext(select_core_storage(self.home)).conversation_storage()
+        self.storage_provider = self.enterContext(
+            select_core_storage(self.home)
+        ).conversation_storage()
         self.endpoint = AppPluginViewEndpoint(
             app_home=self.home,
             plugin_source_roots=(self.sources,),

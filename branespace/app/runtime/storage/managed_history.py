@@ -62,7 +62,8 @@ class HistoryBoundStorage:
         with (
             admitted_history(self.binding),
             self.native.phase_session(
-                readonly=readonly, wait_for_locks=wait_for_locks,
+                readonly=readonly,
+                wait_for_locks=wait_for_locks,
                 expected_history=self.binding.admission,
             ) as owner,
         ):
@@ -106,7 +107,8 @@ class HistoryBoundStorage:
             raise CoreStorageUnavailable("Projection planning differs from admitted history.")
         with admitted_history(self.binding):
             return self.native.projection_planning_currentness_facts(
-                request, expected_fixed=expected_fixed,
+                request,
+                expected_fixed=expected_fixed,
             )
 
     def memory_participant_facts(self, request):
@@ -168,7 +170,9 @@ class HistoryBoundStorage:
             reader = getattr(self.native, "host_preparation_frontiers", None)
             return NotImplemented if reader is None else reader(history, frontiers)
 
-    def personal_turn_view_facts(self, history, conversation_id, turn_id, profiles, *, include_progress=True):
+    def personal_turn_view_facts(
+        self, history, conversation_id, turn_id, profiles, *, include_progress=True
+    ):
         if history != self.binding.admission:
             raise CoreStorageUnavailable("Personal turn reader differs from admitted history.")
         with admitted_history(self.binding):
@@ -176,7 +180,9 @@ class HistoryBoundStorage:
             return (
                 NotImplemented
                 if reader is None
-                else reader(history, conversation_id, turn_id, profiles, include_progress=include_progress)
+                else reader(
+                    history, conversation_id, turn_id, profiles, include_progress=include_progress
+                )
             )
 
     def model_disclosure_facts(self, request, context):
@@ -244,13 +250,16 @@ class HistoryBoundStorage:
         try:
             with admitted_history(self.binding):
                 result = self.native.begin_context_operation(
-                    command, expected_history=self.binding.admission,
+                    command,
+                    expected_history=self.binding.admission,
                 )
                 committed = True
             return result
         except BaseException as error:
             if committed:
-                raise TransactionOutcomeUnknownError("Context begin history cleanup is unconfirmed.") from error
+                raise TransactionOutcomeUnknownError(
+                    "Context begin history cleanup is unconfirmed."
+                ) from error
             raise
 
     def record_context_progress(self, command, *, expected_history=None):
@@ -260,13 +269,16 @@ class HistoryBoundStorage:
         try:
             with admitted_history(self.binding):
                 result = self.native.record_context_progress(
-                    command, expected_history=self.binding.admission,
+                    command,
+                    expected_history=self.binding.admission,
                 )
                 committed = True
             return result
         except BaseException as error:
             if committed:
-                raise TransactionOutcomeUnknownError("Context progress history cleanup is unconfirmed.") from error
+                raise TransactionOutcomeUnknownError(
+                    "Context progress history cleanup is unconfirmed."
+                ) from error
             raise
 
     def append_canonical_event(self, command, *, wait_for_locks=True):
@@ -289,9 +301,9 @@ class HistoryBoundStorage:
             raise CoreStorageUnavailable("Resource owner differs from its admitted history.")
         with ExitStack() as stack:
             with admitted_history(self.binding):
-                owner = stack.enter_context(self.native.oauth_resource_session(
-                    expected_history=expected_history
-                ))
+                owner = stack.enter_context(
+                    self.native.oauth_resource_session(expected_history=expected_history)
+                )
             yield HistoryBoundResourceReadOwner(self.binding, owner)
 
     @contextmanager
@@ -301,7 +313,8 @@ class HistoryBoundStorage:
         with (
             admitted_history(self.binding),
             self.native.oauth_refresh_session(
-                readonly=readonly, wait_for_locks=wait_for_locks,
+                readonly=readonly,
+                wait_for_locks=wait_for_locks,
                 expected_history=self.binding.admission,
             ) as owner,
         ):
@@ -312,9 +325,10 @@ class HistoryBoundStorage:
             raise CoreStorageUnavailable("Refresh confirmation differs from its admitted history.")
         with admitted_history(self.binding):
             return HistoryBoundRefreshConfirmation(
-                self.binding, self.native.oauth_refresh_confirmation_reader(
+                self.binding,
+                self.native.oauth_refresh_confirmation_reader(
                     expected_history=self.binding.admission,
-                )
+                ),
             )
 
     def oauth_source_confirmation_reader(self):
@@ -477,9 +491,11 @@ class HistoryBoundHandle:
 # The two admission operations below retain the external anchor while lending
 # their exact native reader. Other startup or preparation callers have their
 # own provider identity requirements.
-_SCOPED_HISTORY_READERS = (HistoryBoundStorage.scoped_admission_facts,
-                           HistoryBoundStorage.model_disclosure_facts,
-                           HistoryBoundStorage.model_run_admission_facts)
+_SCOPED_HISTORY_READERS = (
+    HistoryBoundStorage.scoped_admission_facts,
+    HistoryBoundStorage.model_disclosure_facts,
+    HistoryBoundStorage.model_run_admission_facts,
+)
 _HISTORY_PHASE_READER = HistoryBoundStorage.phase_session
 
 
@@ -488,9 +504,11 @@ def has_native_phase_reader(provider):
     from branespace.app.runtime.storage.selection import initial_preparation_provider_original
 
     if type(provider) is HistoryBoundStorage:
-        return (type(provider.binding) is CoreHistoryBinding
-                and HistoryBoundStorage.phase_session is _HISTORY_PHASE_READER
-                and initial_preparation_provider_original(provider.native))
+        return (
+            type(provider.binding) is CoreHistoryBinding
+            and HistoryBoundStorage.phase_session is _HISTORY_PHASE_READER
+            and initial_preparation_provider_original(provider.native)
+        )
     return initial_preparation_provider_original(provider)
 
 
@@ -498,9 +516,11 @@ def has_native_scoped_reader(provider):
     from branespace.app.runtime.storage.selection import initial_preparation_provider_original
 
     if type(provider) is HistoryBoundStorage:
-        return (type(provider.binding) is CoreHistoryBinding
-                and HistoryBoundStorage.scoped_admission_facts is _SCOPED_HISTORY_READERS[0]
-                and HistoryBoundStorage.model_disclosure_facts is _SCOPED_HISTORY_READERS[1]
-                and HistoryBoundStorage.model_run_admission_facts is _SCOPED_HISTORY_READERS[2]
-                and initial_preparation_provider_original(provider.native))
+        return (
+            type(provider.binding) is CoreHistoryBinding
+            and HistoryBoundStorage.scoped_admission_facts is _SCOPED_HISTORY_READERS[0]
+            and HistoryBoundStorage.model_disclosure_facts is _SCOPED_HISTORY_READERS[1]
+            and HistoryBoundStorage.model_run_admission_facts is _SCOPED_HISTORY_READERS[2]
+            and initial_preparation_provider_original(provider.native)
+        )
     return initial_preparation_provider_original(provider)

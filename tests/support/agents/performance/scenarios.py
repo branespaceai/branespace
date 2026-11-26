@@ -128,22 +128,23 @@ def _sources(work, *, role_set):
         # The Memory fixture reactivates its worker after adding new required
         # contracts. Install each final source at its last activation position,
         # after those providers, rather than its earlier no-Memory position.
-        activations = harness.events.list_events_by_type(
-            event_types=tuple(ACTIVATION_EVENT_TYPES)
-        )
-        order = tuple(reversed(tuple(
-            dict.fromkeys(
-                event.payload["plugin_id"]
-                for event in reversed(activations)
+        activations = harness.events.list_events_by_type(event_types=tuple(ACTIVATION_EVENT_TYPES))
+        order = tuple(
+            reversed(
+                tuple(dict.fromkeys(event.payload["plugin_id"] for event in reversed(activations)))
             )
-        )))
+        )
         from .fixture import oauth_source
 
         oauth_source(plugins)
-        return fixture.f.roles.profile.record.document, tuple(dict.fromkeys((
-            "ai.branespace.core.connections",
-            *(identity for identity in order if identity not in existing),
-        )))
+        return fixture.f.roles.profile.record.document, tuple(
+            dict.fromkeys(
+                (
+                    "ai.branespace.core.connections",
+                    *(identity for identity in order if identity not in existing),
+                )
+            )
+        )
     finally:
         fixture.doCleanups()
 
@@ -203,9 +204,12 @@ def prepare(work, *, role_set="tools"):
             from tests.integration.agents.function_tool_preparation.coordinators import test_memory
 
             replace_plugin_settings(
-                home=home, storage_provider=selected.conversation_storage(),
-                plugin_source_roots=(root,), plugin_id=test_memory.memory.PROVIDER_ONE_PLUGIN_ID,
-                expected_revision=None, command_origin="local.cli",
+                home=home,
+                storage_provider=selected.conversation_storage(),
+                plugin_source_roots=(root,),
+                plugin_id=test_memory.memory.PROVIDER_ONE_PLUGIN_ID,
+                expected_revision=None,
+                command_origin="local.cli",
                 settings={
                     "retention_target": {
                         "provider_id": test_memory.dependencies.MODEL_INFER_PROVIDER_ID,
@@ -227,11 +231,15 @@ def prepare(work, *, role_set="tools"):
         provider = mounted.loading_result._publication_metadata.storage_provider
         if role_set == "full":
             test_memory._seed_memory_generation(
-                SimpleNamespace(home=home, root=root), mounted.loading_result, storage_provider=provider,
+                SimpleNamespace(home=home, root=root),
+                mounted.loading_result,
+                storage_provider=provider,
             )
         _grant_basic(home, root, metadata, mounted.loading_result, provider)
         catalog, authority = _catalog(stack, home, root, mounted)
-        bindings, remote_query, observed = _bindings(stack, home, root, mounted, catalog, authority, document)
+        bindings, remote_query, observed = _bindings(
+            stack, home, root, mounted, catalog, authority, document
+        )
         resources = mounted.computer_resources.inspection_records(
             durable_quarantined_physical_resource_lock_ids=()
         )
@@ -250,8 +258,11 @@ def prepare(work, *, role_set="tools"):
             web_enabled=record.document.web_search_provider_id is not None,
             image_enabled=record.document.image_generation_provider_id is not None,
         )
-        expected = dict(memory_mode="bound" if role_set == "full" else "disabled",
-                        web_enabled=role_set == "full", image_enabled=role_set == "full")
+        expected = dict(
+            memory_mode="bound" if role_set == "full" else "disabled",
+            web_enabled=role_set == "full",
+            image_enabled=role_set == "full",
+        )
         if features != expected:
             raise RuntimeError("Fixed Profile does not contain its requested roles.")
         metadata["scenarios"] = dict(

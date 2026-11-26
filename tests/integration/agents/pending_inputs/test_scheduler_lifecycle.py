@@ -149,11 +149,15 @@ class SchedulerUpdatePauseTests(unittest.TestCase):
             "UPDATE scheduled_tasks SET state='active' WHERE schedule_id=?",
             "DELETE FROM resource_ownerships WHERE resource_id=?",
         ):
+
             class RollbackProbe(Exception):
                 pass
 
-            with (self.subTest(mutation=mutation), self.assertRaises(RollbackProbe),
-                    self.service.transaction() as store):
+            with (
+                self.subTest(mutation=mutation),
+                self.assertRaises(RollbackProbe),
+                self.service.transaction() as store,
+            ):
                 store.context.session._connection.execute(mutation, (self.schedule,)).close()
                 with self.assertRaises(scheduling.ScheduleConflict):
                     store.schedule_for_definition(first["definition_id"])

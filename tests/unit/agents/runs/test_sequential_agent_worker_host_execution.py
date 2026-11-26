@@ -257,9 +257,13 @@ class SequentialAgentWorkerHostExecutionTests(unittest.TestCase):
         reservation = host._reserve_terminal_cancellation_attempt()
         self.assertIsNotNone(reservation)
         self.assertIsNone(host._reserve_terminal_cancellation_attempt())
-        host.publish_cancellation_result(reservation, SequentialCancellationResult(
-            state="unavailable", reason_code="sequential agent cancellation is unavailable.",
-        ))
+        host.publish_cancellation_result(
+            reservation,
+            SequentialCancellationResult(
+                state="unavailable",
+                reason_code="sequential agent cancellation is unavailable.",
+            ),
+        )
         self.assertIsNone(host.claim_cancellation_continuation(timeout_seconds=0))
         host.finish_execution_ownership()
         with self.assertRaises(SequentialAgentWorkerHostSessionUnavailable):

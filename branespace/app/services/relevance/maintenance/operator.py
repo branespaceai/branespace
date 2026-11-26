@@ -81,14 +81,22 @@ def inspect_indexes(
         values, cold = [], []
         with service._read_storage() as storage, configuration(storage) as observed:
             sources, records = service._planner.source_catalogs(
-                storage=storage, configuration_reader=observed.read_configuration)
+                storage=storage, configuration_reader=observed.read_configuration
+            )
             for source in sources:
-                if not any(route.kind is RelevanceRouteKind.HOST_LOCAL_PROJECTION
-                           for route in source.relevance_routes):
+                if not any(
+                    route.kind is RelevanceRouteKind.HOST_LOCAL_PROJECTION
+                    for route in source.relevance_routes
+                ):
                     continue
                 selected_records = records.get(source.source_plugin_id, ())
-                value, _ = _inspect_source(service, source, selected_records,
-                                           selected_storage=storage, configuration=observed)
+                value, _ = _inspect_source(
+                    service,
+                    source,
+                    selected_records,
+                    selected_storage=storage,
+                    configuration=observed,
+                )
                 if value is None:
                     cold.append((len(values), source, selected_records))
                 values.append(value)
@@ -110,7 +118,9 @@ def inspect_indexes(
 
 def _inspect_source(service, source, records, *, selected_storage=None, configuration=None):
     def read():
-        return service._read_storage() if selected_storage is None else nullcontext(selected_storage)
+        return (
+            service._read_storage() if selected_storage is None else nullcontext(selected_storage)
+        )
 
     value = RelevanceIndexInspection(source_plugin_id=source.source_plugin_id)
     # Even if the current route loses permission, retain the exact saved Job status.
@@ -123,12 +133,15 @@ def _inspect_source(service, source, records, *, selected_storage=None, configur
     try:
         if configuration is None:
             authorization = service._planner.prepare_authorization_route(
-                source=source, records=records, generation=None)
+                source=source, records=records, generation=None
+            )
         else:
             inputs = service._planner._authorization_inputs(
-                source=source, records=records, generation=None, storage=selected_storage)
+                source=source, records=records, generation=None, storage=selected_storage
+            )
             authorization = service._planner._authorization_from_inputs(
-                source=source, records=records, inputs=inputs, configuration=configuration)
+                source=source, records=records, inputs=inputs, configuration=configuration
+            )
             if authorization is None:
                 return None, None
         coordinate = authorization.source_coordinate
@@ -191,7 +204,9 @@ def _inspect_source(service, source, records, *, selected_storage=None, configur
             if build.lifecycle_state is Lifecycle.OUTCOME_UNKNOWN:
                 return progress, authorization
             try:
-                service._require_authorization(authorization.maintenance_authority_scope, storage=selected_storage)
+                service._require_authorization(
+                    authorization.maintenance_authority_scope, storage=selected_storage
+                )
             except RelevanceHostProjectionMaintenanceUnavailable:
                 return replace(progress, state="permission_needed"), authorization
             if build.lifecycle_state is not Lifecycle.OUTCOME_UNKNOWN and changed_embedding_target(
@@ -202,7 +217,9 @@ def _inspect_source(service, source, records, *, selected_storage=None, configur
                 )
             return progress, authorization
         try:
-            service._require_authorization(authorization.maintenance_authority_scope, storage=selected_storage)
+            service._require_authorization(
+                authorization.maintenance_authority_scope, storage=selected_storage
+            )
         except RelevanceHostProjectionMaintenanceUnavailable:
             return replace(value, state="permission_needed"), authorization
         return replace(

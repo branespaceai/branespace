@@ -35,7 +35,9 @@ def acquire_model_disclosure(provider, request, context, *, dialect, graph_adapt
     )
 
 
-def read_authority_and_context(session, authority, context, components, graph_adapter, *, phase=None):
+def read_authority_and_context(
+    session, authority, context, components, graph_adapter, *, phase=None
+):
     """Acquire the selected permissions and the conversation graph at the same read boundary."""
     if type(graph_adapter) is not ContextGraphAdapter or authority.permission_request is not None:
         return NotImplemented
@@ -69,7 +71,12 @@ def read_authority_and_context(session, authority, context, components, graph_ad
         return NotImplemented
     if graph.routing is None and graph.profile is NotImplemented:
         raise TransactionScopeError("Model disclosure lacks its selected Context profile.")
-    if phase is not None and graph.routing is None and graph.ownership is not None and graph.creation is not None:
+    if (
+        phase is not None
+        and graph.routing is None
+        and graph.ownership is not None
+        and graph.creation is not None
+    ):
         from branespace.data_layer.agent_custody.context_currentness.conversation import (
             observe_conversation,
         )
@@ -85,14 +92,21 @@ def read_authority_and_context(session, authority, context, components, graph_ad
             phase.require_read_unchanged(phase.scope, checkpoint)
             view = ConversationContextRead(context.history, context.principal, context.owner)
             projection = ConversationContextReadFacts(
-                view, facts.identity, graph.ownership, graph.conversation, graph.creation,
+                view,
+                facts.identity,
+                graph.ownership,
+                graph.conversation,
+                graph.creation,
                 ConversationContextFacts(graph.turn, graph.profile, graph.function_turn),
             )
             observe_conversation(session, view, lambda: projection)
             owner = session.ownership
-            read_observed_record(owner, participant="ownership",
+            read_observed_record(
+                owner,
+                participant="ownership",
                 key=owned_resource_key(owner, context.conversation_id, context.principal),
-                read=lambda: (graph.ownership, graph.conversation))
+                read=lambda: (graph.ownership, graph.conversation),
+            )
     return facts, graph
 
 
@@ -143,9 +157,13 @@ def model_context_parts(session, model, model_graph_parts, adapter):
     # FunctionToolCurrentnessRequest binds both selectors to the same acceptance
     # and worker generation. Context keeps the original claim while the Run
     # records dispatch. Each decoder checks the current rows against its own selector.
-    if (type(adapter) is not ContextGraphAdapter or type(request.owner) is not ConversationContextSelector
-            or request.principal != model.expected_principal or request.history != session._expected_history
-            or not adapter.current_context_program(session, request)):
+    if (
+        type(adapter) is not ContextGraphAdapter
+        or type(request.owner) is not ConversationContextSelector
+        or request.principal != model.expected_principal
+        or request.history != session._expected_history
+        or not adapter.current_context_program(session, request)
+    ):
         return NotImplemented
     preset_id = request.owner.claimed.selection.preset_id
     if preset_id != model.expected_profile.preset_id:
@@ -158,14 +176,22 @@ def model_context_parts(session, model, model_graph_parts, adapter):
         return NotImplemented
     cursors = tuple((cursor, True) for cursor in dict.fromkeys(request.authority.runtime_cursors))
     frontiers = tuple(
-        preparation_frontier_part(cursor, index, runtime_only=True, dialect=adapter.dialect,
-                                  namespace="authority_cursor", full_event=True)
+        preparation_frontier_part(
+            cursor,
+            index,
+            runtime_only=True,
+            dialect=adapter.dialect,
+            namespace="authority_cursor",
+            full_event=True,
+        )
         for index, (cursor, _) in enumerate(cursors)
     )
     return (*parts[2:], *frontiers), plan, cursors
 
 
-def model_context_result(session, request, adapter, selection, rows, observation, model, grants, settings):
+def model_context_result(
+    session, request, adapter, selection, rows, observation, model, grants, settings
+):
     from branespace.data_layer.transactions.fact_readers import require_runtime_frontiers
     from branespace.kernel.domain.agents.sessions.personal_turns import require_local_scope
     from branespace.kernel.ports.governance.authority_storage import (
@@ -182,23 +208,36 @@ def model_context_result(session, request, adapter, selection, rows, observation
     if not adapter.current_context_program(session, request):
         raise TransactionScopeError("Context disclosure changed its native reader.")
     graph = adapter._decode_projection(
-        session, request, model.identity, request.history, None, (plan[3], model.profile), plan, graph_rows,
+        session,
+        request,
+        model.identity,
+        request.history,
+        None,
+        (plan[3], model.profile),
+        plan,
+        graph_rows,
     )
     if graph is NotImplemented:
         return NotImplemented
     if graph.profile is NotImplemented:
         raise TransactionScopeError("Current Context profile is unavailable.")
     authority = request.authority
-    by_selector = {fact.selector: RuntimeScopedGrantFacts(fact.selector, fact.record, fact.event_revision)
-                   for fact in grants}
+    by_selector = {
+        fact.selector: RuntimeScopedGrantFacts(fact.selector, fact.record, fact.event_revision)
+        for fact in grants
+    }
     by_plugin = dict(settings)
     facts = RuntimeAuthorityFacts(
-        authority, (model.runtime_changes,) * len(authority.runtime_cursors),
+        authority,
+        (model.runtime_changes,) * len(authority.runtime_cursors),
         tuple((plugin, by_plugin[plugin]) for plugin in authority.settings_plugin_ids),
-        tuple(by_selector[selector] for selector in authority.scoped_grants), None, model.identity,
+        tuple(by_selector[selector] for selector in authority.scoped_grants),
+        None,
+        model.identity,
     )
-    return ContextCurrentnessFacts(request, facts, graph.ownership, graph.conversation, graph.creation,
-                                  graph.owner_facts())
+    return ContextCurrentnessFacts(
+        request, facts, graph.ownership, graph.conversation, graph.creation, graph.owner_facts()
+    )
 
 
 def closed_context_facts(provider, request, components, graph_adapter, known):
@@ -224,13 +263,27 @@ def closed_context_facts(provider, request, components, graph_adapter, known):
             return NotImplemented
         graph_parts, plan = selection
         parts = (
-            *runtime_authority_payload_parts(authority, components=components), *graph_parts,
-            *(preparation_frontier_part(cursor, index, runtime_only=True, dialect=components.dialect,
-                                       namespace="authority_cursor", full_event=True)
-              for index, (cursor, _) in enumerate(additional)),
+            *runtime_authority_payload_parts(authority, components=components),
+            *graph_parts,
+            *(
+                preparation_frontier_part(
+                    cursor,
+                    index,
+                    runtime_only=True,
+                    dialect=components.dialect,
+                    namespace="authority_cursor",
+                    full_event=True,
+                )
+                for index, (cursor, _) in enumerate(additional)
+            ),
         )
         acquired = closed_payload_rows(
-            session, components, request.history, parts, cursor=cursors[0], maximum_rows=MAX_FACT_ROWS,
+            session,
+            components,
+            request.history,
+            parts,
+            cursor=cursors[0],
+            maximum_rows=MAX_FACT_ROWS,
             previous_clock=None if known is None else known[3].value.clock,
             retain=not request.fresh_authority,
         )
@@ -238,7 +291,9 @@ def closed_context_facts(provider, request, components, graph_adapter, known):
             return NotImplemented
         observation, clock, rows = acquired
         if known is not None:
-            retained = current_facts(known, request, observation, session._fact_retention_scope.namespace, clock)
+            retained = current_facts(
+                known, request, observation, session._fact_retention_scope.namespace, clock
+            )
             if retained is not None:
                 return retained
         authority_rows, graph_rows, evidence = [], [], []
@@ -253,8 +308,11 @@ def closed_context_facts(provider, request, components, graph_adapter, known):
         if additional:
             require_runtime_frontiers(additional, evidence, observation)
         facts = decode_runtime_authority_records(
-            authority, authority_rows, (observation,) * len(authority.runtime_cursors),
-            components=components, permission_store=session.permissions,
+            authority,
+            authority_rows,
+            (observation,) * len(authority.runtime_cursors),
+            components=components,
+            permission_store=session.permissions,
         )
         graph = graph_adapter.disclosure_graph(session, request, facts.identity, plan, graph_rows)
         if graph is NotImplemented:
@@ -262,7 +320,12 @@ def closed_context_facts(provider, request, components, graph_adapter, known):
         if graph.routing is None and graph.profile is NotImplemented:
             raise TransactionScopeError("Current Context profile is unavailable.")
         result = ContextCurrentnessFacts(
-            request, facts, graph.ownership, graph.conversation, graph.creation, graph.owner_facts(),
+            request,
+            facts,
+            graph.ownership,
+            graph.conversation,
+            graph.creation,
+            graph.owner_facts(),
         )
         remember(session, request, result, clock)
         return detached(result)

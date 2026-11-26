@@ -167,9 +167,7 @@ def verify_native_projection(test, *, dialect, runtime, operator):
             connection,
             dialect,
             "DELETE FROM conversation_relevance_changes WHERE message_id IN "
-            "(SELECT message_id FROM conversation_relevance_messages"
-            + where
-            + ")",
+            "(SELECT message_id FROM conversation_relevance_messages" + where + ")",
             selection,
         )
         _execute(

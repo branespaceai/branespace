@@ -175,17 +175,21 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
             )
             with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
                 delegations = SQLiteSequentialRunDelegationStore(
-                    connection, transactions=SQLiteUnitOfWork(connection),
+                    connection,
+                    transactions=SQLiteUnitOfWork(connection),
                 )
                 logical_storage = RunStorage(claim._storage_provider, claim._history)
                 self.addCleanup(logical_storage.close)
                 predicate = claim.bind_move_session_predicate(
-                    currentness=prepared.currentness, storage=logical_storage,
+                    currentness=prepared.currentness,
+                    storage=logical_storage,
                 )
                 lifecycle = SequentialAgentMoveLifecycleOwner(
-                    job=claim.job, run=claim.run,
+                    job=claim.job,
+                    run=claim.run,
                     actor_id=metadata["agent_provider_plugin_id"],
-                    storage=logical_storage, session=predicate,
+                    storage=logical_storage,
+                    session=predicate,
                 )
                 callback = SequentialAgentComputerCallback(
                     identity=SequentialComputerCallbackIdentity(
@@ -237,9 +241,11 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
                     )
                 if logical:
                     self.assertEqual(claim._storage_provider.connection_owner.state().active, 0)
+
                     def delivered_without_lease(_value):
                         self.assertIsNone(logical_storage._phase)
                         self.assertEqual(claim._storage_provider.connection_owner.state().active, 0)
+
                     deferred.observe_delivery(delivered_without_lease)
                 delivered = to_json_compatible(deferred.materialize_for_callback_delivery())
                 with self.assertRaisesRegex(RuntimeError, "unavailable"):
@@ -348,19 +354,28 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
             clock = _BoundaryClock(initial_time)
             with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
                 transactions = SQLiteUnitOfWork(connection)
-                delegations = SQLiteSequentialRunDelegationStore(connection, transactions=transactions)
+                delegations = SQLiteSequentialRunDelegationStore(
+                    connection, transactions=transactions
+                )
                 storage = RunStorage(claim._storage_provider, claim._history)
                 self.addCleanup(storage.close)
                 predicate = claim.bind_move_session_predicate(
-                    currentness=prepared.currentness, storage=storage,
+                    currentness=prepared.currentness,
+                    storage=storage,
                 )
                 lifecycle = SequentialAgentMoveLifecycleOwner(
-                    job=claim.job, run=claim.run,
-                    actor_id=metadata["agent_provider_plugin_id"], storage=storage, session=predicate,
+                    job=claim.job,
+                    run=claim.run,
+                    actor_id=metadata["agent_provider_plugin_id"],
+                    storage=storage,
+                    session=predicate,
                 )
                 computer = _compose_sequential_computer_callback(
-                    prepared=prepared, metadata=metadata, lifecycle=lifecycle,
-                    storage=storage, expected_history=storage.history,
+                    prepared=prepared,
+                    metadata=metadata,
+                    lifecycle=lifecycle,
+                    storage=storage,
+                    expected_history=storage.history,
                 )
                 callback = computer.callback
                 callback._timestamp_now = clock
@@ -447,14 +462,20 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
                 if tighten_policy:
                     self.assertIs(delegation.state, SequentialRunDelegationState.ACTIVE)
                     self.assertEqual(delegation.scope.payload["allowance_total"], 2)
-                    self.assertIsNone(SQLiteSequentialComputerOperationApprovalStore(
-                        connection, transactions=transactions,
-                    ).get_nonterminal_for_run(claim.run.id))
+                    self.assertIsNone(
+                        SQLiteSequentialComputerOperationApprovalStore(
+                            connection,
+                            transactions=transactions,
+                        ).get_nonterminal_for_run(claim.run.id)
+                    )
                 elif approval_requirement == "run_delegated":
                     self.assertIs(delegation.state, SequentialRunDelegationState.EXPIRED)
-                    self.assertIsNone(SQLiteSequentialComputerOperationApprovalStore(
-                        connection, transactions=transactions,
-                    ).get_nonterminal_for_run(claim.run.id))
+                    self.assertIsNone(
+                        SQLiteSequentialComputerOperationApprovalStore(
+                            connection,
+                            transactions=transactions,
+                        ).get_nonterminal_for_run(claim.run.id)
+                    )
                 else:
                     self.assertIs(delegation.state, SequentialRunDelegationState.ACTIVE)
                     approval = connection.execute(

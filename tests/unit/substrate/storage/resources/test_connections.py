@@ -32,18 +32,23 @@ class ConnectionOwnerLifecycleTests(unittest.TestCase):
             with source.owner.lease("private destination", readonly=False) as root:
                 with source.owner.lease("private secret", readonly=True) as nested:
                     nested.mark_reusable()
-                with source.owner.lease("private grant", readonly=True, confirmation=True) as confirm:
+                with source.owner.lease(
+                    "private grant", readonly=True, confirmation=True
+                ) as confirm:
                     confirm.mark_reusable()
                 root.mark_reusable()
             source.owner.close()
-            with self.assertRaises(CoreStorageUnavailable), source.owner.lease(
-                "private destination", readonly=True
+            with (
+                self.assertRaises(CoreStorageUnavailable),
+                source.owner.lease("private destination", readonly=True),
             ):
                 pass
         result = counter.snapshot()
         self.assertEqual(result["visits"], 3)
         self.assertEqual(result["failed_acquisitions"], 1)
-        self.assertEqual({row["role"] for row in result["rows"]}, {"root", "nested", "confirmation"})
+        self.assertEqual(
+            {row["role"] for row in result["rows"]}, {"root", "nested", "confirmation"}
+        )
         self.assertNotIn("private", str(result))
         self.assertNotIn("/Users/", str(result))
 
@@ -246,8 +251,9 @@ class ConnectionOwnerLifecycleTests(unittest.TestCase):
 
     def test_failed_binding_or_open_releases_reservation(self):
         source = Transports()
-        for target, confirmation in ((kind, flag) for kind in ("binding", "open")
-                                     for flag in (False, True)):
+        for target, confirmation in (
+            (kind, flag) for kind in ("binding", "open") for flag in (False, True)
+        ):
             if target == "binding":
                 context = patch.object(source.owner, "_binding", side_effect=ValueError("private"))
             else:
@@ -359,7 +365,9 @@ class ConnectionOwnerConcurrencyTests(unittest.TestCase):
                 with source.owner.lease("nested", readonly=True) as nested:
                     entered.wait(timeout=2)
                     if index == 0:
-                        with source.owner.lease("confirm", readonly=True, confirmation=True) as proof:
+                        with source.owner.lease(
+                            "confirm", readonly=True, confirmation=True
+                        ) as proof:
                             confirmed.set()
                             self.assertTrue(release.wait(2))
                             proof.mark_reusable()
@@ -376,8 +384,11 @@ class ConnectionOwnerConcurrencyTests(unittest.TestCase):
                 state = source.owner.state()
                 self.assertEqual((state.roots, state.active, state.owned), (4, 9, 9))
                 for confirmation in (False, True):
-                    with self.assertRaises(TransactionAdmissionBusy), source.owner.lease(
-                        "fifth root", readonly=True, confirmation=confirmation, nonblocking=True
+                    with (
+                        self.assertRaises(TransactionAdmissionBusy),
+                        source.owner.lease(
+                            "fifth root", readonly=True, confirmation=confirmation, nonblocking=True
+                        ),
                     ):
                         self.fail("A fifth independent root was admitted")
             finally:
@@ -578,8 +589,9 @@ class ConnectionOwnerConcurrencyTests(unittest.TestCase):
                 release_confirmation[1].set()
                 self.assertTrue(finish[1].wait(1))
                 state = owner.state()
-                self.assertEqual((state.active, state.root_waiters, state.confirmation_waiters),
-                                 (4, 1, 0))
+                self.assertEqual(
+                    (state.active, state.root_waiters, state.confirmation_waiters), (4, 1, 0)
+                )
                 self.assertFalse(state.closing)
             finally:
                 for event in (*start, *release_confirmation):
@@ -728,8 +740,10 @@ class ConnectionOwnerConcurrencyTests(unittest.TestCase):
                         self.fail("Expired or closing dependent confirmation entered its body")
 
                 with (
-                    patch("branespace.data_layer.transactions.connections.monotonic",
-                          lambda clock=clock: clock[0]),
+                    patch(
+                        "branespace.data_layer.transactions.connections.monotonic",
+                        lambda clock=clock: clock[0],
+                    ),
                     ThreadPoolExecutor(max_workers=2) as executor,
                 ):
                     first = executor.submit(holder)
@@ -750,13 +764,16 @@ class ConnectionOwnerConcurrencyTests(unittest.TestCase):
                         with self.assertRaises(error):
                             pending.result(timeout=1)
                         state = owner.state()
-                        self.assertEqual((state.roots, state.active, state.confirmation_waiters),
-                                         (1, 2, 0))
+                        self.assertEqual(
+                            (state.roots, state.active, state.confirmation_waiters), (1, 2, 0)
+                        )
                     finally:
                         release.set()
                     first.result(timeout=1)
                 owner.close()
-                self.assertEqual((source.live, owner.state().active, owner.state().owned), (0, 0, 0))
+                self.assertEqual(
+                    (source.live, owner.state().active, owner.state().owned), (0, 0, 0)
+                )
 
     def test_standalone_open_failure_releases_root_without_releasing_live_confirmation(self):
         source = Transports()
@@ -898,7 +915,9 @@ class LocalStorageChangeTests(unittest.TestCase):
                 generation = changes.structure_generation
                 with (
                     self.assertRaisesRegex(RuntimeError, "uncertain"),
-                    fence_local_storage_mutation(identity, scoped_vector_layout=scoped_vector_layout),
+                    fence_local_storage_mutation(
+                        identity, scoped_vector_layout=scoped_vector_layout
+                    ),
                 ):
                     self.assertFalse(changes.current(before))
                     self.assertIsNone(local_storage_changes(identity).capture(None))
@@ -913,19 +932,37 @@ class LocalStorageChangeTests(unittest.TestCase):
         from types import SimpleNamespace
 
         for dialect, prefix, owner_module, owner_name, attribute in (
-            ("postgresql", "PostgreSQL", "database.connection", "PostgreSQLConnectionOwner", "connection_owner"),
+            (
+                "postgresql",
+                "PostgreSQL",
+                "database.connection",
+                "PostgreSQLConnectionOwner",
+                "connection_owner",
+            ),
             ("mysql", "MySQL", "transactions.connections", "MySQLRuntimeConnections", "resources"),
-            ("sqlserver", "SQLServer", "transactions.ownership", "SQLServerRuntimeConnections", "connections"),
+            (
+                "sqlserver",
+                "SQLServer",
+                "transactions.ownership",
+                "SQLServerRuntimeConnections",
+                "connections",
+            ),
         ):
             with self.subTest(dialect=dialect):
                 base = "branespace.data_layer." + dialect + "."
                 owner = getattr(import_module(base + owner_module), owner_name)(SimpleNamespace())
                 self.addCleanup(owner.close)
-                facets = (getattr(import_module(base + path), prefix + name)(
-                    destination=SimpleNamespace(), expected_store_id="unopened-fixture",
-                    **{attribute: owner}) for path, name in (
+                facets = (
+                    getattr(import_module(base + path), prefix + name)(
+                        destination=SimpleNamespace(),
+                        expected_store_id="unopened-fixture",
+                        **{attribute: owner},
+                    )
+                    for path, name in (
                         ("agents.composition.provider", "ConversationProofProvider"),
-                        ("extensions.composition", "PluginConfigurationProofProvider")))
+                        ("extensions.composition", "PluginConfigurationProofProvider"),
+                    )
+                )
                 for facet in facets:
                     self.assertIs(facet.local_changes, owner.changes)
 
@@ -938,8 +975,11 @@ class LocalStorageChangeTests(unittest.TestCase):
             with self.subTest(outcome=outcome):
                 changes, wakes = LocalStorageChanges(), []
                 changes.subscribe(lambda wakes=wakes: wakes.append(True))
-                manager = SimpleNamespace(_connection=SimpleNamespace(
-                    _lease=SimpleNamespace(_owner=SimpleNamespace(changes=changes))))
+                manager = SimpleNamespace(
+                    _connection=SimpleNamespace(
+                        _lease=SimpleNamespace(_owner=SimpleNamespace(changes=changes))
+                    )
+                )
 
                 @publishes_storage_changes
                 @contextmanager

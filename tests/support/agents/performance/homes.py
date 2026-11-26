@@ -43,8 +43,9 @@ class FixedHomes:
     def create(cls, root):
         root = Path(root).resolve()
         root.mkdir(mode=0o700, parents=True, exist_ok=False)
-        (root / "owner.json").write_text(json.dumps(dict(
-            schema_id=_MARKER, root=str(root), fixture_id=str(uuid4()))) + "\n")
+        (root / "owner.json").write_text(
+            json.dumps(dict(schema_id=_MARKER, root=str(root), fixture_id=str(uuid4()))) + "\n"
+        )
         os.chmod(root / "owner.json", 0o600)
         (root / "work").mkdir(mode=0o700)
         (root / "snapshots").mkdir(mode=0o700)
@@ -77,7 +78,9 @@ class FixedHomes:
 
     def capture(self, name, *, artifact=None, length_seed=False):
         """Caller must stop all fixture writers before capturing input state."""
-        snapshot = self.root / "length-seeds" / name if length_seed else self._snapshot(name, artifact)
+        snapshot = (
+            self.root / "length-seeds" / name if length_seed else self._snapshot(name, artifact)
+        )
         manifest = _manifest(self.work)
         if any(path.endswith(("-wal", "-journal")) for path in manifest):
             raise RuntimeError("Close fixture database writers before snapshotting.")
@@ -110,7 +113,11 @@ class FixedHomes:
         shutil.copytree(snapshot / "work", self.work)
         if _manifest(self.work) != manifest:
             raise RuntimeError("Restored fixture differs from the fixed input.")
-        return dict(scale=name, input_sha256=self.identity(name, artifact=artifact), restored_files=len(manifest))
+        return dict(
+            scale=name,
+            input_sha256=self.identity(name, artifact=artifact),
+            restored_files=len(manifest),
+        )
 
     def prepare_source(self, name, *, scenarios=False, role_set="tools"):
         """Admit changed code once, offline, then freeze its repeatable inputs.

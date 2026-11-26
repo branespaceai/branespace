@@ -852,11 +852,19 @@ class PreparationFrontierContract:
             with self.provider.session() as session, session.transaction():
                 for _ in range(count):
                     last = session.events.append(
-                        event_type="fixture.run_activity", source="fixture", actor_id=None, payload={},
+                        event_type="fixture.run_activity",
+                        source="fixture",
+                        actor_id=None,
+                        payload={},
                     )
             meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
-            with (patch.object(reader, "_read_changes", side_effect=AssertionError("duplicate snapshot")),
-                  meter.enabled(), meter.measure("empty_configuration_suffix")):
+            with (
+                patch.object(
+                    reader, "_read_changes", side_effect=AssertionError("duplicate snapshot")
+                ),
+                meter.enabled(),
+                meter.measure("empty_configuration_suffix"),
+            ):
                 changes = reader.read(cursor=cursor)
             self.assertFalse(changes.invalidate_all)
             self.assertEqual(changes.changed_keys, frozenset())
@@ -864,7 +872,9 @@ class PreparationFrontierContract:
             self.assertGreater(changes.cursor.sequence, cursor.sequence)
             report = meter.report()
             self.assertTrue(report["valid"])
-            self.assertEqual(report["windows"]["empty_configuration_suffix"]["product"]["execute"], 1)
+            self.assertEqual(
+                report["windows"]["empty_configuration_suffix"]["product"]["execute"], 1
+            )
             cursor = changes.cursor
         with self.provider.session() as session, session.transaction():
             self.append(session)

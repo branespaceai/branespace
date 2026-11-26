@@ -6,8 +6,8 @@ from branespace.data_layer.relevance.vectors.records import SPACE_COLUMNS
 
 
 class MySQLMemoryCorpusStore(SelectedMemoryCorpusStore):
-    _wording_bind = '%({})s'
-    _wording_equals = 'BINARY r.proposition_text = BINARY {}'
+    _wording_bind = "%({})s"
+    _wording_equals = "BINARY r.proposition_text = BINARY {}"
     _snapshot_binds = ("%(1)s", "%(2)s")
     _observation_binds = ("%(3)s", "%(4)s")
     _encode = staticmethod(bytes)

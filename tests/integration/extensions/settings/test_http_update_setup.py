@@ -99,7 +99,8 @@ class HttpUpdateSetupTests(unittest.TestCase):
                     status_service=StaticStatusService(KernelStatus(checks=())),
                     local_http_command_authority_verifier=self.verifier,
                     connection_command=AppConnectionCommand(
-                        storage_provider=self.fixture.provider, app_home=self.fixture.home,
+                        storage_provider=self.fixture.provider,
+                        app_home=self.fixture.home,
                         plugin_source_roots=(self.fixture.sources,),
                     ),
                     update_setup_endpoint=self.endpoint,
@@ -181,20 +182,32 @@ class HttpUpdateSetupTests(unittest.TestCase):
         declaration["settings_schema"]["properties"]["budget"] = {"type": "integer", "default": 4}
         self.fixture.upgrade(setup_fixture.MODEL)
         resolved = resolve_activated_connection_type(
-            self.fixture.home, (self.fixture.sources,), record.connection_type_id,
+            self.fixture.home,
+            (self.fixture.sources,),
+            record.connection_type_id,
             storage_provider=self.fixture.provider,
         )
-        review = {"saved_digest": record.connection_type_digest, "current_digest": resolved.digest,
-                  "updated_at": record.updated_at}
-        body = {"display_name": record.display_name, "settings": dict(record.settings),
-                "secret_refs": dict(record.secret_refs), "definition_review": review}
+        review = {
+            "saved_digest": record.connection_type_digest,
+            "current_digest": resolved.digest,
+            "updated_at": record.updated_at,
+        }
+        body = {
+            "display_name": record.display_name,
+            "settings": dict(record.settings),
+            "secret_refs": dict(record.secret_refs),
+            "definition_review": review,
+        }
         path = f"/api/v1/connections/{record.connection_id}"
-        for index, change in enumerate((
-            {"definition_review": review | {"current_digest": record.connection_type_digest}},
-            {"definition_review": review | {"saved_digest": resolved.digest}},
-            {"definition_review": review | {"updated_at": "stale"}},
-            {"secret_refs": {}}, {"settings": dict(record.settings) | {"budget": 8}},
-        )):
+        for index, change in enumerate(
+            (
+                {"definition_review": review | {"current_digest": record.connection_type_digest}},
+                {"definition_review": review | {"saved_digest": resolved.digest}},
+                {"definition_review": review | {"updated_at": "stale"}},
+                {"secret_refs": {}},
+                {"settings": dict(record.settings) | {"budget": 8}},
+            )
+        ):
             with self.subTest(index=index):
                 headers = HEADERS | {"Idempotency-Key": f"stale-{index}"}
                 response = self.client.put(path, headers=headers, json=body | change)
@@ -203,7 +216,9 @@ class HttpUpdateSetupTests(unittest.TestCase):
             prior = session.connections.get(record.connection_id)
             self.assertEqual(prior.connection_type_digest, record.connection_type_digest)
             self.assertEqual(prior.updated_at, record.updated_at)
-        response = self.client.put(path, headers=HEADERS | {"Idempotency-Key": "renew-reviewed"}, json=body)
+        response = self.client.put(
+            path, headers=HEADERS | {"Idempotency-Key": "renew-reviewed"}, json=body
+        )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["connection"]["secret_refs"], record.secret_refs)
         self.assertEqual(response.json()["connection"]["settings"], record.settings)

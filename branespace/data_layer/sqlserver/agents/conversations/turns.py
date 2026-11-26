@@ -453,19 +453,30 @@ class SQLServerAgentSessionTurnStore:
                     {"turn_id": turn_id},
                 )
                 if projected is not None:
-                    raise AgentSessionTurnValidationError("Turn has no unique canonical acceptance.")
+                    raise AgentSessionTurnValidationError(
+                        "Turn has no unique canonical acceptance."
+                    )
                 return None
             conversation_id = json.loads(accepted["payload_json"]).get("conversation_id")
-            record, _ = self._canonical_latest(accepted, conversation_id, history, unique_turn=turn_id)
+            record, _ = self._canonical_latest(
+                accepted, conversation_id, history, unique_turn=turn_id
+            )
             return record
 
     def _projection(self, turn_id):
         from branespace.data_layer.agent_custody.turns.records import read_projection
 
-        return read_projection(self._connection, validate_uuid("turn_id", turn_id), dialect="sqlserver",
-            decode_with_attachments=self._record, original=(
+        return read_projection(
+            self._connection,
+            validate_uuid("turn_id", turn_id),
+            dialect="sqlserver",
+            decode_with_attachments=self._record,
+            original=(
                 getattr(self._record, "__func__", None) is _PROJECTION_RECORD
-                and require_attachment_facts is _ATTACHMENT_VALIDATOR and read_attachments is _ATTACHMENT_READER))
+                and require_attachment_facts is _ATTACHMENT_VALIDATOR
+                and read_attachments is _ATTACHMENT_READER
+            ),
+        )
 
     def active_for_conversation(self, conversation_id):
         conversation_id = validate_uuid("conversation_id", conversation_id)
@@ -485,7 +496,9 @@ class SQLServerAgentSessionTurnStore:
     def _active_records(self, conversation_id, history, *, exclude_turn_id=None):
         from branespace.data_layer.agent_custody.turns.candidates import active_candidate_ids
 
-        identities = active_candidate_ids(self, conversation_id, history, self._active_candidate_ids)
+        identities = active_candidate_ids(
+            self, conversation_id, history, self._active_candidate_ids
+        )
         records = []
         for identity in identities:
             # insert_queued owns this exact newly appended acceptance, which
@@ -597,7 +610,9 @@ class SQLServerAgentSessionTurnStore:
             record = self._record(projected)
             facts = self._facts(turn_id)
             require_turn_facts(record, facts)
-            history_id = self._accepted_history(record, accepted, history, last_sequence=facts[-1].sequence)
+            history_id = self._accepted_history(
+                record, accepted, history, last_sequence=facts[-1].sequence
+            )
             if projected["history_id"] != history_id:
                 raise ValueError
             return record, history_id
@@ -671,7 +686,9 @@ class SQLServerAgentSessionTurnStore:
                 if record.command_origin == "managed.http":
                     raise ValueError
                 history_id = history.identity.history_id
-            self._history.require_fact_history(history_id, accepted["sequence"], last_sequence=last_sequence)
+            self._history.require_fact_history(
+                history_id, accepted["sequence"], last_sequence=last_sequence
+            )
             return history_id
         except KeyError, TypeError, ValueError:
             raise AgentSessionTurnValidationError(

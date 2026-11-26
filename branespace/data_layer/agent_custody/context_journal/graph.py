@@ -17,7 +17,9 @@ def _insert(phase, dialect, table, columns, values):
     """Private constant-sized rows; no caller-selected SQL, table or column."""
     phase.require_scope(phase.scope)
     connection = phase.session._connection
-    bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else lambda name: f"%({name})s"
+    bind = (
+        (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else lambda name: f"%({name})s"
+    )
     parameters, groups = {}, []
     for index, row in enumerate(values):
         names = tuple(f"r{index}_{column}" for column in columns)
@@ -27,15 +29,23 @@ def _insert(phase, dialect, table, columns, values):
     prefix = "INSERT INTO " + table_name + " (" + ",".join(columns) + ") "
     if dialect == "sqlserver":
         native = import_module("branespace.data_layer.sqlserver.database.statements")
-        records = native.rows(connection,
-            "DECLARE @written TABLE (id nvarchar(512)); " + prefix
-            + "OUTPUT INSERTED." + columns[0] + " INTO @written VALUES " + ",".join(groups)
-            + "; SELECT COUNT(*) AS affected FROM @written", parameters)
+        records = native.rows(
+            connection,
+            "DECLARE @written TABLE (id nvarchar(512)); "
+            + prefix
+            + "OUTPUT INSERTED."
+            + columns[0]
+            + " INTO @written VALUES "
+            + ",".join(groups)
+            + "; SELECT COUNT(*) AS affected FROM @written",
+            parameters,
+        )
         count = records[0]["affected"] if len(records) == 1 else None
     else:
         statement = prefix + (
             " UNION ALL ".join("SELECT " + group[1:-1] + " FROM dual" for group in groups)
-            if dialect == "oracle" else "VALUES " + ",".join(groups)
+            if dialect == "oracle"
+            else "VALUES " + ",".join(groups)
         )
         if dialect in ("sqlite", "postgresql"):
             with closing(connection.execute(statement, parameters)) as cursor:
@@ -48,24 +58,55 @@ def _insert(phase, dialect, table, columns, values):
 
 
 def project_operation(phase, command, operation_id, creation, relations, *, dialect):
-    _insert(phase, dialect, "branes", ("id", "brane_type", "source_event_id"), (
-        (operation_id, CONTEXT_OPERATION_BRANE, creation.id),
-    ))
-    write_links(phase, dialect, ((identity, kind, event.id, participants)
-                                for identity, kind, event, participants in relations))
-    _insert(phase, dialect, "resource_ownerships", (
-        "resource_id", "principal_id", "private_space_id", "ownership_relation_id", "source_event_id",
-    ), ((operation_id, command.principal.principal_id, command.principal.private_space_id,
-         relations[0][0], relations[0][2].id),))
+    _insert(
+        phase,
+        dialect,
+        "branes",
+        ("id", "brane_type", "source_event_id"),
+        ((operation_id, CONTEXT_OPERATION_BRANE, creation.id),),
+    )
+    write_links(
+        phase,
+        dialect,
+        (
+            (identity, kind, event.id, participants)
+            for identity, kind, event, participants in relations
+        ),
+    )
+    _insert(
+        phase,
+        dialect,
+        "resource_ownerships",
+        (
+            "resource_id",
+            "principal_id",
+            "private_space_id",
+            "ownership_relation_id",
+            "source_event_id",
+        ),
+        (
+            (
+                operation_id,
+                command.principal.principal_id,
+                command.principal.private_space_id,
+                relations[0][0],
+                relations[0][2].id,
+            ),
+        ),
+    )
 
 
 def write_links(phase, dialect, links):
     """The outer Context operation already owns rollback and its canonical source receipts."""
     phase.require_scope(phase.scope)
-    writer = write.RelationProjectionWriter(phase.session._connection, phase.session.transactions, dialect)
+    writer = write.RelationProjectionWriter(
+        phase.session._connection, phase.session.transactions, dialect
+    )
     for batch in batched(links, 100, strict=False):
-        rows = tuple((identity, source, RelationDraft(kind, participants))
-                     for identity, kind, source, participants in batch)
+        rows = tuple(
+            (identity, source, RelationDraft(kind, participants))
+            for identity, kind, source, participants in batch
+        )
         write._project_headers_and_participants(writer, rows)
 
 

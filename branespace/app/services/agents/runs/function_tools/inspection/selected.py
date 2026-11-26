@@ -81,7 +81,9 @@ def read_run_rows(storage, *, job_id, after_sequence, page_limit, validate_move)
 def _read_run_rows(storage, job_id, after_sequence, page_limit, validate_move):
     from .runs import _validate_move
 
-    acquired = inspection_prefix(storage.runtime, job_id) if validate_move is _validate_move else None
+    acquired = (
+        inspection_prefix(storage.runtime, job_id) if validate_move is _validate_move else None
+    )
     receipts = receipt_rows(storage, job_id, acquired=acquired)
     if receipts is None:
         return None
@@ -94,7 +96,11 @@ def _read_run_rows(storage, job_id, after_sequence, page_limit, validate_move):
     prefix = storage.sequential_delegations.get_move_prefix(run.id)
     if prefix is None or prefix.delegation_id != receipts.delegation.delegation_id:
         raise ValueError("selected_inspection_prefix_missing")
-    total = storage.runtime.count_moves_for_run(run_id=run.id) if acquired is None else len(acquired.moves)
+    total = (
+        storage.runtime.count_moves_for_run(run_id=run.id)
+        if acquired is None
+        else len(acquired.moves)
+    )
     if type(total) is not int or not 0 <= total < 2**63 or total != prefix.move_count:
         raise ValueError("selected_inspection_count_invalid")
     tools = {record.move.id: record for record in receipts.invocations}

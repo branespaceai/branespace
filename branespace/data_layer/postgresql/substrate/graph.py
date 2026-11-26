@@ -64,8 +64,9 @@ class PostgreSQLBraneStore:
 
         if getattr(self.get_brane, "__func__", None) is not _SCALAR_BRANE_READ:
             return tuple(self.get_brane(identity) for identity in brane_ids)
-        return read_exact_branes(self._connection, brane_ids, dialect="postgresql",
-                                decode=lambda row: Brane(**row))
+        return read_exact_branes(
+            self._connection, brane_ids, dialect="postgresql", decode=lambda row: Brane(**row)
+        )
 
     def get_brane(self, brane_id: str) -> Brane | None:
         row = self._connection.execute(
@@ -96,7 +97,9 @@ class PostgreSQLRelationStore:
                 'AND p.target_type COLLATE "C" = %s AND p.target_id COLLATE "C" = %s) '
                 'ORDER BY r.created_at COLLATE "C", r.id COLLATE "C" LIMIT %s',
                 (target_type, target_id, limit),
-                dialect="postgresql", decode=_relation_read_result, collation=' COLLATE "C"',
+                dialect="postgresql",
+                decode=_relation_read_result,
+                collation=' COLLATE "C"',
             )
         except Error, OSError, OverflowError:
             raise RelationReadError(RELATION_READ_FAILED_REASON) from None
@@ -115,7 +118,9 @@ class PostgreSQLRelationStore:
                 'SELECT * FROM relations WHERE relation_type COLLATE "C" = ANY(%s) '
                 'ORDER BY created_at COLLATE "C", id COLLATE "C" LIMIT %s',
                 (types, limit),
-                dialect="postgresql", decode=_relation_read_result, collation=' COLLATE "C"',
+                dialect="postgresql",
+                decode=_relation_read_result,
+                collation=' COLLATE "C"',
             )
         except Error, OSError, OverflowError:
             raise RelationReadError(RELATION_READ_FAILED_REASON) from None
@@ -206,11 +211,13 @@ class PostgreSQLRelationStore:
         self._transactions.require_writable(self._connection)
         from branespace.data_layer.agent_custody.graph_sets.write import create_native_relation
 
-        parameters = dict(id=require_non_empty("relation_id", relation_id),
-                          event_id=require_non_empty("source_event_id", source_event_id),
-                          relation_type=require_non_empty("relation_type", relation_type),
-                          weight=validate_relation_weight(weight),
-                          schema_version=validate_relation_schema_version(schema_version))
+        parameters = dict(
+            id=require_non_empty("relation_id", relation_id),
+            event_id=require_non_empty("source_event_id", source_event_id),
+            relation_type=require_non_empty("relation_type", relation_type),
+            weight=validate_relation_weight(weight),
+            schema_version=validate_relation_schema_version(schema_version),
+        )
         members = tuple(participants)
         validate_relation_participants(members)
         return create_native_relation(self, parameters, members, dialect="postgresql")
@@ -219,7 +226,7 @@ class PostgreSQLRelationStore:
         from branespace.data_layer.agent_custody.graph_sets.read import read_relation_matches
 
         return read_relation_matches(
-            self._connection, selectors, store=self, dialect='postgresql', decode=_relation
+            self._connection, selectors, store=self, dialect="postgresql", decode=_relation
         )
 
     def get_relations(self, relation_ids) -> dict[str, Relation]:
@@ -271,8 +278,11 @@ class PostgreSQLRelationStore:
 
     def get_relation(self, relation_id: str) -> Relation | None:
         records = read_relation_page(
-            self._connection, "SELECT * FROM relations WHERE id=%s", (require_non_empty("relation_id", relation_id),),
-            dialect="postgresql", decode=_relation,
+            self._connection,
+            "SELECT * FROM relations WHERE id=%s",
+            (require_non_empty("relation_id", relation_id),),
+            dialect="postgresql",
+            decode=_relation,
         )
         return records[0] if records else None
 
@@ -292,7 +302,8 @@ class PostgreSQLRelationStore:
             "AND EXISTS (SELECT 1 FROM relation_participants p WHERE p.relation_id = r.id "
             "AND p.target_type = %s AND p.target_id = %s) ORDER BY r.created_at, r.id LIMIT %s",
             (relation_types, target_type, target_id, limit),
-            dialect="postgresql", decode=_relation,
+            dialect="postgresql",
+            decode=_relation,
         )
 
     def list_relations_for_brane(self, brane_id: str) -> tuple[Relation, ...]:
@@ -302,7 +313,8 @@ class PostgreSQLRelationStore:
             "WHERE p.relation_id = r.id AND p.target_type = 'brane' AND p.target_id = %s) "
             "ORDER BY r.created_at, r.id",
             (require_non_empty("brane_id", brane_id),),
-            dialect="postgresql", decode=_relation,
+            dialect="postgresql",
+            decode=_relation,
         )
 
     def find_relation_by_type_and_participants(
@@ -327,7 +339,8 @@ class PostgreSQLRelationStore:
             "ORDER BY p.position) FROM relation_participants p WHERE p.relation_id = r.id) = %s::jsonb "
             "ORDER BY r.created_at, r.id LIMIT 1",
             (relation_type, expected),
-            dialect="postgresql", decode=_relation,
+            dialect="postgresql",
+            decode=_relation,
         )
         return records[0] if records else None
 
@@ -373,7 +386,9 @@ _SCALAR_BRANE_READ = PostgreSQLBraneStore.get_brane
 
 _MODEL_RELATION_STORE = PostgreSQLRelationStore
 _MODEL_RELATION_READERS = tuple(
-    (name, getattr(PostgreSQLRelationStore, name)) for name in (
-        "read_matches", "list_relations_for_target_by_types",
+    (name, getattr(PostgreSQLRelationStore, name))
+    for name in (
+        "read_matches",
+        "list_relations_for_target_by_types",
     )
 )

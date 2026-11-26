@@ -212,7 +212,9 @@ def invoke_acquisition(
                 return True
             # An artifact frame may arrive in hundreds of small socket reads.
             # Poll the durable turn on the transport clock and at completion.
-            if cancellation_requested is not None and (final or monotonic_ns() >= next_turn_check_ns):
+            if cancellation_requested is not None and (
+                final or monotonic_ns() >= next_turn_check_ns
+            ):
                 if cancellation_requested():
                     lease.request_cancellation(lease._operation_id)
                 next_turn_check_ns = monotonic_ns() + _COMPUTER_SUPERVISOR_POLL_QUANTUM_NS

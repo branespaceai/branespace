@@ -23,7 +23,9 @@ def source_selectors(attempt):
     else:
         return None
     return dict(
-        connection_id=connection_id, registration_id=registration_id, selection_id=selection_id,
+        connection_id=connection_id,
+        registration_id=registration_id,
+        selection_id=selection_id,
         source_id=attempt._source_id if attempt._revision is not None else None,
     )
 
@@ -48,8 +50,10 @@ def discovery_storage(attempt, *, readonly, live):
     with (
         attempt._provider.phase_session(readonly=readonly) as owner,
         _borrow_observed_runtime_sources(
-            home=attempt._home, plugin_source_roots=attempt._roots,
-            mounted_runtime=attempt._mounted, runtime=attempt._runtime,
+            home=attempt._home,
+            plugin_source_roots=attempt._roots,
+            mounted_runtime=attempt._mounted,
+            runtime=attempt._runtime,
         ) as borrowed,
     ):
         facts = writer_participants = None
@@ -64,11 +68,16 @@ def discovery_storage(attempt, *, readonly, live):
                 prepare = getattr_static(confirmation, "writer_confirmation", None)
                 if type(prepare) is FunctionType:
                     writer_confirmation = prepare(
-                        confirmation, attempt._source_reader, attempt._provider,
+                        confirmation,
+                        attempt._source_reader,
+                        attempt._provider,
                     )
                     writer_participants = confirmation, attempt._source_reader, attempt._provider
             observation, facts = attempt._source_reader.acquire(
-                storage, **selectors, plugin_ids=borrowed.plugin_ids, runtime_cursor=borrowed.cursor,
+                storage,
+                **selectors,
+                plugin_ids=borrowed.plugin_ids,
+                runtime_cursor=borrowed.cursor,
             )
             return observation, facts
 
@@ -85,7 +94,9 @@ def discovery_storage(attempt, *, readonly, live):
             ):
                 current = writer_confirmation(storage, scope, facts.confirmation, cursor=cursor)
             if current is NotImplemented:
-                current = attempt._source_confirmation.observe_phase(facts.confirmation, cursor=cursor)
+                current = attempt._source_confirmation.observe_phase(
+                    facts.confirmation, cursor=cursor
+                )
             if not facts.same_dependencies(current):
                 raise OAuthDiscoveryUnavailable
             borrowed.require_current()
@@ -94,6 +105,8 @@ def discovery_storage(attempt, *, readonly, live):
             return current.observation
 
         with owner.observation_phase(acquire, confirm, writer=not readonly) as (
-            storage, scope, acquired,
+            storage,
+            scope,
+            acquired,
         ):
             yield storage, scope, acquired, borrowed.source_inputs

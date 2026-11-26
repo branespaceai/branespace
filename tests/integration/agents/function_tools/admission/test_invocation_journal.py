@@ -435,7 +435,9 @@ class ToolInvocationJournalTests(unittest.TestCase):
     def test_failed_consumption_cas_rolls_back_reserved_graph_and_resource_frontier(self):
         approved = self.approve()
         before = tuple(event.id for event in self.events.list_events())
-        frontier = tuple(self.connection.execute("SELECT * FROM oauth_resource_use_global").fetchone())
+        frontier = tuple(
+            self.connection.execute("SELECT * FROM oauth_resource_use_global").fetchone()
+        )
         self.connection.execute("""
             CREATE TRIGGER fail_tool_consumption BEFORE UPDATE ON agent_tool_operation_approvals
             WHEN NEW.state = 'consumed' BEGIN SELECT RAISE(ABORT,'fixture declined consumption'); END
@@ -444,7 +446,10 @@ class ToolInvocationJournalTests(unittest.TestCase):
             self.journal.reserve(approval=approved, arguments=ARGUMENTS)
         self.assertEqual(self.store.get_by_id(approved.payload["approval_id"]), approved)
         self.assertEqual(tuple(event.id for event in self.events.list_events()), before)
-        self.assertEqual(tuple(self.connection.execute("SELECT * FROM oauth_resource_use_global").fetchone()), frontier)
+        self.assertEqual(
+            tuple(self.connection.execute("SELECT * FROM oauth_resource_use_global").fetchone()),
+            frontier,
+        )
         self.assertEqual(len(self.runtime_store.list_moves_for_run(self.parents["run_id"])), 1)
 
     def test_changed_arguments_scope_or_currentness_never_persists_a_tool_move(self):
@@ -666,8 +671,13 @@ class ToolInvocationJournalTests(unittest.TestCase):
         invocation_id = expected.reservation.payload["invocation_id"]
         approval_id = self.prepared.payload["approval_id"]
         approval = self.store.get_by_id(approval_id)
-        grant = ScopedPermissionGrant("fixture.plugin", "fixture.use", RiskClass.HIGH,
-                                      "fixture.scope.v1", "sha256:" + "1" * 64)
+        grant = ScopedPermissionGrant(
+            "fixture.plugin",
+            "fixture.use",
+            RiskClass.HIGH,
+            "fixture.scope.v1",
+            "sha256:" + "1" * 64,
+        )
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
         with self.run_storage._tool_revalidation_readback(invocation_id, (grant,)) as phase:
             storage = phase.session
@@ -677,10 +687,16 @@ class ToolInvocationJournalTests(unittest.TestCase):
             with meter.enabled(), meter.measure("existing_tool_inputs"):
                 self.assertEqual(storage.tool_approvals.get_by_id(approval_id), approval)
                 self.assertEqual(storage.tool_invocations.get(invocation_id), expected)
-                self.assertEqual(storage.scoped_permissions.get_current_set_with_event_revisions(grants=(grant,)),
-                                 ((None, None),))
+                self.assertEqual(
+                    storage.scoped_permissions.get_current_set_with_event_revisions(
+                        grants=(grant,)
+                    ),
+                    ((None, None),),
+                )
             self.assertIsNone(storage.tool_approvals.get_by_id(str(uuid4())))
-        calls = [row for row in meter.calls if row["method"] == "execute" and not row["driver_internal"]]
+        calls = [
+            row for row in meter.calls if row["method"] == "execute" and not row["driver_internal"]
+        ]
         self.assertEqual([row["sites"][0] for row in calls], [])
         dispatched = self.journal.mark_dispatch_started(seal)
         with self.run_storage._tool_revalidation_readback(invocation_id, (grant,)) as phase:
@@ -757,9 +773,13 @@ class ToolInvocationJournalTests(unittest.TestCase):
         self.addCleanup(self.run_storage.close)
         self.journal = self.new_journal()
         self.addCleanup(self.journal.close)
-        observed = self.enterContext(PreparationObservations(
-            provider=self.provider, history=self.history, require_local=lambda: None,
-        ))
+        observed = self.enterContext(
+            PreparationObservations(
+                provider=self.provider,
+                history=self.history,
+                require_local=lambda: None,
+            )
+        )
         reads = {"catalog": 0, "authorization": 0}
 
         def checked():
@@ -768,13 +788,21 @@ class ToolInvocationJournalTests(unittest.TestCase):
 
                 def read(kind):
                     reads[kind] += 1
-                    return (session.connections.list_records() if kind == "catalog"
-                            else session.scoped_permissions.list_grants())
+                    return (
+                        session.connections.list_records()
+                        if kind == "catalog"
+                        else session.scoped_permissions.list_grants()
+                    )
 
-                return tuple(observed.read_in_session(
-                    session, ("invocation-domain", kind), lambda kind=kind: read(kind),
-                    dependency=kind,
-                ) for kind in reads)
+                return tuple(
+                    observed.read_in_session(
+                        session,
+                        ("invocation-domain", kind),
+                        lambda kind=kind: read(kind),
+                        dependency=kind,
+                    )
+                    for kind in reads
+                )
 
         return reads, checked
 
@@ -802,8 +830,10 @@ class ToolInvocationJournalTests(unittest.TestCase):
 
         def write_unclassified(scope, approval, *, phase):
             phase.session.events.append(
-                event_type="fixture.unclassified.v1", source="fixture.currentness",
-                actor_id="local.node.operator", payload={"schema_version": 1},
+                event_type="fixture.unclassified.v1",
+                source="fixture.currentness",
+                actor_id="local.node.operator",
+                payload={"schema_version": 1},
             )
 
         self.currentness.side_effect = write_unclassified
@@ -831,9 +861,12 @@ class ToolInvocationJournalTests(unittest.TestCase):
         self.assertEqual(checked(), before)
         self.assertEqual(reads, {"catalog": 2, "authorization": 2})
         with self.run_storage.read("fixture_failed_invocation") as phase:
-            self.assertEqual(phase.session.tool_invocations.list_for_run(self.parents["run_id"]), ())
-            self.assertEqual(phase.session.tool_approvals.get_by_id(approved.payload["approval_id"]),
-                             approved)
+            self.assertEqual(
+                phase.session.tool_invocations.list_for_run(self.parents["run_id"]), ()
+            )
+            self.assertEqual(
+                phase.session.tool_approvals.get_by_id(approved.payload["approval_id"]), approved
+            )
 
     def test_substituted_invocation_writer_cannot_preserve_changed_connection_facts(self):
         from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
@@ -845,9 +878,14 @@ class ToolInvocationJournalTests(unittest.TestCase):
 
         def changed(store, **arguments):
             SQLiteConnectionStore(store._connection).create(
-                connection_id="conn_" + "c" * 32, display_name="Changed inside invocation",
-                connection_type_id="fixture.prompt", declaring_plugin_id="fixture.prompt",
-                connection_type_digest="sha256:" + "c" * 64, settings={}, secret_refs={})
+                connection_id="conn_" + "c" * 32,
+                display_name="Changed inside invocation",
+                connection_type_id="fixture.prompt",
+                declaring_plugin_id="fixture.prompt",
+                connection_type_digest="sha256:" + "c" * 64,
+                settings={},
+                secret_refs={},
+            )
             return original(store, **arguments)
 
         with patch.object(SQLiteToolInvocationStore, "create_reserved", changed):
@@ -862,16 +900,23 @@ class ToolInvocationJournalTests(unittest.TestCase):
         approved = self.approve()
         reads, checked = self._prompt_domain_facts()
         before, connection, changed_once = checked(), [], []
-        self.currentness.side_effect = lambda *args, phase, **kwargs: connection.append(phase.session._connection)
+        self.currentness.side_effect = lambda *args, phase, **kwargs: connection.append(
+            phase.session._connection
+        )
         original = tool_invocations._participants
 
         def changed(*arguments):
             if not changed_once:
                 changed_once.append(True)
                 SQLiteConnectionStore(connection[0]).create(
-                    connection_id="conn_" + "d" * 32, display_name="Changed native helper",
-                    connection_type_id="fixture.prompt", declaring_plugin_id="fixture.prompt",
-                    connection_type_digest="sha256:" + "d" * 64, settings={}, secret_refs={})
+                    connection_id="conn_" + "d" * 32,
+                    display_name="Changed native helper",
+                    connection_type_id="fixture.prompt",
+                    declaring_plugin_id="fixture.prompt",
+                    connection_type_digest="sha256:" + "d" * 64,
+                    settings={},
+                    secret_refs={},
+                )
             return original(*arguments)
 
         with patch.object(tool_invocations, "_participants", changed):
@@ -886,7 +931,9 @@ class ToolInvocationJournalTests(unittest.TestCase):
         approved = self.approve()
         reads, checked = self._prompt_domain_facts()
         before = checked()
-        with patch.object(resource_use, "prepare_resource_fences", wraps=resource_use.prepare_resource_fences):
+        with patch.object(
+            resource_use, "prepare_resource_fences", wraps=resource_use.prepare_resource_fences
+        ):
             self.journal.reserve(approval=approved, arguments=ARGUMENTS)
         self.assertEqual(checked(), before)
         self.assertEqual(reads, {"catalog": 2, "authorization": 2})

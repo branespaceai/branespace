@@ -90,12 +90,10 @@ from branespace.kernel.ports.tools.catalog_operations import (
 )
 from branespace.kernel.ports.tools.recipient_acceptance import RecipientAcceptancePersistenceError
 
-_LATEST_RESERVATION = (
-    """SELECT payload_json FROM events WHERE source = %s AND event_type = %s
+_LATEST_RESERVATION = """SELECT payload_json FROM events WHERE source = %s AND event_type = %s
                    AND (payload_json::jsonb #>> '{record,authority_scope,remote_source_id}') COLLATE "C" = %s
                    AND (payload_json::jsonb #>> '{record,connection_id}') COLLATE "C" = %s
                    ORDER BY sequence DESC LIMIT 1"""
-)
 
 
 class PostgreSQLCatalogOperationStore:
@@ -127,8 +125,11 @@ class PostgreSQLCatalogOperationStore:
             return ()
         with self._read_snapshot():
             return read_graph_observation(
-                self, operation_ids, lambda: self._get_batch_snapshot(operation_ids),
-                participant="catalog_operations", implementations=_GRAPH_READERS,
+                self,
+                operation_ids,
+                lambda: self._get_batch_snapshot(operation_ids),
+                participant="catalog_operations",
+                implementations=_GRAPH_READERS,
             )
 
     def _get_batch_snapshot(self, identities):
@@ -249,13 +250,24 @@ class PostgreSQLCatalogOperationStore:
             return current
 
     def public_saved_binding_facts(
-        self, revision, *, source_id, readiness_revision, scope=None, selected_definitions=None,
+        self,
+        revision,
+        *,
+        source_id,
+        readiness_revision,
+        scope=None,
+        selected_definitions=None,
     ):
         """Complete public metadata in the existing exact read or writer phase."""
         return read_public_saved_binding_facts(
-            self, revision, source_id=source_id, readiness_revision=readiness_revision,
-            scope=scope, selected_definitions=selected_definitions,
-            dialect='postgresql', implementations=_SAVED_READERS,
+            self,
+            revision,
+            source_id=source_id,
+            readiness_revision=readiness_revision,
+            scope=scope,
+            selected_definitions=selected_definitions,
+            dialect="postgresql",
+            implementations=_SAVED_READERS,
         )
 
     def historical_observation_at(self, revision: int) -> CatalogOperation:
@@ -264,7 +276,10 @@ class PostgreSQLCatalogOperationStore:
             if type(revision) is not int or not 0 < revision < 2**63:
                 raise ValueError
             result = read_historical_catalog(
-                self, revision, dialect="postgresql", implementations=_GRAPH_READERS,
+                self,
+                revision,
+                dialect="postgresql",
+                implementations=_GRAPH_READERS,
                 event_decoder=_event,
             )
             if result is not NotImplemented:
@@ -290,18 +305,29 @@ class PostgreSQLCatalogOperationStore:
         return self.latest_for_sources(((source_id, connection_id),))[0]
 
     def latest_for_sources(self, selectors):
-        return latest_catalogs(self, selectors, dialect="postgresql", head_query=_LATEST_RESERVATION)
+        return latest_catalogs(
+            self, selectors, dialect="postgresql", head_query=_LATEST_RESERVATION
+        )
 
-    def saved_observation_with_readiness(self, revision: int, *, readiness_revision=None, selected_definitions=None):
+    def saved_observation_with_readiness(
+        self, revision: int, *, readiness_revision=None, selected_definitions=None
+    ):
         original, revision, readiness, _ = self.saved_observation_with_readiness_and_authorization(
-            revision, readiness_revision=readiness_revision, selected_definitions=selected_definitions
+            revision,
+            readiness_revision=readiness_revision,
+            selected_definitions=selected_definitions,
         )
         return original, revision, readiness
 
-    def saved_observation_lineage(self, revision, *, readiness_revision=None, selected_definitions=None):
+    def saved_observation_lineage(
+        self, revision, *, readiness_revision=None, selected_definitions=None
+    ):
         return self.saved_observation_with_readiness_and_authorization(
-            revision, readiness_revision=readiness_revision, selected_definitions=selected_definitions,
-            _lineage_only=True)[:3]
+            revision,
+            readiness_revision=readiness_revision,
+            selected_definitions=selected_definitions,
+            _lineage_only=True,
+        )[:3]
 
     def require_saved_observation_authorization(self, original):
         with self._read_snapshot():
@@ -317,24 +343,42 @@ class PostgreSQLCatalogOperationStore:
             acquire_client_selection,
         )
 
-        return acquire_client_selection(self, source_id, connection_id, dialect="postgresql",
-                                        implementations=_SAVED_READERS, include_saved=include_saved)
+        return acquire_client_selection(
+            self,
+            source_id,
+            connection_id,
+            dialect="postgresql",
+            implementations=_SAVED_READERS,
+            include_saved=include_saved,
+        )
 
     def acquire_client_selection_for_grant(self, source_id, connection_id, grant):
         from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
             acquire_client_selection,
         )
 
-        return acquire_client_selection(self, source_id, connection_id, dialect="postgresql",
-                                        implementations=_SAVED_READERS, grant=grant)
+        return acquire_client_selection(
+            self,
+            source_id,
+            connection_id,
+            dialect="postgresql",
+            implementations=_SAVED_READERS,
+            grant=grant,
+        )
 
     def acquire_saved_binding_inputs(self, source_id, connection_id):
         from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
             acquire_client_selection,
         )
 
-        return acquire_client_selection(self, source_id, connection_id, dialect="postgresql",
-                                        implementations=_SAVED_READERS, include_binding=True)
+        return acquire_client_selection(
+            self,
+            source_id,
+            connection_id,
+            dialect="postgresql",
+            implementations=_SAVED_READERS,
+            include_binding=True,
+        )
 
     def select_oauth_source_plugins(self, plugin_ids):
         from branespace.data_layer.authorization_journal.source.provenance import (
@@ -344,10 +388,17 @@ class PostgreSQLCatalogOperationStore:
         return catalog_activation_selectors(self, plugin_ids)
 
     def saved_binding_guard(self, original):
-        return saved_binding_guard(self, original, dialect="postgresql", implementations=_SAVED_READERS)
+        return saved_binding_guard(
+            self, original, dialect="postgresql", implementations=_SAVED_READERS
+        )
 
     def saved_observation_with_readiness_and_authorization(
-        self, revision: int, *, readiness_revision=None, selected_definitions=None, _lineage_only=False
+        self,
+        revision: int,
+        *,
+        readiness_revision=None,
+        selected_definitions=None,
+        _lineage_only=False,
     ):
         """Retain selected lineage and join one equivalent admitted readiness fact.
 
@@ -357,13 +408,23 @@ class PostgreSQLCatalogOperationStore:
         """
         with self._read_snapshot():
             pair = NotImplemented
-            if (_lineage_only and type(readiness_revision) is int and type(revision) is int
-                    and revision < readiness_revision):
+            if (
+                _lineage_only
+                and type(readiness_revision) is int
+                and type(revision) is int
+                and revision < readiness_revision
+            ):
                 pair = read_historical_catalog(
-                    self, revision, dialect="postgresql", implementations=_GRAPH_READERS,
-                    event_decoder=_event, readiness_revision=readiness_revision,
+                    self,
+                    revision,
+                    dialect="postgresql",
+                    implementations=_GRAPH_READERS,
+                    event_decoder=_event,
+                    readiness_revision=readiness_revision,
                 )
-            original = self.historical_observation_at(revision) if pair is NotImplemented else pair[0]
+            original = (
+                self.historical_observation_at(revision) if pair is NotImplemented else pair[0]
+            )
             original_revision, authorization = self._require_loaded_observation_current(
                 original, selected_definitions=selected_definitions, _lineage_only=_lineage_only
             )
@@ -395,8 +456,11 @@ class PostgreSQLCatalogOperationStore:
             if type(readiness_revision) is not int or readiness_revision < revision:
                 raise ValueError
             readiness = (
-                pair[1] if pair is not NotImplemented else
-                original if readiness_revision == revision else self.historical_observation_at(readiness_revision)
+                pair[1]
+                if pair is not NotImplemented
+                else original
+                if readiness_revision == revision
+                else self.historical_observation_at(readiness_revision)
             )
             # Original currentness already validates this recipient and every
             # later mismatch in this read snapshot. An exact equivalent witness
@@ -408,7 +472,9 @@ class PostgreSQLCatalogOperationStore:
                 or readiness.record.payload["connection_revision"] != value["connection_revision"]
                 or readiness.record.grant != original.record.grant
                 or not catalog_selection_matches(
-                    readiness, selected_definitions, original_catalog_digest=original.terminal_fact["catalog_digest"]
+                    readiness,
+                    selected_definitions,
+                    original_catalog_digest=original.terminal_fact["catalog_digest"],
                 )
             ):
                 raise CatalogPersistenceUnavailable("catalog_observation_changed")
@@ -428,7 +494,11 @@ class PostgreSQLCatalogOperationStore:
             return self._require_loaded_observation_current(expected)
 
     def _require_loaded_observation_current(
-        self, expected: CatalogOperation, *, selected_definitions=None, _lineage_only=False,
+        self,
+        expected: CatalogOperation,
+        *,
+        selected_definitions=None,
+        _lineage_only=False,
     ):
         """Check currentness after canonical loading in this same snapshot.
 
@@ -442,15 +512,24 @@ class PostgreSQLCatalogOperationStore:
         with self._read_snapshot():
             if type(expected) is not CatalogOperation or expected.state != "observed":
                 raise ValueError
-            authorization = None if _lineage_only else self._require_recipient(expected.record, observation=True)
-            ctes, query, parameters = _currentness_parts(expected, selected_definitions=selected_definitions)
+            authorization = (
+                None
+                if _lineage_only
+                else self._require_recipient(expected.record, observation=True)
+            )
+            ctes, query, parameters = _currentness_parts(
+                expected, selected_definitions=selected_definitions
+            )
             currentness = self._connection.execute(
-                "WITH " + ctes + " " + query, parameters,
+                "WITH " + ctes + " " + query,
+                parameters,
             ).fetchone()
             if currentness is None:
                 raise ValueError
             if currentness["conflict_payload_json"] is not None:
-                fact = parse_bounded_json(currentness["conflict_payload_json"], maximum_bytes=32_768)
+                fact = parse_bounded_json(
+                    currentness["conflict_payload_json"], maximum_bytes=32_768
+                )
                 # Validate the conflicting canonical lineage and projections
                 # before interpreting it. Corruption also blocks admission.
                 current = self.get(fact["operation_id"])
@@ -491,14 +570,17 @@ class PostgreSQLCatalogOperationStore:
             if self.get(identity) is not None:
                 raise CatalogCompareAndSetLost("catalog_operation_identity_reused")
             self._require_current(record)
-            published = publish_reservation(self, scope, record, fact,
-                                            dialect="postgresql", implementations=_SAVED_READERS)
+            published = publish_reservation(
+                self, scope, record, fact, dialect="postgresql", implementations=_SAVED_READERS
+            )
             if published is not NotImplemented:
                 return published
             event = self._append(CATALOG_EVENTS[0], fact)
             with catalog_projection_write(self, self._branes, _PROJECTION_WRITERS):
                 self._branes.create_brane(
-                    brane_id=identity, brane_type=CATALOG_OPERATION_SCHEMA_ID, source_event_id=event.id
+                    brane_id=identity,
+                    brane_type=CATALOG_OPERATION_SCHEMA_ID,
+                    source_event_id=event.id,
                 )
             self._write_relation(record, event, self._participants(record, event))
             return self._readback(replay_catalog_event(None, event.event_type, fact))
@@ -606,7 +688,9 @@ class PostgreSQLCatalogOperationStore:
     def _require_current(self, record):
         value, authority = record.payload, record.payload["authority_scope"]
         authorization = self._require_recipient(record)
-        facts = current_catalog_authority(self, record, dialect="postgresql", implementations=_SAVED_READERS)
+        facts = current_catalog_authority(
+            self, record, dialect="postgresql", implementations=_SAVED_READERS
+        )
         if facts is NotImplemented:
             connection, connection_revision = PostgreSQLConnectionStore(
                 self._connection, self._transactions
@@ -767,7 +851,9 @@ class PostgreSQLCatalogOperationStore:
                         discard_after_unconfirmed_rollback,
                     )
 
-                    discard_after_unconfirmed_rollback(self._connection, transactions=self._transactions)
+                    discard_after_unconfirmed_rollback(
+                        self._connection, transactions=self._transactions
+                    )
                     raise TransactionRollbackOutcomeUnknownError(
                         "catalog_operation_rollback_unknown"
                     ) from None
@@ -779,32 +865,32 @@ def _currentness_parts(expected, *, selected_definitions=None):
     value = expected.record.payload
     parts = (
         (
-            'selected_observation AS (\n                   SELECT sequence FROM events WHERE '
+            "selected_observation AS (\n                   SELECT sequence FROM events WHERE "
             "event_type IN (\n                       'kernel.agent_tool.catalog.reserved', "
             "'kernel.agent_tool.catalog.dispatch_started',\n                       "
             "'kernel.agent_tool.catalog.observed', "
             "'kernel.agent_tool.catalog.rejected')\n                   AND (payload_json::jsonb ->> "
-            '\'operation_id\') COLLATE "C" = %(sc_operation)s\n                   AND event_type = '
+            "'operation_id') COLLATE \"C\" = %(sc_operation)s\n                   AND event_type = "
             "'kernel.agent_tool.catalog.observed'\n                   ), later_conflict AS "
-            '(\n                   SELECT later.payload_json FROM events AS later JOIN events AS '
-            'reserved\n                   ON reserved.event_type = '
+            "(\n                   SELECT later.payload_json FROM events AS later JOIN events AS "
+            "reserved\n                   ON reserved.event_type = "
             "'kernel.agent_tool.catalog.reserved'\n                   AND "
-            '(reserved.payload_json::jsonb ->> \'operation_id\') COLLATE "C" =\n                       '
-            '(later.payload_json::jsonb ->> \'operation_id\') COLLATE "C"\n                   WHERE '
+            "(reserved.payload_json::jsonb ->> 'operation_id') COLLATE \"C\" =\n                       "
+            "(later.payload_json::jsonb ->> 'operation_id') COLLATE \"C\"\n                   WHERE "
             "later.event_type = 'kernel.agent_tool.catalog.observed'\n                   AND "
-            'later.sequence > (SELECT sequence FROM selected_observation)\n                   AND '
-            '(later.payload_json::jsonb ->> \'source_binding_digest\') COLLATE "C" = '
-            '%(sc_source)s\n                   AND (later.payload_json::jsonb ->> '
-            '\'client_binding_digest\') COLLATE "C" = %(sc_client)s\n                   AND '
-            '(reserved.payload_json::jsonb #>> \'{record,connection_id}\') COLLATE "C" = '
-            '%(sc_connection)s\n                   AND coalesce((later.payload_json::jsonb ->> '
-            '\'catalog_digest\') COLLATE "C", \'\') != %(sc_digest)s\n                   ORDER BY '
-            'later.sequence LIMIT 1\n                   )'
+            "later.sequence > (SELECT sequence FROM selected_observation)\n                   AND "
+            "(later.payload_json::jsonb ->> 'source_binding_digest') COLLATE \"C\" = "
+            "%(sc_source)s\n                   AND (later.payload_json::jsonb ->> "
+            "'client_binding_digest') COLLATE \"C\" = %(sc_client)s\n                   AND "
+            "(reserved.payload_json::jsonb #>> '{record,connection_id}') COLLATE \"C\" = "
+            "%(sc_connection)s\n                   AND coalesce((later.payload_json::jsonb ->> "
+            "'catalog_digest') COLLATE \"C\", '') != %(sc_digest)s\n                   ORDER BY "
+            "later.sequence LIMIT 1\n                   )"
         ),
         (
-            'SELECT selected_observation.sequence,\n                       '
-            'later_conflict.payload_json AS conflict_payload_json\n                   FROM '
-            'selected_observation LEFT JOIN later_conflict ON 1 = 1'
+            "SELECT selected_observation.sequence,\n                       "
+            "later_conflict.payload_json AS conflict_payload_json\n                   FROM "
+            "selected_observation LEFT JOIN later_conflict ON 1 = 1"
         ),
         {
             "sc_operation": value["operation_id"],
@@ -816,23 +902,35 @@ def _currentness_parts(expected, *, selected_definitions=None):
     )
 
     if selected_definitions is not None and not catalog_selection_matches(
-        expected, selected_definitions, original_catalog_digest=expected.terminal_fact["catalog_digest"],
+        expected,
+        selected_definitions,
+        original_catalog_digest=expected.terminal_fact["catalog_digest"],
     ):
         raise ValueError("Selected definitions do not belong to the saved observation.")
     ctes, query, parameters = parts
     ctes, parameters = selected_currentness_query(
-        ctes, parameters, selected_definitions=selected_definitions, dialect="postgresql",
+        ctes,
+        parameters,
+        selected_definitions=selected_definitions,
+        dialect="postgresql",
     )
     return ctes, query, parameters
 
 
 _GRAPH_READERS = graph_reader_implementations(
-    PostgreSQLCatalogOperationStore, PostgreSQLEventStore, PostgreSQLBraneStore, PostgreSQLRelationStore,
+    PostgreSQLCatalogOperationStore,
+    PostgreSQLEventStore,
+    PostgreSQLBraneStore,
+    PostgreSQLRelationStore,
 )
 
 _PROJECTION_WRITERS = catalog_projection_writers(_GRAPH_READERS)
 
 _SAVED_READERS = saved_binding_implementations(
-    PostgreSQLCatalogOperationStore, PostgreSQLRemoteClientSelectionStore, PostgreSQLConnectionStore,
-    PostgreSQLEventStore, PostgreSQLBraneStore, PostgreSQLRelationStore,
+    PostgreSQLCatalogOperationStore,
+    PostgreSQLRemoteClientSelectionStore,
+    PostgreSQLConnectionStore,
+    PostgreSQLEventStore,
+    PostgreSQLBraneStore,
+    PostgreSQLRelationStore,
 )

@@ -27,7 +27,12 @@ WEB_SHELL_PRESENTER_BOOTSTRAP_MAX_BYTES = 16_384
 WEB_SHELL_PRESENTER_PROOF_MAX_BYTES = 16_384
 
 WEB_SHELL_PRESENTER_TARGET_KINDS = frozenset(
-    {"run_plan", "computer_operation", "computer_operation_for_request", "computer_folder_for_request"}
+    {
+        "run_plan",
+        "computer_operation",
+        "computer_operation_for_request",
+        "computer_folder_for_request",
+    }
 )
 WEB_SHELL_PRESENTER_DECISIONS = frozenset({"approve", "deny"})
 
@@ -195,7 +200,8 @@ class WebShellPresenterProof:
         _uuid("target_id", self.target_id)
         _enum("decision", self.decision, WEB_SHELL_PRESENTER_DECISIONS)
         if self.decision != "approve" and self.target_kind in (
-            "computer_operation_for_request", "computer_folder_for_request"
+            "computer_operation_for_request",
+            "computer_folder_for_request",
         ):
             raise WebShellPresenterValidationError("Only approval can cover the current request.")
         _commitment_and_fingerprint(self.target_commitment, self.fingerprint)
@@ -287,7 +293,8 @@ class WebShellPresenterProofTarget:
         _uuid("target_id", self.target_id)
         _enum("decision", self.decision, WEB_SHELL_PRESENTER_DECISIONS)
         if self.decision != "approve" and self.target_kind in (
-            "computer_operation_for_request", "computer_folder_for_request"
+            "computer_operation_for_request",
+            "computer_folder_for_request",
         ):
             raise WebShellPresenterValidationError("Only approval can cover the current request.")
         _commitment_and_fingerprint(self.target_commitment, self.fingerprint)

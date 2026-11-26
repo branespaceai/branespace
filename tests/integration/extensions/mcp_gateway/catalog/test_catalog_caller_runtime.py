@@ -303,8 +303,13 @@ class CatalogCallerRuntimeTests(unittest.TestCase):
                 self.f.authority._derive_authority(
                     selected, self.requirement.generation, admission=False, maintenance=True
                 )
-            oauth.assert_called_once_with(selected, admission=False, maintenance=True,
-                                          storage_session=None, transaction_scope=None)
+            oauth.assert_called_once_with(
+                selected,
+                admission=False,
+                maintenance=True,
+                storage_session=None,
+                transaction_scope=None,
+            )
             late.assert_not_called()
 
     def test_global_canonical_read_errors_are_not_filtered_with_provider_runtimes(self):

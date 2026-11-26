@@ -141,7 +141,9 @@ class CatalogRuntimeObservationTests(unittest.TestCase):
             ),
             patch("socket.getaddrinfo", side_effect=AssertionError("Rejected review made DNS")),
             self.assertLogs(observed.__name__, level="WARNING") as logs,
-            self.assertRaisesRegex(RemoteCatalogDiscoveryUnavailable, "remote_catalog_review_unavailable"),
+            self.assertRaisesRegex(
+                RemoteCatalogDiscoveryUnavailable, "remote_catalog_review_unavailable"
+            ),
         ):
             self.discover()
         rendered = "\n".join(logs.output)

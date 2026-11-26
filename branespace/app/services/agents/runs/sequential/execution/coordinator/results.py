@@ -72,7 +72,8 @@ class SequentialAgentRunExecutionResult:
         if type(self.reason_code) is not str or not self.reason_code:
             raise ValueError("sequential agent execution reason is invalid.")
         if self.reported_tool_error_invocation_id is not None and (
-            self.state != "outcome_unknown" or type(self.reported_tool_error_invocation_id) is not str
+            self.state != "outcome_unknown"
+            or type(self.reported_tool_error_invocation_id) is not str
         ):
             raise ValueError("A remote tool error diagnostic requires an uncertain invocation.")
         for field_name in ("job_id", "run_id"):

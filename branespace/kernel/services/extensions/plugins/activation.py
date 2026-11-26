@@ -217,8 +217,9 @@ def _manifest_witness(value):
     if kind in (tuple, FrozenJsonArray):
         return kind, tuple(_manifest_witness(item) for item in value)
     if is_dataclass(value) and not isinstance(value, type):
-        return kind, tuple((item.name, _manifest_witness(getattr(value, item.name)))
-                           for item in fields(value))
+        return kind, tuple(
+            (item.name, _manifest_witness(getattr(value, item.name))) for item in fields(value)
+        )
     raise TypeError("Manifest witness contains unsupported metadata.")
 
 
@@ -234,11 +235,16 @@ def _manifest_matches(witness, value):
         )
     if kind in (tuple, FrozenJsonArray):
         actual = value if kind is tuple else object.__getattribute__(value, "_values")
-        return type(actual) is tuple and len(actual) == len(expected) and all(
-            _manifest_matches(item, other) for item, other in zip(expected, actual, strict=True)
+        return (
+            type(actual) is tuple
+            and len(actual) == len(expected)
+            and all(
+                _manifest_matches(item, other) for item, other in zip(expected, actual, strict=True)
+            )
         )
-    return all(_manifest_matches(item, object.__getattribute__(value, name))
-               for name, item in expected)
+    return all(
+        _manifest_matches(item, object.__getattribute__(value, name)) for name, item in expected
+    )
 
 
 def manifest_contract_digest(manifest: PluginManifest) -> str:
@@ -379,8 +385,13 @@ def activation_statuses_from_events(
 ) -> dict[str, PluginActivationStatus]:
     statuses: dict[str, PluginActivationStatus] = {}
     for event in sorted(events, key=lambda item: item.sequence):
-        if event.event_type == PLUGIN_UNINSTALLED_EVENT_TYPE and event.source == PLUGIN_EVENT_SOURCE:
-            statuses.pop(validate_lifecycle_identifier("plugin_id", event.payload.get("plugin_id")), None)
+        if (
+            event.event_type == PLUGIN_UNINSTALLED_EVENT_TYPE
+            and event.source == PLUGIN_EVENT_SOURCE
+        ):
+            statuses.pop(
+                validate_lifecycle_identifier("plugin_id", event.payload.get("plugin_id")), None
+            )
             continue
         if event.event_type not in {
             PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,

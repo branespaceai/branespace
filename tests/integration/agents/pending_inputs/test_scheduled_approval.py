@@ -539,8 +539,12 @@ class _NormalScheduledWorkflow:
                     "preset_id": preset["preset_id"],
                     "expected_preset_revision": preset["revision"],
                 }
-                review = self.request(client, "GET", "/api/v1/agent-runs/model-authority", params=authority)
-                compaction = next(g for g in review["required_grants"] if g["kind"] == "context_compaction")
+                review = self.request(
+                    client, "GET", "/api/v1/agent-runs/model-authority", params=authority
+                )
+                compaction = next(
+                    g for g in review["required_grants"] if g["kind"] == "context_compaction"
+                )
                 authority["expected_compaction_scope_digest"] = compaction["authority_scope_digest"]
                 grant = self.request(
                     client, "PUT", "/api/v1/agent-runs/model-authority", json=authority
@@ -582,7 +586,9 @@ class _NormalScheduledWorkflow:
                 self.assertEqual(model.inference_calls, 0)
                 if revoked:
                     revoked_grant = self.request(
-                        client, "DELETE", "/api/v1/agent-runs/model-authority",
+                        client,
+                        "DELETE",
+                        "/api/v1/agent-runs/model-authority",
                         json=authority | {"grant_kind": "conversation_history"},
                     )
                     self.assertFalse(revoked_grant["conjunction_active"])
@@ -714,8 +720,11 @@ class _NormalScheduledWorkflow:
         choices = self.request(client, "GET", "/api/v1/routing-profiles/choices")
         self.assertEqual(len(choices["routers"]), 1)
         self.assertIsNotNone(choices["routers"][0]["classifier"])
-        compactor = next(provider for provider in choices["compaction_providers"]
-                         if provider["provider_id"] == foundation.COMPACTION_PROVIDER_ID)
+        compactor = next(
+            provider
+            for provider in choices["compaction_providers"]
+            if provider["provider_id"] == foundation.COMPACTION_PROVIDER_ID
+        )
         profile = self.request(
             client,
             "POST",

@@ -38,7 +38,9 @@ class HistorySessionContract(RecoveredIntakeContract):
             initialize_local_identity_in_session(session, scope=scope)
             history = session.history.require_current(None, scope=scope)
         execution = PersonalExecutionStorage(provider, expected_history=history)
-        feedback = LocalFeedbackCommands(Path("."), storage_provider=provider, expected_history=history)
+        feedback = LocalFeedbackCommands(
+            Path("."), storage_provider=provider, expected_history=history
+        )
         original, exited = type(provider).phase_session, []
 
         @contextmanager
@@ -49,8 +51,12 @@ class HistorySessionContract(RecoveredIntakeContract):
             exited.append(selected)
 
         contexts = (
-            (lambda: operational_storage(provider=provider, readonly=True, expected_history=history),
-             OperationalStatusUnavailable),
+            (
+                lambda: operational_storage(
+                    provider=provider, readonly=True, expected_history=history
+                ),
+                OperationalStatusUnavailable,
+            ),
             (lambda: feedback._storage(readonly=True), FeedbackUnavailable),
             (lambda: personal_turn_session(execution, readonly=True), ConversationStorageError),
         )
@@ -93,11 +99,17 @@ class HistorySessionContract(RecoveredIntakeContract):
             with self.assertRaises(TransactionScopeError):
                 phase.require_unchanged(None, checkpoint)
         foreign_identity = replace(history.identity, history_id=str(uuid4()))
-        foreign = replace(history, identity=foreign_identity, history_id=foreign_identity.history_id)
+        foreign = replace(
+            history, identity=foreign_identity, history_id=foreign_identity.history_id
+        )
         with (
-            self.assertRaises((
-                CoreStorageUnavailable, ConversationStorageError, TransactionScopeError,
-            )),
+            self.assertRaises(
+                (
+                    CoreStorageUnavailable,
+                    ConversationStorageError,
+                    TransactionScopeError,
+                )
+            ),
             personal_turn_session(replace(execution, expected_history=foreign), readonly=True),
         ):
             self.fail("A personal read adopted a different selected history")
@@ -126,8 +138,11 @@ class HistorySessionContract(RecoveredIntakeContract):
         first = reader.observe_current()
         with provider.session() as writer, writer.transaction() as scope:
             writer.events.append_in_current_transaction(
-                scope=scope, event_type="fixture.uncommitted_pulse", source="fixture",
-                actor_id=None, payload={},
+                scope=scope,
+                event_type="fixture.uncommitted_pulse",
+                source="fixture",
+                actor_id=None,
+                payload={},
             )
             with provider.session(readonly=True) as nested, nested.read_snapshot():
                 current = reader.observe_current(cursor=first.cursor)
@@ -554,8 +569,11 @@ class HistorySessionContract(RecoveredIntakeContract):
         with (
             provider.session() as session,
             session.transaction(),
-            patch.object(session.history, "require_current",
-                         side_effect=AssertionError("Repeated writer history read")),
+            patch.object(
+                session.history,
+                "require_current",
+                side_effect=AssertionError("Repeated writer history read"),
+            ),
         ):
             self.assertEqual(session.require_observed_history(history), history)
             with self.assertRaises(CoreStorageUnavailable):
@@ -655,28 +673,32 @@ class HistorySessionContract(RecoveredIntakeContract):
             self.assertEqual(dialect, adapter)
             self.assertEqual(expected_identity, self.identity)
             if dialect == "oracle":
-                native_rows = import_module(
-                    "branespace.data_layer.oracle.database.statements"
-                ).rows
+                native_rows = import_module("branespace.data_layer.oracle.database.statements").rows
                 records = current.acquire_current_admission_records(
                     read=lambda sql, parameters: native_rows(connection, sql, parameters),
-                    expected_history=expected_history, cursor=cursor,
+                    expected_history=expected_history,
+                    cursor=cursor,
                 )
             else:
                 ctes, keys, columns, joins, parameters = current.current_admission_query_parts(
-                    expected_history=expected_history, cursor=cursor,
+                    expected_history=expected_history,
+                    cursor=cursor,
                 )
                 statement = (
                     "WITH "
                     + ",\n".join((*ctes, "test_keys AS (" + " UNION ALL ".join(keys) + ")"))
                     + " SELECT k.record_role,k.record_key,k.record_position,"
-                    + ",".join(columns) + " FROM test_keys k " + "\n".join(joins)
+                    + ",".join(columns)
+                    + " FROM test_keys k "
+                    + "\n".join(joins)
                 )
                 records = (
                     connection.execute(statement, parameters).fetchall()
                     if dialect in {"sqlite", "postgresql"}
                     else import_module(f"branespace.data_layer.{adapter}.database.statements").rows(
-                        connection, statement, parameters,
+                        connection,
+                        statement,
+                        parameters,
                     )
                 )
             observation = current.decode_current_admission_records(
@@ -942,7 +964,9 @@ class HistorySessionContract(RecoveredIntakeContract):
 
     def test_already_open_selected_sessions_reject_enrollment_before_new_work(self):
         with ExitStack() as stack:
-            sessions = [stack.enter_context(provider.session()) for provider in self.history_observers()]
+            sessions = [
+                stack.enter_context(provider.session()) for provider in self.history_observers()
+            ]
             self.enroll()
             for session in sessions:
                 with self.subTest(session=type(session).__name__):
@@ -954,7 +978,10 @@ class HistorySessionContract(RecoveredIntakeContract):
     def test_already_open_pinned_sessions_reject_later_history_before_reads_and_writes(self):
         history = self.enroll()
         with ExitStack() as stack:
-            sessions = [stack.enter_context(provider.session()) for provider in self.history_observers(history)]
+            sessions = [
+                stack.enter_context(provider.session())
+                for provider in self.history_observers(history)
+            ]
             current = self.publish_next(history)
             for session in sessions:
                 with self.subTest(session=type(session).__name__):

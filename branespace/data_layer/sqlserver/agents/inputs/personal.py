@@ -662,7 +662,9 @@ class SQLServerPersonalPendingInputStore(PersonalInputReceiptReads):
             if target is None or target.conversation_id != record.session_id:
                 raise PendingInputConflict("Steering target belongs to another conversation.")
         preserved = capture_preserved_domains(self)
-        group_links = previous is None and bool(preserved) and self._input_reads.group_creation_links(self)
+        group_links = (
+            previous is None and bool(preserved) and self._input_reads.group_creation_links(self)
+        )
         state_event = prepare_state_write(self, record, previous, content, preserved)
         with operation_fragment(self._transactions, self._atomic):
             if state_event is not None:
@@ -671,27 +673,43 @@ class SQLServerPersonalPendingInputStore(PersonalInputReceiptReads):
                 return acknowledge_state(self, record, previous, state_event)
             with repository_write(self, self._scope, prompt_unchanged=preserved):
                 event, graph_written, published, input_written, capture = self._append_input_graph(
-                    record, previous, grouped=group_links, content=content,
+                    record,
+                    previous,
+                    grouped=group_links,
+                    content=content,
                 )
             phase = self._transactions._storage_phase
             from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+
             verify_capture = input_written and fixed_writer_reads_excluded(phase.session)
             cut = phase.read_checkpoint(self._scope) if verify_capture else None
             if content is not None:
                 # This exact personal envelope was detached and checked above.
                 # Only its fixed content/snapshot writers inherit these domains.
                 with prompt_domain_command(
-                    self._transactions, preserved=preserved,
+                    self._transactions,
+                    preserved=preserved,
                     fragments=(self._content, self._commands, self._steering),
                 ):
                     if record.mode == "steer":
-                        self._steering.publish(brane_id=record.input_id, raw=content, scope=self._scope)
+                        self._steering.publish(
+                            brane_id=record.input_id, raw=content, scope=self._scope
+                        )
                     elif published is not None:
-                        kwargs = {"capture": capture} if verify_capture and capture is not None else {}
-                        self._commands.capture_published(brane_id=record.input_id, stored=published,
-                                                         raw=content, scope=self._scope, **kwargs)
+                        kwargs = (
+                            {"capture": capture} if verify_capture and capture is not None else {}
+                        )
+                        self._commands.capture_published(
+                            brane_id=record.input_id,
+                            stored=published,
+                            raw=content,
+                            scope=self._scope,
+                            **kwargs,
+                        )
                     else:
-                        self._commands.publish(brane_id=record.input_id, raw=content, scope=self._scope)
+                        self._commands.publish(
+                            brane_id=record.input_id, raw=content, scope=self._scope
+                        )
             if input_written:
                 # A hit in normalized command capture is read-only. An unknown
                 # or newly written command takes the original current readback.
@@ -707,12 +725,19 @@ class SQLServerPersonalPendingInputStore(PersonalInputReceiptReads):
                 else:
                     values.pop("input_id")
                     changed = update_matching(
-                        self._connection, "conversation_pending_inputs", values,
-                        expected={"input_id": record.input_id, "revision": previous.revision,
-                                  "state": previous.state},
+                        self._connection,
+                        "conversation_pending_inputs",
+                        values,
+                        expected={
+                            "input_id": record.input_id,
+                            "revision": previous.revision,
+                            "state": previous.state,
+                        },
                     )
                     if changed != 1:
-                        raise PendingInputConflict("Personal input changed. Refresh before editing.")
+                        raise PendingInputConflict(
+                            "Personal input changed. Refresh before editing."
+                        )
             return self.get(record.input_id)
 
     @_native_operation
@@ -758,8 +783,11 @@ class SQLServerPersonalPendingInputStore(PersonalInputReceiptReads):
             raise PendingInputConflict("Personal queue claim changed.")
         if self.latest_turn(record.session_id).active_turn_id is not None:
             raise PendingInputConflict("Personal conversation has an active turn.")
-        events, rows = self._intake._facts(record.session_id, claims={"pending": record.input_id},
-                                         **({} if _command is None else {"command": _command}))
+        events, rows = self._intake._facts(
+            record.session_id,
+            claims={"pending": record.input_id},
+            **({} if _command is None else {"command": _command}),
+        )
         require_personal_pending_intake_available(
             record=record,
             events=events,
@@ -919,8 +947,9 @@ class SQLServerPersonalPendingInputStore(PersonalInputReceiptReads):
     def _route_candidates(self, session_id, *, active):
         self._owner(session_id)
         if active:
-            return self._input_reads.observe(self, ("active_routes", session_id),
-                                             lambda: tuple(self._active_routes(session_id)))
+            return self._input_reads.observe(
+                self, ("active_routes", session_id), lambda: tuple(self._active_routes(session_id))
+            )
         values = []
         for record in latest_route_ids(self._connection, session_id):
             value = self._routing(record["attempt_id"])
@@ -983,8 +1012,11 @@ def _route_facts(events):
 
 
 _INPUT_READS = PersonalInputReadAdapter(
-    SQLServerPersonalPendingInputStore, "sqlserver", event_type=SQLServerEventStore,
-    metadata_type=SQLServerConversationMetadataStore, relations=SQLServerRelationStore,
+    SQLServerPersonalPendingInputStore,
+    "sqlserver",
+    event_type=SQLServerEventStore,
+    metadata_type=SQLServerConversationMetadataStore,
+    relations=SQLServerRelationStore,
 )
 SQLServerPersonalPendingInputStore._input_reads = _INPUT_READS
 SQLServerPersonalPendingInputStore._capture_domains = staticmethod(capture_preserved_domains)

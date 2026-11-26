@@ -310,7 +310,7 @@ class _RoleFacts:
             callback_ordinal=move.sequence,
         )
         relation_id = self._append_relation(
-                storage_phase=storage_phase,
+            storage_phase=storage_phase,
             scope=scope,
             role=SequentialMoveRole.COMPUTER_EXECUTION,
             move=move,
@@ -334,7 +334,9 @@ class _RoleFacts:
         effect: SequentialMoveEffect[Any],
         terminal: SequentialMoveTerminalEvidence,
     ) -> None:
-        self._require_terminal(storage_phase=storage_phase, move=move, effect=effect, terminal=terminal)
+        self._require_terminal(
+            storage_phase=storage_phase, move=move, effect=effect, terminal=terminal
+        )
 
     def require_model_inference_terminal_readback(
         self,
@@ -345,7 +347,9 @@ class _RoleFacts:
         effect: SequentialMoveEffect[Any],
         terminal: SequentialMoveTerminalEvidence,
     ) -> None:
-        self._require_terminal(storage_phase=storage_phase, move=move, effect=effect, terminal=terminal)
+        self._require_terminal(
+            storage_phase=storage_phase, move=move, effect=effect, terminal=terminal
+        )
 
     def require_computer_execution_terminal_readback(
         self,
@@ -356,7 +360,9 @@ class _RoleFacts:
         effect: SequentialMoveEffect[Any],
         terminal: SequentialMoveTerminalEvidence,
     ) -> None:
-        self._require_terminal(storage_phase=storage_phase, move=move, effect=effect, terminal=terminal)
+        self._require_terminal(
+            storage_phase=storage_phase, move=move, effect=effect, terminal=terminal
+        )
 
     def _append_event(
         self,
@@ -466,7 +472,6 @@ class _RoleFacts:
         elif terminal.relation_id is not None:
             raise AssertionError("failed Move cannot own a completion relation")
 
-
     def _phase(self, phase):
         self._storage.require_phase(phase)
         return phase.session
@@ -536,7 +541,11 @@ def _lifecycle_harness(
                 run_id=run.id,
                 runtime_store=runtime_store,
                 owner=SequentialAgentMoveLifecycleOwner(
-                    job=job, run=run, actor_id=_ACTOR_ID, storage=storage, session=session,
+                    job=job,
+                    run=run,
+                    actor_id=_ACTOR_ID,
+                    storage=storage,
+                    session=session,
                 ),
                 facts=_RoleFacts(storage),
                 session=session,
@@ -695,7 +704,9 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
                 with self.assertRaises(SequentialMoveLifecycleUnavailable):
                     harness.owner.invoke_memory_recall(
                         move_metadata=_move_metadata(SequentialMoveRole.MEMORY_RECALL),
-                        facts=_RoleFacts(harness.owner._storage, role=SequentialMoveRole.MEMORY_RECALL),
+                        facts=_RoleFacts(
+                            harness.owner._storage, role=SequentialMoveRole.MEMORY_RECALL
+                        ),
                         execute_effect=effect,
                     )
                 self.assertEqual(effect_calls, 0)

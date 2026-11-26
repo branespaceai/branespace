@@ -79,7 +79,9 @@ def function_tool_lifecycle_readback(*, model, journal, storage_phase=None):
         journal._require_storage(phase)
 
 
-def read_function_tool_lifecycle_records(*, model, journal, retained=(), storage_phase=None, parents=None):
+def read_function_tool_lifecycle_records(
+    *, model, journal, retained=(), storage_phase=None, parents=None
+):
     """Read back the exact acknowledged union owned by the serial callback services."""
     with function_tool_lifecycle_readback(
         model=model, journal=journal, storage_phase=storage_phase
@@ -94,7 +96,9 @@ def read_function_tool_lifecycle_records(*, model, journal, retained=(), storage
             if callable(read_set) and 1 < len(identities) <= MAX_TOOL_CALLS:
                 if read_set(identities) != tuple(journal._records.values()):
                     raise ValueError("function_tool_lifecycle_invocation_changed")
-            elif any(invocations.get(identity) != journal._records[identity] for identity in identities):
+            elif any(
+                invocations.get(identity) != journal._records[identity] for identity in identities
+            ):
                 raise ValueError("function_tool_lifecycle_invocation_changed")
         store = phase.session.runtime
         if parents is None:
@@ -104,8 +108,11 @@ def read_function_tool_lifecycle_records(*, model, journal, retained=(), storage
             if run.id != model._bound.identity.run_id:
                 raise ValueError("function_tool_lifecycle_parent_changed")
             acquire = getattr(type(store), "get_job_run_moves", None)
-            observed = (acquire(store, job.id, run.id, prefix_limit=len(records) + 1)
-                        if callable(acquire) else NotImplemented)
+            observed = (
+                acquire(store, job.id, run.id, prefix_limit=len(records) + 1)
+                if callable(acquire)
+                else NotImplemented
+            )
             if observed is NotImplemented:
                 return NotImplemented
             observed_job, observed_run, moves = observed

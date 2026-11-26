@@ -124,11 +124,18 @@ class PreparedFunctionToolInitialConsent:
         )
 
     def require_current(
-        self, *, now: datetime | None = None, _storage_session=None, _transaction_scope=None,
-        _readiness=None, _require_remote_credentials=False,
+        self,
+        *,
+        now: datetime | None = None,
+        _storage_session=None,
+        _transaction_scope=None,
+        _readiness=None,
+        _require_remote_credentials=False,
     ) -> None:
         try:
-            if (_transaction_scope is not None or _require_remote_credentials) and _storage_session is None:
+            if (
+                _transaction_scope is not None or _require_remote_credentials
+            ) and _storage_session is None:
                 raise ValueError
             if _storage_session is None:
                 from .initial_observation import require_consent_in_owned_read
@@ -137,7 +144,9 @@ class PreparedFunctionToolInitialConsent:
                     return
             from .initial_observation import bind_initial_prompt_observations
 
-            with bind_initial_prompt_observations(self.profile, self.conversation_source, _storage_session):
+            with bind_initial_prompt_observations(
+                self.profile, self.conversation_source, _storage_session
+            ):
                 issued = _instant(now)
                 plan = self.prepare_result.plan.payload
                 agent_run_policy_snapshot_from_value(plan["agent_run_policy"])
@@ -152,15 +161,24 @@ class PreparedFunctionToolInitialConsent:
                 ):
                     raise ValueError
                 self.profile.require_binding_current(
-                    self.binding, computer=self.computer, memory=self.memory,
+                    self.binding,
+                    computer=self.computer,
+                    memory=self.memory,
                     **({} if _storage_session is None else {"storage_session": _storage_session}),
-                    **({} if _transaction_scope is None else {"transaction_scope": _transaction_scope}),
+                    **(
+                        {}
+                        if _transaction_scope is None
+                        else {"transaction_scope": _transaction_scope}
+                    ),
                     **({} if _readiness is None else {"_readiness": _readiness}),
-                    **({"_require_remote_credentials": True} if _require_remote_credentials else {}),
+                    **(
+                        {"_require_remote_credentials": True} if _require_remote_credentials else {}
+                    ),
                 )
                 if self.execution_facts is not None and (
                     type(self.execution_facts) is not FunctionToolExecutionFacts
-                    or canonical_json_bytes(self.binding.payload) != self.execution_facts.binding_bytes
+                    or canonical_json_bytes(self.binding.payload)
+                    != self.execution_facts.binding_bytes
                 ):
                     raise ValueError
                 if (
@@ -180,7 +198,9 @@ class PreparedFunctionToolInitialConsent:
                 )
                 if delegations != plan.get("function_tool_delegations", ()):
                     raise ValueError
-                if _contextual_artifact_inputs(self.artifact_inputs) != self.artifact_inputs or not (
+                if _contextual_artifact_inputs(
+                    self.artifact_inputs
+                ) != self.artifact_inputs or not (
                     function_tool_profile_accepts_artifacts(
                         self.binding.payload["execution_profile"], bool(self.artifact_inputs)
                     )
@@ -233,16 +253,18 @@ def _require_current_in_writer(consent, *, storage, scope, provider, now):
     from .initial_observation import _consumption_provider
 
     transactions = storage.transactions
-    if (scope is None
-            or not callable(getattr(transactions, "phase_checkpoint", None))
-            or not callable(getattr(transactions, "require_phase_unchanged", None))
-            or _consumption_provider(consent) is not provider):
+    if (
+        scope is None
+        or not callable(getattr(transactions, "phase_checkpoint", None))
+        or not callable(getattr(transactions, "require_phase_unchanged", None))
+        or _consumption_provider(consent) is not provider
+    ):
         consent.require_current(now=now)
         return
     storage.require_participant_lifetime(scope)
     checkpoint = transactions.phase_checkpoint(scope)
     consent.require_current(now=now, _storage_session=storage, _transaction_scope=scope)
-    if (storage.transactions is not transactions or _consumption_provider(consent) is not provider):
+    if storage.transactions is not transactions or _consumption_provider(consent) is not provider:
         raise FunctionToolInitialConsentUnavailable(_UNAVAILABLE)
     storage.require_participant_lifetime(scope)
     transactions.require_phase_unchanged(scope, checkpoint)
@@ -271,12 +293,13 @@ def _prepare_initial_consent(**inputs):
     try:
         with owned_initial_observation(inputs) as (session, readiness, scope):
             return _prepare_initial_consent_in_storage(
-                **inputs, _storage_session=session, _transaction_scope=scope,
+                **inputs,
+                _storage_session=session,
+                _transaction_scope=scope,
                 **({} if readiness is None else {"_readiness": readiness}),
             )
     except Exception:
         raise FunctionToolInitialConsentUnavailable(_UNAVAILABLE) from None
-
 
 
 def _prepare_initial_consent_in_storage(
@@ -333,15 +356,23 @@ def _prepare_initial_consent_in_storage(
             from .initial_observation import prepare_policy_binding
 
             model_policy, binding = prepare_policy_binding(
-                profile, computer, memory, expected_turn=_expected_unbound_turn,
-                conversation_source=_conversation_source)
+                profile,
+                computer,
+                memory,
+                expected_turn=_expected_unbound_turn,
+                conversation_source=_conversation_source,
+            )
         else:
             model_policy = _storage_session.agent_run_policy.inspect()
             # The closed owner constructs detached candidates, then validates
             # their complete current authority once before releasing the result.
-            binding = SequentialAgentRunBinding(function_tool_profile_binding_payload(
-                profile, computer, profile._binding_fields(computer, memory),
-            ))
+            binding = SequentialAgentRunBinding(
+                function_tool_profile_binding_payload(
+                    profile,
+                    computer,
+                    profile._binding_fields(computer, memory),
+                )
+            )
         value, policy = binding.payload, computer.policy.payload
         artifact_inputs = _contextual_artifact_inputs(artifact_inputs)
         if not function_tool_profile_accepts_artifacts(
@@ -553,8 +584,11 @@ def _prepare_initial_consent_in_storage(
             from .initial_observation import require_consent_for_turn
 
             require_consent_for_turn(
-                result, expected=_expected_unbound_turn, now=issued,
-                storage_session=_storage_session, transaction_scope=_transaction_scope,
+                result,
+                expected=_expected_unbound_turn,
+                now=issued,
+                storage_session=_storage_session,
+                transaction_scope=_transaction_scope,
             )
         return result
     except Exception:
@@ -599,15 +633,29 @@ def _computer_plan(prepare_result: SequentialRunPrepareResult) -> AgentRunSequen
 
 # Code identities only; no captured permission or currentness outcome.
 _INITIAL_PREPARATION_DISPATCH = tuple(
-    (name, value) for name, value in PreparedFunctionToolInitialConsent.__dict__.items()
+    (name, value)
+    for name, value in PreparedFunctionToolInitialConsent.__dict__.items()
     if name not in ("__dict__", "__weakref__")
 )
 
-_INITIAL_READERS = tuple((name, globals()[name]) for name in (
-    "prepare_function_tool_delegations", "prepare_function_tool_construction", "_contextual_artifact_inputs",
-    "function_tool_profile_binding_payload", "admit_function_tool_execution_facts", "_require_initial_composition",
-    "build_sequential_run_prepare_result", "generate_sequential_run_presenter_nonce",
-    "new_sequential_run_challenge_packet", "function_tool_initial_schemas", "function_tool_request_schema_id",
-    "function_tool_profile_accepts_artifacts", "sequential_agent_run_authority_scope",
-    "_instant", "_timestamp", "_computer_plan",
-))
+_INITIAL_READERS = tuple(
+    (name, globals()[name])
+    for name in (
+        "prepare_function_tool_delegations",
+        "prepare_function_tool_construction",
+        "_contextual_artifact_inputs",
+        "function_tool_profile_binding_payload",
+        "admit_function_tool_execution_facts",
+        "_require_initial_composition",
+        "build_sequential_run_prepare_result",
+        "generate_sequential_run_presenter_nonce",
+        "new_sequential_run_challenge_packet",
+        "function_tool_initial_schemas",
+        "function_tool_request_schema_id",
+        "function_tool_profile_accepts_artifacts",
+        "sequential_agent_run_authority_scope",
+        "_instant",
+        "_timestamp",
+        "_computer_plan",
+    )
+)

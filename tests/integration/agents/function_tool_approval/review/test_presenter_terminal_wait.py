@@ -69,9 +69,11 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
             )
             return self.presenter.submit_decision(**command)
 
-        with (ThreadPoolExecutor(max_workers=1) as pool,
-              patch.object(self.f.owner, "refresh", side_effect=checked),
-              patch.object(self.presenter._wake, "wait", side_effect=waiting)):
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            patch.object(self.f.owner, "refresh", side_effect=checked),
+            patch.object(self.presenter._wake, "wait", side_effect=waiting),
+        ):
             response = pool.submit(
                 fixture.FunctionToolOperationPresenterTests.browser, self, browser
             )
@@ -123,8 +125,12 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
                 raise WebShellPresenterUnavailableError("fixture_binding_revoked")
             return original(**values)
 
-        with (patch.object(type(self.f.registry), "run_while_tool_operation_session_active", denied_at_delivery),
-              self.assertRaises(FunctionToolPresenterUnavailable)):
+        with (
+            patch.object(
+                type(self.f.registry), "run_while_tool_operation_session_active", denied_at_delivery
+            ),
+            self.assertRaises(FunctionToolPresenterUnavailable),
+        ):
             self.presenter.wait_for_approval(**self.selectors, after_revision=0, wait_ms=0)
         self.f.assert_no_tool_move()
 
@@ -237,9 +243,14 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
                             # A browser can open its next wait after both live
                             # presenters have gone, even at the last revision.
                             again = await asyncio.wait_for(
-                                client.get(path, headers=headers, params=query | {
-                                    "after_revision": result.json()["approval_revision"],
-                                }),
+                                client.get(
+                                    path,
+                                    headers=headers,
+                                    params=query
+                                    | {
+                                        "after_revision": result.json()["approval_revision"],
+                                    },
+                                ),
                                 timeout=2,
                             )
                             self.assertEqual(again.status_code, 200, again.text)
@@ -352,7 +363,9 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
         self.assertIsNone(self.presenter._snapshot.approval_id)
         self.assertIsNone(self.presenter._snapshot.review)
         with sqlite_storage_provider(self.f.h.home).session(readonly=True) as session:
-            self.assertEqual(session.tool_approvals.get_by_id(identity).payload["state"], "prepared")
+            self.assertEqual(
+                session.tool_approvals.get_by_id(identity).payload["state"], "prepared"
+            )
 
     def test_revocation_before_close_withholds_the_waiter_receipt(self):
         def revoke_and_close():
@@ -518,9 +531,11 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
         owner._condition, owner._stop, owner._finished = Condition(), Event(), Event()
         owner._wake = ReviewWake(owner._condition)
         self.addCleanup(owner._wake.close)
-        self.addCleanup(self.presenter._wake.subscribe(
-            lambda: owner._wake.signal("publication"),
-        ))
+        self.addCleanup(
+            self.presenter._wake.subscribe(
+                lambda: owner._wake.signal("publication"),
+            )
+        )
         owner._turn = SimpleNamespace(job_id=self.f.h.job.id, run_id=self.f.h.run.id)
         owner._presenter, owner._tool_session = self.presenter, self.f.session
         owner._artifact_presenter = None

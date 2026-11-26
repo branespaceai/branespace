@@ -50,13 +50,17 @@ class PlanningCurrentnessContract:
             record = session.relevance_projections.get_build_for_route(
                 authorization.source_coordinate.maintenance_route_digest(authorization.sealed_route)
             )
-        ids = tuple(sorted({source, child.binding.caller_plugin_id, child.binding.provider_plugin_id}))
+        ids = tuple(
+            sorted({source, child.binding.caller_plugin_id, child.binding.provider_plugin_id})
+        )
         self.request = ProjectionPlanningCurrentRequest(
             history=self.service._storage.history,
             principal=PrincipalScope(identity.principal_id, identity.private_space_id),
             record=record,
             authority=RuntimeAuthorityRequest(
-                self.service._storage.history, (cursor,), ids,
+                self.service._storage.history,
+                (cursor,),
+                ids,
                 (authorization.maintenance_authority_scope.grant, self.child_grant),
                 include_identity=True,
             ),
@@ -76,17 +80,26 @@ class PlanningCurrentnessContract:
                 # provider transition. Match the native restore proof fixtures'
                 # explicit initial revision; ordinary admission validates it.
                 revision = CoreStorageRevision(
-                    self.history.identity, 1, "1" * 64, self.history.identity.bootstrap_digest,
+                    self.history.identity,
+                    1,
+                    "1" * 64,
+                    self.history.identity.bootstrap_digest,
                 )
                 native = replace(native, expected_revision=revision)
-                self.provider = replace(self.provider, native=native) if hasattr(
-                    self.provider, "native",
-                ) else native
+                self.provider = (
+                    replace(self.provider, native=native)
+                    if hasattr(
+                        self.provider,
+                        "native",
+                    )
+                    else native
+                )
         self.provider = CurrentnessFactsContract.retaining_facts_provider(self)
 
     def acquire(self, *, expected_fixed=None):
         return self.provider.projection_planning_currentness_facts(
-            self.request, expected_fixed=expected_fixed,
+            self.request,
+            expected_fixed=expected_fixed,
         )
 
     def test_closed_text_candidate_preserves_actual_worker_plan_and_source_authority(self):
@@ -101,8 +114,11 @@ class PlanningCurrentnessContract:
             request = values["request"]
             try:
                 result = try_revalidate_text_operation(
-                    invoker._planner, record=values["record"], prepared=values["prepared"],
-                    operation=values["operation"], require_exact_target=values["require_exact_target"],
+                    invoker._planner,
+                    record=values["record"],
+                    prepared=values["prepared"],
+                    operation=values["operation"],
+                    require_exact_target=values["require_exact_target"],
                     items=request.payload.get("items", ()),
                     tombstones=request.payload.get("tombstones", ()),
                 )
@@ -111,7 +127,9 @@ class PlanningCurrentnessContract:
                 raise
             observed.append((request.payload["phase"], result))
             if not result:
-                errors.append(AssertionError("Closed planning declined " + request.payload["phase"]))
+                errors.append(
+                    AssertionError("Closed planning declined " + request.payload["phase"])
+                )
                 raise errors[-1]
             return original(**values)
 
@@ -141,7 +159,8 @@ class PlanningCurrentnessContract:
             self.assertIsNotNone(storage.current_operation.request.material)
             captured.append(storage.current_operation.request.material)
             with patch.object(
-                type(storage.source.messages), "get",
+                type(storage.source.messages),
+                "get",
                 side_effect=AssertionError("material authority reread individual messages"),
             ):
                 return original(**values)
@@ -166,7 +185,9 @@ class PlanningCurrentnessContract:
                 with self.case.storage.session(readonly=True) as session, session.read_snapshot():
                     self.assertEqual(session.relevance_projections.get(record.job_id), record)
                 result = try_revalidate_settled_text(
-                    planner, record=record, prepared=inputs["prepared"],
+                    planner,
+                    record=record,
+                    prepared=inputs["prepared"],
                     require_maintenance_authorization=inputs["require_maintenance_authorization"],
                 )
                 self.assertIsNotNone(result)
@@ -226,10 +247,14 @@ class PlanningCurrentnessContract:
 
         def current(**inputs):
             record = inputs["record"]
-            self.case.message(self.case.focus, text="Synthetic source appended after receipt commit")
+            self.case.message(
+                self.case.focus, text="Synthetic source appended after receipt commit"
+            )
             with patch.object(resolver, "_invoke_planner", provider_callback):
                 candidate = try_revalidate_settled_text(
-                    planner, record=record, prepared=inputs["prepared"],
+                    planner,
+                    record=record,
+                    prepared=inputs["prepared"],
                     require_maintenance_authorization=inputs["require_maintenance_authorization"],
                 )
                 self.assertIsNone(candidate)
@@ -237,17 +262,26 @@ class PlanningCurrentnessContract:
             observed.append((record, result))
             return result
 
-        with patch.object(type(provider), "phase_session", tracked), self._postreceipt_revalidation(current):
+        with (
+            patch.object(type(provider), "phase_session", tracked),
+            self._postreceipt_revalidation(current),
+        ):
             result = self.service.run_once()
         self.assertEqual(str(result.state), "applied")
         self.assertEqual(callbacks, [True])
         self.assertEqual(len(observed), 1)
         receipt, current = observed[0]
-        self.assertGreater(current.source_coordinate.corpus_revision, receipt.checkpoint.target_corpus_revision)
+        self.assertGreater(
+            current.source_coordinate.corpus_revision, receipt.checkpoint.target_corpus_revision
+        )
         with self.case.storage.session(readonly=True) as session, session.read_snapshot():
             settled = session.relevance_projections.get(receipt.job_id)
-        self.assertEqual(settled.checkpoint.provider_receipt_digest, receipt.checkpoint.provider_receipt_digest)
-        self.assertEqual(settled.checkpoint.target_corpus_revision, current.source_coordinate.corpus_revision)
+        self.assertEqual(
+            settled.checkpoint.provider_receipt_digest, receipt.checkpoint.provider_receipt_digest
+        )
+        self.assertEqual(
+            settled.checkpoint.target_corpus_revision, current.source_coordinate.corpus_revision
+        )
 
     def test_postreceipt_between_stage_revocation_keeps_receipt_and_denies_before_source(self):
         from branespace.app.services.relevance.maintenance.contracts import (
@@ -267,8 +301,12 @@ class PlanningCurrentnessContract:
             if not revoked:
                 with self.case.storage.session() as session, session.transaction() as scope:
                     ScopedPermissionGrantService(
-                        grants=session.scoped_permissions, events=session.events, transactions=session,
-                    ).revoke_in_current_transaction(scope=scope, **asdict(self.child_grant), actor_id=None)
+                        grants=session.scoped_permissions,
+                        events=session.events,
+                        transactions=session,
+                    ).revoke_in_current_transaction(
+                        scope=scope, **asdict(self.child_grant), actor_id=None
+                    )
                 revoked.append(True)
             return value
 
@@ -276,7 +314,9 @@ class PlanningCurrentnessContract:
             receipts.append(inputs["record"])
             with (
                 patch.object(type(provider), "projection_planning_currentness_facts", observed),
-                patch.object(read, "_acquire_source", side_effect=AssertionError("revoked source counted")) as count,
+                patch.object(
+                    read, "_acquire_source", side_effect=AssertionError("revoked source counted")
+                ) as count,
             ):
                 try:
                     return try_revalidate_settled_text(planner, **inputs)
@@ -315,13 +355,20 @@ class PlanningCurrentnessContract:
 
         def current(**inputs):
             with patch.object(planner, "_revalidate_provider_plan", custom):
-                with patch.object(read, "_acquire_fixed", side_effect=AssertionError("custom closed acquisition")):
-                    self.assertIsNone(try_revalidate_settled_text(
-                        planner, **inputs,
-                    ))
+                with patch.object(
+                    read, "_acquire_fixed", side_effect=AssertionError("custom closed acquisition")
+                ):
+                    self.assertIsNone(
+                        try_revalidate_settled_text(
+                            planner,
+                            **inputs,
+                        )
+                    )
                 result = revalidate(**inputs)
             inputs["require_maintenance_authorization"] = custom_authorize
-            with patch.object(read, "_acquire_fixed", side_effect=AssertionError("custom authorizer closed read")):
+            with patch.object(
+                read, "_acquire_fixed", side_effect=AssertionError("custom authorizer closed read")
+            ):
                 self.assertIsNone(try_revalidate_settled_text(planner, **inputs))
             self.assertEqual(result, revalidate(**inputs))
             return result
@@ -342,7 +389,9 @@ class PlanningCurrentnessContract:
 
         def acquire():
             with self.provider.projection_operation_session(
-                request, readonly=True, expected_history=self.history,
+                request,
+                readonly=True,
+                expected_history=self.history,
             ) as (_session, _scope, current):
                 facts = current.read().material
                 self.assertIsNotNone(facts[0].ownership)
@@ -385,9 +434,13 @@ class PlanningCurrentnessContract:
         with self.case.storage.session() as session, session.transaction():
             record = reserve_vector_apply(session, self.request.record, 1, self.service._now())
             message = session.relevance_messages.focus_page(self.case.focus)[0]
-        return replace(current_operation_request(record), material=ProjectionTextMaterialRequest(
-            self.request.principal, (message.message_id,),
-        ))
+        return replace(
+            current_operation_request(record),
+            material=ProjectionTextMaterialRequest(
+                self.request.principal,
+                (message.message_id,),
+            ),
+        )
 
     def test_operation_material_confirmation_rejects_independent_ownership_deletion(self):
         from tests.integration.substrate.restore.contracts.test_ownership_observations import (
@@ -405,7 +458,9 @@ class PlanningCurrentnessContract:
         with (
             self.assertRaises((CoreStorageUnavailable, ConversationStorageError)),
             self.provider.projection_operation_session(
-                request, readonly=True, expected_history=self.history,
+                request,
+                readonly=True,
+                expected_history=self.history,
             ) as (_session, _scope, current),
         ):
             before = current.read().material
@@ -424,21 +479,33 @@ class PlanningCurrentnessContract:
 
         def rename_projection():
             with self.case.storage.session() as session, session.transaction():
-                table = "[__core__].[conversation_agent_sessions]" if self.dialect == "sqlserver" else (
-                    "conversation_agent_sessions"
+                table = (
+                    "[__core__].[conversation_agent_sessions]"
+                    if self.dialect == "sqlserver"
+                    else ("conversation_agent_sessions")
                 )
-                bind = ":conversation_id" if self.dialect in ("sqlite", "oracle") else "%(conversation_id)s"
+                bind = (
+                    ":conversation_id"
+                    if self.dialect in ("sqlite", "oracle")
+                    else "%(conversation_id)s"
+                )
                 sql = f"UPDATE {table} SET title_override='Synthetic changed title' WHERE conversation_id={bind}"
                 values = {"conversation_id": self.case.focus}
                 if self.dialect in ("sqlite", "postgresql"):
                     session._connection.execute(sql, values).close()
                 else:
-                    import_module(f"branespace.data_layer.{self.dialect}.database.statements").execute(
-                        session._connection, sql, values,
+                    import_module(
+                        f"branespace.data_layer.{self.dialect}.database.statements"
+                    ).execute(
+                        session._connection,
+                        sql,
+                        values,
                     )
 
         with self.provider.projection_operation_session(
-            request, readonly=True, expected_history=self.history,
+            request,
+            readonly=True,
+            expected_history=self.history,
         ) as (_session, _scope, current):
             before = current.read().material
             with ThreadPoolExecutor(max_workers=1) as executor:
@@ -466,9 +533,13 @@ class PlanningCurrentnessContract:
                 self.assertIsNone(facts.source)
                 with self.case.storage.session() as session, session.transaction() as scope:
                     ScopedPermissionGrantService(
-                        grants=session.scoped_permissions, events=session.events, transactions=session,
+                        grants=session.scoped_permissions,
+                        events=session.events,
+                        transactions=session,
                     ).revoke_in_current_transaction(
-                        scope=scope, **asdict(self.child_grant), actor_id=None,
+                        scope=scope,
+                        **asdict(self.child_grant),
+                        actor_id=None,
                     )
                 revoked = True
             return facts
@@ -476,8 +547,11 @@ class PlanningCurrentnessContract:
         def invoke(**values):
             try:
                 return try_revalidate_text_operation(
-                    invoker._planner, record=values["record"], prepared=values["prepared"],
-                    operation=values["operation"], require_exact_target=values["require_exact_target"],
+                    invoker._planner,
+                    record=values["record"],
+                    prepared=values["prepared"],
+                    operation=values["operation"],
+                    require_exact_target=values["require_exact_target"],
                     items=values["request"].payload.get("items", ()),
                     tombstones=values["request"].payload.get("tombstones", ()),
                 )
@@ -516,9 +590,13 @@ class PlanningCurrentnessContract:
         with self.case.storage.session(readonly=True) as session, session.read_snapshot():
             revision, _ = session.relevance_messages.current_revision()
             message = session.relevance_messages.focus_page(self.case.focus)[0]
-        self.request = replace(self.request, messages=ProjectionPlanningMessageRequest(
-            (message.message_id,), revision,
-        ))
+        self.request = replace(
+            self.request,
+            messages=ProjectionPlanningMessageRequest(
+                (message.message_id,),
+                revision,
+            ),
+        )
         first = self.acquire()
         before = self.acquire(expected_fixed=first.fixed)
         operation = SimpleNamespace(target_corpus_revision=revision)
@@ -540,10 +618,12 @@ class PlanningCurrentnessContract:
         cold = self.acquire()
         self.assertIsNone(cold.source)
         self.assertEqual(cold.fixed.durable, self.request.record)
-        self.assertTrue(all(
-            value.record.status is ScopedPermissionGrantStatus.ACTIVE
-            for value in cold.fixed.authority.scoped_grants
-        ))
+        self.assertTrue(
+            all(
+                value.record.status is ScopedPermissionGrantStatus.ACTIVE
+                for value in cold.fixed.authority.scoped_grants
+            )
+        )
         with patch.object(read, "_acquire_fixed", wraps=read._acquire_fixed) as fixed:
             warm = self.acquire(expected_fixed=cold.fixed)
             self.assertEqual(warm.fixed, cold.fixed)
@@ -565,9 +645,13 @@ class PlanningCurrentnessContract:
         before = self.acquire()
         with self.case.storage.session() as session, session.transaction() as scope:
             ScopedPermissionGrantService(
-                grants=session.scoped_permissions, events=session.events, transactions=session,
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session,
             ).revoke_in_current_transaction(
-                scope=scope, **asdict(self.child_grant), actor_id=None,
+                scope=scope,
+                **asdict(self.child_grant),
+                actor_id=None,
             )
         with patch.object(
             read, "_acquire_source", side_effect=AssertionError("revocation counted source")
@@ -575,20 +659,28 @@ class PlanningCurrentnessContract:
             current = self.acquire(expected_fixed=before.fixed)
         count.assert_not_called()
         self.assertIsNone(current.source)
-        self.assertIs(current.fixed.authority.scoped_grants[1].record.status,
-                      ScopedPermissionGrantStatus.REVOKED)
+        self.assertIs(
+            current.fixed.authority.scoped_grants[1].record.status,
+            ScopedPermissionGrantStatus.REVOKED,
+        )
         self.assertFalse(self.case.call_log.exists())
 
     def test_foreign_expected_selectors_are_rejected_before_native_acquisition(self):
         before = self.acquire()
-        foreign = replace(before.fixed, request=replace(
-            self.request, principal=PrincipalScope(
-                self.request.principal.private_space_id, self.request.principal.principal_id,
+        foreign = replace(
+            before.fixed,
+            request=replace(
+                self.request,
+                principal=PrincipalScope(
+                    self.request.principal.private_space_id,
+                    self.request.principal.principal_id,
+                ),
             ),
-        ))
+        )
         with (
             patch.object(
-                type(self.provider), "phase_session",
+                type(self.provider),
+                "phase_session",
                 side_effect=AssertionError("foreign acquired"),
             ) as acquire,
             self.assertRaises(ValueError),
@@ -601,7 +693,8 @@ class PlanningCurrentnessContract:
         record = self.request.record
         with self.case.storage.session() as session, session.transaction():
             session.relevance_projections.coalesce_target(
-                job_id=record.job_id, authorization_digest=record.authorization_digest,
+                job_id=record.job_id,
+                authorization_digest=record.authorization_digest,
                 expected_target_revision=record.checkpoint.target_revision,
                 target_corpus_revision=record.checkpoint.target_corpus_revision + 1,
                 now="2026-11-01T12:00:00.000Z",
@@ -613,8 +706,10 @@ class PlanningCurrentnessContract:
         count.assert_not_called()
         self.assertIsNone(changed.source)
         self.assertEqual(changed.fixed.authority.cursor, before.fixed.authority.cursor)
-        self.assertGreater(changed.fixed.durable.checkpoint.target_revision,
-                           before.fixed.durable.checkpoint.target_revision)
+        self.assertGreater(
+            changed.fixed.durable.checkpoint.target_revision,
+            before.fixed.durable.checkpoint.target_revision,
+        )
 
     def test_regressed_clock_withholds_facts_and_discards_retained_payload(self):
         before = self.acquire()
@@ -652,7 +747,8 @@ class PlanningCurrentnessContract:
             with ThreadPoolExecutor(max_workers=1) as independent:
                 try:
                     independent.submit(
-                        self.case.message, self.case.focus,
+                        self.case.message,
+                        self.case.focus,
                         text="Source commit during the prior read snapshot",
                     ).result(timeout=60)
                 except ConversationStorageError:
@@ -697,17 +793,21 @@ class SQLitePlanningCurrentnessTests(PlanningCurrentnessContract, unittest.TestC
     def test_native_cleanup_failure_withholds_result_and_retires_known_fixed_facts(self):
         from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
         from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+
         owner = SQLiteConnectionOwner(self.case.storage.path)
         provider = replace(self.case.storage, connection_owner=owner)
         try:
             before = provider.projection_planning_currentness_facts(self.request)
             self.assertTrue(owner.fact_retention._entries)
             with (
-                patch.object(SQLiteUnitOfWork, "retire", side_effect=RuntimeError("synthetic cleanup")),
+                patch.object(
+                    SQLiteUnitOfWork, "retire", side_effect=RuntimeError("synthetic cleanup")
+                ),
                 self.assertRaises(ConversationStorageError),
             ):
                 provider.projection_planning_currentness_facts(
-                    self.request, expected_fixed=before.fixed,
+                    self.request,
+                    expected_fixed=before.fixed,
                 )
             self.assertFalse(owner.fact_retention._entries)
             with self.assertRaises(ConversationStorageError):

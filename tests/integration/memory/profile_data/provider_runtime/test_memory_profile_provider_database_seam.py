@@ -177,27 +177,48 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
             fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("profile_inert_handle")
             mounted = fixture.mount()
-            currentness = _profile_currentness(fixture, mounted, provider, _exact_route(mounted, provider))
+            currentness = _profile_currentness(
+                fixture, mounted, provider, _exact_route(mounted, provider)
+            )
             storage = mounted.loading_result._publication_metadata.storage_provider
             with (
-                patch.object(type(storage), "session", side_effect=AssertionError("handle acquired storage")),
-                patch.object(type(storage), "phase_session", side_effect=AssertionError("handle acquired a phase")),
-                patch.object(type(storage), "preparation_reader",
-                             side_effect=AssertionError("handle read currentness")),
+                patch.object(
+                    type(storage), "session", side_effect=AssertionError("handle acquired storage")
+                ),
+                patch.object(
+                    type(storage),
+                    "phase_session",
+                    side_effect=AssertionError("handle acquired a phase"),
+                ),
+                patch.object(
+                    type(storage),
+                    "preparation_reader",
+                    side_effect=AssertionError("handle read currentness"),
+                ),
             ):
                 prepared = _prepare_memory_profile_provider_database(
-                    home=fixture.app_home, plugin_source_roots=fixture.source_roots,
-                    mounted_runtime=mounted, provider_currentness=currentness,
+                    home=fixture.app_home,
+                    plugin_source_roots=fixture.source_roots,
+                    mounted_runtime=mounted,
+                    provider_currentness=currentness,
                     operation_binding_digest=_OPERATION_BINDING_DIGEST,
                 )
-                operation = self.enterContext(_open_memory_profile_provider_database(
-                    prepared, corpus_binding=selected_corpus_binding(prepared),
-                ))
-            disable_plugin(home=fixture.app_home, plugin_id=provider.plugin_id,
-                plugin_source_roots=fixture.source_roots, command_origin=LOCAL_CLI_COMMAND_ORIGIN)
+                operation = self.enterContext(
+                    _open_memory_profile_provider_database(
+                        prepared,
+                        corpus_binding=selected_corpus_binding(prepared),
+                    )
+                )
+            disable_plugin(
+                home=fixture.app_home,
+                plugin_id=provider.plugin_id,
+                plugin_source_roots=fixture.source_roots,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
             with self.assertRaises(MemoryCorpusUnavailable):
                 operation.provider_context.with_transaction(
-                    lambda _: self.fail("Revoked provider reached its first corpus callback"))
+                    lambda _: self.fail("Revoked provider reached its first corpus callback")
+                )
 
     def test_provider_disable_between_transactions_blocks_callback_and_revokes(
         self,

@@ -33,9 +33,7 @@ def require_statement_context(session, *, phase=None):
         or session.transactions._read_token is not None
         or session.transactions._storage_phase is not phase
     ):
-        raise TransactionScopeError(
-            "Fixed PostgreSQL resource statement lost its native context."
-        )
+        raise TransactionScopeError("Fixed PostgreSQL resource statement lost its native context.")
     session._require_read_participants()
 
 
@@ -62,10 +60,14 @@ def currentness_snapshot(session, components):
 
     def witness():
         if (
-            session.transactions is not transactions or session._connection is not connection
-            or transactions._connection is not connection or get_ident() != thread
-            or transactions._scope is not None or transactions._uncertain
-            or transactions._observation_retired or not connection.autocommit
+            session.transactions is not transactions
+            or session._connection is not connection
+            or transactions._connection is not connection
+            or get_ident() != thread
+            or transactions._scope is not None
+            or transactions._uncertain
+            or transactions._observation_retired
+            or not connection.autocommit
             or connection.info.transaction_status != TransactionStatus.INTRANS
         ):
             raise TransactionScopeError("Fixed PostgreSQL facts lost their owned snapshot.")
@@ -177,11 +179,15 @@ def observe_preparation_current(reader, *, cursor=None, frontier_runtime_only=No
                         )
 
                         observation, changes = read_current_preparation_frontier(
-                            connection, dialect="postgresql", runtime_only=frontier_runtime_only, **inputs,
+                            connection,
+                            dialect="postgresql",
+                            runtime_only=frontier_runtime_only,
+                            **inputs,
                         )
-                    require_current_confirmation(observation, **(
-                        inputs if frontier_runtime_only is None else dict(inputs, cursor=None)
-                    ))
+                    require_current_confirmation(
+                        observation,
+                        **(inputs if frontier_runtime_only is None else dict(inputs, cursor=None)),
+                    )
                     if reader._closed or reader._connection is not connection:
                         raise ValueError
                     _require_preparation_statement(connection)

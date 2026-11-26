@@ -34,21 +34,33 @@ async def acknowledge_reporting_gap(
     require_authority(services, authorization)
     if request.query_params:
         raise HTTPException(422, "Reporting acknowledgement is invalid.", headers=NO_STORE_HEADERS)
-    payload = await parse_bounded_json_body(request, maximum_bytes=MAX_REQUEST_BYTES,
-                                            reject_duplicate_keys=True, headers=NO_STORE_HEADERS)
+    payload = await parse_bounded_json_body(
+        request,
+        maximum_bytes=MAX_REQUEST_BYTES,
+        reject_duplicate_keys=True,
+        headers=NO_STORE_HEADERS,
+    )
     try:
         if type(payload) is not dict or set(payload) != {"gap_id", "history_digest"}:
             raise ValueError
         reporting_gap_id(payload["gap_id"])
         reporting_gap_id(payload["history_digest"])
     except ValueError:
-        raise HTTPException(422, "Reporting acknowledgement is invalid.", headers=NO_STORE_HEADERS) from None
+        raise HTTPException(
+            422, "Reporting acknowledgement is invalid.", headers=NO_STORE_HEADERS
+        ) from None
     try:
-        projection = await run_in_threadpool(_endpoint(services).acknowledge_reporting_gap, **payload)
+        projection = await run_in_threadpool(
+            _endpoint(services).acknowledge_reporting_gap, **payload
+        )
     except OperationalRequestConflict:
-        raise HTTPException(409, "Reporting changed; refresh before acknowledging.", headers=NO_STORE_HEADERS) from None
+        raise HTTPException(
+            409, "Reporting changed; refresh before acknowledging.", headers=NO_STORE_HEADERS
+        ) from None
     except OperationalUnavailable:
-        raise HTTPException(503, "Current reporting could not be verified.", headers=NO_STORE_HEADERS) from None
+        raise HTTPException(
+            503, "Current reporting could not be verified.", headers=NO_STORE_HEADERS
+        ) from None
     return JSONResponse(projection, headers=NO_STORE_HEADERS)
 
 
@@ -67,9 +79,7 @@ async def get_operational_status(
             409, "Operational status changed; refresh it.", headers=NO_STORE_HEADERS
         ) from None
     except OperationalUnavailable as error:
-        raise HTTPException(
-            503, error.reason, headers=NO_STORE_HEADERS
-        ) from None
+        raise HTTPException(503, error.reason, headers=NO_STORE_HEADERS) from None
     return JSONResponse(projection, headers=NO_STORE_HEADERS)
 
 

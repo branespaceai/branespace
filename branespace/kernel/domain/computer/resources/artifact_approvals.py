@@ -96,7 +96,10 @@ class ComputerArtifactApproval:
     def __post_init__(self):
         try:
             value = bounded_json_value(self.payload, maximum_bytes=16_384)
-            derived = isinstance(value, Mapping) and value.get("schema_id") == FOLDER_READ_APPROVAL_SCHEMA_ID
+            derived = (
+                isinstance(value, Mapping)
+                and value.get("schema_id") == FOLDER_READ_APPROVAL_SCHEMA_ID
+            )
             if (
                 not isinstance(value, Mapping)
                 or set(value) != (_FIELDS | {"folder_consent_event_id"} if derived else _FIELDS)

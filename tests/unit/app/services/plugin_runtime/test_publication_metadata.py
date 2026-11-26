@@ -23,23 +23,35 @@ class PublicationMetadataSelectionTests(unittest.TestCase):
         sources, candidates = [], []
         for name in ("first", "second", "unrelated"):
             plugin_id = f"fixture.{name}"
-            path = write_manifest(root / name / "plugin.json", plugin_id=plugin_id, entrypoint="runtime:register")
+            path = write_manifest(
+                root / name / "plugin.json", plugin_id=plugin_id, entrypoint="runtime:register"
+            )
             value = json.loads(path.read_text())
             value["settings_schema"] = {"type": "object", "properties": {"mode": {"enum": ["one"]}}}
-            value["connection_types"] = [{
-                "id": "fixture.shared" if name != "unrelated" else "fixture.other",
-                "display_name": "Fixture", "aliases": [],
-                "settings_schema": {"type": "object", "additionalProperties": False},
-                "secret_requirements": {}, "advertised_roles": [], "default_recommended": False,
-            }]
+            value["connection_types"] = [
+                {
+                    "id": "fixture.shared" if name != "unrelated" else "fixture.other",
+                    "display_name": "Fixture",
+                    "aliases": [],
+                    "settings_schema": {"type": "object", "additionalProperties": False},
+                    "secret_requirements": {},
+                    "advertised_roles": [],
+                    "default_recommended": False,
+                }
+            ]
             raw = json.dumps(value)
             sources.append((str(root), str(path), raw))
             candidates.append((plugin_id, str(path), raw, None, ()))
         self.publication = metadata.RuntimePublicationMetadata(
-            cursor=sentinel.cursor, home=root, storage_provider=sentinel.storage,
-            source_records=tuple(sources), source_errors=((str(root), "bad", "invalid"),),
-            source_conflicts=(("fixture.conflict", ("one", "two")),), releases=(),
-            activation_namespace=(), activation_candidates=tuple(candidates),
+            cursor=sentinel.cursor,
+            home=root,
+            storage_provider=sentinel.storage,
+            source_records=tuple(sources),
+            source_errors=((str(root), "bad", "invalid"),),
+            source_conflicts=(("fixture.conflict", ("one", "two")),),
+            releases=(),
+            activation_namespace=(),
+            activation_candidates=tuple(candidates),
         )
 
     def test_selection_copies_only_requested_graphs_and_preserves_catalogue_failures(self):
@@ -63,14 +75,22 @@ class PublicationMetadataSelectionTests(unittest.TestCase):
         self.assertEqual(self.publication.source_discovery(plugin_ids=("missing",)).records, ())
 
     def test_connection_selection_keeps_every_declarer_and_matching_source_order(self):
-        candidates = self.publication.materialize_activation_candidates(connection_type_id="fixture.shared")
-        self.assertEqual([item.plugin_id for item in candidates], ["fixture.first", "fixture.second"])
-        discovery = self.publication.source_discovery(plugin_ids=tuple(item.plugin_id for item in candidates))
+        candidates = self.publication.materialize_activation_candidates(
+            connection_type_id="fixture.shared"
+        )
+        self.assertEqual(
+            [item.plugin_id for item in candidates], ["fixture.first", "fixture.second"]
+        )
+        discovery = self.publication.source_discovery(
+            plugin_ids=tuple(item.plugin_id for item in candidates)
+        )
         self.assertEqual(
             tuple((item.plugin_id, item.manifest_path) for item in candidates),
             tuple((item.manifest.id, item.manifest_path) for item in discovery.records),
         )
-        self.assertEqual(self.publication.materialize_activation_candidates(connection_type_id="missing"), ())
+        self.assertEqual(
+            self.publication.materialize_activation_candidates(connection_type_id="missing"), ()
+        )
         self.assertEqual(self.publication.materialize_activation_candidates(plugin_ids=()), ())
 
     def test_selected_graphs_remain_detached_across_concurrent_callers(self):
@@ -87,16 +107,25 @@ class PublicationMetadataSelectionTests(unittest.TestCase):
         object.__setattr__(snapshots[0][1][0].manifest, "connection_types", ())
         self.assertTrue(all(item == snapshots[1] for item in snapshots[1:]))
         self.assertEqual(read(None), snapshots[1])
-        candidates = self.publication.materialize_activation_candidates(connection_type_id="fixture.shared")
+        candidates = self.publication.materialize_activation_candidates(
+            connection_type_id="fixture.shared"
+        )
         self.assertEqual(len(candidates), 2)
 
     def test_bound_connection_inputs_keep_competing_owners_and_catalogue_failures(self):
         participant = _PublishedRuntimeParticipant(
-            SimpleNamespace(publication=self.publication), self.publication.home, (), (),
+            SimpleNamespace(publication=self.publication),
+            self.publication.home,
+            (),
+            (),
         )
         discovery, candidates = participant._connection_inputs("fixture.shared")
-        self.assertEqual([item.plugin_id for item in candidates], ["fixture.first", "fixture.second"])
-        self.assertEqual([item.manifest.id for item in discovery.records], ["fixture.first", "fixture.second"])
+        self.assertEqual(
+            [item.plugin_id for item in candidates], ["fixture.first", "fixture.second"]
+        )
+        self.assertEqual(
+            [item.manifest.id for item in discovery.records], ["fixture.first", "fixture.second"]
+        )
         self.assertEqual(discovery.errors, self.publication.source_discovery().errors)
         self.assertEqual(discovery.conflicts, self.publication.source_discovery().conflicts)
         # An unbound resolver cannot request any connection through its context.
@@ -108,17 +137,25 @@ class PublicationMetadataSelectionTests(unittest.TestCase):
         first = self.publication.host_source_inputs()
         with patch.object(metadata, "_copy_validated_metadata", side_effect=AssertionError):
             self.assertIs(self.publication.host_source_inputs(), first)
-        first[0].records[0].manifest.settings_schema["properties"]["mode"]["enum"]._values = ("changed",)
+        first[0].records[0].manifest.settings_schema["properties"]["mode"]["enum"]._values = (
+            "changed",
+        )
         with self.assertRaisesRegex(ValueError, "runtime_publication_metadata_changed"):
             self.publication.host_source_inputs()
-        self.assertEqual(self.publication.source_discovery().records[0].manifest.settings_schema[
-            "properties"]["mode"]["enum"][0], "one")
+        self.assertEqual(
+            self.publication.source_discovery()
+            .records[0]
+            .manifest.settings_schema["properties"]["mode"]["enum"][0],
+            "one",
+        )
 
     def test_unchanged_private_graph_does_not_rewalk_or_rebuild_its_witness(self):
         first = self.publication.host_source_inputs()
-        with (patch.object(metadata, "matches_validated_metadata", side_effect=AssertionError),
-              patch.object(metadata, "capture_validated_metadata", side_effect=AssertionError),
-              patch.object(metadata, "_private_metadata_guard", side_effect=AssertionError)):
+        with (
+            patch.object(metadata, "matches_validated_metadata", side_effect=AssertionError),
+            patch.object(metadata, "capture_validated_metadata", side_effect=AssertionError),
+            patch.object(metadata, "_private_metadata_guard", side_effect=AssertionError),
+        ):
             for _ in range(20):
                 self.assertIs(self.publication.host_source_inputs(), first)
 
@@ -181,8 +218,12 @@ class PublicationMetadataSelectionTests(unittest.TestCase):
 
     def test_changed_array_property_protocol_keeps_original_tamper_refusal(self):
         self.publication.host_source_inputs()
-        with (patch.object(metadata.FrozenJsonArray, "_values", property(lambda _: ("changed",)), create=True),
-              self.assertRaisesRegex(ValueError, "runtime_publication_metadata_changed")):
+        with (
+            patch.object(
+                metadata.FrozenJsonArray, "_values", property(lambda _: ("changed",)), create=True
+            ),
+            self.assertRaisesRegex(ValueError, "runtime_publication_metadata_changed"),
+        ):
             self.publication.host_source_inputs()
 
     def test_substituted_materializer_cannot_claim_private_mapping_ownership(self):
@@ -190,7 +231,9 @@ class PublicationMetadataSelectionTests(unittest.TestCase):
         manifest = external.records[0].manifest
         backing = dict(manifest.settings_schema)
         object.__setattr__(manifest, "settings_schema", MappingProxyType(backing))
-        with patch.object(metadata.RuntimePublicationMetadata, "source_discovery", return_value=external):
+        with patch.object(
+            metadata.RuntimePublicationMetadata, "source_discovery", return_value=external
+        ):
             self.publication.host_source_inputs()
         self.assertIsNone(self.publication._manifests._host_inputs[-1])
         backing["type"] = "array"
@@ -201,12 +244,16 @@ class PublicationMetadataSelectionTests(unittest.TestCase):
         from branespace.app.services.models.embedding import binding_evidence
 
         sources = self.publication.source_discovery().records
-        identities = tuple((item.manifest.id, item.source_root, item.manifest_path, "digest")
-                           for item in sources)
-        static = SimpleNamespace(source_records=sources, source_identities=identities,
-                                 package=sources[0].manifest.capabilities,
-                                 caller_reference=sources[1].manifest.capabilities,
-                                 provider_reference=sources[2].manifest.capabilities)
+        identities = tuple(
+            (item.manifest.id, item.source_root, item.manifest_path, "digest") for item in sources
+        )
+        static = SimpleNamespace(
+            source_records=sources,
+            source_identities=identities,
+            package=sources[0].manifest.capabilities,
+            caller_reference=sources[1].manifest.capabilities,
+            provider_reference=sources[2].manifest.capabilities,
+        )
         prepared = binding_evidence._PreparedModelEmbeddingDefinition.capture(static)
         records = {item.manifest.id: item for item in sources}
         ids = tuple(records)
@@ -224,12 +271,16 @@ class PublicationMetadataSelectionTests(unittest.TestCase):
         finally:
             sys.setprofile(original_profile)
         self.assertEqual(visited, [])
-        with patch.object(binding_evidence, "matches_validated_metadata", return_value=False) as matcher:
+        with patch.object(
+            binding_evidence, "matches_validated_metadata", return_value=False
+        ) as matcher:
             with self.assertRaises(binding_evidence.ModelEmbeddingBindingError):
                 prepared.resolve(records, ids)
             matcher.assert_called_once()
-        with (patch.object(metadata, "matches_validated_metadata", return_value=False),
-              self.assertRaises(binding_evidence.ModelEmbeddingBindingError)):
+        with (
+            patch.object(metadata, "matches_validated_metadata", return_value=False),
+            self.assertRaises(binding_evidence.ModelEmbeddingBindingError),
+        ):
             prepared.resolve(records, ids)
         sources[0].manifest.settings_schema["properties"]["mode"]["enum"]._values = ("changed",)
         with self.assertRaises(binding_evidence.ModelEmbeddingBindingError):
@@ -242,10 +293,14 @@ class PublicationMetadataSelectionTests(unittest.TestCase):
         manifest = sources[0].manifest
         external = dict(manifest.settings_schema)
         object.__setattr__(manifest, "settings_schema", MappingProxyType(external))
-        self.assertTrue(prepared.matches(witness, sources, matcher=metadata.matches_validated_metadata))
+        self.assertTrue(
+            prepared.matches(witness, sources, matcher=metadata.matches_validated_metadata)
+        )
         self.assertIsNone(prepared._guard)
         external["type"] = "array"
-        self.assertFalse(prepared.matches(witness, sources, matcher=metadata.matches_validated_metadata))
+        self.assertFalse(
+            prepared.matches(witness, sources, matcher=metadata.matches_validated_metadata)
+        )
 
     def test_prepared_witness_detects_mapping_operator_and_scalar_type_mutation(self):
         class ChangeType:
@@ -261,9 +316,12 @@ class PublicationMetadataSelectionTests(unittest.TestCase):
                 if change == "mapping":
                     _ = sources[0].manifest.settings_schema | ChangeType()
                 else:
-                    object.__setattr__(sources[0].manifest.connection_types[0], "default_recommended", 0)
-                self.assertFalse(prepared.matches(witness, sources,
-                                                  matcher=metadata.matches_validated_metadata))
+                    object.__setattr__(
+                        sources[0].manifest.connection_types[0], "default_recommended", 0
+                    )
+                self.assertFalse(
+                    prepared.matches(witness, sources, matcher=metadata.matches_validated_metadata)
+                )
 
     def test_embedding_source_root_is_resolved_again_after_symlink_retarget(self):
         from branespace.app.services.models.embedding import binding_evidence
@@ -276,7 +334,9 @@ class PublicationMetadataSelectionTests(unittest.TestCase):
         link.symlink_to(first, target_is_directory=True)
         manifest = self.publication.source_discovery().records[0].manifest
         record = SourcePluginRecord(str(first.resolve()), str(first / "plugin.json"), manifest)
-        kwargs = dict(plugin_source_roots=(link,), plugin_ids=(manifest.id,), _source_records=(record,))
+        kwargs = dict(
+            plugin_source_roots=(link,), plugin_ids=(manifest.id,), _source_records=(record,)
+        )
         self.assertEqual(binding_evidence._exact_source_records(**kwargs), {manifest.id: record})
         link.unlink()
         link.symlink_to(second, target_is_directory=True)

@@ -108,7 +108,8 @@ def resolve_oauth_mcp_authorization(
     admission=True,
     maintenance=False,
     storage_provider,
-    storage_session=None, transaction_scope=None,
+    storage_session=None,
+    transaction_scope=None,
 ):
     provider = connection_storage(storage_provider)
     with mounted_runtime.open_operation_scope() as runtime_scope:
@@ -128,8 +129,11 @@ def resolve_oauth_mcp_authorization(
                     storage_session=storage_session,
                     transaction_scope=transaction_scope,
                 ) as source_inputs,
-                (connection_read_session(provider) if storage_session is None
-                 else nullcontext(storage_session)) as storage,
+                (
+                    connection_read_session(provider)
+                    if storage_session is None
+                    else nullcontext(storage_session)
+                ) as storage,
             ):
                 return _resolve(
                     storage=storage,
@@ -201,8 +205,15 @@ def ready_oauth_typed_authorizations(
 
 
 def resolve_oauth_typed_binding_authorization(
-    *, home, plugin_source_roots, mounted_runtime, binding, maintenance=False, storage_provider,
-    storage_session=None, transaction_scope=None,
+    *,
+    home,
+    plugin_source_roots,
+    mounted_runtime,
+    binding,
+    maintenance=False,
+    storage_provider,
+    storage_session=None,
+    transaction_scope=None,
 ):
     """Resolve a saved digest through canonical publication; never guess its connection."""
     if type(binding) is not SavedToolBinding or (
@@ -212,7 +223,8 @@ def resolve_oauth_typed_binding_authorization(
         raise ValueError("oauth_typed_binding_unavailable")
     provider = connection_storage(storage_provider)
     with (
-        nullcontext(storage_session) if storage_session is not None
+        nullcontext(storage_session)
+        if storage_session is not None
         else connection_read_session(provider)
     ) as storage:
         snapshot = _journal(storage).get_for_binding_digest(
@@ -245,7 +257,8 @@ def resolve_oauth_typed_authorization(
     admission=True,
     maintenance=False,
     storage_provider,
-    storage_session=None, transaction_scope=None,
+    storage_session=None,
+    transaction_scope=None,
 ):
     """Read exact typed readiness; neither a token nor a resource invocation grant."""
     provider = connection_storage(storage_provider)
@@ -264,8 +277,11 @@ def resolve_oauth_typed_authorization(
                     storage_session=storage_session,
                     transaction_scope=transaction_scope,
                 ) as source_inputs,
-                (nullcontext(storage_session) if storage_session is not None
-                 else connection_read_session(provider)) as storage,
+                (
+                    nullcontext(storage_session)
+                    if storage_session is not None
+                    else connection_read_session(provider)
+                ) as storage,
             ):
                 origin = resolve_oauth_source_origin(
                     storage_session=storage,
@@ -377,7 +393,9 @@ def _resolve(
     ):
         raise ValueError("oauth_resource_authorization_unavailable")
     connection_id = (selection if typed_origin is None else typed_origin).connection_id
-    source = _catalog_source_plugins(storage, source_inputs) if typed_origin is None else nullcontext()
+    source = (
+        _catalog_source_plugins(storage, source_inputs) if typed_origin is None else nullcontext()
+    )
     with source as selected_source:
         snapshot = store.get_current_for_connection(connection_id, OAUTH_AUTHORIZATION_PROFILE_ID)
     return _resolve_snapshot(
@@ -401,9 +419,13 @@ def _catalog_source_plugins(storage, source_inputs):
     )
 
     select = getattr(type(storage.catalog_operations), "select_oauth_source_plugins", None)
-    if (select is None or type(source_inputs) is not tuple or len(source_inputs) != 2
-            or type(source_inputs[1]) is not tuple
-            or not all(type(candidate) is ActivationManifestCandidate for candidate in source_inputs[1])):
+    if (
+        select is None
+        or type(source_inputs) is not tuple
+        or len(source_inputs) != 2
+        or type(source_inputs[1]) is not tuple
+        or not all(type(candidate) is ActivationManifestCandidate for candidate in source_inputs[1])
+    ):
         return nullcontext()
     plugin_ids = tuple(sorted({candidate.plugin_id for candidate in source_inputs[1]}))
     return select(storage.catalog_operations, plugin_ids)
@@ -415,7 +437,9 @@ def _resolve_catalog_dispatch_snapshot(
     """Own dispatch and recipient validation in the caller's selected coherent read."""
     _require_catalog_read(storage, selection)
     with _catalog_source_plugins(storage, source_inputs):
-        current, snapshot, metadata = storage.catalog_operations.require_oauth_dispatch_current(expected)
+        current, snapshot, metadata = storage.catalog_operations.require_oauth_dispatch_current(
+            expected
+        )
     resource = _resolve_catalog_authorization(
         storage=storage,
         home=home,
@@ -450,12 +474,16 @@ def _resolve_saved_catalog_snapshot(
         if lineage is None:
             journal, current_revision, readiness, authorization = (
                 storage.catalog_operations.saved_observation_with_readiness_and_authorization(
-                    revision, readiness_revision=readiness_revision, selected_definitions=selected_definitions,
+                    revision,
+                    readiness_revision=readiness_revision,
+                    selected_definitions=selected_definitions,
                 )
             )
         else:
             journal, current_revision, readiness = lineage
-            authorization = storage.catalog_operations.require_saved_observation_authorization(journal)
+            authorization = storage.catalog_operations.require_saved_observation_authorization(
+                journal
+            )
     snapshot, metadata = authorization
     resource = _resolve_catalog_authorization(
         storage=storage,
@@ -495,8 +523,15 @@ def _resolve_catalog_authorization(
     # the remaining application joins belong here; no authority is cached.
     try:
         authorization = _resolve_resource_inputs(
-            storage=storage, home=home, roots=roots, mounted=mounted, selection=selection,
-            snapshot=snapshot, admission=False, maintenance=maintenance, source_inputs=source_inputs,
+            storage=storage,
+            home=home,
+            roots=roots,
+            mounted=mounted,
+            selection=selection,
+            snapshot=snapshot,
+            admission=False,
+            maintenance=maintenance,
+            source_inputs=source_inputs,
             catalog_connection=selection.connection_id,
         )
     except Exception:
@@ -579,8 +614,12 @@ def _resolve_resource_inputs(
     if snapshot is None:
         raise ValueError("oauth_resource_authorization_unavailable")
     require_resource_state(
-        lifecycle=snapshot.lifecycle, lease=snapshot.lease, binding=snapshot.binding,
-        pointer=snapshot.pointer, operations=snapshot.operations, maintenance=maintenance,
+        lifecycle=snapshot.lifecycle,
+        lease=snapshot.lease,
+        binding=snapshot.binding,
+        pointer=snapshot.pointer,
+        operations=snapshot.operations,
+        maintenance=maintenance,
     )
     pointer, binding = snapshot.pointer, snapshot.binding
     validation = next(
@@ -589,7 +628,10 @@ def _resolve_resource_inputs(
     metadata = OAuthCredentialBundleMetadata(validation.payload["candidate_metadata"])
     now = time.time_ns() // 1_000_000
     require_resource_credential(
-        metadata=metadata, now_epoch_ms=now, admission=admission, maintenance=maintenance,
+        metadata=metadata,
+        now_epoch_ms=now,
+        admission=admission,
+        maintenance=maintenance,
     )
     approval = next(
         a for a in snapshot.approvals if a.digest == binding["ceremony_approval_digest"]
@@ -646,7 +688,8 @@ def _resolve_resource_inputs(
             if catalog_connection == selectors["connection_id"] and callable(combined):
                 try:
                     candidate = combined(
-                        **selectors, authorization_profile_id=OAUTH_AUTHORIZATION_PROFILE_ID,
+                        **selectors,
+                        authorization_profile_id=OAUTH_AUTHORIZATION_PROFILE_ID,
                         expected_authorization_id=snapshot.authorization_id,
                     )
                 except Exception:
@@ -671,7 +714,9 @@ def _resolve_resource_inputs(
             observed = {}
         else:
             source = saved_source_record(current_inputs.selection, approval)
-            _require_consumed_source_current(storage, approval, source, current_inputs=current_inputs)
+            _require_consumed_source_current(
+                storage, approval, source, current_inputs=current_inputs
+            )
             observed = dict(_current_inputs=current_inputs)
     else:
         choice = resource_facts.inputs.selection
@@ -749,8 +794,11 @@ def _require_consumed_source_current(storage, approval, source, *, current_input
         return
     current = None
     if source["origin_class"] == "custom_brane":
-        current = (storage.remote_sources.get(source["source_id"]) if current_inputs is None
-                   else current_inputs.source)
+        current = (
+            storage.remote_sources.get(source["source_id"])
+            if current_inputs is None
+            else current_inputs.source
+        )
         if current is None or current.state != "active":
             return
     parents = approval.payload["parents"]

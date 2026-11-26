@@ -458,8 +458,12 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
                         started = perf_counter()
                         error = None
                         try:
-                            trace(prepared, invocation_result, storage_session=storage_session,
-                                  transaction_scope=transaction_scope)
+                            trace(
+                                prepared,
+                                invocation_result,
+                                storage_session=storage_session,
+                                transaction_scope=transaction_scope,
+                            )
                         except Exception as exc:
                             error = exc
                             raise

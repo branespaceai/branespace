@@ -326,8 +326,10 @@ class MessageVectorContract:
     def test_raster_facets_reopen_and_native_material_guards_hold(self):
         space = multimodal_space(target=resolved_target(dimensions=3))
         identities = iter((str(uuid4()), "00000000-0000-0000-0000-000000000000"))
-        with patch("branespace.kernel.services.branes.service.new_id",
-                   side_effect=lambda: next(identities, str(uuid4()))):
+        with patch(
+            "branespace.kernel.services.branes.service.new_id",
+            side_effect=lambda: next(identities, str(uuid4())),
+        ):
             job, _, vectors, _ = self.fixture(
                 count=1, space=space, facet_id=("message.text", "message.image.first")
             )
@@ -698,9 +700,7 @@ class MessageVectorContract:
 
             with patch.object(store, "_rows", observe):
                 first = store.read_lexical_page(job_id=job, limit=2)
-                last = store.read_lexical_page(
-                    job_id=job, after_message_id=first[-1].message_id
-                )
+                last = store.read_lexical_page(job_id=job, after_message_id=first[-1].message_id)
             actual = first + last
             self.assertEqual(
                 [(v.message_id, v.content_object_id, v.lexical_terms) for v in actual],

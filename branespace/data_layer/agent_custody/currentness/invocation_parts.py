@@ -20,8 +20,9 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
 MAXIMUM_ROWS = 90
 
 
-def invocation_parts(request, *, dialect, identity_parts, challenge_fields, ownership_columns,
-                     parents_request=None):
+def invocation_parts(
+    request, *, dialect, identity_parts, challenge_fields, ownership_columns, parents_request=None
+):
     native = _Native(dialect)
     bind, table = native.bind, native.table
     source_ctes, parameters = run_turn_sources(
@@ -92,13 +93,19 @@ def invocation_parts(request, *, dialect, identity_parts, challenge_fields, owne
             + ")"
         ],
         witness[1],
-        [f"iv_proof.{name} AS {name}" for name in ("iv_attachments", "iv_transition", "iv_exclusions")],
+        [
+            f"iv_proof.{name} AS {name}"
+            for name in ("iv_attachments", "iv_transition", "iv_exclusions")
+        ],
         ["LEFT JOIN iv_witness_data iv_proof ON k.record_role='iv_witness'"],
         witness[4],
     )
     return (
-        *_parts(request if parents_request is None else parents_request, dialect,
-                include_moves=parents_request is not None),
+        *_parts(
+            request if parents_request is None else parents_request,
+            dialect,
+            include_moves=parents_request is not None,
+        ),
         sources,
         turn_projection_parts(request.turn_id, dialect=dialect),
         turn_graph_parts(dialect=dialect, turn_id=request.turn_id),

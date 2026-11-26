@@ -400,10 +400,14 @@ def initialized_home(tmpdir: str) -> Path:
     return app_home
 
 
-def command_arguments(app_home: Path, resources: ExitStack, *, model_id: str = MODEL_ID) -> dict[str, object]:
+def command_arguments(
+    app_home: Path, resources: ExitStack, *, model_id: str = MODEL_ID
+) -> dict[str, object]:
     return {
         "home": app_home,
-        "storage_provider": resources.enter_context(select_core_storage(app_home)).conversation_storage(),
+        "storage_provider": resources.enter_context(
+            select_core_storage(app_home)
+        ).conversation_storage(),
         "caller_plugin_id": CALLER_PLUGIN_ID,
         "agent_provider_id": AGENT_PROVIDER_ID,
         "model_provider_id": MODEL_PROVIDER_ID,

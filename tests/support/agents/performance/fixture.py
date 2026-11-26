@@ -49,8 +49,12 @@ def oauth_source(root):
     try:
         fixture.sqlite_setup()
         for name in ("core.connections", "integration.mcp"):
-            shutil.copytree(fixture.root / name, root / name, dirs_exist_ok=True,
-                            ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(
+                fixture.root / name,
+                root / name,
+                dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns("__pycache__"),
+            )
     finally:
         fixture.doCleanups()
 
@@ -80,8 +84,12 @@ def authorize_fixture_oauth(home, root, mounted, connection):
 
         def attempt(self, provider=None):
             return discovery.open_oauth_metadata_discovery(
-                home=self.home, plugin_source_roots=self.roots, mounted_runtime=self.mounted,
-                core_port=8765, consumer_class="remote_mcp", storage_provider=self.provider,
+                home=self.home,
+                plugin_source_roots=self.roots,
+                mounted_runtime=self.mounted,
+                core_port=8765,
+                consumer_class="remote_mcp",
+                storage_provider=self.provider,
                 **self.query,
             )
 
@@ -98,16 +106,22 @@ def authorize_fixture_oauth(home, root, mounted, connection):
             commands.register_from_controlling_terminal(**registration)
         fixture.query = query | {"connection_id": connection.connection_id}
         fixture.source_id = query["source_id"]
-        token = dict(access_token="synthetic-fixed-home-access", token_type="Bearer", expires_in=86400)
+        token = dict(
+            access_token="synthetic-fixed-home-access", token_type="Bearer", expires_in=86400
+        )
         with fixture.pending_callback(token=token) as (callback, uri, vault):
             with fixture.callback_context(callback, uri) as (attempt, validated):
                 authorization = exchange.exchange_authorization_code(attempt, validated)
             if authorization.lifecycle.state != "ready":
                 raise RuntimeError("Synthetic OAuth ceremony did not reach ready.")
-        (home.parent / "synthetic-vault.json").write_text(json.dumps([
-            dict(reference=f"{ref.namespace}:{ref.name}", value=value.reveal())
-            for ref, value in vault.values.items()
-        ]))
+        (home.parent / "synthetic-vault.json").write_text(
+            json.dumps(
+                [
+                    dict(reference=f"{ref.namespace}:{ref.name}", value=value.reveal())
+                    for ref, value in vault.values.items()
+                ]
+            )
+        )
         return vault, dict(source_id=fixture.source_id, connection_id=connection.connection_id)
     finally:
         fixture.doCleanups()
@@ -123,8 +137,10 @@ def fixture_vault(work):
     if not path.exists():
         return None
     vault = PendingVault()
-    vault.values = {SecretRef.parse(row["reference"]): SecretValue(row["value"])
-                    for row in json.loads(path.read_text())}
+    vault.values = {
+        SecretRef.parse(row["reference"]): SecretValue(row["value"])
+        for row in json.loads(path.read_text())
+    }
     return vault
 
 
@@ -158,8 +174,15 @@ def model_server(port=0, *, responses=None):
         server.received = []
         server.paths = []
         server.repeat_response = responses is None
-        server.responses = responses or {"/infer": [dict(schema_version=1, stop_reason="complete",
-            output=[dict(type="text", text="READY")])]}
+        server.responses = responses or {
+            "/infer": [
+                dict(
+                    schema_version=1,
+                    stop_reason="complete",
+                    output=[dict(type="text", text="READY")],
+                )
+            ]
+        }
         thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         thread.start()
         try:
@@ -179,8 +202,11 @@ def initialize(work, port, *, home_initializer=initialized_home):
     control.write_text(json.dumps({"port": port}) + "\n")
     model = plugins / "leaf_model/history_leaf_model_runtime.py"
     source = model.read_text()
-    start, end = source.index("def handle(request, context):"), source.index("def register(registration):")
-    handler = f'''def handle(request, context):
+    start, end = (
+        source.index("def handle(request, context):"),
+        source.index("def register(registration):"),
+    )
+    handler = f"""def handle(request, context):
     import http.client
     import json
     if context.model_request_prepared:
@@ -198,38 +224,71 @@ def initialize(work, port, *, home_initializer=initialized_home):
     finally:
         connection.close()
 
-'''
+"""
     source = source[:start] + handler + source[end:]
     source = source.replace("data_egress_class='none'", "data_egress_class='local_network'")
-    source = source.replace("ModelContextFacts('fixture', 1000)", "ModelContextFacts('fixture', 65536)")
+    source = source.replace(
+        "ModelContextFacts('fixture', 1000)", "ModelContextFacts('fixture', 65536)"
+    )
     model.write_text(source)
     compactor = plugins / "context_fixture/context_fixture_runtime.py"
-    compactor.write_text(compactor.read_text().replace("'fixture-policy', 1000,", "'fixture-policy', 65536,"))
+    compactor.write_text(
+        compactor.read_text().replace("'fixture-policy', 1000,", "'fixture-policy', 65536,")
+    )
     home = home_initializer(work)
     for plugin in (MODEL_PLUGIN_ID, COMPACTOR, AGENT_PLUGIN_ID):
         install_enable_activate_plugin(home, plugin, plugins, require_activated=True)
-    preset = create_agent_run_composition_preset(home=home, display_name="Fixed preparation fixture",
-        agent_provider_id=AGENT_PROVIDER_ID, agent_provider_plugin_id=AGENT_PLUGIN_ID,
-        model_provider_id=MODEL_PROVIDER_ID, model_provider_plugin_id=MODEL_PLUGIN_ID,
-        model_id=MODEL_ID, compaction_provider_id=COMPACTOR + ".default",
-        compaction_provider_plugin_id=COMPACTOR, command_origin="local.cli", actor_id="local.node.operator").preset
-    metadata = dict(home=str(home.relative_to(work)), roots=[str(plugins.relative_to(work))],
-                    preset_id=preset.preset_id, preset_revision=preset.revision, model_port=port)
+    preset = create_agent_run_composition_preset(
+        home=home,
+        display_name="Fixed preparation fixture",
+        agent_provider_id=AGENT_PROVIDER_ID,
+        agent_provider_plugin_id=AGENT_PLUGIN_ID,
+        model_provider_id=MODEL_PROVIDER_ID,
+        model_provider_plugin_id=MODEL_PLUGIN_ID,
+        model_id=MODEL_ID,
+        compaction_provider_id=COMPACTOR + ".default",
+        compaction_provider_plugin_id=COMPACTOR,
+        command_origin="local.cli",
+        actor_id="local.node.operator",
+    ).preset
+    metadata = dict(
+        home=str(home.relative_to(work)),
+        roots=[str(plugins.relative_to(work))],
+        preset_id=preset.preset_id,
+        preset_revision=preset.revision,
+        model_port=port,
+    )
     with mounted(work, metadata) as (service, worker, runtime):
-        authority = AppAgentRunModelAuthorityEndpoint(app_home=home, plugin_source_roots=(plugins,),
-            runtime_snapshot=runtime, storage_provider=runtime._publication_metadata.storage_provider)
-        selection = dict(agent_provider_id=AGENT_PROVIDER_ID, expected_agent_provider_plugin_id=AGENT_PLUGIN_ID,
-            model_provider_id=MODEL_PROVIDER_ID, expected_model_provider_plugin_id=MODEL_PLUGIN_ID,
-            model_id=MODEL_ID, execution_profile="agent.run.single_move.conversation_history.model_only.v1",
-            preset_id=preset.preset_id, expected_preset_revision=preset.revision)
+        authority = AppAgentRunModelAuthorityEndpoint(
+            app_home=home,
+            plugin_source_roots=(plugins,),
+            runtime_snapshot=runtime,
+            storage_provider=runtime._publication_metadata.storage_provider,
+        )
+        selection = dict(
+            agent_provider_id=AGENT_PROVIDER_ID,
+            expected_agent_provider_plugin_id=AGENT_PLUGIN_ID,
+            model_provider_id=MODEL_PROVIDER_ID,
+            expected_model_provider_plugin_id=MODEL_PLUGIN_ID,
+            model_id=MODEL_ID,
+            execution_profile="agent.run.single_move.conversation_history.model_only.v1",
+            preset_id=preset.preset_id,
+            expected_preset_revision=preset.revision,
+        )
         review = authority.inspect(**selection)
-        digest = next(item.authority_scope_digest for item in review.required_grants
-                      if item.kind == "context_compaction")
+        digest = next(
+            item.authority_scope_digest
+            for item in review.required_grants
+            if item.kind == "context_compaction"
+        )
         granted = authority.grant(**selection, expected_compaction_scope_digest=digest)
         if not granted.conjunction_active:
             raise RuntimeError("Synthetic model authority was not granted.")
-        created = service.create_session(command_origin="local.cli", authority_scope=f"app_home:{home}",
-                                         idempotency_key="fixed-conversation")
+        created = service.create_session(
+            command_origin="local.cli",
+            authority_scope=f"app_home:{home}",
+            idempotency_key="fixed-conversation",
+        )
         metadata["conversation_id"] = created.session.session_id
     (work / "case.json").write_text(json.dumps(metadata, indent=2) + "\n")
     return metadata
@@ -244,27 +303,45 @@ def mounted(work, metadata=None):
         runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
         stack.callback(runtime.close)
         storage = runtime._publication_metadata.storage_provider
-        service = AgentSessionService(app_home=home, plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
-                                      storage_provider=storage)
+        service = AgentSessionService(
+            app_home=home, plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,), storage_provider=storage
+        )
         stack.callback(service.close)
-        command = AppAgentRunCommand(storage_provider=storage, app_home=home,
-                                     plugin_source_roots=roots, runtime_loading_result=runtime)
-        worker = AgentSessionWorker(service=service, command=command, authority_scope=f"app_home:{home}",
-                                    generation_id=new_worker_generation_id())
+        command = AppAgentRunCommand(
+            storage_provider=storage,
+            app_home=home,
+            plugin_source_roots=roots,
+            runtime_loading_result=runtime,
+        )
+        worker = AgentSessionWorker(
+            service=service,
+            command=command,
+            authority_scope=f"app_home:{home}",
+            generation_id=new_worker_generation_id(),
+        )
         yield service, worker, runtime
 
 
 async def execute(service, worker, metadata, *, key):
     """Run ordinary acceptance, claim, worker and canonical completion."""
-    submitted = await asyncio.to_thread(service.submit_turn,
-        session_id=metadata["conversation_id"], preset_id=metadata["preset_id"],
-        preset_revision=metadata["preset_revision"], model_id=None, text_blocks=("Reply READY.",),
-        command_origin="local.http", authority_scope=f"app_home:{service.app_home}", idempotency_key=key)
+    submitted = await asyncio.to_thread(
+        service.submit_turn,
+        session_id=metadata["conversation_id"],
+        preset_id=metadata["preset_id"],
+        preset_revision=metadata["preset_revision"],
+        model_id=None,
+        text_blocks=("Reply READY.",),
+        command_origin="local.http",
+        authority_scope=f"app_home:{service.app_home}",
+        idempotency_key=key,
+    )
     claimed = await asyncio.to_thread(service.claim_next_turn, generation_id=worker._generation_id)
     if claimed is None or claimed.turn_id != submitted.turn.turn_id:
         raise RuntimeError("The restored fixture did not claim its sole offered turn.")
     await worker._execute_claim(claimed)
-    turn = await asyncio.to_thread(service.get_turn, session_id=metadata["conversation_id"], turn_id=claimed.turn_id)
+    turn = await asyncio.to_thread(
+        service.get_turn, session_id=metadata["conversation_id"], turn_id=claimed.turn_id
+    )
     if turn.state != "completed":
         raise RuntimeError("Fixed prompt did not complete: " + str(turn.reason_code))
     return turn

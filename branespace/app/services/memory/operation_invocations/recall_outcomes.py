@@ -136,10 +136,14 @@ def _revalidate_memory_recall_profile_lane(
         prepared_owner._participant_snapshot(participant)
     except Exception:
         return "unavailable"
+
     def inspect(session=None):
         outer_state = _inspect_outer_revalidation(
-            revalidate_outer_flow if session is None else
-            lambda: revalidate_outer_in_session(storage_session=session, transaction_scope=None)
+            revalidate_outer_flow
+            if session is None
+            else lambda: revalidate_outer_in_session(
+                storage_session=session, transaction_scope=None
+            )
         )
         if outer_state is _CurrentMemoryRecallState.DENIED:
             return _OUTER_AUTHORITY_DENIED
@@ -159,11 +163,14 @@ def _revalidate_memory_recall_profile_lane(
         if revalidate_outer_in_session is None:
             return inspect()
         runtime = mounted_runtime.loading_result_for_host(
-            app_home=app_home, source_roots=plugin_source_roots,
+            app_home=app_home,
+            source_roots=plugin_source_roots,
         )
         publication = runtime._publication_metadata
         with permission_read_session(
-            app_home, publication.storage_provider, expected_history=publication.history,
+            app_home,
+            publication.storage_provider,
+            expected_history=publication.history,
         ) as session:
             result = inspect(session)
         return result

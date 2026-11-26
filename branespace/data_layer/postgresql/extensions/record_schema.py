@@ -304,8 +304,10 @@ def record_schema_objects(layout, *, declarations):
     # globally unique names, so generated record tables use a table-derived one.
     for name in (identity_name, *tables):
         clock_name = name + "_c"
-        clock_sql = trigger_sql(name).as_string().replace(
-            '"' + TRIGGER_NAME + '"', identifier(clock_name), 1
+        clock_sql = (
+            trigger_sql(name)
+            .as_string()
+            .replace('"' + TRIGGER_NAME + '"', identifier(clock_name), 1)
         )
         objects.append(NativeRecordObject(clock_name, "trigger", clock_sql))
     return tuple(objects)

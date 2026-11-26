@@ -84,9 +84,15 @@ class AppRelevanceMessageNeighborhoodEndpoint:
             discovered = self._query.inspect_source(MESSAGE_SOURCE_PLUGIN_ID, storage=storage)
             revision, _ = source.messages.current_revision()
             watermark, _ = agent_session_corpus_revision_details(source.conversations)
-            presentation = self._query.presentation_coordinate(
-                MESSAGE_SOURCE_PLUGIN_ID, discovered=discovered, selected_storage=observation,
-            ) if discovered is not None and discovered.active_grant is not None else None
+            presentation = (
+                self._query.presentation_coordinate(
+                    MESSAGE_SOURCE_PLUGIN_ID,
+                    discovered=discovered,
+                    selected_storage=observation,
+                )
+                if discovered is not None and discovered.active_grant is not None
+                else None
+            )
         if discovered is None:
             raise SpatialSemanticNeighborhoodEndpointSourceUnavailable
         if discovered.resolution is None or discovered.resolution.sealed_route is None:
@@ -97,7 +103,8 @@ class AppRelevanceMessageNeighborhoodEndpoint:
         route = sealed.provider
         if presentation is None:
             presentation = self._query.presentation_coordinate(
-                MESSAGE_SOURCE_PLUGIN_ID, discovered=discovered,
+                MESSAGE_SOURCE_PLUGIN_ID,
+                discovered=discovered,
             )
         coordinate = SpatialSemanticProviderCoordinate(
             provider_id=route.provider_id,
@@ -115,8 +122,11 @@ class AppRelevanceMessageNeighborhoodEndpoint:
     def _message_facts_set(self, source, focus_session_id, claims):
         from branespace.app.services.relevance.persistence.query_reads import query_message_facts
 
-        ids = tuple(identity for claim in claims
-            for identity in (claim["target"]["brane_id"], claim["context_match"]["brane_id"]))
+        ids = tuple(
+            identity
+            for claim in claims
+            for identity in (claim["target"]["brane_id"], claim["context_match"]["brane_id"])
+        )
         return query_message_facts(source, focus_conversation_id=focus_session_id, message_ids=ids)
 
     def paged_query(
@@ -209,15 +219,23 @@ class AppRelevanceMessageNeighborhoodEndpoint:
             with self._storage.read() as storage:
                 source = storage.source
                 facts = self._message_facts(source, focus_session_id, claims)
-                messages = {} if facts is None else {value.message_id: value for value in facts.messages}
-                owned = set() if facts is None else {value.resource_id for value in facts.conversations}
+                messages = (
+                    {} if facts is None else {value.message_id: value for value in facts.messages}
+                )
+                owned = (
+                    set() if facts is None else {value.resource_id for value in facts.conversations}
+                )
                 selected = {}
                 for claim in claims:
                     for message_id, is_focus in (
-                        (claim["context_match"]["brane_id"], True), (claim["target"]["brane_id"], False)
+                        (claim["context_match"]["brane_id"], True),
+                        (claim["target"]["brane_id"], False),
                     ):
-                        message = (source.messages.get(message_id) if facts is None
-                                   else messages.get(message_id))
+                        message = (
+                            source.messages.get(message_id)
+                            if facts is None
+                            else messages.get(message_id)
+                        )
                         if (
                             message is None
                             or not message.eligible
@@ -232,8 +250,9 @@ class AppRelevanceMessageNeighborhoodEndpoint:
                 # Authorize the entire exact selector set before probing any
                 # body. The existing reader keeps native lifetime, byte limits,
                 # scalar overrides and large-body fallback inside this snapshot.
-                selectors = tuple((key, message.content_object_id)
-                                  for key, (message, _) in selected.items())
+                selectors = tuple(
+                    (key, message.content_object_id) for key, (message, _) in selected.items()
+                )
                 with source.message_content_batch(selectors) as bodies:
                     for message_id, (message, is_focus) in selected.items():
                         event = source.events.get_event_at_sequence(message.source_event_sequence)

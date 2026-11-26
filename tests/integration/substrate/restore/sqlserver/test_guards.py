@@ -39,7 +39,8 @@ class SQLServerAvailabilityGuardTests(SelectedSQLServerFixture):
                         identity, identity.history_id
                     )
                     observation = CurrentStorageObservation(
-                        history, session._expected_revision,
+                        history,
+                        session._expected_revision,
                         ProfilePreparationChangeCursor(
                             identity.store_id, history.history_id, 0, None, None, None
                         ),
@@ -48,22 +49,31 @@ class SQLServerAvailabilityGuardTests(SelectedSQLServerFixture):
                     return observation, "fixed facts"
 
                 expected = (
-                    nullcontext() if change is None else self.assertRaises(
-                        TransactionOutcomeUnknownError if change == "replace"
+                    nullcontext()
+                    if change is None
+                    else self.assertRaises(
+                        TransactionOutcomeUnknownError
+                        if change == "replace"
                         else TransactionScopeError
                     )
                 )
-                with expected, owner.observation_phase(
-                    acquire, lambda cursor, observed=observed: observed[0], writer=True
-                ) as (session, scope, facts):
+                with (
+                    expected,
+                    owner.observation_phase(
+                        acquire, lambda cursor, observed=observed: observed[0], writer=True
+                    ) as (session, scope, facts),
+                ):
                     phase = session.transactions._storage_phase
                     if change == "replace":
                         execute(session._connection, "ROLLBACK TRANSACTION")
                         execute(session._connection, "BEGIN TRANSACTION")
                     elif change == "rolled_back_write":
                         execute(session._connection, "SAVE TRANSACTION changed_phase")
-                        execute(session._connection, "UPDATE oauth_resource_use_global "
-                                "SET last_sequence=last_sequence WHERE singleton=1")
+                        execute(
+                            session._connection,
+                            "UPDATE oauth_resource_use_global "
+                            "SET last_sequence=last_sequence WHERE singleton=1",
+                        )
                         execute(session._connection, "ROLLBACK TRANSACTION changed_phase")
                     with patch.object(unit_of_work, "row", wraps=unit_of_work.row) as reads:
                         for _ in range(20):
@@ -93,9 +103,11 @@ class SQLServerAvailabilityGuardTests(SelectedSQLServerFixture):
         from branespace.data_layer.sqlserver.database.connection import open_connection
         from branespace.data_layer.sqlserver.runtime import privileges
 
-        with open_connection(self.runtime) as connection, (
-            patch.object(privileges, "_prepared_tables", side_effect=AssertionError)
-        ), patch.object(privileges, "rows", wraps=privileges.rows) as reads:
+        with (
+            open_connection(self.runtime) as connection,
+            patch.object(privileges, "_prepared_tables", side_effect=AssertionError),
+            patch.object(privileges, "rows", wraps=privileges.rows) as reads,
+        ):
             privileges.require_runtime_privileges(connection, self.runtime)
             self.assertEqual(reads.call_count, 1)
 
@@ -140,16 +152,23 @@ class SQLServerAvailabilityGuardTests(SelectedSQLServerFixture):
                     execute(connection, "SET XACT_ABORT " + mode)
                     execute(connection, "BEGIN TRANSACTION")
                     original = row(
-                        connection, "SELECT CURRENT_TRANSACTION_ID() AS transaction_id,@@TRANCOUNT AS nesting"
+                        connection,
+                        "SELECT CURRENT_TRANSACTION_ID() AS transaction_id,@@TRANCOUNT AS nesting",
                     )
                     with (
-                        patch.object(refresh_reads, "_control", wraps=refresh_reads._control) as control,
-                        self.assertRaises(TransactionError), refresh_reads._snapshot(manager),
+                        patch.object(
+                            refresh_reads, "_control", wraps=refresh_reads._control
+                        ) as control,
+                        self.assertRaises(TransactionError),
+                        refresh_reads._snapshot(manager),
                     ):
                         self.fail("Foreign transaction admitted a private read")
                     control.assert_called_once_with(connection, refresh_reads._BEGIN)
                     self.assertEqual(
-                        row(connection, "SELECT CURRENT_TRANSACTION_ID() AS transaction_id,@@TRANCOUNT AS nesting"),
+                        row(
+                            connection,
+                            "SELECT CURRENT_TRANSACTION_ID() AS transaction_id,@@TRANCOUNT AS nesting",
+                        ),
                         original,
                     )
                     self.assertTrue(manager._read_retired)
@@ -188,7 +207,8 @@ class SQLServerAvailabilityGuardTests(SelectedSQLServerFixture):
             manager = unit_of_work.SQLServerUnitOfWork(connection, readonly=True)
             with (
                 patch.object(refresh_reads, "_control", side_effect=lost_reply) as control,
-                self.assertRaises(TransactionScopeError), refresh_reads._snapshot(manager),
+                self.assertRaises(TransactionScopeError),
+                refresh_reads._snapshot(manager),
             ):
                 self.fail("Unconfirmed snapshot admitted its body")
             self.assertTrue(manager._uncertain)
@@ -281,8 +301,12 @@ class SQLServerAvailabilityGuardTests(SelectedSQLServerFixture):
     def test_empty_record_preparation_does_not_inspect_the_whole_schema(self):
         from branespace.data_layer.sqlserver.extensions import record_recovery
 
-        with self.storage.session(readonly=True) as session, session.read_snapshot(), patch.object(
-            record_recovery, "admitted_catalog", side_effect=AssertionError("unneeded catalog")
+        with (
+            self.storage.session(readonly=True) as session,
+            session.read_snapshot(),
+            patch.object(
+                record_recovery, "admitted_catalog", side_effect=AssertionError("unneeded catalog")
+            ),
         ):
             self.assertEqual(record_recovery.admitted_record_tables(session._connection), set())
 
@@ -420,7 +444,9 @@ class SQLServerAvailabilityGuardTests(SelectedSQLServerFixture):
         ):
             owner = unit_of_work.SQLServerUnitOfWork(runtime)
             with patch.object(
-                unit_of_work, "change_tracking_eligible", wraps=unit_of_work.change_tracking_eligible
+                unit_of_work,
+                "change_tracking_eligible",
+                wraps=unit_of_work.change_tracking_eligible,
             ) as audit:
                 for cycle in range(2):
                     with owner.observed_read_snapshot():
@@ -430,12 +456,14 @@ class SQLServerAvailabilityGuardTests(SelectedSQLServerFixture):
                         self.assertEqual(audit.call_count, cycle + 1)
                         with unit_of_work.SQLServerUnitOfWork(concurrent).transaction():
                             pass
-                        with self.assertRaises(CoreStorageUnavailable), _initialization_lock(
-                            operator, self.runtime.namespace
+                        with (
+                            self.assertRaises(CoreStorageUnavailable),
+                            _initialization_lock(operator, self.runtime.namespace),
                         ):
                             self.fail("Personal maintenance crossed the read phase")
-                        with self.assertRaises(CoreStorageUnavailable), session_lock(
-                            operator, self.runtime.namespace, "managed:barrier"
+                        with (
+                            self.assertRaises(CoreStorageUnavailable),
+                            session_lock(operator, self.runtime.namespace, "managed:barrier"),
                         ):
                             self.fail("Managed maintenance crossed the read phase")
                     with (

@@ -33,13 +33,16 @@ def inspect_managed_conversations(provider, request, *, namespace, dialect):
         session = _enter(owner, history)
         acquisition = ManagedNamespaceAcquisition(components, namespace, session, request)
         try:
-            with (namespace._fixed_admission(session, acquisition),
-                    session.transactions.transaction() as scope):
+            with (
+                namespace._fixed_admission(session, acquisition),
+                session.transactions.transaction() as scope,
+            ):
                 original = session.transactions.phase_checkpoint(scope)
                 namespace._fixed_validate_transaction(session, scope, acquisition)
                 _require_time(request)
-                membership = read_membership(components, session._connection,
-                    request.human.key, history)
+                membership = read_membership(
+                    components, session._connection, request.human.key, history
+                )
                 records = inspect_metadata(components, session, request, membership)
                 result = ManagedConversationInspection(membership, records)
                 session.transactions.require_phase_unchanged(scope, original)
@@ -85,7 +88,8 @@ def pin_managed_request(provider, request):
     if type(history) is not CoreHistoryAdmission:
         raise CoreStorageUnavailable("Managed inspection has no original captured history.")
     if (request.namespace.store_id, request.namespace.history_id) != (
-        history.identity.store_id, history.history_id
+        history.identity.store_id,
+        history.history_id,
     ):
         raise CoreStorageUnavailable("Managed inspection differs from its captured history.")
     request = detached(replace(request, expected_history=history))

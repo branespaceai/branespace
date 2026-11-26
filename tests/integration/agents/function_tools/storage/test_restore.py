@@ -34,9 +34,13 @@ class InvocationSetContract(SelectedJournalFixture):
                 self.next_proposal()
             seal = self.reserve()
             self.journal.mark_dispatch_started(seal)
-            records.append(self.journal.settle(
-                seal, observation=self.observation(success=True), result_bytes=19,
-            ))
+            records.append(
+                self.journal.settle(
+                    seal,
+                    observation=self.observation(success=True),
+                    result_bytes=19,
+                )
+            )
         return tuple(records)
 
     def test_single_invocation_set_reads_each_lifecycle_state(self):
@@ -48,12 +52,17 @@ class InvocationSetContract(SelectedJournalFixture):
                 self.journal.mark_dispatch_started(seal)
             if state == "settled":
                 expected = self.journal.settle(
-                    seal, observation=self.observation(success=True), result_bytes=19,
+                    seal,
+                    observation=self.observation(success=True),
+                    result_bytes=19,
                 )
             else:
                 expected = self.journal.inspect(seal)
             identity = expected.reservation.payload["invocation_id"]
-            with self.subTest(state=state), self.run_storage.read("fixture.singleton." + state) as phase:
+            with (
+                self.subTest(state=state),
+                self.run_storage.read("fixture.singleton." + state) as phase,
+            ):
                 store = phase.session.tool_invocations
                 self.assertEqual(store.get(identity), expected)
                 with meter.enabled(), meter.measure(state + ".set"):
@@ -61,11 +70,14 @@ class InvocationSetContract(SelectedJournalFixture):
                 with meter.enabled(), meter.measure(state + ".run"):
                     self.assertEqual(store.list_for_run(self.parents["run_id"]), (expected,))
             for operation in ("set", "run"):
-                calls = [call for call in meter.calls
-                         if call["window"] == state + "." + operation and call["method"] == "execute"
-                         and not call["driver_internal"]
-                         and any("tool_invocations/readback_set.py:" in site
-                                 for site in call["sites"])]
+                calls = [
+                    call
+                    for call in meter.calls
+                    if call["window"] == state + "." + operation
+                    and call["method"] == "execute"
+                    and not call["driver_internal"]
+                    and any("tool_invocations/readback_set.py:" in site for site in call["sites"])
+                ]
                 self.assertEqual(len(calls), 1)
         self.assertTrue(meter.report()["valid"])
 
@@ -89,11 +101,14 @@ class InvocationSetContract(SelectedJournalFixture):
         # Count real native execution under the shared set owner; boundary and
         # driver-internal guards remain visible without replacing reader pins.
         for window in ("set", "run"):
-            calls = [call for call in meter.calls
-                     if call["window"] == window and call["method"] == "execute"
-                     and not call["driver_internal"]
-                     and any("tool_invocations/readback_set.py:" in site
-                             for site in call["sites"])]
+            calls = [
+                call
+                for call in meter.calls
+                if call["window"] == window
+                and call["method"] == "execute"
+                and not call["driver_internal"]
+                and any("tool_invocations/readback_set.py:" in site for site in call["sites"])
+            ]
             self.assertEqual(len(calls), 1)
 
     def test_invocation_set_next_phase_rejects_duplicate_terminal_fact(self):
@@ -101,15 +116,28 @@ class InvocationSetContract(SelectedJournalFixture):
         ids = tuple(record.reservation.payload["invocation_id"] for record in expected)
         with self.run_storage.read("fixture.invocation_set.before") as phase:
             self.assertEqual(phase.session.tool_invocations.get_many(ids), expected)
-        with self.reopen().session() as writer, writer.transaction(), patch.object(
-            import_module(type(writer.events).__module__), "project_resource_event", return_value=None,
+        with (
+            self.reopen().session() as writer,
+            writer.transaction(),
+            patch.object(
+                import_module(type(writer.events).__module__),
+                "project_resource_event",
+                return_value=None,
+            ),
         ):
             event = writer.events.get_event(expected[1].settlement_event_id)
-            writer.events.append(event_type=event.event_type, source=event.source,
-                                 actor_id=event.actor_id, payload=event.payload)
+            writer.events.append(
+                event_type=event.event_type,
+                source=event.source,
+                actor_id=event.actor_id,
+                payload=event.payload,
+            )
         for method, argument in (("get_many", ids), ("list_for_run", self.parents["run_id"])):
-            with (self.subTest(method=method), self.run_storage.read("fixture.invocation_set.after") as phase,
-                  self.assertRaises(ToolInvocationPersistenceError)):
+            with (
+                self.subTest(method=method),
+                self.run_storage.read("fixture.invocation_set.after") as phase,
+                self.assertRaises(ToolInvocationPersistenceError),
+            ):
                 getattr(phase.session.tool_invocations, method)(argument)
 
     def test_invocation_set_substituted_reader_keeps_scalar_fallback(self):
@@ -132,31 +160,56 @@ class InvocationSetContract(SelectedJournalFixture):
         ids = tuple(record.reservation.payload["invocation_id"] for record in expected)
         with self.reopen().session() as writer, writer.transaction():
             dialect = type(writer.tool_invocations).__module__.split(".")[2]
-            bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else lambda name: f"%({name})s"
-            table = "[__core__].[relation_participants]" if dialect == "sqlserver" else "relation_participants"
-            statement = (f"UPDATE {table} SET target_id={bind('target')} "
-                         f"WHERE relation_id={bind('relation')} AND role='tool_move'")
+            bind = (
+                (lambda name: ":" + name)
+                if dialect in ("sqlite", "oracle")
+                else lambda name: f"%({name})s"
+            )
+            table = (
+                "[__core__].[relation_participants]"
+                if dialect == "sqlserver"
+                else "relation_participants"
+            )
+            statement = (
+                f"UPDATE {table} SET target_id={bind('target')} "
+                f"WHERE relation_id={bind('relation')} AND role='tool_move'"
+            )
             values = {"target": expected[2].move.id, "relation": ids[0]}
             if dialect in ("sqlite", "postgresql"):
                 writer._connection.execute(statement, values).close()
             else:
                 import_module(f"branespace.data_layer.{dialect}.database.statements").execute(
-                    writer._connection, statement, values,
+                    writer._connection,
+                    statement,
+                    values,
                 )
         for method, argument in (("get", ids[0]), ("get_many", ids)):
-            with (self.subTest(method=method), self.run_storage.read("fixture.invocation_set.foreign_move") as phase,
-                  self.assertRaises(ToolInvocationPersistenceError)):
+            with (
+                self.subTest(method=method),
+                self.run_storage.read("fixture.invocation_set.foreign_move") as phase,
+                self.assertRaises(ToolInvocationPersistenceError),
+            ):
                 getattr(phase.session.tool_invocations, method)(argument)
 
     def test_invocation_set_inventory_keeps_foreign_source_events(self):
         expected = self.complete_invocations()
         ids = tuple(record.reservation.payload["invocation_id"] for record in expected)
-        with self.reopen().session() as writer, writer.transaction(), patch.object(
-            import_module(type(writer.events).__module__), "project_resource_event", return_value=None,
+        with (
+            self.reopen().session() as writer,
+            writer.transaction(),
+            patch.object(
+                import_module(type(writer.events).__module__),
+                "project_resource_event",
+                return_value=None,
+            ),
         ):
             event = writer.events.get_event(expected[1].settlement_event_id)
-            writer.events.append(event_type=event.event_type, source="fixture.other.operation",
-                                 actor_id=event.actor_id, payload=event.payload)
+            writer.events.append(
+                event_type=event.event_type,
+                source="fixture.other.operation",
+                actor_id=event.actor_id,
+                payload=event.payload,
+            )
         with self.run_storage.read("fixture.invocation_set.foreign_source") as phase:
             self.assertEqual(phase.session.tool_invocations.get_many(ids), expected)
             with self.assertRaises(ToolInvocationPersistenceError):
@@ -168,7 +221,9 @@ class SQLiteInvocationSetTests(InvocationSetContract, unittest.TestCase):
     reopen = journal_fixture.SQLiteJournalTests.reopen
 
 
-@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required")
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
 class PostgreSQLInvocationSetTests(InvocationSetContract, unittest.TestCase):
     setUp = journal_fixture.PostgreSQLJournalTests.setUp
     reopen = journal_fixture.PostgreSQLJournalTests.reopen
@@ -185,15 +240,21 @@ class _NativeInvocationSetFixture:
         return self.native_fixture.provider()
 
 
-class OracleInvocationSetTests(_NativeInvocationSetFixture, InvocationSetContract, OracleRestoreFixture):
+class OracleInvocationSetTests(
+    _NativeInvocationSetFixture, InvocationSetContract, OracleRestoreFixture
+):
     fixture_type = OracleRestoreFixture
 
 
-class MySQLInvocationSetTests(_NativeInvocationSetFixture, InvocationSetContract, MySQLRestoreFixture):
+class MySQLInvocationSetTests(
+    _NativeInvocationSetFixture, InvocationSetContract, MySQLRestoreFixture
+):
     fixture_type = MySQLRestoreFixture
 
 
-class SQLServerInvocationSetTests(_NativeInvocationSetFixture, InvocationSetContract, SQLServerRestoreFixture):
+class SQLServerInvocationSetTests(
+    _NativeInvocationSetFixture, InvocationSetContract, SQLServerRestoreFixture
+):
     fixture_type = SQLServerRestoreFixture
 
 

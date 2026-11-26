@@ -107,12 +107,16 @@ class ToolOperationApprovalStoreTests(unittest.TestCase):
     def test_run_inventory_has_a_complete_run_index_after_approval_settlement(self):
         self.create()
         self.approve()
-        self.assertEqual(self.store.list_for_run(self.prepared.payload["run_id"])[0].payload["state"], "approved")
+        self.assertEqual(
+            self.store.list_for_run(self.prepared.payload["run_id"])[0].payload["state"], "approved"
+        )
         plan = self.connection.execute(
             "EXPLAIN QUERY PLAN SELECT approval_id FROM agent_tool_operation_approvals WHERE run_id=? LIMIT ?",
             (self.prepared.payload["run_id"], 33),
         ).fetchall()
-        self.assertTrue(any("SEARCH" in row[3] and "tool_approvals_run_lookup" in row[3] for row in plan))
+        self.assertTrue(
+            any("SEARCH" in row[3] and "tool_approvals_run_lookup" in row[3] for row in plan)
+        )
 
     def approve(self):
         candidate = self.prepared.transition(

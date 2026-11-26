@@ -34,8 +34,10 @@ def _registry_owner(provider, *, readonly, expected_history):
     from branespace.app.runtime.storage.managed_history import has_native_phase_reader
 
     if has_native_phase_reader(provider) and (
-        expected_history is not None or provider.expected_history is not None
-        or provider.expected_revision is not None or getattr(provider, "expected_identity", None) is not None
+        expected_history is not None
+        or provider.expected_history is not None
+        or provider.expected_revision is not None
+        or getattr(provider, "expected_identity", None) is not None
     ):
         # A deferred visit needs a captured identity. An unpinned provider's
         # ordinary session discovers it before the receipt operation.
@@ -59,16 +61,22 @@ def _with_registry[T](
     committed = False
     try:
         readonly = operation == "read"
-        with _registry_owner(storage_provider, readonly=readonly, expected_history=expected_history) as opened_owner:
+        with _registry_owner(
+            storage_provider, readonly=readonly, expected_history=expected_history
+        ) as opened_owner:
             owner, deferred = opened_owner
             if readonly:
-                with (owner.admitted_read() if deferred else owner.read_snapshot()) as opened:
+                with owner.admitted_read() if deferred else owner.read_snapshot() as opened:
                     session = opened[0] if deferred else owner
                     if expected_history is not None:
                         session.history.require_current(expected_history)
                     result = callback(session.idempotency)
             else:
-                if deferred and reservation_time is not None and hasattr(type(owner), "command_reservation"):
+                if (
+                    deferred
+                    and reservation_time is not None
+                    and hasattr(type(owner), "command_reservation")
+                ):
                     boundary = owner.command_reservation(reservation_time)
                 elif deferred and hasattr(type(owner), "admitted_transaction"):
                     boundary = owner.admitted_transaction()

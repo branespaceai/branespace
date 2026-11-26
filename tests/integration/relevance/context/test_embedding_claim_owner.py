@@ -21,7 +21,9 @@ from tests.integration.relevance.runtime.test_selected_worker import VECTOR
 
 class EmbeddingClaimOwnerTests(unittest.TestCase):
     worker = test_embedding_source_eligibility.EmbeddingSourceEligibilityTests.worker
-    mutate_and_prove = test_embedding_source_eligibility.EmbeddingSourceEligibilityTests.mutate_and_prove
+    mutate_and_prove = (
+        test_embedding_source_eligibility.EmbeddingSourceEligibilityTests.mutate_and_prove
+    )
 
     def test_one_complete_claim_matches_ordinary_effect_and_removes_sibling_acquisitions(self):
         results = {}
@@ -41,18 +43,31 @@ class EmbeddingClaimOwnerTests(unittest.TestCase):
                     _adopted.append(result is not None)
                     return result if _owned else None
 
-                def inspected(planner, resolver, record, prepared, request, storage, current,
-                              *, _validate=validate, _phases=phases):
+                def inspected(
+                    planner,
+                    resolver,
+                    record,
+                    prepared,
+                    request,
+                    storage,
+                    current,
+                    *,
+                    _validate=validate,
+                    _phases=phases,
+                ):
                     phase = storage.source.session.transactions._storage_phase
                     self.assertIsNotNone(storage.scope)
                     self.assertIs(phase.scope, storage.scope)
                     _phases.append(phase)
                     return _validate(planner, resolver, record, prepared, request, storage, current)
 
-                with (patch.object(ConnectionOwner, "lease", leased),
-                      patch.object(worker_protocol, "claim_inputs", selected),
-                      patch.object(embedding_handoff, "_require_claim_plan", inspected),
-                      meter.enabled(), meter.measure("selected.apply")):
+                with (
+                    patch.object(ConnectionOwner, "lease", leased),
+                    patch.object(worker_protocol, "claim_inputs", selected),
+                    patch.object(embedding_handoff, "_require_claim_plan", inspected),
+                    meter.enabled(),
+                    meter.measure("selected.apply"),
+                ):
                     attempt = service.run_once()
                 self.assertEqual(adopted, [True])
                 self.assertEqual(str(attempt.state), "applied", attempt)
@@ -65,7 +80,8 @@ class EmbeddingClaimOwnerTests(unittest.TestCase):
                 results[str(owned)] = {
                     "acquisitions": len(acquisitions),
                     "executes": report["windows"]["selected.apply"]["product"]["execute"],
-                    "effects": effects, "driver_calls": report,
+                    "effects": effects,
+                    "driver_calls": report,
                 }
         self.owner_probe = results
         self.assertEqual(results["False"]["effects"], results["True"]["effects"])
@@ -87,14 +103,18 @@ class EmbeddingClaimOwnerTests(unittest.TestCase):
                 inspected.append(True)
                 return validate(*args)
 
-            with (patch.object(_BoundEmbeddingOperation, "claim", before),
-                  patch.object(embedding_handoff, "_require_claim_plan", inspect)):
+            with (
+                patch.object(_BoundEmbeddingOperation, "claim", before),
+                patch.object(embedding_handoff, "_require_claim_plan", inspect),
+            ):
                 attempt = service.run_once()
             self.assertEqual(changed, [True])
             self.assertEqual(inspected, [True])
             self.assertEqual(str(attempt.state), "retry")
             self.assertFalse(case.call_log.exists())
-            self.assertEqual(case._embedding_facts(attempt.job_id), ((0, 0, 0), 0, ("reserved",), 0))
+            self.assertEqual(
+                case._embedding_facts(attempt.job_id), ((0, 0, 0), 0, ("reserved",), 0)
+            )
 
     def test_committed_equal_settings_change_back_before_claim_refuses(self):
         with self.worker() as (case, service, _):
@@ -106,9 +126,13 @@ class EmbeddingClaimOwnerTests(unittest.TestCase):
                 revisions.append(previous.revision)
                 for _ in range(2):
                     previous = replace_plugin_settings(
-                        home=case.home, plugin_source_roots=(case.catalog,), plugin_id=VECTOR,
-                        settings=case.settings.settings, expected_revision=previous.revision,
-                        command_origin="local.cli", storage_provider=case.storage,
+                        home=case.home,
+                        plugin_source_roots=(case.catalog,),
+                        plugin_id=VECTOR,
+                        settings=case.settings.settings,
+                        expected_revision=previous.revision,
+                        command_origin="local.cli",
+                        storage_provider=case.storage,
                     )
                     revisions.append(previous.revision)
                 with case.storage.session(readonly=True) as session, session.read_snapshot():
@@ -129,7 +153,9 @@ class EmbeddingClaimOwnerTests(unittest.TestCase):
             self.assertEqual(changed, [True])
             self.assertEqual(str(attempt.state), "retry")
             self.assertFalse(case.call_log.exists())
-            self.assertEqual(case._embedding_facts(attempt.job_id), ((0, 0, 0), 0, ("reserved",), 0))
+            self.assertEqual(
+                case._embedding_facts(attempt.job_id), ((0, 0, 0), 0, ("reserved",), 0)
+            )
 
     def test_new_source_count_retires_untouched_claim_before_ordinary_preparation(self):
         with self.worker() as (case, service, _):
@@ -144,18 +170,25 @@ class EmbeddingClaimOwnerTests(unittest.TestCase):
                 states.append((operation.inputs.inspect_claim is not None, operation.state, result))
                 if operation.state == "unprepared":
                     with case.storage.session(readonly=True) as session, session.read_snapshot():
-                        self.assertEqual(session.events.list_events_by_type(
-                            event_types=("kernel.model.embedding.started",),
-                        ), [])
+                        self.assertEqual(
+                            session.events.list_events_by_type(
+                                event_types=("kernel.model.embedding.started",),
+                            ),
+                            [],
+                        )
                 return result
 
             with patch.object(_BoundEmbeddingOperation, "claim", before):
                 attempt = service.run_once()
             self.assertEqual(added, [True])
-            self.assertEqual(states, [(True, "unprepared", "unavailable"), (False, "claimed", None)])
+            self.assertEqual(
+                states, [(True, "unprepared", "unavailable"), (False, "claimed", None)]
+            )
             self.assertEqual(str(attempt.state), "applied", attempt)
             self.assertEqual(case.call_log.read_text().splitlines(), ["called"])
-            self.assertEqual(case._embedding_facts(attempt.job_id), ((1, 1, 0), 1, ("completed",), 1))
+            self.assertEqual(
+                case._embedding_facts(attempt.job_id), ((1, 1, 0), 1, ("completed",), 1)
+            )
 
     def test_unconfirmed_empty_claim_cleanup_never_enters_ordinary_fallback(self):
         with self.worker() as (case, service, _):
@@ -184,16 +217,20 @@ class EmbeddingClaimOwnerTests(unittest.TestCase):
                 states.append((operation.state, operation.failure))
                 return result
 
-            with (patch.object(embedding_handoff, "_require_claim_plan", needs_callback),
-                  patch.object(type(case.storage), "phase_session", unconfirmed),
-                  patch.object(_BoundEmbeddingOperation, "claim", observe)):
+            with (
+                patch.object(embedding_handoff, "_require_claim_plan", needs_callback),
+                patch.object(type(case.storage), "phase_session", unconfirmed),
+                patch.object(_BoundEmbeddingOperation, "claim", observe),
+            ):
                 attempt = service.run_once()
             self.assertEqual(requested, [True])
             self.assertEqual(closed, [True])
             self.assertEqual(states, [("failed", "outcome_unknown")])
             self.assertEqual(str(attempt.state), "retry")
             self.assertFalse(case.call_log.exists())
-            self.assertEqual(case._embedding_facts(attempt.job_id), ((0, 0, 0), 0, ("reserved",), 0))
+            self.assertEqual(
+                case._embedding_facts(attempt.job_id), ((0, 0, 0), 0, ("reserved",), 0)
+            )
 
     def test_self_restoring_custom_lookup_keeps_the_whole_ordinary_path(self):
         with self.worker() as (case, service, _):
@@ -222,15 +259,19 @@ class EmbeddingClaimOwnerTests(unittest.TestCase):
                 adopted.append(result is not None)
                 return result
 
-            with (patch.object(planner_type, "__getattribute__", custom),
-                  patch.object(worker_protocol, "claim_inputs", selected)):
+            with (
+                patch.object(planner_type, "__getattribute__", custom),
+                patch.object(worker_protocol, "claim_inputs", selected),
+            ):
                 attempt = service.run_once()
             self.owner_probe = {"lookup_calls": calls, "adopted": adopted}
             self.assertTrue(calls)
             self.assertNotIn("writer", calls)
             self.assertEqual(adopted, [False])
             self.assertEqual(str(attempt.state), "applied", attempt)
-            self.assertEqual(case._embedding_facts(attempt.job_id), ((1, 1, 0), 1, ("completed",), 1))
+            self.assertEqual(
+                case._embedding_facts(attempt.job_id), ((1, 1, 0), 1, ("completed",), 1)
+            )
 
     def test_custom_mounted_scope_lookup_never_runs_in_claim(self):
         with self.worker() as (case, service, _):
@@ -258,11 +299,15 @@ class EmbeddingClaimOwnerTests(unittest.TestCase):
                 adopted.append(result is not None)
                 return result
 
-            with (patch.object(mounted_type, "__getattribute__", custom),
-                  patch.object(worker_protocol, "claim_inputs", selected)):
+            with (
+                patch.object(mounted_type, "__getattribute__", custom),
+                patch.object(worker_protocol, "claim_inputs", selected),
+            ):
                 attempt = service.run_once()
             self.assertTrue(calls)
             self.assertNotIn("writer", calls)
             self.assertEqual(adopted, [False])
             self.assertEqual(str(attempt.state), "applied", attempt)
-            self.assertEqual(case._embedding_facts(attempt.job_id), ((1, 1, 0), 1, ("completed",), 1))
+            self.assertEqual(
+                case._embedding_facts(attempt.job_id), ((1, 1, 0), 1, ("completed",), 1)
+            )

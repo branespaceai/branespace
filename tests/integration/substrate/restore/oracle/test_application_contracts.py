@@ -119,8 +119,12 @@ class OracleComputerOperationContractTests(
             first = reader._canonical_job_created_events(job_id=self.claim.job.id)
             self.assertEqual(len(first), 1)
             event = first[0]
-            session.events.append(event_type=event.event_type, actor_id=event.actor_id,
-                                  source=event.source, payload=event.payload)
+            session.events.append(
+                event_type=event.event_type,
+                actor_id=event.actor_id,
+                source=event.source,
+                payload=event.payload,
+            )
             self.assertEqual(len(reader._canonical_job_created_events(job_id=self.claim.job.id)), 2)
         with self.native.admin() as connection, connection.cursor() as cursor:
             cursor.execute(
@@ -131,9 +135,13 @@ class OracleComputerOperationContractTests(
                 prefix="SELECT /*+ INDEX(events events_job_identity) */%",
             )
             plan = cursor.fetchall()
-        self.assertTrue(any(operation == "INDEX" and options == "RANGE SCAN"
-                            and name == "EVENTS_JOB_IDENTITY"
-                            for operation, options, name in plan), plan)
+        self.assertTrue(
+            any(
+                operation == "INDEX" and options == "RANGE SCAN" and name == "EVENTS_JOB_IDENTITY"
+                for operation, options, name in plan
+            ),
+            plan,
+        )
         self.assertFalse(any("FULL" in (options or "") for _, options, _ in plan), plan)
 
     def test_bound_move_prefix_keeps_exact_limits_and_fresh_rows(self):
@@ -143,27 +151,41 @@ class OracleComputerOperationContractTests(
         from branespace.data_layer.transactions.query_parts import statement
         from branespace.kernel.domain.extensions.runtime import MoveState
 
-        request = SimpleNamespace(job_id=self.claim.job.id, run_id=self.claim.run.id,
-                                  delegation_id=self.claim.delegation.delegation_id)
+        request = SimpleNamespace(
+            job_id=self.claim.job.id,
+            run_id=self.claim.run.id,
+            delegation_id=self.claim.delegation.delegation_id,
+        )
         shapes = set()
         with self.storage.session() as session, session.transaction() as scope:
             for count in (1, 2, 3):
                 move = session.runtime_commands.create_move_in_current_transaction(
-                    scope=scope, run_id=request.run_id, move_type="fixture.prefix",
-                    payload={}, actor_id="fixture.prefix",
+                    scope=scope,
+                    run_id=request.run_id,
+                    move_type="fixture.prefix",
+                    payload={},
+                    actor_id="fixture.prefix",
                 )
                 for state in (MoveState.RUNNING, MoveState.COMPLETED):
                     session.runtime_commands.transition_move_in_current_transaction(
-                        scope=scope, move_id=move.id, state=state, actor_id="fixture.prefix",
+                        scope=scope,
+                        move_id=move.id,
+                        state=state,
+                        actor_id="fixture.prefix",
                     )
                 for limit in (1, 2, 3):
                     request.prefix_read_limit = limit
-                    sql, parameters = statement((_parts(request, "oracle")[-1],),
-                                                dialect="oracle", maximum_rows=limit)
+                    sql, parameters = statement(
+                        (_parts(request, "oracle")[-1],), dialect="oracle", maximum_rows=limit
+                    )
                     shapes.add(sql)
-                    rows = _read(session._connection, sql, parameters, dialect="oracle", bound=limit)
-                    self.assertEqual(sorted(row["record_position"] for row in rows),
-                                     list(range(1, min(count, limit) + 1)))
+                    rows = _read(
+                        session._connection, sql, parameters, dialect="oracle", bound=limit
+                    )
+                    self.assertEqual(
+                        sorted(row["record_position"] for row in rows),
+                        list(range(1, min(count, limit) + 1)),
+                    )
         self.assertEqual(len(shapes), 1)
 
 
@@ -200,17 +222,36 @@ class OraclePendingInputContractTests(PersonalPendingContract, SelectedOracleFix
                 "SELECT p.operation,p.options,p.object_name FROM v$sql s JOIN v$sql_plan p "
                 "ON p.sql_id=s.sql_id AND p.child_number=s.child_number "
                 "WHERE s.parsing_schema_name=:owner AND s.sql_text LIKE :prefix",
-                owner=self.operator.namespace, prefix="WITH candidates AS (%",
+                owner=self.operator.namespace,
+                prefix="WITH candidates AS (%",
             )
             plan = cursor.fetchall()
         indexes = {name for operation, _, name in plan if operation == "INDEX"}
-        self.assertTrue({"EVENTS_CORRELATION_SESSION_ID", "EVENTS_CORRELATION_INPUT_ID",
-                         "EVENTS_CORRELATION_ATTEMPT_ID"} <= indexes, plan)
-        self.assertFalse(any("FULL" in (options or "") and (
-                                 name == "EVENTS" or name in {
-                                     "EVENTS_CORRELATION_SESSION_ID", "EVENTS_CORRELATION_INPUT_ID",
-                                     "EVENTS_CORRELATION_ATTEMPT_ID"})
-                             for operation, options, name in plan), plan)
+        self.assertTrue(
+            {
+                "EVENTS_CORRELATION_SESSION_ID",
+                "EVENTS_CORRELATION_INPUT_ID",
+                "EVENTS_CORRELATION_ATTEMPT_ID",
+            }
+            <= indexes,
+            plan,
+        )
+        self.assertFalse(
+            any(
+                "FULL" in (options or "")
+                and (
+                    name == "EVENTS"
+                    or name
+                    in {
+                        "EVENTS_CORRELATION_SESSION_ID",
+                        "EVENTS_CORRELATION_INPUT_ID",
+                        "EVENTS_CORRELATION_ATTEMPT_ID",
+                    }
+                )
+                for operation, options, name in plan
+            ),
+            plan,
+        )
 
 
 class OracleCatalogJournalContractTests(SelectedCatalogJournalContract, SelectedOracleFixture):
@@ -229,23 +270,35 @@ class OracleCatalogJournalContractTests(SelectedCatalogJournalContract, Selected
     def test_saved_readiness_seeks_reservations_by_catalog_operation(self):
         self.prepare()
         observed, revision = self.observe()
-        self.assertEqual(self.read("saved_observation_with_readiness", revision),
-                         (observed, revision, observed))
+        self.assertEqual(
+            self.read("saved_observation_with_readiness", revision), (observed, revision, observed)
+        )
         with self.native.admin() as connection, connection.cursor() as cursor:
             cursor.execute(
                 "SELECT p.operation,p.options,p.object_name,p.object_alias FROM v$sql s JOIN v$sql_plan p "
                 "ON p.sql_id=s.sql_id AND p.child_number=s.child_number "
                 "WHERE s.parsing_schema_name=:owner "
                 "AND s.sql_text LIKE :prefix",
-                owner=self.operator.namespace, prefix="SELECT%later.sequence FROM events later%",
+                owner=self.operator.namespace,
+                prefix="SELECT%later.sequence FROM events later%",
             )
             plan = cursor.fetchall()
-        self.assertTrue(any(operation == "INDEX" and options == "RANGE SCAN"
-                            and name == "EVENTS_CATALOG_OPERATION_IDENTITY"
-                            for operation, options, name, _ in plan), plan)
-        self.assertFalse(any("FULL" in (options or "")
-                             and (alias or "").startswith('"RESERVED"@')
-                             for _, options, _, alias in plan), plan)
+        self.assertTrue(
+            any(
+                operation == "INDEX"
+                and options == "RANGE SCAN"
+                and name == "EVENTS_CATALOG_OPERATION_IDENTITY"
+                for operation, options, name, _ in plan
+            ),
+            plan,
+        )
+        self.assertFalse(
+            any(
+                "FULL" in (options or "") and (alias or "").startswith('"RESERVED"@')
+                for _, options, _, alias in plan
+            ),
+            plan,
+        )
 
     def test_foreign_and_late_participant_changes_cannot_escape_the_envelope(self):
         from dataclasses import replace
@@ -264,13 +317,20 @@ class OracleCatalogJournalContractTests(SelectedCatalogJournalContract, Selected
                 "SELECT p.operation,p.options,p.object_name FROM v$sql s JOIN v$sql_plan p "
                 "ON p.sql_id=s.sql_id AND p.child_number=s.child_number "
                 "WHERE s.parsing_schema_name=:owner AND s.sql_text LIKE :prefix",
-                owner=self.operator.namespace, prefix="WITH cg_history AS%",
+                owner=self.operator.namespace,
+                prefix="WITH cg_history AS%",
             )
             plan = cursor.fetchall()
         self.assertTrue(plan)
-        self.assertFalse(any(operation == "TABLE ACCESS" and options == "FULL"
-                             and name in {"BRANES", "EVENTS", "RELATIONS", "RELATION_PARTICIPANTS"}
-                             for operation, options, name in plan), plan)
+        self.assertFalse(
+            any(
+                operation == "TABLE ACCESS"
+                and options == "FULL"
+                and name in {"BRANES", "EVENTS", "RELATIONS", "RELATION_PARTICIPANTS"}
+                for operation, options, name in plan
+            ),
+            plan,
+        )
 
     def raw(self, statement, parameters):
         with self.reopen().session() as session, session.transaction():
@@ -853,12 +913,22 @@ class OracleManagedMetadataInspectionTests(ManagedMetadataInspectionContract, Or
 
         def observed(connection, values, clobs):
             if isinstance(values, dict) and any(key in values for key in ("wanted", "excluded")):
-                bindings.append((tuple(len(values[key].encode("utf-8")) for key in
-                    ("wanted", "excluded") if key in values), clobs))
+                bindings.append(
+                    (
+                        tuple(
+                            len(values[key].encode("utf-8"))
+                            for key in ("wanted", "excluded")
+                            if key in values
+                        ),
+                        clobs,
+                    )
+                )
             return parameters(connection, values, clobs)
 
-        with (patch.object(statements, "_read_parameters", observed),
-                patch.object(oracledb, "connect", wraps=oracledb.connect) as opened):
+        with (
+            patch.object(statements, "_read_parameters", observed),
+            patch.object(oracledb, "connect", wraps=oracledb.connect) as opened,
+        ):
             self.assertEqual(self.inspect(request), expected)
             self.assertEqual(self.inspect(request), expected)
         self.assertEqual(len(bindings), 4)

@@ -86,8 +86,12 @@ def compose(work, metadata, *, mounted=None, catalog=None, queued=False):
             presenter_session_id=presenter.presenter_session_id,
         )
         profiles = AppFunctionToolPresetEndpoint(
-            storage_provider=provider, app_home=home, plugin_source_roots=roots,
-            mounted_runtime=mounted, presenter_registry=registry, shell_origin=origin,
+            storage_provider=provider,
+            app_home=home,
+            plugin_source_roots=roots,
+            mounted_runtime=mounted,
+            presenter_registry=registry,
+            shell_origin=origin,
         )
         stack.callback(profiles.close)
         if catalog is None:
@@ -98,9 +102,14 @@ def compose(work, metadata, *, mounted=None, catalog=None, queued=False):
 
             catalog._vault = fixture_vault(work)
         service = AgentSessionService(
-            app_home=home, plugin_source_roots=roots, storage_provider=provider,
-            execution_storage=(personal_execution_storage_from_selection(runtime._owned_storage)
-                               if queued else None),
+            app_home=home,
+            plugin_source_roots=roots,
+            storage_provider=provider,
+            execution_storage=(
+                personal_execution_storage_from_selection(runtime._owned_storage)
+                if queued
+                else None
+            ),
         )
         stack.callback(service.close)
         command = AppAgentRunCommand(
@@ -144,8 +153,14 @@ def compose(work, metadata, *, mounted=None, catalog=None, queued=False):
         if queued:
             from .queued import QueuedWorkers
 
-            lifecycle = QueuedWorkers(provider=provider, home=home, sessions=sessions,
-                                      tools=tools, routing=routing, worker=worker)
+            lifecycle = QueuedWorkers(
+                provider=provider,
+                home=home,
+                sessions=sessions,
+                tools=tools,
+                routing=routing,
+                worker=worker,
+            )
         routes = replace(
             services(profiles, verifier=FakeAuthorityVerifier(authority_scope=scope)),
             remote_tool_endpoint=profiles.remote_tools,
@@ -277,7 +292,9 @@ def execute(fixture, metadata, *, scenario, timer=None, prompt_ordinal=0, approv
         else:
             deadline = monotonic() + 90
             while fixture.service.get_turn(session_id=session_id, turn_id=turn_id).state in {
-                "queued", "running", "waiting",
+                "queued",
+                "running",
+                "waiting",
             }:
                 if monotonic() >= deadline:
                     raise RuntimeError("Synthetic queued Basic turn did not settle.")
@@ -295,12 +312,17 @@ def execute(fixture, metadata, *, scenario, timer=None, prompt_ordinal=0, approv
             if current["state"] not in ("preparing", "running"):
                 break
             if scenario == "routed_mcp" and current.get("tool_presenter_ready") and not approved:
+
                 def before_decision():
                     if approval_delay:
-                        requested = (None if timer is None else
-                                     timer._marks.get("approval_requested"))
-                        delay = approval_delay if requested is None else (
-                            approval_delay - (timer._clock() - requested) / 1e9)
+                        requested = (
+                            None if timer is None else timer._marks.get("approval_requested")
+                        )
+                        delay = (
+                            approval_delay
+                            if requested is None
+                            else (approval_delay - (timer._clock() - requested) / 1e9)
+                        )
                         if delay > 0:
                             sleep(delay)
                     if timer is not None:

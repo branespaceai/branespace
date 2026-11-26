@@ -529,10 +529,13 @@ class SelectedResponseConstructionContract(SelectedStandardAgentFixture):
             child = custody._composition.model.child
             with provider.session() as writer:
                 result = ScopedPermissionGrantService(
-                    grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+                    grants=writer.scoped_permissions,
+                    events=writer.events,
+                    transactions=writer,
                 ).revoke(
                     caller_plugin_id=child.caller_activation.plugin_id,
-                    capability_name="model.infer", risk_class=RiskClass.HIGH,
+                    capability_name="model.infer",
+                    risk_class=RiskClass.HIGH,
                     authority_scope_schema_id=child.authority_scope.schema_id,
                     authority_scope_digest=child.authority_scope.digest,
                     actor_id="fixture.operator",
@@ -550,7 +553,8 @@ class SelectedResponseConstructionContract(SelectedStandardAgentFixture):
             self.assertIs(challenge.state, SequentialRunSupervisedChallengeState.INVALIDATED)
             self.assertEqual(storage.runtime.list_jobs(), ())
             self.assertEqual(
-                storage.events.list_events_by_type(event_types=("kernel.run.created",)), (),
+                storage.events.list_events_by_type(event_types=("kernel.run.created",)),
+                (),
             )
 
     def test_unrelated_durable_write_during_initial_resolver_does_not_reject_run(self):
@@ -559,7 +563,9 @@ class SelectedResponseConstructionContract(SelectedStandardAgentFixture):
         def write_unrelated(_custody, provider):
             with provider.session() as writer, writer.transaction() as scope:
                 writer.runtime_commands.create_job_in_current_transaction(
-                    scope=scope, job_type="fixture.unrelated", payload={},
+                    scope=scope,
+                    job_type="fixture.unrelated",
+                    payload={},
                     actor_id="fixture.operator",
                 )
 
@@ -577,10 +583,12 @@ class SelectedResponseConstructionContract(SelectedStandardAgentFixture):
         def disable_resource(custody, provider):
             composition = custody._composition
             disable_plugin(
-                home=composition.app_home, storage_provider=provider,
+                home=composition.app_home,
+                storage_provider=provider,
                 plugin_source_roots=composition.source_roots,
                 plugin_id=composition.binding.computer_binding["provider_plugin_id"],
-                command_origin="local.cli", actor_id="fixture.operator",
+                command_origin="local.cli",
+                actor_id="fixture.operator",
             )
 
         with _initial_resolver_callback(self, disable_resource):
@@ -621,7 +629,9 @@ class SelectedResponseConstructionContract(SelectedStandardAgentFixture):
         client, payload, model, headers, packet = self.approve_response()
         with (
             _observe_without_held_phase(self),
-            patch.object(worker_module, "_seal_launch", side_effect=ValueError("synthetic failure")),
+            patch.object(
+                worker_module, "_seal_launch", side_effect=ValueError("synthetic failure")
+            ),
         ):
             response = self.start_response(client, payload, headers)
         self.assertEqual(response.status_code, 200)
@@ -676,13 +686,16 @@ class SelectedResponseConstructionContract(SelectedStandardAgentFixture):
 @contextmanager
 def _initial_resolver_callback(case, callback):
     inspect = SequentialRunResponseConstructionInitialCurrentnessCustody.inspect_before_consumption
-    prepare = SequentialRunResponseConstructionInitialCurrentnessCustody.prepare_computer_for_consumption
+    prepare = (
+        SequentialRunResponseConstructionInitialCurrentnessCustody.prepare_computer_for_consumption
+    )
     resolve = ComputerResourceResolverReference.resolve
     invoked = []
 
     def inspect_boundary(custody, **arguments):
         with patch.object(
-            ComputerResourceResolverReference, "resolve",
+            ComputerResourceResolverReference,
+            "resolve",
             side_effect=AssertionError("Resource resolver entered an initialization writer"),
         ):
             return inspect(custody, **arguments)
@@ -704,10 +717,16 @@ def _initial_resolver_callback(case, callback):
             return prepare(custody, **arguments)
 
     with (
-        patch.object(SequentialRunResponseConstructionInitialCurrentnessCustody,
-                     "inspect_before_consumption", inspect_boundary),
-        patch.object(SequentialRunResponseConstructionInitialCurrentnessCustody,
-                     "prepare_computer_for_consumption", prepare_boundary),
+        patch.object(
+            SequentialRunResponseConstructionInitialCurrentnessCustody,
+            "inspect_before_consumption",
+            inspect_boundary,
+        ),
+        patch.object(
+            SequentialRunResponseConstructionInitialCurrentnessCustody,
+            "prepare_computer_for_consumption",
+            prepare_boundary,
+        ),
     ):
         yield
     case.assertEqual(invoked, [True])

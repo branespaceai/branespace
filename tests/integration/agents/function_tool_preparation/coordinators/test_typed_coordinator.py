@@ -63,12 +63,21 @@ def local_authority_setup(owner):
 class TypedFunctionToolCoordinatorTests(unittest.TestCase):
     def setUp(self, *, public_submission=True, context_limit=4000):
         with (
-            patch.object(authority_fixture.RemoteFunctionToolAuthorityTests, "setUp", local_authority_setup),
-            patch.object(options_fixture, "_install",
-                         with_context_install(options_fixture._install, expand_tool_result=False,
-                                              context_limit=context_limit)),
-            patch.object(profile_fixture.FunctionToolProfilePreparationTests, "harness",
-                         with_context_profile(profile_fixture.FunctionToolProfilePreparationTests.harness)),
+            patch.object(
+                authority_fixture.RemoteFunctionToolAuthorityTests, "setUp", local_authority_setup
+            ),
+            patch.object(
+                options_fixture,
+                "_install",
+                with_context_install(
+                    options_fixture._install, expand_tool_result=False, context_limit=context_limit
+                ),
+            ),
+            patch.object(
+                profile_fixture.FunctionToolProfilePreparationTests,
+                "harness",
+                with_context_profile(profile_fixture.FunctionToolProfilePreparationTests.harness),
+            ),
         ):
             coordinator.FunctionToolCoordinatorTests.setUp(
                 self, public_submission=public_submission

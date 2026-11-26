@@ -230,9 +230,7 @@ class SQLiteAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
             read_ceremony_state,
         )
 
-        return read_ceremony_state(
-            self, authorization_id, repair=repair, prefetch=prefetch_graph
-        )
+        return read_ceremony_state(self, authorization_id, repair=repair, prefetch=prefetch_graph)
 
     def _ordinary_reader(self, *, _history=False):
         return _ordinary_journal(self, _history=_history)
@@ -249,9 +247,13 @@ class SQLiteAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
 
     @contextmanager
     def _snapshot(self):
-        with self._boundary(), (
-            nullcontext() if self._db.in_transaction else
-            sqlite_read_snapshot(self._db, transactions=self._transactions)
+        with (
+            self._boundary(),
+            (
+                nullcontext()
+                if self._db.in_transaction
+                else sqlite_read_snapshot(self._db, transactions=self._transactions)
+            ),
         ):
             yield
 

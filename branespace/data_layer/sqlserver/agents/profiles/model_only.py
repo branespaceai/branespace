@@ -163,9 +163,7 @@ class SQLServerAgentRunCompositionPresetStore:
         with self._snapshot():
             value = row(
                 self._connection,
-                (
-                    _LATEST_PRESET_EVENT
-                ),
+                (_LATEST_PRESET_EVENT),
                 _KINDS | {"preset_id": validate_preset_id(preset_id)},
             )
             return None if value is None else _event(value)

@@ -302,9 +302,13 @@ class SQLiteManagedPendingInputStore:
         if len(rows) > MAX_PENDING_INPUTS:
             raise PendingInputConflict("Managed queue exceeds its bounded capacity.")
         facts = tuple(self.inspect(session_id, row["input_id"], scope=scope) for row in rows)
-        if any(fact is None or fact.input.record.state not in ACTIVE_INPUT_STATES for fact in facts):
+        if any(
+            fact is None or fact.input.record.state not in ACTIVE_INPUT_STATES for fact in facts
+        ):
             raise PendingInputConflict("Managed queue active projection is inconsistent.")
-        return tuple(sorted(facts, key=lambda fact: (fact.input.record.position, fact.input.record.input_id)))
+        return tuple(
+            sorted(facts, key=lambda fact: (fact.input.record.position, fact.input.record.input_id))
+        )
 
     def control(self, session_id, *, scope):
         self._require(scope)

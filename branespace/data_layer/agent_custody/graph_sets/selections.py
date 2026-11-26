@@ -30,11 +30,27 @@ _EVENT = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", 
 _FIELDS = {
     "lineage": tuple(f"{alias}_{field}" for alias in ("e", "p") for field in _EVENT),
     "brane": ("id", "brane_type", "source_event_id", "created_at"),
-    "relation": ("id", "relation_type", "source_event_id", "created_at", "weight", "schema_version"),
+    "relation": (
+        "id",
+        "relation_type",
+        "source_event_id",
+        "created_at",
+        "weight",
+        "schema_version",
+    ),
     "participant": ("relation_id", "position", "role", "target_type", "target_id"),
-    "adjacency": ("anchor_target_type", "anchor_target_id", "relation_type", "source_event_sequence",
-                  "relation_id", "peer_role", "peer_target_type", "peer_target_id",
-                  "relation_created_at", "source_event_id"),
+    "adjacency": (
+        "anchor_target_type",
+        "anchor_target_id",
+        "relation_type",
+        "source_event_sequence",
+        "relation_id",
+        "peer_role",
+        "peer_target_type",
+        "peer_target_id",
+        "relation_created_at",
+        "source_event_id",
+    ),
 }
 
 
@@ -55,19 +71,30 @@ def _lineage_query(identity, dialect):
     else:
         event = import_module(f"branespace.data_layer.{dialect}.substrate.events")._event
         if dialect == "postgresql":
-            match = "(e.payload_json::jsonb->>'selection_id') COLLATE \"C\"=" + _bind(dialect, "cs_identity")
+            match = "(e.payload_json::jsonb->>'selection_id') COLLATE \"C\"=" + _bind(
+                dialect, "cs_identity"
+            )
             parent = "(e.payload_json::jsonb->'record'->>'connection_event_id') COLLATE \"C\""
         else:
             native = import_module(f"branespace.data_layer.{dialect}.database.event_queries")
-            match = native.identity_match("selection_id", "cs_identity").replace("payload_json", "e.payload_json")
-            parent = native.identity_key("record.connection_event_id").replace("payload_json", "e.payload_json")
+            match = native.identity_match("selection_id", "cs_identity").replace(
+                "payload_json", "e.payload_json"
+            )
+            parent = native.identity_key("record.connection_event_id").replace(
+                "payload_json", "e.payload_json"
+            )
     fields = [f"{alias}.{field} AS {alias}_{field}" for alias in ("e", "p") for field in _EVENT]
     events = _table(dialect, "events")
-    query = (f"SELECT {','.join(fields)} FROM {events} e LEFT JOIN {events} p ON p.id={parent} "
-             f"WHERE e.event_type IN ({_bind(dialect, 'cs_selected')},{_bind(dialect, 'cs_cleared')}) "
-             f"AND ({match})")
-    parameters = {"cs_identity": identity, "cs_selected": REMOTE_CLIENT_SELECTION_EVENTS[0],
-                  "cs_cleared": REMOTE_CLIENT_SELECTION_EVENTS[1]}
+    query = (
+        f"SELECT {','.join(fields)} FROM {events} e LEFT JOIN {events} p ON p.id={parent} "
+        f"WHERE e.event_type IN ({_bind(dialect, 'cs_selected')},{_bind(dialect, 'cs_cleared')}) "
+        f"AND ({match})"
+    )
+    parameters = {
+        "cs_identity": identity,
+        "cs_selected": REMOTE_CLIENT_SELECTION_EVENTS[0],
+        "cs_cleared": REMOTE_CLIENT_SELECTION_EVENTS[1],
+    }
     return query, parameters, event
 
 
@@ -76,17 +103,22 @@ def _selection_query(identity, dialect, *, catalog_parts=None):
         return _bind(dialect, name)
 
     lineage, parameters, event = _lineage_query(identity, dialect)
-    participants, relations, branes = (_table(dialect, name) for name in (
-        "relation_participants", "relations", "branes",
-    ))
+    participants, relations, branes = (
+        _table(dialect, name)
+        for name in (
+            "relation_participants",
+            "relations",
+            "branes",
+        )
+    )
     queries = {
         "lineage": lineage,
         "brane": f"SELECT * FROM {branes} WHERE id={bind('cs_identity')}",
         # A valid expected relation necessarily participates in this complete
         # anchor set. If it does not, the unchanged validator rejects absence.
         "relation": f"SELECT * FROM {relations} WHERE id IN "
-                    f"(SELECT relation_id FROM {participants} WHERE target_type='brane' "
-                    f"AND target_id={bind('cs_identity')})",
+        f"(SELECT relation_id FROM {participants} WHERE target_type='brane' "
+        f"AND target_id={bind('cs_identity')})",
         "participant": f"SELECT * FROM {participants} WHERE relation_id IN (SELECT id FROM cs_relation)",
     }
     if dialect == "sqlite":
@@ -110,9 +142,14 @@ def _selection_query(identity, dialect, *, catalog_parts=None):
         fields = {**_FIELDS, "catalog": catalog_fields}
     for kind, query in queries.items():
         name, alias = "cs_" + kind, "v_" + kind
-        key = "e_id" if kind == "lineage" else (
-            "relation_id" if kind in ("participant", "adjacency") else "id")
-        position = {"lineage": "e_sequence", "participant": "position", "adjacency": "ordinal"}.get(kind, "0")
+        key = (
+            "e_id"
+            if kind == "lineage"
+            else ("relation_id" if kind in ("participant", "adjacency") else "id")
+        )
+        position = {"lineage": "e_sequence", "participant": "position", "adjacency": "ordinal"}.get(
+            kind, "0"
+        )
         ctes.append(name + " AS (" + query + ")")
         keys = f"SELECT '{name}' AS record_role,{key} AS record_key,{position} AS record_position FROM {name}"
         selected = {name + "_" + field: alias + "." + field for field in fields[kind]}
@@ -130,9 +167,13 @@ def _selection_query(identity, dialect, *, catalog_parts=None):
             key = "e_id" if kind == "lineage" else "relation_id" if kind == "participant" else "id"
             position = {"lineage": "v.e_sequence", "participant": "v.position"}.get(kind, "0")
             selected = {name + "_" + field: "v." + field for field in fields[kind]}
-            projection = ",".join(selected.get(column, "NULL") + " AS " + column for column in columns)
-            branches.append(f"SELECT '{name}' AS record_role,v.{key} AS record_key,"
-                            f"{position} AS record_position," + projection + " FROM " + name + " v")
+            projection = ",".join(
+                selected.get(column, "NULL") + " AS " + column for column in columns
+            )
+            branches.append(
+                f"SELECT '{name}' AS record_role,v.{key} AS record_key,"
+                f"{position} AS record_position," + projection + " FROM " + name + " v"
+            )
         result = "SELECT * FROM (" + " UNION ALL ".join(branches) + ") cs_rows"
     elif dialect in ("oracle", "sqlserver"):
         # Independent owner branches avoid expanding native CLOB join plans.
@@ -141,16 +182,33 @@ def _selection_query(identity, dialect, *, catalog_parts=None):
             name = f"cs_keys_{index}"
             ctes.append(name + " AS (" + keys + ")")
             fields = ",".join(selected.get(column, "NULL") + " AS " + column for column in columns)
-            branches.append("SELECT k.record_role,k.record_key,k.record_position," + fields +
-                            " FROM " + name + " k " + join)
+            branches.append(
+                "SELECT k.record_role,k.record_key,k.record_position,"
+                + fields
+                + " FROM "
+                + name
+                + " k "
+                + join
+            )
         result = "SELECT * FROM (" + " UNION ALL ".join(branches) + ") cs_rows"
     else:
         ctes.append("cs_keys AS (" + " UNION ALL ".join(keys for keys, _, _ in owners) + ")")
-        result = "SELECT k.record_role,k.record_key,k.record_position," + ",".join(
-            expression + " AS " + name for _, selected, _ in owners for name, expression in selected.items()
-        ) + " FROM cs_keys k " + " ".join(join for _, _, join in owners)
+        result = (
+            "SELECT k.record_role,k.record_key,k.record_position,"
+            + ",".join(
+                expression + " AS " + name
+                for _, selected, _ in owners
+                for name, expression in selected.items()
+            )
+            + " FROM cs_keys k "
+            + " ".join(join for _, _, join in owners)
+        )
     # History is streamed in canonical order, without a row cap or N+1 fallback.
-    return "WITH " + ",".join(ctes) + " " + result + " ORDER BY record_role,record_position", parameters, event
+    return (
+        "WITH " + ",".join(ctes) + " " + result + " ORDER BY record_role,record_position",
+        parameters,
+        event,
+    )
 
 
 def _decode_graph(groups, current):
@@ -160,25 +218,42 @@ def _decode_graph(groups, current):
     members, records = {}, {}
     for row in sorted(groups["participant"], key=lambda row: row["position"]):
         members.setdefault(row["relation_id"], []).append(
-            RelationParticipant(**{key: value for key, value in row.items() if key != "relation_id"}),
+            RelationParticipant(
+                **{key: value for key, value in row.items() if key != "relation_id"}
+            ),
         )
     for row in groups["relation"]:
         records[row["id"]] = Relation(**row, participants=tuple(members.get(row["id"], ())))
-    related = tuple(sorted((record for record in records.values() if any(
-        member.target_type == "brane" and member.target_id == identity for member in record.participants
-    )), key=lambda record: (record.created_at, record.id)))
+    related = tuple(
+        sorted(
+            (
+                record
+                for record in records.values()
+                if any(
+                    member.target_type == "brane" and member.target_id == identity
+                    for member in record.participants
+                )
+            ),
+            key=lambda record: (record.created_at, record.id),
+        )
+    )
     brane = None if not groups["brane"] else Brane(**groups["brane"][0])
     return brane, related, records.get(relation_id)
 
 
 def read_selection_snapshot(store, identity, *, dialect, implementations):
-    if not native_readers_match((store, store._events, store._branes, store._relations),
-                                implementations, store._connection):
+    if not native_readers_match(
+        (store, store._events, store._branes, store._relations), implementations, store._connection
+    ):
         return NotImplemented
     query, parameters, event = _selection_query(identity, dialect)
-    reader = (store._connection.execute(query, parameters) if dialect in ("sqlite", "postgresql") else
-              import_module(f"branespace.data_layer.{dialect}.database.statements").iter_rows(
-                  store._connection, query, parameters))
+    reader = (
+        store._connection.execute(query, parameters)
+        if dialect in ("sqlite", "postgresql")
+        else import_module(f"branespace.data_layer.{dialect}.database.statements").iter_rows(
+            store._connection, query, parameters
+        )
+    )
     with closing(reader):
         return _decode_selection_rows(store, identity, reader, dialect=dialect, event=event)
 
@@ -194,15 +269,24 @@ def _decode_selection_rows(store, identity, reader, *, dialect, event):
             groups[kind].append(value)
             continue
         item = event({field: value[f"e_{field}"] for field in _EVENT})
-        if (item.source, item.actor_id) != (REMOTE_CLIENT_SELECTION_EVENT_SOURCE, "local.node.operator"):
+        if (item.source, item.actor_id) != (
+            REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
+            "local.node.operator",
+        ):
             raise ValueError("remote_client_selection_source_invalid")
         current = replay_remote_client_selection(
-            current, item.event_type, parse_bounded_json(value["e_payload_json"], maximum_bytes=65_536),
+            current,
+            item.event_type,
+            parse_bounded_json(value["e_payload_json"], maximum_bytes=65_536),
         )
         if current.payload["selection_id"] != identity:
             raise ValueError("remote_client_selection_identity_invalid")
-        parent = None if value["p_id"] is None else event(
-            {field: value[f"p_{field}"] for field in _EVENT},
+        parent = (
+            None
+            if value["p_id"] is None
+            else event(
+                {field: value[f"p_{field}"] for field in _EVENT},
+            )
         )
         store._require_connection_event(current, before_sequence=item.sequence, event=parent)
         if first is None:
@@ -215,11 +299,21 @@ def _decode_selection_rows(store, identity, reader, *, dialect, event):
         return None
     brane, related, relation = _decode_graph(groups, current)
     store._require_brane(brane, first)
-    adjacency = (tuple(tuple(row[field] for field in _FIELDS["adjacency"])
-                       for row in groups["adjacency"] if row["relation_id"] == current.relation_id)
-                 if dialect == "sqlite" else None)
-    store._require_relation(current, relation_event.id, _graph=(related, relation, relation_event),
-                            **({"_adjacency": adjacency} if dialect == "sqlite" else {}))
+    adjacency = (
+        tuple(
+            tuple(row[field] for field in _FIELDS["adjacency"])
+            for row in groups["adjacency"]
+            if row["relation_id"] == current.relation_id
+        )
+        if dialect == "sqlite"
+        else None
+    )
+    store._require_relation(
+        current,
+        relation_event.id,
+        _graph=(related, relation, relation_event),
+        **({"_adjacency": adjacency} if dialect == "sqlite" else {}),
+    )
     return current
 
 
@@ -247,12 +341,17 @@ def read_agent_jobs(connection, *, job_type, invocation_id, limit, offset, diale
     query = (
         "SELECT j.* FROM (SELECT DISTINCT job_id FROM agent_job_invocations WHERE "
         + _equal("invocation_id", bind("invocation_id"), dialect)
-        + " OR invocation_id='?') wanted " + join + " jobs j ON j.id=wanted.job_id WHERE "
-        + kind_match + " ORDER BY j.created_at,j.id"
+        + " OR invocation_id='?') wanted "
+        + join
+        + " jobs j ON j.id=wanted.job_id WHERE "
+        + kind_match
+        + " ORDER BY j.created_at,j.id"
     )
-    query += (" OFFSET " + bind("page_offset") + " ROWS FETCH NEXT " + bind("page_limit") + " ROWS ONLY"
-              if dialect in ("oracle", "sqlserver") else
-              " LIMIT " + bind("page_limit") + " OFFSET " + bind("page_offset"))
+    query += (
+        " OFFSET " + bind("page_offset") + " ROWS FETCH NEXT " + bind("page_limit") + " ROWS ONLY"
+        if dialect in ("oracle", "sqlserver")
+        else " LIMIT " + bind("page_limit") + " OFFSET " + bind("page_offset")
+    )
     records = _rows(connection, query, parameters, dialect)
     if any(record["job_type"] != job_type for record in records):
         raise RuntimeReadError("runtime job type index is inconsistent.")

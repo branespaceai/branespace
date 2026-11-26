@@ -28,8 +28,12 @@ class _FixedRefreshUnitOfWork(SQLiteUnitOfWork):
         return permitted and second is not None
 
     def _set_queue_timeout(self, milliseconds):
-        if (not self._phase_guard_active or self._phase_guard_thread != get_ident()
-                or type(milliseconds) is not int or not 0 <= milliseconds <= self._fixed_timeout):
+        if (
+            not self._phase_guard_active
+            or self._phase_guard_thread != get_ident()
+            or type(milliseconds) is not int
+            or not 0 <= milliseconds <= self._fixed_timeout
+        ):
             raise TransactionScopeError("Fixed writer timeout lost its owned profile.")
         if milliseconds == self._timeout_current:
             return
@@ -43,9 +47,13 @@ class _FixedRefreshUnitOfWork(SQLiteUnitOfWork):
     def _writer_queue(self, *, defer_unstarted=False):
         if self._timeout_current != self._fixed_timeout:
             raise TransactionScopeError("Fixed writer timeout did not settle.")
-        return _queued_fixed_writer(self._connection, filename=self._fixed_filename,
-            timeout_ms=self._fixed_timeout, set_timeout=self._set_queue_timeout,
-            defer_unstarted=defer_unstarted)
+        return _queued_fixed_writer(
+            self._connection,
+            filename=self._fixed_filename,
+            timeout_ms=self._fixed_timeout,
+            set_timeout=self._set_queue_timeout,
+            defer_unstarted=defer_unstarted,
+        )
 
     def retire(self):
         return super().retire() and self._timeout_current == self._fixed_timeout
@@ -90,20 +98,38 @@ def _writer_session(provider, *, wait_for_locks):
     connections = provider.connection_owner
     owned = connections is None
     if owned:
-        connections = SQLiteConnectionOwner(provider.path, expected_identity=identity,
-            expected_revision=revision, expected_history=history)
-    connections.require_binding(provider.path, expected_identity=identity,
-        expected_revision=revision, expected_history=history)
+        connections = SQLiteConnectionOwner(
+            provider.path,
+            expected_identity=identity,
+            expected_revision=revision,
+            expected_history=history,
+        )
+    connections.require_binding(
+        provider.path,
+        expected_identity=identity,
+        expected_revision=revision,
+        expected_history=history,
+    )
     proof, retirement = provider._no_work_proof.lease(readonly=False), []
     try:
         with connections._closed_write_connection(
-            wait_for_locks=wait_for_locks, retirement=retirement,
+            wait_for_locks=wait_for_locks,
+            retirement=retirement,
         ) as connection:
-            transactions = _FixedRefreshUnitOfWork(connection, filename=connections._binding()[0],
-                timeout_ms=DATABASE_BUSY_TIMEOUT_MS if wait_for_locks else 0)
+            transactions = _FixedRefreshUnitOfWork(
+                connection,
+                filename=connections._binding()[0],
+                timeout_ms=DATABASE_BUSY_TIMEOUT_MS if wait_for_locks else 0,
+            )
             transactions._install_phase_guard()
-            session = SQLiteConversationSession(connection, identity, revision,
-                expected_history=history, idle_proof=proof, transactions=transactions)
+            session = SQLiteConversationSession(
+                connection,
+                identity,
+                revision,
+                expected_history=history,
+                idle_proof=proof,
+                transactions=transactions,
+            )
             retirement.append(transactions)
             owner = DeferredStorageSession(session)
             try:

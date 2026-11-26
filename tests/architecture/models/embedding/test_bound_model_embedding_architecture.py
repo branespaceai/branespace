@@ -241,8 +241,14 @@ class BoundModelEmbeddingArchitectureTests(unittest.TestCase):
         )
         self.assertEqual(
             tuple(argument.arg for argument in function.args.kwonlyargs),
-            ("expected_command_origin", "operation_authority_guard", "before_provider_dispatch",
-             "claim_dispatch", "_after_dispatch_child_check", "_entry_observation"),
+            (
+                "expected_command_origin",
+                "operation_authority_guard",
+                "before_provider_dispatch",
+                "claim_dispatch",
+                "_after_dispatch_child_check",
+                "_entry_observation",
+            ),
         )
         self.assertEqual(
             tuple(

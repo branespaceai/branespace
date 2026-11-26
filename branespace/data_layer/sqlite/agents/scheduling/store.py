@@ -75,8 +75,10 @@ class SQLiteScheduleStore:
             self._connection.execute("RELEASE scheduled_definition")
 
     def _snapshot(self):
-        return nullcontext() if self.db.in_transaction else sqlite_read_snapshot(
-            self.db, transactions=self._transactions
+        return (
+            nullcontext()
+            if self.db.in_transaction
+            else sqlite_read_snapshot(self.db, transactions=self._transactions)
         )
 
     def _writer(self, scope):

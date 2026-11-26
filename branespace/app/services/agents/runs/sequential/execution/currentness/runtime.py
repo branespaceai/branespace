@@ -81,7 +81,8 @@ def _inspect_sequential_agent_runtime_currentness(
     binding: SequentialAgentRunBinding,
     recipe: AgentRunSequentialWorkerLaunchRecipe,
     model_child: _PresealedModelInferenceChild,
-    storage_session, transaction_scope=None,
+    storage_session,
+    transaction_scope=None,
 ) -> SequentialExecutionCurrentnessResult:
     """Revalidate one mounted worker facet and its pinned executable bytes."""
 
@@ -121,7 +122,8 @@ def _inspect_sequential_agent_runtime_currentness(
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
             selected_plugin_ids=(recipe.provider_plugin_id,),
-            storage_session=storage_session, transaction_scope=transaction_scope,
+            storage_session=storage_session,
+            transaction_scope=transaction_scope,
         )
         if fresh is not mounted_loading_result:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
@@ -227,7 +229,8 @@ def _inspect_sequential_model_runtime_currentness(
     source_roots: tuple[Path, ...],
     binding: SequentialAgentRunBinding,
     child: _PresealedModelInferenceChild,
-    storage_session, transaction_scope=None,
+    storage_session,
+    transaction_scope=None,
 ) -> SequentialExecutionCurrentnessResult:
     """Use the bound-model leaf's production route, sidecar, grant, and artifact proof."""
 
@@ -292,7 +295,8 @@ def _inspect_sequential_model_runtime_currentness(
                 app_home=app_home,
                 plugin_source_roots=source_roots,
                 child=child,
-                storage_session=storage_session, transaction_scope=transaction_scope,
+                storage_session=storage_session,
+                transaction_scope=transaction_scope,
                 _own_runtime=lambda runtime: owned.enter_context(
                     runtime_result_scope(runtime, owned=True)
                 ),
@@ -311,8 +315,15 @@ def _inspect_sequential_model_runtime_currentness(
 
 
 def _inspect_sequential_native_tool_runtime_currentness(
-    *, app_home, source_roots, mounted_runtime, binding, prepared, binding_field,
-    storage_session, transaction_scope,
+    *,
+    app_home,
+    source_roots,
+    mounted_runtime,
+    binding,
+    prepared,
+    binding_field,
+    storage_session,
+    transaction_scope,
 ) -> SequentialExecutionCurrentnessResult:
     """Validate captured native metadata and grants in the caller's snapshot.
 
@@ -328,16 +339,22 @@ def _inspect_sequential_native_tool_runtime_currentness(
     try:
         sealed = binding.payload.get(binding_field)
         if sealed is None:
-            return (SEQUENTIAL_EXECUTION_CURRENT if prepared is None
-                    else SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
+            return (
+                SEQUENTIAL_EXECUTION_CURRENT
+                if prepared is None
+                else SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+            )
         if type(prepared) is not PreparedSequentialNativeTool or prepared.binding.payload != sealed:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
         _validate_prepared(prepared, capability_name=sealed["capability_name"])
         caller = binding.payload["agent_provider_plugin_id"]
         fresh = _require_mounted_runtime_current(
-            home=app_home, plugin_source_roots=source_roots, mounted_runtime=mounted_runtime,
+            home=app_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
             selected_plugin_ids=(caller, sealed["provider_plugin_id"]),
-            storage_session=storage_session, transaction_scope=transaction_scope,
+            storage_session=storage_session,
+            transaction_scope=transaction_scope,
         )
         if fresh is not mounted_runtime.loading_result:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
@@ -345,7 +362,10 @@ def _inspect_sequential_native_tool_runtime_currentness(
             return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
         resolved = prepared.resolved
         for expected, candidates in (
-            (resolved.provider, fresh.active_capabilities.descriptors_for(sealed["capability_name"])),
+            (
+                resolved.provider,
+                fresh.active_capabilities.descriptors_for(sealed["capability_name"]),
+            ),
             (resolved.authority, fresh.agent_tool_authorities),
             (resolved.activation, fresh.activated_manifest_digests),
             (resolved.contract, fresh.provider_contract_sidecars),
@@ -355,20 +375,27 @@ def _inspect_sequential_native_tool_runtime_currentness(
             if sum(item is expected for item in candidates) != 1:
                 return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
         verify_plugin_runtime_artifact_stage(
-            app_home=app_home, plugin_id=resolved.activation.plugin_id,
+            app_home=app_home,
+            plugin_id=resolved.activation.plugin_id,
             runtime_artifact_revision=resolved.activation.runtime_artifact_revision,
         )
         state = _exact_grant_state(
-            app_home=app_home, caller_plugin_id=caller, prepared=prepared,
-            runtime=fresh, storage_session=storage_session,
+            app_home=app_home,
+            caller_plugin_id=caller,
+            prepared=prepared,
+            runtime=fresh,
+            storage_session=storage_session,
         )
         return {
             _CurrentNativeToolState.READY: SEQUENTIAL_EXECUTION_CURRENT,
             _CurrentNativeToolState.DENIED: SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
             _CurrentNativeToolState.UNAVAILABLE: SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
         }[state]
-    except (PluginRuntimeArtifactError, RuntimeArtifactValidationError,
-            _MountedRuntimeParticipantChanged):
+    except (
+        PluginRuntimeArtifactError,
+        RuntimeArtifactValidationError,
+        _MountedRuntimeParticipantChanged,
+    ):
         return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
     except Exception:
         return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE

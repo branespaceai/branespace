@@ -429,7 +429,9 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
         durable_quarantined_physical_resource_lock_ids: Iterable[str],
     ) -> PreparedComputerResource:
         return self._prepare_exact_resource(
-            resource_reference, identity, durable_quarantined_physical_resource_lock_ids,
+            resource_reference,
+            identity,
+            durable_quarantined_physical_resource_lock_ids,
             inspection_only=False,
         )
 
@@ -442,7 +444,9 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
     ) -> PreparedComputerResource:
         """Check the bound resource without acquiring or superseding an operation."""
         return self._prepare_exact_resource(
-            resource_reference, identity, durable_quarantined_physical_resource_lock_ids,
+            resource_reference,
+            identity,
+            durable_quarantined_physical_resource_lock_ids,
             inspection_only=True,
         )
 
@@ -823,7 +827,9 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
             self._ensure_running_locked()
             resource = self._require_live_preparation_locked(preparation)
             if preparation._purpose == "profile":
-                raise MountedComputerResourcesUnavailable(MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON)
+                raise MountedComputerResourcesUnavailable(
+                    MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+                )
             identity = object.__getattribute__(preparation, "_identity")
             self._raise_if_preparation_identity_drift_locked(
                 resource=resource,

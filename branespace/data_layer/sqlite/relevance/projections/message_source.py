@@ -80,7 +80,8 @@ class SQLiteMessageRelevanceSource:
     def get_many(self, message_ids: tuple[str, ...]) -> tuple[MessageRelevanceSource | None, ...]:
         """Read an exact bounded set without changing its order or absent slots."""
         if (
-            type(message_ids) is not tuple or len(message_ids) > MAX_MESSAGE_SOURCE_PAGE
+            type(message_ids) is not tuple
+            or len(message_ids) > MAX_MESSAGE_SOURCE_PAGE
             or any(type(value) is not str or not value for value in message_ids)
         ):
             raise ValueError("message source selectors are invalid")

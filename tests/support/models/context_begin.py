@@ -22,16 +22,28 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionScopeError,
 )
 
-_KINDS = (BRANE_CREATED_EVENT_TYPE, RELATION_CREATED_EVENT_TYPE, CONTEXT_OPERATION_STARTED,
-          "test.context.acquisition.changed")
+_KINDS = (
+    BRANE_CREATED_EVENT_TYPE,
+    RELATION_CREATED_EVENT_TYPE,
+    CONTEXT_OPERATION_STARTED,
+    "test.context.acquisition.changed",
+)
 
 
 def command(case, **changes):
-    return replace(ContextBeginCommand(
-        principal=case.principal, conversation_id=case.conversation, actor_id="compaction.provider",
-        model_target=case.target, compaction_provider_id="compaction.provider",
-        profile_revision="profile-r1", process_generation="process-1", turn_id="turn-1",
-    ), **changes)
+    return replace(
+        ContextBeginCommand(
+            principal=case.principal,
+            conversation_id=case.conversation,
+            actor_id="compaction.provider",
+            model_target=case.target,
+            compaction_provider_id="compaction.provider",
+            profile_revision="profile-r1",
+            process_generation="process-1",
+            turn_id="turn-1",
+        ),
+        **changes,
+    )
 
 
 def _events(case):
@@ -40,14 +52,23 @@ def _events(case):
 
 
 def _journal(case, operation_id):
-    return ContextJournal(storage_provider=case.provider, principal=case.principal,
-        conversation_id=case.conversation, operation_id=operation_id, actor_id=None)
+    return ContextJournal(
+        storage_provider=case.provider,
+        principal=case.principal,
+        conversation_id=case.conversation,
+        operation_id=operation_id,
+        actor_id=None,
+    )
 
 
 def canonical_graph_without_intermediate_reads(case):
     before = _events(case)
     with case.provider.session(readonly=True) as session:
-        branes, relations, ownership = type(session.branes), type(session.relations), type(session.ownership)
+        branes, relations, ownership = (
+            type(session.branes),
+            type(session.relations),
+            type(session.ownership),
+        )
     for parent in (dict(turn_id="turn-1"), dict(turn_id=None, routing_attempt_id="route-1")):
         value = command(case, **parent)
         write = begin._write
@@ -56,29 +77,50 @@ def canonical_graph_without_intermediate_reads(case):
             # Existing identity/history acquisition may read branes. Once that
             # authority is validated, the fixed write must use its own facts.
             with (
-                patch.object(branes, "get_brane", side_effect=AssertionError("intermediate brane read")),
-                patch.object(relations, "create_relation", side_effect=AssertionError("general graph writer")),
-                patch.object(ownership, "create", side_effect=AssertionError("reconstructed ownership")),
+                patch.object(
+                    branes, "get_brane", side_effect=AssertionError("intermediate brane read")
+                ),
+                patch.object(
+                    relations, "create_relation", side_effect=AssertionError("general graph writer")
+                ),
+                patch.object(
+                    ownership, "create", side_effect=AssertionError("reconstructed ownership")
+                ),
             ):
                 return _write(*args, **kwargs)
 
-        with (patch.object(begin, "_write", fixed_write),
-              patch.object(type(case.provider), "session", side_effect=AssertionError("general session"))):
+        with (
+            patch.object(begin, "_write", fixed_write),
+            patch.object(
+                type(case.provider), "session", side_effect=AssertionError("general session")
+            ),
+        ):
             operation_id = case.provider.begin_context_operation(value)
         events = _events(case)
-        added = events[len(before):]
-        case.assertEqual(tuple(event.event_type for event in added), _KINDS[:1] + (_KINDS[1],) * 2 + _KINDS[2:3])
+        added = events[len(before) :]
+        case.assertEqual(
+            tuple(event.event_type for event in added), _KINDS[:1] + (_KINDS[1],) * 2 + _KINDS[2:3]
+        )
         case.assertEqual(tuple(event.actor_id for event in added), (value.actor_id,) * 4)
-        case.assertEqual(tuple(event.sequence for event in added),
-                         tuple(range(added[0].sequence, added[0].sequence + 4)))
-        case.assertEqual(added[-1].payload, {
-            "operation_id": operation_id, "conversation_id": value.conversation_id,
-            "turn_id": value.turn_id, "routing_attempt_id": value.routing_attempt_id,
-            "parent_operation_id": value.turn_id or value.routing_attempt_id,
-            "model_target": asdict(value.model_target), "compaction_provider_id": value.compaction_provider_id,
-            "profile_revision": value.profile_revision, "process_generation": value.process_generation,
-            "compaction_revision": value.compaction_revision,
-        })
+        case.assertEqual(
+            tuple(event.sequence for event in added),
+            tuple(range(added[0].sequence, added[0].sequence + 4)),
+        )
+        case.assertEqual(
+            added[-1].payload,
+            {
+                "operation_id": operation_id,
+                "conversation_id": value.conversation_id,
+                "turn_id": value.turn_id,
+                "routing_attempt_id": value.routing_attempt_id,
+                "parent_operation_id": value.turn_id or value.routing_attempt_id,
+                "model_target": asdict(value.model_target),
+                "compaction_provider_id": value.compaction_provider_id,
+                "profile_revision": value.profile_revision,
+                "process_generation": value.process_generation,
+                "compaction_revision": value.compaction_revision,
+            },
+        )
         with case.provider.session(readonly=True) as session, session.read_snapshot():
             _journal(case, operation_id)._require_owned(session)
         case.assertIsNone(_journal(case, operation_id).read_status())
@@ -89,7 +131,8 @@ def ownership_and_history(case):
     before = _events(case)
     for changes in (
         dict(principal=PrincipalScope(str(uuid4()), str(uuid4()))),
-        dict(conversation_id=case.message), dict(conversation_id=str(uuid4())),
+        dict(conversation_id=case.message),
+        dict(conversation_id=str(uuid4())),
     ):
         with case.assertRaises(ResourceAuthorityError):
             case.provider.begin_context_operation(command(case, **changes))
@@ -109,6 +152,7 @@ def failures_abort_complete_graph(case):
     before = _events(case)
     project, insert, links = begin.project_operation, graph._insert, graph.write_links
     for failure in ("branes", "before_links", "after_links", "resource_ownerships", "finished"):
+
         def broken_insert(phase, dialect, table, columns, values, *, _failure=failure):
             insert(phase, dialect, table, columns, values)
             if table == _failure:
@@ -126,9 +170,12 @@ def failures_abort_complete_graph(case):
             if _failure == "after_links":
                 raise RuntimeError("synthetic relation write failure")
 
-        with (patch.object(graph, "_insert", broken_insert), patch.object(graph, "write_links", broken_links),
-              patch.object(begin, "project_operation", broken_project),
-              case.assertRaises(RuntimeError)):
+        with (
+            patch.object(graph, "_insert", broken_insert),
+            patch.object(graph, "write_links", broken_links),
+            patch.object(begin, "project_operation", broken_project),
+            case.assertRaises(RuntimeError),
+        ):
             case.provider.begin_context_operation(command(case))
         case.assertEqual(_events(case), before)
 
@@ -146,14 +193,18 @@ def acquisition_mutation_is_rejected(case):
 
             def mutating(store, *args, **kwargs):
                 value = get(store, *args, **kwargs)
-                owner._session.events.append(event_type=_KINDS[-1], source="test.context",
-                                             actor_id=None, payload={})
+                owner._session.events.append(
+                    event_type=_KINDS[-1], source="test.context", actor_id=None, payload={}
+                )
                 return value
 
             with patch.object(type(owner._session.ownership), "get_owned", mutating):
                 yield owner
 
-    with patch.object(type(case.provider), "phase_session", open_owner), case.assertRaises(TransactionScopeError):
+    with (
+        patch.object(type(case.provider), "phase_session", open_owner),
+        case.assertRaises(TransactionScopeError),
+    ):
         case.provider.begin_context_operation(command(case))
     case.assertEqual(len(acquired), 1)
     case.assertEqual(_events(case), before)
@@ -172,10 +223,12 @@ def cleanup_retains_committed_outcome(case):
                 raise RuntimeError("synthetic cleanup failure")
             owner._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
 
-        with (patch.object(type(case.provider), "phase_session", failed),
-              case.assertRaises(TransactionOutcomeUnknownError)):
+        with (
+            patch.object(type(case.provider), "phase_session", failed),
+            case.assertRaises(TransactionOutcomeUnknownError),
+        ):
             case.provider.begin_context_operation(command(case))
-        events = _events(case)[len(before):]
+        events = _events(case)[len(before) :]
         case.assertEqual(len(events), 4)
         with case.provider.session(readonly=True) as session, session.read_snapshot():
             _journal(case, events[-1].payload["operation_id"])._require_owned(session)
@@ -189,18 +242,30 @@ def caller_values_precede_native_entry(case):
         session.require_participants(scope)
         raise RuntimeError("authority rejected")
 
-    with (patch.object(type(case.provider), "phase_session", side_effect=AssertionError("native entry")),
-          case.assertRaises(ContextBudgetError)):
+    with (
+        patch.object(
+            type(case.provider), "phase_session", side_effect=AssertionError("native entry")
+        ),
+        case.assertRaises(ContextBudgetError),
+    ):
         case.provider.begin_context_operation(value)
     for changes in (dict(turn_id=None), dict(routing_attempt_id="route-1")):
         with case.assertRaises(ContextBudgetError):
             command(case, **changes)
     before = _events(case)
     with case.assertRaisesRegex(RuntimeError, "authority rejected"):
-        ContextJournal.begin(storage_provider=case.provider, principal=case.principal,
-            conversation_id=case.conversation, actor_id=None, model_target=case.target,
-            compaction_provider_id="compaction.provider", profile_revision="p1", turn_id="turn-1",
-            process_generation="process-1", require_authority=denied)
+        ContextJournal.begin(
+            storage_provider=case.provider,
+            principal=case.principal,
+            conversation_id=case.conversation,
+            actor_id=None,
+            model_target=case.target,
+            compaction_provider_id="compaction.provider",
+            profile_revision="p1",
+            turn_id="turn-1",
+            process_generation="process-1",
+            require_authority=denied,
+        )
     case.assertEqual(_events(case), before)
 
 
@@ -216,18 +281,31 @@ def bounded_event_groups_rollback(case):
         pass
 
     original = _events(case)
+
     def write(phase, command, *, dialect):
         for size, wanted in ((1, ()), (4, (4,)), (101, (100,))):
-            payloads = tuple({"brane_id": str(uuid4()), "brane_type": "core.context.operation"} for _ in range(size))
+            payloads = tuple(
+                {"brane_id": str(uuid4()), "brane_type": "core.context.operation"}
+                for _ in range(size)
+            )
             group_sizes = []
+
             def observe(frame, signal, _value, *, sizes=group_sizes):
                 if signal == "call" and frame.f_code is ordered_events._append_ordered.__code__:
                     sizes.append(len(frame.f_locals["events"]))
+
             previous = sys.getprofile()
             try:
                 sys.setprofile(observe)
-                received = append_context_events(phase, dialect, command.actor_id, (
-                    (BRANE_CREATED_EVENT_TYPE, BRANE_EVENT_SOURCE, payload) for payload in payloads))
+                received = append_context_events(
+                    phase,
+                    dialect,
+                    command.actor_id,
+                    (
+                        (BRANE_CREATED_EVENT_TYPE, BRANE_EVENT_SOURCE, payload)
+                        for payload in payloads
+                    ),
+                )
             finally:
                 sys.setprofile(previous)
             case.assertEqual(tuple(group_sizes), wanted)

@@ -59,8 +59,11 @@ def _memory_callback(
         memory_authority_scope_digest=binding["memory_recall_authority_scope_digest"],
         execution_profile=binding["execution_profile"],
     )
-    if (type(storage) is not RunStorage
-            or storage.provider is not claim._storage_provider or storage.history != claim._history):
+    if (
+        type(storage) is not RunStorage
+        or storage.provider is not claim._storage_provider
+        or storage.history != claim._history
+    ):
         raise ValueError("Memory Recall storage participants are inconsistent.")
     owner._bind_run_storage(storage)
     facts = SequentialMemoryRecallFacts(identity=identity, owner=owner, storage=storage)
@@ -120,7 +123,9 @@ def _observation(
         original_input=prepared.original_input,
         owner=owner,
         ledger=(
-            SequentialMemoryObservationLedger(storage=storage, expected_history=expected_history, owner=owner)
+            SequentialMemoryObservationLedger(
+                storage=storage, expected_history=expected_history, owner=owner
+            )
         ),
         clock=clock,
     )

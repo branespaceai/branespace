@@ -382,7 +382,9 @@ class PostgreSQLRecipientAcceptanceStore:
                         discard_after_unconfirmed_rollback,
                     )
 
-                    discard_after_unconfirmed_rollback(self._connection, transactions=self._transactions)
+                    discard_after_unconfirmed_rollback(
+                        self._connection, transactions=self._transactions
+                    )
                     raise TransactionRollbackOutcomeUnknownError(
                         "recipient_acceptance_rollback_unknown"
                     ) from None

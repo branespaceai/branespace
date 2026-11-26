@@ -52,7 +52,8 @@ def acquire_projection_planning_currentness(provider, request, *, expected_fixed
             # A separately completed probe cannot admit facts into this snapshot.
             clock = (
                 read_committed_revision(session, dialect=dialect)
-                if retention_scope is not None else None
+                if retention_scope is not None
+                else None
             )
             fixed = current_facts(session, request, clock)
             if fixed is None:
@@ -76,7 +77,9 @@ def _acquire_fixed(session, request, *, dialect):
     from branespace.data_layer.relevance.planning.components import acquire_fixed_payload
 
     authority, activations, operation, promoted = acquire_fixed_payload(
-        session, request, dialect=dialect,
+        session,
+        request,
+        dialect=dialect,
     )
     durable, frozen, job, abandoned = (
         operation[name] for name in ("durable", "frozen", "job", "abandoned")
@@ -87,17 +90,30 @@ def _acquire_fixed(session, request, *, dialect):
         if default is not None:
             connection = session.connections.get(default.connection_id)
     return ProjectionPlanningFixedFacts(
-        request, authority, activations, durable, frozen, job, promoted,
-        abandoned, default, connection,
+        request,
+        authority,
+        activations,
+        durable,
+        frozen,
+        job,
+        promoted,
+        abandoned,
+        default,
+        connection,
     )
 
 
 def _acquire_source(session, request, fixed):
     session.require_coherent_read()
     identity = fixed.authority.identity
-    if identity is None or PrincipalScope(
-        identity.principal_id, identity.private_space_id,
-    ) != request.principal:
+    if (
+        identity is None
+        or PrincipalScope(
+            identity.principal_id,
+            identity.private_space_id,
+        )
+        != request.principal
+    ):
         raise CoreStorageUnavailable("Projection planning personal source changed.")
     messages = conversations = growth = capabilities = ()
     if request.message_source:
@@ -110,14 +126,16 @@ def _acquire_source(session, request, fixed):
             )
             conversations = tuple(
                 (identity, session.conversations.get_private_session(identity, request.principal))
-                for identity in sorted({
-                    value.conversation_id for _, value in messages if value is not None
-                })
+                for identity in sorted(
+                    {value.conversation_id for _, value in messages if value is not None}
+                )
             )
             after = request.messages.growth_after_revision
             if after is not None and 0 < revision - after <= MAX_MESSAGE_SOURCE_PAGE:
                 growth = session.relevance_messages.list_changes(
-                    after_revision=after, through_revision=revision, limit=MAX_MESSAGE_SOURCE_PAGE,
+                    after_revision=after,
+                    through_revision=revision,
+                    limit=MAX_MESSAGE_SOURCE_PAGE,
                 )
             capabilities = session.message_vectors.native_index_capabilities()
     else:
@@ -130,5 +148,11 @@ def _acquire_source(session, request, fixed):
         )
     session.require_coherent_read()
     return ProjectionPlanningSourceFacts(
-        revision, event_sequence, counts, messages, conversations, growth, capabilities,
+        revision,
+        event_sequence,
+        counts,
+        messages,
+        conversations,
+        growth,
+        capabilities,
     )

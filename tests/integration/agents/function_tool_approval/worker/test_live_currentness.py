@@ -42,22 +42,41 @@ def standalone_turn_claim(self, **options):
     return None if rows is None else _exact_turn_claim(self, **options)
 
 
-def standalone_lifecycle(selected, live, *, phase, scope, job, run, delegation, storage_phase, row_read=None):
+def standalone_lifecycle(
+    selected, live, *, phase, scope, job, run, delegation, storage_phase, row_read=None
+):
     """A standalone worker fixture has durable parents but no conversation turn to join."""
     if live._turn is not None:
         return _joined_lifecycle(
-            selected, live, phase=phase, scope=scope, job=job, run=run, delegation=delegation,
-            storage_phase=storage_phase, row_read=row_read,
+            selected,
+            live,
+            phase=phase,
+            scope=scope,
+            job=job,
+            run=run,
+            delegation=delegation,
+            storage_phase=storage_phase,
+            row_read=row_read,
         )
     selected.require(storage_phase, scope)
-    if row_read is not None or storage_phase.session.function_tool_turns.for_run(job_id=job.id, run_id=run.id):
+    if row_read is not None or storage_phase.session.function_tool_turns.for_run(
+        job_id=job.id, run_id=run.id
+    ):
         raise AssertionError("Standalone fixture unexpectedly has a conversation turn")
     return _inspect_lifecycle_durable_currentness(
-        lineage=live._lineage, storage_provider=selected.storage.provider,
-        expected_history=selected.history, storage_phase=storage_phase,
-        captured_job=live._job, captured_run=live._run, captured_delegation=live._delegation,
-        binding=live._binding, authority_scope=live._authority,
-        phase=phase, job=job, run=run, delegation=delegation,
+        lineage=live._lineage,
+        storage_provider=selected.storage.provider,
+        expected_history=selected.history,
+        storage_phase=storage_phase,
+        captured_job=live._job,
+        captured_run=live._run,
+        captured_delegation=live._delegation,
+        binding=live._binding,
+        authority_scope=live._authority,
+        phase=phase,
+        job=job,
+        run=run,
+        delegation=delegation,
     ), None
 
 
@@ -86,7 +105,9 @@ class FunctionToolLiveCurrentnessTests(unittest.TestCase):
         self.enterContext(
             patch.object(FunctionToolRunCurrentness, "_read_turn_claim", standalone_turn_claim)
         )
-        self.enterContext(patch.object(SelectedFunctionToolCurrentness, "lifecycle", standalone_lifecycle))
+        self.enterContext(
+            patch.object(SelectedFunctionToolCurrentness, "lifecycle", standalone_lifecycle)
+        )
         with h.run_storage.read("test.run.initialize") as phase:
             self.live = FunctionToolRunCurrentness(
                 phase=phase,

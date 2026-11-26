@@ -76,9 +76,12 @@ class ResourceOwnershipEvidenceContract:
             with owner.admitted_read() as (session, _):
                 module = import_module(type(session.local_identity).__module__)
                 with (
-                    patch.object(module, "read_local_identity", wraps=module.read_local_identity) as load,
                     patch.object(
-                        fact_readers, "_acquire_retained_identity",
+                        module, "read_local_identity", wraps=module.read_local_identity
+                    ) as load,
+                    patch.object(
+                        fact_readers,
+                        "_acquire_retained_identity",
                         wraps=fact_readers._acquire_retained_identity,
                     ) as retained_load,
                 ):
@@ -91,7 +94,8 @@ class ResourceOwnershipEvidenceContract:
                     module, "read_local_identity", wraps=module.read_local_identity
                 ) as load,
                 patch.object(
-                    fact_readers, "_acquire_retained_identity",
+                    fact_readers,
+                    "_acquire_retained_identity",
                     wraps=fact_readers._acquire_retained_identity,
                 ) as retained_load,
             ):
@@ -112,7 +116,8 @@ class ResourceOwnershipEvidenceContract:
                         module, "read_local_identity", wraps=module.read_local_identity
                     ) as load,
                     patch.object(
-                        fact_readers, "_acquire_retained_identity",
+                        fact_readers,
+                        "_acquire_retained_identity",
                         wraps=fact_readers._acquire_retained_identity,
                     ) as retained_load,
                 ):
@@ -124,15 +129,24 @@ class ResourceOwnershipEvidenceContract:
                         self.assertIsNotNone(session.transactions._phase_guard)
                         self.assertTrue(session.transactions._phase_guard_active)
                     meter = PortableDriverCalls(root=Path(__file__).resolve().parents[3])
-                    with (patch.object(
-                        session.transactions._storage_phase,
-                        native_method,
-                        side_effect=AssertionError("Repeated native observation"),
-                    ), meter.enabled(), meter.measure("identity_hits")):
+                    with (
+                        patch.object(
+                            session.transactions._storage_phase,
+                            native_method,
+                            side_effect=AssertionError("Repeated native observation"),
+                        ),
+                        meter.enabled(),
+                        meter.measure("identity_hits"),
+                    ):
                         for _ in range(4):
                             self.assertEqual(session.local_identity.read(), identity)
-                    self.assertEqual(meter.report()["windows"].get("identity_hits", {})
-                                     .get("product", {}).get("execute", 0), 0)
+                    self.assertEqual(
+                        meter.report()["windows"]
+                        .get("identity_hits", {})
+                        .get("product", {})
+                        .get("execute", 0),
+                        0,
+                    )
                     self.assertEqual(load.call_count + retained_load.call_count, 1)
                     with ThreadPoolExecutor(max_workers=1) as executor:
                         foreign = executor.submit(session.local_identity.read)
@@ -325,10 +339,17 @@ class ResourceOwnershipEvidenceContract:
         with provider.session() as session, session.transaction():
             meter = StageTimer()
             meter.watch(read_private_session, kind="count", label="joined")
-            meter.watch(session.conversations._get_private_session.__func__, kind="count", label="scalar")
+            meter.watch(
+                session.conversations._get_private_session.__func__, kind="count", label="scalar"
+            )
             with meter:
-                self.assertEqual(session.conversations.get_private_session(record.conversation_id, principal), record)
-                self.assertIsNone(session.conversations.get_private_session(str(uuid4()), principal))
+                self.assertEqual(
+                    session.conversations.get_private_session(record.conversation_id, principal),
+                    record,
+                )
+                self.assertIsNone(
+                    session.conversations.get_private_session(str(uuid4()), principal)
+                )
             calls = {item["boundary"]: item["calls"] for item in meter.snapshot()["calls"]}
             self.assertEqual(calls.get("joined"), 2)
             self.assertEqual(calls.get("scalar", 0), 0)
@@ -354,7 +375,9 @@ class ResourceOwnershipEvidenceContract:
             proof = session.ownership._require_ownership_records
             with (
                 exclusion,
-                patch.object(session.ownership, "_require_ownership_records", wraps=proof) as checked,
+                patch.object(
+                    session.ownership, "_require_ownership_records", wraps=proof
+                ) as checked,
             ):
                 self.assertIsNone(
                     metadata.get_private_session(ordered[0].conversation_id, principal)
@@ -547,7 +570,11 @@ class PrivateConversationStorageTests(ResourceOwnershipEvidenceContract, unittes
         provider, principal, records = self.owned_conversations(20)
         counts = []
         for size in (1, 20):
-            with self.subTest(size=size), provider.session(readonly=True) as session, session.read_snapshot():
+            with (
+                self.subTest(size=size),
+                provider.session(readonly=True) as session,
+                session.read_snapshot(),
+            ):
                 statements = []
                 session._connection.set_trace_callback(statements.append)
                 try:

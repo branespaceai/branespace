@@ -220,8 +220,11 @@ class AppSchedulerEndpoint:
                 self._missed_pending = True
                 return False
         try:
-            available = (self.service.work_availability() if self._work_poll is None
-                else self._work_poll.read().schedules)
+            available = (
+                self.service.work_availability()
+                if self._work_poll is None
+                else self._work_poll.read().schedules
+            )
         except BaseException:
             with self._lock:
                 self._missed_pending |= missed

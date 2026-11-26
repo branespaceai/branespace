@@ -231,7 +231,8 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
         with self.run_storage.write("fixture.approval.consume") as phase:
             scope = phase.scope
             consumed = custody.consume_in_current_transaction(
-                scope=scope, storage_phase=phase,
+                scope=scope,
+                storage_phase=phase,
                 preparation=self._preparation(custody.operation_id),
                 delegation=self.delegation,
                 request=_request(),
@@ -808,7 +809,8 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
         with self.run_storage.write("fixture.approval.consume") as phase:
             scope = phase.scope
             first.consume_in_current_transaction(
-                scope=scope, storage_phase=phase,
+                scope=scope,
+                storage_phase=phase,
                 preparation=self._preparation(first.operation_id),
                 delegation=self.delegation,
                 request=request,

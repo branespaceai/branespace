@@ -459,13 +459,19 @@ class _MemoryProfileDatabaseAdmissionMixin:
 
             def require_lane_authority(session, scope):
                 self._require_current_profile_database_authority_for_claimed_effect(
-                    _guard=_guard, prepared_owner=prepared_owner, lane_custody=lane_custody,
-                    participant_seal=participant_seal, ordinal=ordinal,
-                    storage_session=session, transaction_scope=scope,
+                    _guard=_guard,
+                    prepared_owner=prepared_owner,
+                    lane_custody=lane_custody,
+                    participant_seal=participant_seal,
+                    ordinal=ordinal,
+                    storage_session=session,
+                    transaction_scope=scope,
                 )
 
             operation = _open_memory_profile_provider_database(
-                prepared, corpus_binding=corpus_binding, lane_authority=require_lane_authority,
+                prepared,
+                corpus_binding=corpus_binding,
+                lane_authority=require_lane_authority,
             )
             operation.__enter__()
             current_custody = self._profile_lane_admission_custody(
@@ -811,10 +817,16 @@ class _MemoryProfileDatabaseAdmissionMixin:
         )
         from .profile_participant_admission import _inspect_profile_lane_authority
 
-        if _inspect_profile_lane_authority(
-            self, custody=custody, ordinal=ordinal,
-            storage_session=storage_session, transaction_scope=transaction_scope,
-        ) is not None:
+        if (
+            _inspect_profile_lane_authority(
+                self,
+                custody=custody,
+                ordinal=ordinal,
+                storage_session=storage_session,
+                transaction_scope=transaction_scope,
+            )
+            is not None
+        ):
             raise _pin_unavailable()
         current_custody = self._profile_lane_admission_custody(
             prepared_owner=prepared_owner,

@@ -50,34 +50,49 @@ class FunctionToolModelSettlementCommand:
 
     def __post_init__(self):
         for field in fields(self):
-            object.__setattr__(self, field.name,
-                _copy_start_value(getattr(self, field.name), constructing=True))
+            object.__setattr__(
+                self, field.name, _copy_start_value(getattr(self, field.name), constructing=True)
+            )
         self._validate()
 
     def _validate(self):
-        if (type(self.history) is not CoreHistoryAdmission
-                or type(self.job) is not Job or self.job.state is not JobState.RUNNING
-                or type(self.run) is not Run or self.run.state is not RunState.RUNNING
-                or self.run.job_id != self.job.id
-                or type(self.prefix) is not tuple or not self.prefix
-                or any(type(move) is not Move for move in self.prefix)
-                or any(move.run_id != self.run.id or move.sequence != ordinal
-                       for ordinal, move in enumerate(self.prefix, 1))
-                or any(move.state is not MoveState.COMPLETED for move in self.prefix[:-1])
-                or self.prefix[-1].state is not MoveState.RUNNING
-                or self.prefix[-1].move_type != AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE
-                or any(type(value) is not str or not value for value in
-                       (self.actor_id, self.intent_id, self.started_id))):
+        if (
+            type(self.history) is not CoreHistoryAdmission
+            or type(self.job) is not Job
+            or self.job.state is not JobState.RUNNING
+            or type(self.run) is not Run
+            or self.run.state is not RunState.RUNNING
+            or self.run.job_id != self.job.id
+            or type(self.prefix) is not tuple
+            or not self.prefix
+            or any(type(move) is not Move for move in self.prefix)
+            or any(
+                move.run_id != self.run.id or move.sequence != ordinal
+                for ordinal, move in enumerate(self.prefix, 1)
+            )
+            or any(move.state is not MoveState.COMPLETED for move in self.prefix[:-1])
+            or self.prefix[-1].state is not MoveState.RUNNING
+            or self.prefix[-1].move_type != AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE
+            or any(
+                type(value) is not str or not value
+                for value in (self.actor_id, self.intent_id, self.started_id)
+            )
+        ):
             raise ValueError("function_tool_model_settlement_facts_invalid")
         terminal = parse_model_invocation_terminal_payload(self.terminal_payload)
         trace = parse_capability_invocation_trace_payload(self.trace_payload)
-        if (terminal["terminal_state"] != "completed" or trace["invocation_state"] != "succeeded"
-                or terminal["caller_plugin_id"] != self.actor_id
-                or trace["caller_plugin_id"] != self.actor_id
-                or terminal["capability_name"] != "model.infer"
-                or trace["capability_name"] != "model.infer"
-                or any(terminal[key] != trace[key] for key in
-                       ("invocation_id", "selected_provider_id", "selected_provider_plugin_id"))):
+        if (
+            terminal["terminal_state"] != "completed"
+            or trace["invocation_state"] != "succeeded"
+            or terminal["caller_plugin_id"] != self.actor_id
+            or trace["caller_plugin_id"] != self.actor_id
+            or terminal["capability_name"] != "model.infer"
+            or trace["capability_name"] != "model.infer"
+            or any(
+                terminal[key] != trace[key]
+                for key in ("invocation_id", "selected_provider_id", "selected_provider_plugin_id")
+            )
+        ):
             raise ValueError("function_tool_model_settlement_payload_mismatch")
 
     def detached_for_apply(self):
@@ -117,7 +132,10 @@ class FunctionToolModelSettlementResult:
 
 class FunctionToolModelSettlementWriter(Protocol):
     def apply_function_tool_model_settlement(
-        self, command: FunctionToolModelSettlementCommand, *, scope: TransactionScope,
+        self,
+        command: FunctionToolModelSettlementCommand,
+        *,
+        scope: TransactionScope,
     ) -> FunctionToolModelSettlementResult | None:
         """Apply the exact command, or decline before reads/writes for scalar fallback."""
         ...

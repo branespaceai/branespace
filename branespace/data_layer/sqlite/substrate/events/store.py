@@ -68,9 +68,15 @@ class SQLiteEventStore(ObservedEventCommands):
     def read_context_record_window(self, *, namespace, event_type, before_sequence=None):
         from branespace.data_layer.agent_custody.context_journal.records import read_record_window
 
-        return read_record_window(self._connection, namespace=namespace, event_type=event_type,
-                                  before_sequence=before_sequence, store=self,
-                                  dialect="sqlite", decode=_decode_event_row)
+        return read_record_window(
+            self._connection,
+            namespace=namespace,
+            event_type=event_type,
+            before_sequence=before_sequence,
+            store=self,
+            dialect="sqlite",
+            decode=_decode_event_row,
+        )
 
     def head_sequence(self) -> int:
         row = self._connection.execute(
@@ -97,9 +103,15 @@ class SQLiteEventStore(ObservedEventCommands):
             raise EventValidationError("payload must be JSON-serializable.") from exc
         fields = normalized_event_type, normalized_actor_id, normalized_source, payload_json
         if _resource_projection is not None:
-            require_direct_projection_witness(_resource_projection, self._connection,
-                event_type=normalized_event_type, actor_id=normalized_actor_id,
-                source=normalized_source, payload=decode_json(payload_json), dialect="sqlite")
+            require_direct_projection_witness(
+                _resource_projection,
+                self._connection,
+                event_type=normalized_event_type,
+                actor_id=normalized_actor_id,
+                source=normalized_source,
+                payload=decode_json(payload_json),
+                dialect="sqlite",
+            )
         if (
             normalized_source == ROUTING_PROFILE_EVENT_SOURCE
             or normalized_event_type in RECIPIENT_REJECTION_EVENT_TYPES
@@ -113,8 +125,11 @@ class SQLiteEventStore(ObservedEventCommands):
                 or recipient_rejection_candidate(normalized_event_type, payload)
                 or resource_event_candidate(normalized_event_type, payload)
             ):
-                with (direct_projection_command(_resource_projection)
-                      if _resource_projection is not None else nullcontext()):
+                with (
+                    direct_projection_command(_resource_projection)
+                    if _resource_projection is not None
+                    else nullcontext()
+                ):
                     return self._append_projected_event(fields, payload, _resource_projection)
         return self._append_record(fields)
 
@@ -132,9 +147,14 @@ class SQLiteEventStore(ObservedEventCommands):
             return event_from_row(row)
 
     def _append_projected_event(self, fields, payload, _resource_projection=None):
-        with (nullcontext() if _resource_projection is not None else self._projection_boundary(
-            None, lambda: event_projection_boundary(self._connection),
-        )):
+        with (
+            nullcontext()
+            if _resource_projection is not None
+            else self._projection_boundary(
+                None,
+                lambda: event_projection_boundary(self._connection),
+            )
+        ):
             parent = recipient_rejection_parent(fields[0], payload)
             reservations = ()
             if parent is not None:
@@ -155,8 +175,9 @@ class SQLiteEventStore(ObservedEventCommands):
                     (binding, event.id),
                 )
             if resource_event_candidate(fields[0], payload):
-                project_resource_event(self._connection, event, dialect="sqlite",
-                    _witness=_resource_projection)
+                project_resource_event(
+                    self._connection, event, dialect="sqlite", _witness=_resource_projection
+                )
             if fields[2] == ROUTING_PROFILE_EVENT_SOURCE:
                 project_routing_event(self._connection, event, dialect="sqlite")
             return event
@@ -270,7 +291,9 @@ class SQLiteEventStore(ObservedEventCommands):
     def read_agent_relation_events(self, targets):
         from branespace.data_layer.agent_custody.graph_sets.events import read_agent_relation_events
 
-        return read_agent_relation_events(self._connection, targets, dialect="sqlite", decode=_decode_event_row)
+        return read_agent_relation_events(
+            self._connection, targets, dialect="sqlite", decode=_decode_event_row
+        )
 
     def read_model_run_candidates(self, runtime, roots, child_types, *, relations, move_id):
         from branespace.data_layer.agent_custody.terminal.run_events import model_run_candidates
@@ -281,15 +304,21 @@ class SQLiteEventStore(ObservedEventCommands):
         ):
             return NotImplemented
         return model_run_candidates(
-            self._connection, runtime, roots, child_types, relations=relations, move_id=move_id,
-            dialect="sqlite", decode=_decode_event_row,
+            self._connection,
+            runtime,
+            roots,
+            child_types,
+            relations=relations,
+            move_id=move_id,
+            dialect="sqlite",
+            decode=_decode_event_row,
         )
 
     def read_event_windows(self, windows):
         from branespace.data_layer.agent_custody.graph_sets.events import read_event_windows
 
         return read_event_windows(
-            self._connection, windows, dialect='sqlite', decode=_decode_event_row
+            self._connection, windows, dialect="sqlite", decode=_decode_event_row
         )
 
     @retain_event_read
@@ -297,7 +326,7 @@ class SQLiteEventStore(ObservedEventCommands):
         from branespace.data_layer.agent_custody.graph_sets.read import read_exact_events
 
         return read_exact_events(
-            self._connection, event_ids, dialect='sqlite', decode=_decode_event_row
+            self._connection, event_ids, dialect="sqlite", decode=_decode_event_row
         )
 
     @retain_event_read
@@ -916,7 +945,6 @@ def read_distinct_plugin_runtime_fallback_events(
     return tuple(_decode_event_row(row) for row in rows)
 
 
-
 def event_from_row(row: sqlite3.Row) -> Event:
     return read_stored_event(row)
 
@@ -964,8 +992,12 @@ _SCALAR_EVENT_READ = SQLiteEventStore.get_event
 
 _MODEL_EVENT_STORE = SQLiteEventStore
 _MODEL_EVENT_READERS = tuple(
-    (name, getattr(SQLiteEventStore, name)) for name in (
-        "read_event_windows", "list_events_by_type", "get_event", "read_agent_relation_events",
+    (name, getattr(SQLiteEventStore, name))
+    for name in (
+        "read_event_windows",
+        "list_events_by_type",
+        "get_event",
+        "read_agent_relation_events",
         "read_model_run_candidates",
     )
 )

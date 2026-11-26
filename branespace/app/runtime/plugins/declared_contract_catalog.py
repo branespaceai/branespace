@@ -103,8 +103,15 @@ def _capture(value, budget, depth=0, *, bindings=None):
             if bindings is not None and kind is list:
                 observed.append(child)
         if bindings is not None and kind is not tuple:
-            bindings.append(("array" if kind is FrozenJsonArray else "list", value, kind,
-                             None, values if kind is FrozenJsonArray else tuple(observed)))
+            bindings.append(
+                (
+                    "array" if kind is FrozenJsonArray else "list",
+                    value,
+                    kind,
+                    None,
+                    values if kind is FrozenJsonArray else tuple(observed),
+                )
+            )
         values = [child[0] for child in children]
         captured = (
             FrozenJsonArray(iter(values))
@@ -186,11 +193,17 @@ def _detach(catalog):
     # These records came from the complete kernel factory and remain private.
     # Detach their validated graph without rerunning package schema freezing.
     # No cached DTO or mapping backing crosses the caller boundary.
-    packages, references, diagnostics = detached_value((
-        catalog.packages(), catalog.references(), catalog.diagnostics(),
-    ))
+    packages, references, diagnostics = detached_value(
+        (
+            catalog.packages(),
+            catalog.references(),
+            catalog.diagnostics(),
+        )
+    )
     return DeclaredCapabilityContractCatalog(
-        packages=packages, references=references, diagnostics=diagnostics,
+        packages=packages,
+        references=references,
+        diagnostics=diagnostics,
     )
 
 
@@ -244,12 +257,18 @@ def declared_contract_catalog(records, *, maximum_records=MAX_CAPABILITY_CONTRAC
     # under the original key. The public kernel factory remains authoritative.
     catalog = original(captured, maximum_records=maximum_records)
     try:
-        stable = (all(left is right for left, right in zip(
-            _CAPTURE_INPUT_PROTOCOL, (_capture, _snapshot, json.dumps), strict=True
-        )) and limits == (_MAX_NODES, _MAX_DEPTH, _MAX_ENTRY_BYTES)
+        stable = (
+            all(
+                left is right
+                for left, right in zip(
+                    _CAPTURE_INPUT_PROTOCOL, (_capture, _snapshot, json.dumps), strict=True
+                )
+            )
+            and limits == (_MAX_NODES, _MAX_DEPTH, _MAX_ENTRY_BYTES)
             and len(fields) == len(_FIELDS)
             and all(_FIELDS.get(kind) is names for kind, names in fields)
-            and _bindings_unchanged(bindings))
+            and _bindings_unchanged(bindings)
+        )
         # The first bounded visitor already captured every mutable input edge.
         # A changed edge/protocol uses the original complete second snapshot.
         current_key = key if stable else _snapshot(records, maximum_records)[1]

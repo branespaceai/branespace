@@ -292,7 +292,9 @@ class CurrentCeremonyProjection:
             state=state,
         )
 
-    def _entry(self, authorization_id=None, operation_id=None, *, resource_source=False, **selectors):
+    def _entry(
+        self, authorization_id=None, operation_id=None, *, resource_source=False, **selectors
+    ):
         self._require_observed_scope()
         for auth, entry in self._entries.items():
             state = entry.reducer.state()
@@ -330,14 +332,20 @@ class CurrentCeremonyProjection:
             # query another head or silently reconstruct older state.
             raise AuthorizationCeremonyUnavailable
         reusable, closure = prompt_current(
-            self, authorization_id, operation_id, resource_source=resource_source, **selectors,
+            self,
+            authorization_id,
+            operation_id,
+            resource_source=resource_source,
+            **selectors,
         )
         if reusable:
             if closure is None:
                 return authorization_id, None
             auth, state, rows = closure.authorization_id, closure.state, closure.rows
         else:
-            rows, events, graph_facts = current_records(self, authorization_id, operation_id, **selectors)
+            rows, events, graph_facts = current_records(
+                self, authorization_id, operation_id, **selectors
+            )
             if not rows[schema.HEAD]:
                 return authorization_id, None
             auth = next(iter(rows[schema.HEAD]))
@@ -415,7 +423,8 @@ class CurrentCeremonyProjection:
                 phase.require_unchanged(None, checkpoint)
         owner = (
             transactions._closed_writer_lifetime
-            if closed_writer_lifetime_active(transactions, scope) else None
+            if closed_writer_lifetime_active(transactions, scope)
+            else None
         )
         checkpoint = transactions.phase_checkpoint(scope)
         if owner is not None:
@@ -638,8 +647,15 @@ class CurrentCeremonyProjection:
         if self._observed_phase is not None or self._source_phase is not None:
             raise AuthorizationCeremonyUnavailable
 
-    def source_inputs(self, *, connection_id, registration_id, selection_id, source_id=None,
-                      catalog_coordinate=None):
+    def source_inputs(
+        self,
+        *,
+        connection_id,
+        registration_id,
+        selection_id,
+        source_id=None,
+        catalog_coordinate=None,
+    ):
         from branespace.data_layer.authorization_journal.source.inputs import InputRoots
 
         # Closed phases may consume only the facts already supplied by their owner.
@@ -843,7 +859,8 @@ class CurrentCeremonyProjection:
                 raise AuthorizationCeremonyUnavailable
             if table == schema.CUSTODY and closed_phase(self._observed_phase):
                 changes = tuple(
-                    (before[table].get(key), row) for key, row in after[table].items()
+                    (before[table].get(key), row)
+                    for key, row in after[table].items()
                     if before[table].get(key) != row
                 )
                 if len(changes) == 2:

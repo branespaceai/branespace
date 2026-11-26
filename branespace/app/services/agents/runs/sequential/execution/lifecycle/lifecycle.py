@@ -380,9 +380,13 @@ class SequentialAgentMoveLifecycleOwner:
         callback_ordinal = self._enter_callback(role)
         try:
             methods = (
-                start_intent if role in {
-                    SequentialMoveRole.WEB_SEARCH, SequentialMoveRole.IMAGE_GENERATION,
-                } else append_intent,
+                start_intent
+                if role
+                in {
+                    SequentialMoveRole.WEB_SEARCH,
+                    SequentialMoveRole.IMAGE_GENERATION,
+                }
+                else append_intent,
                 read_intent,
                 append_terminal,
                 read_terminal,
@@ -521,16 +525,24 @@ class SequentialAgentMoveLifecycleOwner:
         scope: TransactionScope | None = None
         storage_phase = None
         try:
-            command = None if prepare_intent is None else prepare_intent(
-                history=self._storage.history, job=self._job, run=self._run,
-                prefix=tuple(record.move for record in self._records), actor_id=self._actor_id,
-                move_metadata=move_metadata,
+            command = (
+                None
+                if prepare_intent is None
+                else prepare_intent(
+                    history=self._storage.history,
+                    job=self._job,
+                    run=self._run,
+                    prefix=tuple(record.move for record in self._records),
+                    actor_id=self._actor_id,
+                    move_metadata=move_metadata,
+                )
             )
         except Exception:
             self._raise_unavailable()
         try:
             with self._write_storage(
-                "move.intent", native_intent=start_intent is not None,
+                "move.intent",
+                native_intent=start_intent is not None,
             ) as (storage_phase, scope):
                 runtime = self._runtime_for(storage_phase)
                 with self._receipt_validation(storage_phase, scope):
@@ -558,25 +570,42 @@ class SequentialAgentMoveLifecycleOwner:
                     raise _SequentialMoveStructuralInvalid
                 if start_intent is not None:
                     started, intent = start_intent(
-                        command=command, storage_phase=storage_phase,
-                        role=role, callback_ordinal=callback_ordinal,
+                        command=command,
+                        storage_phase=storage_phase,
+                        role=role,
+                        callback_ordinal=callback_ordinal,
                     )
                 else:
                     assert append_intent is not None
                     advance = getattr(runtime, "advance_sequence_move", None)
-                    started = NotImplemented if advance is None else advance(
-                        scope=scope, run=self._run, ordinal=callback_ordinal, move_type=role.move_type,
-                        payload=move_metadata, actor_id=self._actor_id, target=MoveState.RUNNING,
+                    started = (
+                        NotImplemented
+                        if advance is None
+                        else advance(
+                            scope=scope,
+                            run=self._run,
+                            ordinal=callback_ordinal,
+                            move_type=role.move_type,
+                            payload=move_metadata,
+                            actor_id=self._actor_id,
+                            target=MoveState.RUNNING,
+                        )
                     )
                     if started is NotImplemented:
                         pending = runtime.create_move_in_current_transaction(
-                            scope=scope, run_id=self._run.id, move_type=role.move_type,
-                            payload=move_metadata, actor_id=self._actor_id,
+                            scope=scope,
+                            run_id=self._run.id,
+                            move_type=role.move_type,
+                            payload=move_metadata,
+                            actor_id=self._actor_id,
                         )
                         if pending.sequence != callback_ordinal:
                             raise _SequentialMoveStructuralInvalid
                         started = runtime.transition_move_in_current_transaction(
-                            scope=scope, move_id=pending.id, state=MoveState.RUNNING, actor_id=self._actor_id,
+                            scope=scope,
+                            move_id=pending.id,
+                            state=MoveState.RUNNING,
+                            actor_id=self._actor_id,
                         )
                     intent = append_intent(
                         scope=scope,
@@ -588,8 +617,7 @@ class SequentialAgentMoveLifecycleOwner:
                     raise _SequentialMoveStructuralInvalid
                 with self._receipt_validation(storage_phase, scope):
                     self._require_t1_readback(started=started, storage_phase=storage_phase)
-                    read_intent(move=started, evidence=intent,
-                                storage_phase=storage_phase)
+                    read_intent(move=started, evidence=intent, storage_phase=storage_phase)
         except TransactionOutcomeUnknownError:
             self._raise_outcome_unknown()
         except Exception:
@@ -633,19 +661,36 @@ class SequentialAgentMoveLifecycleOwner:
                 self._validate_terminal_evidence(role=role, effect=effect, terminal=terminal)
                 runtime = self._runtime_for(storage_phase)
                 advance = getattr(runtime, "advance_sequence_move", None)
-                terminal_move = NotImplemented if advance is None else advance(
-                    scope=scope, run=self._run, ordinal=callback_ordinal, move_type=running_move.move_type,
-                    payload=running_move.payload, actor_id=self._actor_id,
-                    current=running_move, target=effect.terminal_state,
+                terminal_move = (
+                    NotImplemented
+                    if advance is None
+                    else advance(
+                        scope=scope,
+                        run=self._run,
+                        ordinal=callback_ordinal,
+                        move_type=running_move.move_type,
+                        payload=running_move.payload,
+                        actor_id=self._actor_id,
+                        current=running_move,
+                        target=effect.terminal_state,
+                    )
                 )
                 if terminal_move is NotImplemented:
                     terminal_move = runtime.transition_move_in_current_transaction(
-                        scope=scope, move_id=running_move.id, state=effect.terminal_state, actor_id=self._actor_id,
+                        scope=scope,
+                        move_id=running_move.id,
+                        state=effect.terminal_state,
+                        actor_id=self._actor_id,
                     )
                 with self._receipt_validation(storage_phase, scope):
                     self._require_t2_readback(expected=terminal_move, storage_phase=storage_phase)
-                    read_terminal(move=terminal_move, intent=intent, effect=effect,
-                                  terminal=terminal, storage_phase=storage_phase)
+                    read_terminal(
+                        move=terminal_move,
+                        intent=intent,
+                        effect=effect,
+                        terminal=terminal,
+                        storage_phase=storage_phase,
+                    )
         except TransactionOutcomeUnknownError:
             self._raise_outcome_unknown()
         except Exception:
@@ -714,19 +759,29 @@ class SequentialAgentMoveLifecycleOwner:
     def _require_completed_prefix_in_current_transaction(self, storage_phase) -> None:
         store = self._store_for(storage_phase)
         expected = tuple(self._records)
-        if any(record.move.state is not MoveState.COMPLETED or record.terminal is None
-               for record in expected):
+        if any(
+            record.move.state is not MoveState.COMPLETED or record.terminal is None
+            for record in expected
+        ):
             raise _SequentialMoveStructuralInvalid
-        if self._read_parent_prefix is not None and self._read_parent_prefix == self._read_acknowledged_prefix:
-            records = self._read_parent_prefix(storage_phase=storage_phase, parents=(self._job, self._run))
+        if (
+            self._read_parent_prefix is not None
+            and self._read_parent_prefix == self._read_acknowledged_prefix
+        ):
+            records = self._read_parent_prefix(
+                storage_phase=storage_phase, parents=(self._job, self._run)
+            )
             if records is not NotImplemented:
                 if records != expected:
                     raise _SequentialMoveStructuralInvalid
                 return
         elif self._read_acknowledged_prefix is None:
             acquire = getattr(type(store), "get_job_run_moves", None)
-            receipt = (acquire(store, self._job.id, self._run.id, prefix_limit=len(expected) + 1)
-                       if callable(acquire) else NotImplemented)
+            receipt = (
+                acquire(store, self._job.id, self._run.id, prefix_limit=len(expected) + 1)
+                if callable(acquire)
+                else NotImplemented
+            )
             if receipt is not NotImplemented:
                 if receipt != (self._job, self._run, tuple(item.move for item in expected)):
                     raise _SequentialMoveStructuralInvalid
@@ -753,9 +808,7 @@ class SequentialAgentMoveLifecycleOwner:
         prior = self._records[-1].move if self._records else None
         self._require_move_receipt(storage_phase, started, prior)
 
-    def _require_t2_prefix_in_current_transaction(
-        self, running_move: Move, storage_phase
-    ) -> None:
+    def _require_t2_prefix_in_current_transaction(self, running_move: Move, storage_phase) -> None:
         if (
             running_move.state is not MoveState.RUNNING
             or not self._records
@@ -775,8 +828,11 @@ class SequentialAgentMoveLifecycleOwner:
         store = self._store_for(storage_phase)
         expected = (current,) if prior is None else (current, prior)
         acquire = getattr(type(store), "get_job_run_moves", None)
-        receipt = (acquire(store, self._job.id, self._run.id, tuple(move.id for move in expected))
-                   if callable(acquire) else NotImplemented)
+        receipt = (
+            acquire(store, self._job.id, self._run.id, tuple(move.id for move in expected))
+            if callable(acquire)
+            else NotImplemented
+        )
         if receipt is not NotImplemented:
             if receipt != (self._job, self._run, expected):
                 raise _SequentialMoveStructuralInvalid
@@ -824,7 +880,8 @@ class SequentialAgentMoveLifecycleOwner:
     @contextmanager
     def _write_storage(self, operation, *, native_intent=False):
         writer = (
-            self._storage.write(operation) if not native_intent
+            self._storage.write(operation)
+            if not native_intent
             else self._storage.native_intent_writer()
         )
         with writer as storage_phase:

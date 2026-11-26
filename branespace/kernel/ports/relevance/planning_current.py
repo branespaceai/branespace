@@ -55,7 +55,8 @@ class ProjectionPlanningMessageRequest:
             or len(self.message_ids) > MAX_MESSAGE_SOURCE_PAGE
             or any(type(value) is not str or not value for value in self.message_ids)
             or tuple(sorted(set(self.message_ids))) != self.message_ids
-            or self.growth_after_revision is not None and (
+            or self.growth_after_revision is not None
+            and (
                 type(self.growth_after_revision) is not int
                 or not 0 <= self.growth_after_revision <= 2**63 - 1
             )
@@ -100,7 +101,8 @@ class ProjectionPlanningCurrentRequest:
             or type(self.declaration_identities) is not tuple
             or len(self.declaration_identities) > MAX_SEMANTIC_FACETS
             or any(
-                type(pair) is not tuple or len(pair) != 2
+                type(pair) is not tuple
+                or len(pair) != 2
                 or any(type(value) is not str or not value for value in pair)
                 for pair in self.declaration_identities
             )
@@ -126,7 +128,10 @@ class ProjectionPlanningCurrentRequest:
             raise ValueError("Projection planning omits its source activation.")
         coordinate = source["source_authority_id"], source["source_corpus_id"]
         if coordinate == (MESSAGE_SOURCE_AUTHORITY_ID, MESSAGE_SOURCE_CORPUS_ID):
-            if source["source_plugin_id"] != MESSAGE_SOURCE_PLUGIN_ID or self.declaration_identities:
+            if (
+                source["source_plugin_id"] != MESSAGE_SOURCE_PLUGIN_ID
+                or self.declaration_identities
+            ):
                 raise ValueError("Message planning has foreign declaration selectors.")
         elif coordinate == ("kernel.domain_records/core_local", "kernel.domain_records"):
             if not self.declaration_identities:
@@ -134,7 +139,10 @@ class ProjectionPlanningCurrentRequest:
         else:
             raise ValueError("Projection planning source is not Core-owned.")
         if self.messages is not None:
-            if type(self.messages) is not ProjectionPlanningMessageRequest or not self.message_source:
+            if (
+                type(self.messages) is not ProjectionPlanningMessageRequest
+                or not self.message_source
+            ):
                 raise ValueError("Projection text selectors require the canonical message source.")
             self.messages.__post_init__()
 
@@ -142,7 +150,8 @@ class ProjectionPlanningCurrentRequest:
     def message_source(self):
         source = self.record.authorization.payload
         return (source["source_authority_id"], source["source_corpus_id"]) == (
-            MESSAGE_SOURCE_AUTHORITY_ID, MESSAGE_SOURCE_CORPUS_ID,
+            MESSAGE_SOURCE_AUTHORITY_ID,
+            MESSAGE_SOURCE_CORPUS_ID,
         )
 
 
@@ -176,22 +185,28 @@ class ProjectionPlanningFixedFacts:
         for value, expected in (
             (self.durable, RelevanceHostProjectionCoordinationRecord),
             (self.frozen, RelevanceHostProjectionCoordinationRecord),
-            (self.job, Job), (self.promoted, RelevanceHostProjectionCoordinationRecord),
-            (self.abandoned, Event), (self.connection_default, ConnectionDefaultRecord),
+            (self.job, Job),
+            (self.promoted, RelevanceHostProjectionCoordinationRecord),
+            (self.abandoned, Event),
+            (self.connection_default, ConnectionDefaultRecord),
             (self.connection, ConnectionRecord),
         ):
             if value is not None and type(value) is not expected:
                 raise ValueError("Projection planning fixed record has an invalid type.")
         if (
-            self.durable is not None and self.durable.job_id != self.request.record.job_id
-            or self.job is not None and self.job.id != self.request.record.job_id
+            self.durable is not None
+            and self.durable.job_id != self.request.record.job_id
+            or self.job is not None
+            and self.job.id != self.request.record.job_id
             or self.connection_default is not None
             and self.connection_default.connection_type_id != self.request.connection_type_id
-            or self.connection is not None and (
+            or self.connection is not None
+            and (
                 self.connection_default is None
                 or self.connection.connection_id != self.connection_default.connection_id
             )
-            or self.abandoned is not None and (
+            or self.abandoned is not None
+            and (
                 self.request.operation is None
                 or self.request.operation.mode != "abandon_generation"
             )
@@ -238,19 +253,28 @@ class ProjectionPlanningSourceFacts:
             (self.conversations, AgentSessionRecord, "conversation_id"),
         ):
             if (
-                type(pairs) is not tuple or len(pairs) > MAX_MESSAGE_SOURCE_PAGE
+                type(pairs) is not tuple
+                or len(pairs) > MAX_MESSAGE_SOURCE_PAGE
                 or any(type(pair) is not tuple or len(pair) != 2 for pair in pairs)
-                or any(type(key) is not str or not key or value is not None and (
-                    type(value) is not expected or getattr(value, identity) != key
-                ) for key, value in pairs)
+                or any(
+                    type(key) is not str
+                    or not key
+                    or value is not None
+                    and (type(value) is not expected or getattr(value, identity) != key)
+                    for key, value in pairs
+                )
                 or tuple(key for key, _ in pairs) != tuple(sorted({key for key, _ in pairs}))
             ):
                 raise ValueError("Projection text evidence changed selectors.")
         if (
-            type(self.growth) is not tuple or len(self.growth) > MAX_MESSAGE_SOURCE_PAGE
+            type(self.growth) is not tuple
+            or len(self.growth) > MAX_MESSAGE_SOURCE_PAGE
             or any(type(value) is not MessageRelevanceChange for value in self.growth)
-            or type(self.index_capabilities) is not tuple or len(self.index_capabilities) > 8
-            or any(type(value) is not NativeVectorIndexCapability for value in self.index_capabilities)
+            or type(self.index_capabilities) is not tuple
+            or len(self.index_capabilities) > 8
+            or any(
+                type(value) is not NativeVectorIndexCapability for value in self.index_capabilities
+            )
         ):
             raise ValueError("Projection source growth or index evidence is invalid.")
 
@@ -263,10 +287,13 @@ class ProjectionPlanningCurrentFacts:
     def __post_init__(self):
         if (
             type(self.fixed) is not ProjectionPlanningFixedFacts
-            or self.source is not None and (
+            or self.source is not None
+            and (
                 type(self.source) is not ProjectionPlanningSourceFacts
-                or len(self.source.counts) != (
-                    1 if self.fixed.request.message_source
+                or len(self.source.counts)
+                != (
+                    1
+                    if self.fixed.request.message_source
                     else len(self.fixed.request.declaration_identities)
                 )
             )
@@ -278,7 +305,13 @@ class ProjectionPlanningCurrentFacts:
                 () if selectors is None else selectors.message_ids
             ):
                 raise ValueError("Projection message evidence is incomplete.")
-            if tuple(key for key, _ in self.source.conversations) != tuple(sorted({
-                value.conversation_id for _, value in self.source.messages if value is not None
-            })):
+            if tuple(key for key, _ in self.source.conversations) != tuple(
+                sorted(
+                    {
+                        value.conversation_id
+                        for _, value in self.source.messages
+                        if value is not None
+                    }
+                )
+            ):
                 raise ValueError("Projection private ownership evidence changed selectors.")

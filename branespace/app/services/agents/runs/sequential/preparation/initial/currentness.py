@@ -239,7 +239,8 @@ class _SequentialAgentSettingsCurrentnessCustody:
         *,
         binding: SequentialAgentRunBinding,
         worker_settings: AgentRunSequentialWorkerSettings,
-        storage_session, transaction_scope=None,
+        storage_session,
+        transaction_scope=None,
     ) -> SequentialExecutionCurrentnessState:
         if (
             get_ident() != self._owner_thread_id
@@ -411,7 +412,8 @@ class SequentialRunInitialCurrentnessCustody:
                 authority_scope=composition.authority_scope,
                 model_child=composition.model.child,
                 storage_provider=self._mounted_loading_result._publication_metadata.storage_provider,
-                memory_owner=composition.memory_owner, storage_phase=storage_phase,
+                memory_owner=composition.memory_owner,
+                storage_phase=storage_phase,
             )
             if sealed.history != self._mounted_loading_result._publication_metadata.history:
                 raise RuntimeError(_INITIAL_CURRENTNESS_UNAVAILABLE)
@@ -423,14 +425,18 @@ class SequentialRunInitialCurrentnessCustody:
         challenge: SequentialRunSupervisedChallenge,
         prepare_result: SequentialRunPrepareResult,
         binding: SequentialAgentRunBinding,
-    ) -> tuple[SequentialRunInitialCurrentnessResult, _SequentialRunConsumptionAuthoritySnapshot | None]:
+    ) -> tuple[
+        SequentialRunInitialCurrentnessResult, _SequentialRunConsumptionAuthoritySnapshot | None
+    ]:
         """Resolve the resource, then inspect and seal authority in one owned snapshot."""
 
         self._require_thread()
         with plugin_runtime_callback_gate(), self._lock:
             composition = self._composition
             if self._state != "ready":
-                return _drift(SequentialRunSupervisedChallengeInvalidationCode.GENERATION_CHANGED), None
+                return _drift(
+                    SequentialRunSupervisedChallengeInvalidationCode.GENERATION_CHANGED
+                ), None
             try:
                 if (
                     challenge.state is not SequentialRunSupervisedChallengeState.APPROVED
@@ -452,7 +458,9 @@ class SequentialRunInitialCurrentnessCustody:
                 runtime_scope=composition.runtime_scope,
                 mounted_runtime=composition.mounted_runtime,
             ):
-                return _drift(SequentialRunSupervisedChallengeInvalidationCode.GENERATION_CHANGED), None
+                return _drift(
+                    SequentialRunSupervisedChallengeInvalidationCode.GENERATION_CHANGED
+                ), None
 
             def inspect_live(storage_phase) -> SequentialRunInitialCurrentnessResult:
                 generation = _inspect_generation(composition)
@@ -466,7 +474,8 @@ class SequentialRunInitialCurrentnessCustody:
                     binding=composition.binding,
                     recipe=composition.worker_recipe,
                     model_child=composition.model.child,
-                    storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
+                    storage_session=storage_phase.session,
+                    transaction_scope=storage_phase.scope,
                 )
                 classified = _classify_external(
                     agent,
@@ -477,7 +486,8 @@ class SequentialRunInitialCurrentnessCustody:
                 settings_state = composition.agent_settings_currentness.inspect(
                     binding=composition.binding,
                     worker_settings=composition.worker_settings,
-                    storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
+                    storage_session=storage_phase.session,
+                    transaction_scope=storage_phase.scope,
                 )
                 if settings_state is SequentialExecutionCurrentnessState.DENIED:
                     return _drift(
@@ -490,7 +500,8 @@ class SequentialRunInitialCurrentnessCustody:
                     source_roots=composition.source_roots,
                     binding=composition.binding,
                     child=composition.model.child,
-                    storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
+                    storage_session=storage_phase.session,
+                    transaction_scope=storage_phase.scope,
                 )
                 classified = _classify_external(
                     model,
@@ -526,7 +537,8 @@ class SequentialRunInitialCurrentnessCustody:
                     prepare_result=prepare_result,
                     binding=composition.binding,
                     authority_scope=composition.authority_scope,
-                    storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
+                    storage_session=storage_phase.session,
+                    transaction_scope=storage_phase.scope,
                 )
                 if memory_state == "current":
                     return CURRENT_INITIAL_RUN
@@ -543,35 +555,48 @@ class SequentialRunInitialCurrentnessCustody:
                 if generation is not CURRENT_INITIAL_RUN:
                     return generation, None
                 resource = composition.computer_currentness.inspect_initial_computer_currentness(
-                    binding=composition.binding, authority_scope=composition.authority_scope,
-                    run_policy=composition.computer_policy, run_limits=composition.computer_limits,
+                    binding=composition.binding,
+                    authority_scope=composition.authority_scope,
+                    run_policy=composition.computer_policy,
+                    run_limits=composition.computer_limits,
                     host_generation_id=composition.binding.payload["host_generation_id"],
                 )
                 classified = _classify_external(
-                    resource, SequentialRunSupervisedChallengeInvalidationCode.COMPUTER_BINDING_CHANGED,
+                    resource,
+                    SequentialRunSupervisedChallengeInvalidationCode.COMPUTER_BINDING_CHANGED,
                 )
                 if classified is not CURRENT_INITIAL_RUN:
                     return classified, None
                 inputs = self._storage_inputs(composition.app_home)
                 with (
-                    closing(RunStorage(inputs["storage_provider"], inputs["expected_history"])) as owner,
+                    closing(
+                        RunStorage(inputs["storage_provider"], inputs["expected_history"])
+                    ) as owner,
                     owner.read("sequential.preparation") as phase,
                 ):
-                    result = composition.runtime_scope._run_while_active(lambda: inspect_live(phase))
+                    result = composition.runtime_scope._run_while_active(
+                        lambda: inspect_live(phase)
+                    )
                     if result is CURRENT_INITIAL_RUN:
                         sealed = self._authority_snapshot_for_consumption(
-                            prepare_result=prepare_result, binding=binding, storage_phase=phase,
+                            prepare_result=prepare_result,
+                            binding=binding,
+                            storage_phase=phase,
                         )
                 if result is CURRENT_INITIAL_RUN:
                     return result, sealed
             except _SequentialConsumptionAuthorityDrift as drift:
                 return _drift(drift.invalidation_code), None
             except PluginRuntimeOperationScopeUnavailable:
-                return _drift(SequentialRunSupervisedChallengeInvalidationCode.GENERATION_CHANGED), None
+                return _drift(
+                    SequentialRunSupervisedChallengeInvalidationCode.GENERATION_CHANGED
+                ), None
             except Exception:
                 return UNAVAILABLE_INITIAL_RUN, None
             return (
-                result if type(result) is SequentialRunInitialCurrentnessResult else UNAVAILABLE_INITIAL_RUN,
+                result
+                if type(result) is SequentialRunInitialCurrentnessResult
+                else UNAVAILABLE_INITIAL_RUN,
                 None,
             )
 

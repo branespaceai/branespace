@@ -255,8 +255,10 @@ class IdleProofContract:
         if self.placeholder == "?":
             # Ordinary leased SQLite handles now reject manual transaction
             # control before it can impersonate an admitted snapshot.
-            with (self.assertRaises(native.ConversationStorageError),
-                  self.storage.session(readonly=True) as session):
+            with (
+                self.assertRaises(native.ConversationStorageError),
+                self.storage.session(readonly=True) as session,
+            ):
                 session._connection.execute("BEGIN")
             self.assertIsNone(self.slot().witness)
             self.assertIsNone(self.slot().frontier)
@@ -351,7 +353,9 @@ class SQLiteIdleProofTests(IdleProofContract, unittest.TestCase):
                     connection.set_progress_handler(None, 0)
                     connection.set_trace_callback(None)
             self.assertTrue(any("turn_projection_changes" in sql for sql in statements))
-            self.assertFalse(any("SELECT candidate_turn_id AS turn_id FROM facts" in sql for sql in statements))
+            self.assertFalse(
+                any("SELECT candidate_turn_id AS turn_id FROM facts" in sql for sql in statements)
+            )
             return 100 * len(steps)
 
         self.closed_turn()
@@ -371,10 +375,17 @@ class SQLiteIdleProofTests(IdleProofContract, unittest.TestCase):
         self.closed_turn()
         self.assertIsNone(self.idle())
         before = self.slot().frontier
-        with self.storage.session() as session, session.transaction(), self.assertRaises(sqlite3.DatabaseError):
+        with (
+            self.storage.session() as session,
+            session.transaction(),
+            self.assertRaises(sqlite3.DatabaseError),
+        ):
             session._connection.execute("DELETE FROM turn_projection_changes")
-        with (self.assertRaisesRegex(RuntimeError, "rollback"),
-              self.storage.session() as session, session.transaction()):
+        with (
+            self.assertRaisesRegex(RuntimeError, "rollback"),
+            self.storage.session() as session,
+            session.transaction(),
+        ):
             session._connection.execute("UPDATE conversation_agent_turns SET state=state")
             raise RuntimeError("rollback")
         self.assertIsNone(self.idle())
@@ -443,15 +454,16 @@ class PostgreSQLIdleProofTests(IdleProofContract, restore_fixture.PostgreSQLRest
         self.assertIsNone(self.slot().witness)
 
 
-
 class OracleIncrementalWorkerTests(OracleRestoreFixture):
     def delete_projection(self, turn):
         from branespace.data_layer.oracle.database.statements import execute
 
         with self.storage.session() as session, session.transaction():
-            execute(session._connection,
-                    "DELETE FROM conversation_agent_turns WHERE turn_id=:turn_id",
-                    {"turn_id": turn.turn_id})
+            execute(
+                session._connection,
+                "DELETE FROM conversation_agent_turns WHERE turn_id=:turn_id",
+                {"turn_id": turn.turn_id},
+            )
 
     placeholder = ":1"
     initialize = native.PersonalTurnContract.initialize
@@ -461,9 +473,15 @@ class OracleIncrementalWorkerTests(OracleRestoreFixture):
     closed_turn = IdleProofContract.closed_turn
     idle = IdleProofContract.idle
     slot = IdleProofContract.slot
-    test_new_work = IdleProofContract.test_positive_selection_never_publishes_and_new_work_is_not_hidden
-    test_malformed_suffix = IdleProofContract.test_new_malformed_suffix_invalidates_settled_negative_proof
-    test_missing_projection = IdleProofContract.test_same_ledger_missing_projection_invalidates_candidate_signature
+    test_new_work = (
+        IdleProofContract.test_positive_selection_never_publishes_and_new_work_is_not_hidden
+    )
+    test_malformed_suffix = (
+        IdleProofContract.test_new_malformed_suffix_invalidates_settled_negative_proof
+    )
+    test_missing_projection = (
+        IdleProofContract.test_same_ledger_missing_projection_invalidates_candidate_signature
+    )
 
     def setUp(self):
         super().setUp()

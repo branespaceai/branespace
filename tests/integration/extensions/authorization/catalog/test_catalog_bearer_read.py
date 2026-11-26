@@ -127,7 +127,9 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
         with (
             self.readers() as connections,
             patch.object(credentials, "require_catalog_bearer_current", guard),
-            patch.object(ceremonies.SQLiteAuthorizationCeremonyStore, "get_for_binding_digest", join),
+            patch.object(
+                ceremonies.SQLiteAuthorizationCeremonyStore, "get_for_binding_digest", join
+            ),
             patch.object(self.f.vault, "read_secret", read_vault),
             patch.object(provider_type, "session", session),
             patch.object(provider_type, "phase_session", phase),
@@ -158,8 +160,10 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
         dispatch = readiness._resolve_catalog_dispatch_snapshot.__code__
         canonical = reuse.read_prompt_current.__code__
         callbacks, acquisitions, owners, lifecycle_reads = [], [], [], []
-        boundaries = {getattr(_CatalogContext, name).__code__: name for name in (
-            "require_oauth_access_token", "admit_bearer_response", "_admit_normalized")}
+        boundaries = {
+            getattr(_CatalogContext, name).__code__: name
+            for name in ("require_oauth_access_token", "admit_bearer_response", "_admit_normalized")
+        }
 
         def observe(frame, event, _result):
             context = self.f.catalog._live
@@ -170,20 +174,30 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
                 caller = frame.f_back
                 while caller is not None and caller.f_code not in boundaries:
                     caller = caller.f_back
-                callbacks.append((None if caller is None else boundaries[caller.f_code],
-                                  getattr(frame.f_locals["storage"], "_prompt_observations", None) is owner))
+                callbacks.append(
+                    (
+                        None if caller is None else boundaries[caller.f_code],
+                        getattr(frame.f_locals["storage"], "_prompt_observations", None) is owner,
+                    )
+                )
                 if not owners or owners[-1] is not owner:
                     owners.append(owner)
             elif frame.f_code is canonical and event == "return" and _result is not None:
                 acquisitions.append((context._observations, frame.f_locals["loaded"]))
-            elif (frame.f_code is activation.decode_records.__code__ and event == "return"
-                  and _result is not None and not frame.f_locals["require_all"]):
+            elif (
+                frame.f_code is activation.decode_records.__code__
+                and event == "return"
+                and _result is not None
+                and not frame.f_locals["require_all"]
+            ):
                 lifecycle_reads.append((len(_result), len(frame.f_locals["plugin_ids"])))
 
         prior = sys.getprofile()
         try:
             sys.setprofile(observe)
-            with fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool("proven")]})) as requests:
+            with fault_server(
+                self.f.http, lambda body, _: reply(body, {"tools": [tool("proven")]})
+            ) as requests:
                 result = self.f.discover()
         finally:
             sys.setprofile(prior)
@@ -192,15 +206,28 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
         self.assertEqual(len(requests), 1)
         # The original response scanners examine private bytes locally. Each
         # response still has a fresh authority check before its result leaves.
-        self.assertEqual(callbacks, [(name, True) for name in (
-            "require_oauth_access_token", "require_oauth_access_token",
-            "admit_bearer_response", "_admit_normalized")])
+        self.assertEqual(
+            callbacks,
+            [
+                (name, True)
+                for name in (
+                    "require_oauth_access_token",
+                    "require_oauth_access_token",
+                    "admit_bearer_response",
+                    "_admit_normalized",
+                )
+            ],
+        )
         self.assertEqual(len(owners), 1)
         self.assertTrue(owners[0]._closed)
-        self.assertTrue(any(0 < installed < declared for installed, declared in lifecycle_reads),
-                        "The normal catalog did not consume installed lifecycle rows from its source read.")
-        self.assertTrue(any(owner is owners[0] and not loaded for owner, loaded in acquisitions),
-                        "The composed callback never reused a proven canonical closure.")
+        self.assertTrue(
+            any(0 < installed < declared for installed, declared in lifecycle_reads),
+            "The normal catalog did not consume installed lifecycle rows from its source read.",
+        )
+        self.assertTrue(
+            any(owner is owners[0] and not loaded for owner, loaded in acquisitions),
+            "The composed callback never reused a proven canonical closure.",
+        )
         self.f.check_use()
 
     def test_grant_revoked_after_last_materialization_is_denied_before_vault_access(self):
@@ -337,23 +364,42 @@ home = Path(sys.argv[1])
 disable_connection(home=home, connection_id=sys.argv[2], command_origin="local.cli",
                    storage_provider=sqlite_storage_provider(home))
 """
-                subprocess.run([sys.executable, "-c", script, str(self.f.home),
-                                self.f.connection.connection_id], check=True, capture_output=True,
-                               text=True, timeout=20)
+                subprocess.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        script,
+                        str(self.f.home),
+                        self.f.connection.connection_id,
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                )
                 self.assertEqual(provider.local_changes.prompt_generation, generation)
             else:
-                disable_connection(home=self.f.home, connection_id=self.f.connection.connection_id,
-                                   command_origin="local.cli", storage_provider=provider)
+                disable_connection(
+                    home=self.f.home,
+                    connection_id=self.f.connection.connection_id,
+                    command_origin="local.cli",
+                    storage_provider=provider,
+                )
                 self.assertGreater(provider.local_changes.prompt_generation, generation)
             return result
 
         previous = sys.getprofile()
         try:
             sys.setprofile(trace)
-            with (patch.object(credentials, "require_catalog_bearer_current", guarded),
-                  patch.object(self.f.vault, "read_secret",
-                               side_effect=AssertionError("Stale source reached vault")) as vault,
-                  fault_server(self.f.http, lambda body, _: reply(body, {"tools": []})) as requests):
+            with (
+                patch.object(credentials, "require_catalog_bearer_current", guarded),
+                patch.object(
+                    self.f.vault,
+                    "read_secret",
+                    side_effect=AssertionError("Stale source reached vault"),
+                ) as vault,
+                fault_server(self.f.http, lambda body, _: reply(body, {"tools": []})) as requests,
+            ):
                 result = self.f.discover()
         finally:
             sys.setprofile(previous)

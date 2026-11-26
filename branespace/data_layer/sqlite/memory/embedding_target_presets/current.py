@@ -28,8 +28,10 @@ _DEFAULT_TYPES = (
 
 def _snapshot(store):
     connection = store._connection
-    return nullcontext() if connection.in_transaction else sqlite_read_snapshot(
-        connection, transactions=store._transactions
+    return (
+        nullcontext()
+        if connection.in_transaction
+        else sqlite_read_snapshot(connection, transactions=store._transactions)
     )
 
 

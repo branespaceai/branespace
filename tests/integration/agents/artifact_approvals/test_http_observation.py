@@ -226,8 +226,12 @@ class ApprovalHttpObservationTests(unittest.TestCase):
     def test_unchanged_http_wait_does_not_reenter_core_on_a_timer(self):
         async def scenario():
             async with self.client() as client:
-                with patch.object(self.presenter, "wait_for_approval", wraps=self.presenter.wait_for_approval) as reads:
-                    task = asyncio.create_task(client.get(self.path, headers=self.headers, params=self.query))
+                with patch.object(
+                    self.presenter, "wait_for_approval", wraps=self.presenter.wait_for_approval
+                ) as reads:
+                    task = asyncio.create_task(
+                        client.get(self.path, headers=self.headers, params=self.query)
+                    )
                     try:
                         await self.wait_for_calls(reads, 1)
                         await asyncio.sleep(1.1)
@@ -241,6 +245,7 @@ class ApprovalHttpObservationTests(unittest.TestCase):
                         task.cancel()
                         await asyncio.gather(task, return_exceptions=True)
                 self.assertEqual(self.presenter._wake._listeners, set())
+
         asyncio.run(scenario())
 
     def test_nonholding_artifact_and_initial_snapshots_ignore_full_waiter_slots(self):

@@ -71,27 +71,38 @@ def _published_memory_profile_database_evidence(*, mounted_runtime, currentness)
     publication = mounted_runtime.loading_result._publication_metadata
     participant, source, _ = currentness._published
     participant._require_local_identity(
-        runtime_snapshot=mounted_runtime.loading_result, home=currentness._app_home,
+        runtime_snapshot=mounted_runtime.loading_result,
+        home=currentness._app_home,
         plugin_source_roots=currentness._source_roots,
     )
     identity = currentness._identity
-    records = tuple(record for record in source.records
-                    if record.manifest.id == identity.provider_owner_plugin_id)
-    activations = tuple(event_id for plugin_id, event_id in publication.activation_event_ids
-                        if plugin_id == identity.provider_owner_plugin_id)
+    records = tuple(
+        record
+        for record in source.records
+        if record.manifest.id == identity.provider_owner_plugin_id
+    )
+    activations = tuple(
+        event_id
+        for plugin_id, event_id in publication.activation_event_ids
+        if plugin_id == identity.provider_owner_plugin_id
+    )
     if len(records) != 1 or len(activations) != 1 or not activations[0]:
         raise ValueError
     manifest = records[0].manifest
     if manifest.migrations:
         raise ValueError("Memory storage schema belongs to the selected adapter.")
     return _CurrentMemoryProviderDatabaseEvidence(
-        provider_id=identity.provider_id, provider_plugin_id=identity.provider_owner_plugin_id,
+        provider_id=identity.provider_id,
+        provider_plugin_id=identity.provider_owner_plugin_id,
         capability_name=identity.capability_name,
         contract_steward_plugin_id=identity.contract_steward_plugin_id,
-        contract_id=identity.contract_id, contract_digest=identity.contract_digest,
-        plugin_version=manifest.version, activated_manifest_digest=identity.activated_manifest_digest,
+        contract_id=identity.contract_id,
+        contract_digest=identity.contract_digest,
+        plugin_version=manifest.version,
+        activated_manifest_digest=identity.activated_manifest_digest,
         runtime_artifact_revision=identity.runtime_artifact_revision,
-        activation_event_id=activations[0], migrations=(),
+        activation_event_id=activations[0],
+        migrations=(),
     )
 
 
@@ -372,8 +383,14 @@ def _current_source_contract_steward_manifest(
 
 
 def _memory_database_configuration_facts(
-    *, app_home, plugin_source_roots, mounted_runtime, runtime, provider,
-    storage_session, observation,
+    *,
+    app_home,
+    plugin_source_roots,
+    mounted_runtime,
+    runtime,
+    provider,
+    storage_session,
+    observation,
 ):
     """Acquire exact configuration, or consume this immediate host observation."""
     from branespace.app.runtime.plugins.sources import discover_source_plugins
@@ -390,31 +407,47 @@ def _memory_database_configuration_facts(
         if storage_session is not None or type(observation) is not _MemoryParticipantObservation:
             raise ValueError
         return observation.database_configuration(
-            home=app_home, roots=plugin_source_roots, mounted_runtime=mounted_runtime,
-            runtime=runtime, provider=provider,
+            home=app_home,
+            roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            runtime=runtime,
+            provider=provider,
         )
     publication = runtime._publication_metadata
     storage_provider = None if publication is None else publication.storage_provider
     if storage_session is None:
-        if (publication is None or publication.home != app_home
-                or publication.history is None or storage_provider is None):
+        if (
+            publication is None
+            or publication.home != app_home
+            or publication.history is None
+            or storage_provider is None
+        ):
             raise ValueError
         # Release the selected read before inert source discovery.
         with permission_read_session(
-            app_home, storage_provider, expected_history=publication.history,
+            app_home,
+            storage_provider,
+            expected_history=publication.history,
         ) as selected_session:
             records, statuses = configuration_facts_for_session(
-                selected_session, plugin_ids=(provider.provider_plugin_id,),
+                selected_session,
+                plugin_ids=(provider.provider_plugin_id,),
             )
-        if (mounted_runtime.loading_result is not runtime
-                or runtime._publication_metadata is not publication):
+        if (
+            mounted_runtime.loading_result is not runtime
+            or runtime._publication_metadata is not publication
+        ):
             raise ValueError
     else:
-        if (publication is None or publication.history is None
-                or storage_session.admitted_history != publication.history):
+        if (
+            publication is None
+            or publication.history is None
+            or storage_session.admitted_history != publication.history
+        ):
             raise ValueError
         storage_session.require_coherent_read()
         records, statuses = configuration_facts_for_session(
-            storage_session, plugin_ids=(provider.provider_plugin_id,),
+            storage_session,
+            plugin_ids=(provider.provider_plugin_id,),
         )
     return records, statuses, discover_source_plugins(plugin_source_roots)

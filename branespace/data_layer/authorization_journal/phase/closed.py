@@ -101,7 +101,8 @@ class ClosedRefreshPhase:
 
     def require_scope(self, scope):
         if (
-            self._closed or self._command_failed
+            self._closed
+            or self._command_failed
             or scope is not self.scope
             or get_ident() != self._thread
             or self.session.transactions._storage_phase is not self
@@ -217,7 +218,9 @@ def owns_whole_command(journal, scope):
         return False
     phase.require_scope(scope)
     if (
-        scope is None or phase._confirming or type(phase._participants) is not _Participants
+        scope is None
+        or phase._confirming
+        or type(phase._participants) is not _Participants
         or phase._participants.store is not journal
         or phase.session.transactions is not journal._transactions
         or phase.session._connection is not journal._db
@@ -276,7 +279,10 @@ def share_selectors(owner, other):
 def _owned(owner):
     if (
         type(owner) is not DeferredStorageSession
-        or owner._closed or owner._entered or owner._source_only or owner._resource_only
+        or owner._closed
+        or owner._entered
+        or owner._source_only
+        or owner._resource_only
         or owner._thread != get_ident()
     ):
         raise TransactionScopeError("Closed refresh owner is unavailable or active.")
@@ -573,12 +579,20 @@ def _execute(request, participants, observed):
             # existing candidate validation atomically, before the separate
             # publication transaction. A rejected validation keeps neither.
             result = validate_refresh_candidate(
-                store, scope=scope, current=current, operation=operation, expected=selected,
-                metadata=request.metadata, evidence_digest=request.evidence_digest, observed=observed,
+                store,
+                scope=scope,
+                current=current,
+                operation=operation,
+                expected=selected,
+                metadata=request.metadata,
+                evidence_digest=request.evidence_digest,
+                observed=observed,
             )
         else:
             result = store.observe_custody(
-                scope=scope, expected=selected, successor="written",
+                scope=scope,
+                expected=selected,
+                successor="written",
                 operation_id=request.operation.payload["operation_id"],
                 evidence_digest=request.evidence_digest,
                 require_evidence=observed.custody_evidence(
@@ -591,9 +605,14 @@ def _execute(request, participants, observed):
         )
 
         result = publish_refresh_candidate(
-            store, scope=scope, current=current, operation=operation,
-            validation=request.validation, metadata=request.metadata,
-            evidence_digest=request.evidence_digest, observed=observed,
+            store,
+            scope=scope,
+            current=current,
+            operation=operation,
+            validation=request.validation,
+            metadata=request.metadata,
+            evidence_digest=request.evidence_digest,
+            observed=observed,
         )
     return RefreshTransitionResult(result, before)
 
@@ -602,8 +621,10 @@ def execute_transition(owner, request, *, environment, confirm=None):
     if (
         type(request) not in _COMMANDS
         or type(environment) is not OAuthRefreshEnvironment
-        or confirm is not None and not callable(confirm)
-        or confirm is None and (type(owner) is not DeferredStorageSession or not owner._refresh_only)
+        or confirm is not None
+        and not callable(confirm)
+        or confirm is None
+        and (type(owner) is not DeferredStorageSession or not owner._refresh_only)
     ):
         raise AuthorizationCeremonyConflict
     if type(request) is not ReserveRefresh and (

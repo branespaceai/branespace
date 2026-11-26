@@ -65,6 +65,7 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
         from branespace.app.services.agents.runs.function_tools.execution.persistence import (
             RunStorage,
         )
+
         apply = RunStorage.start_native_move
         prepare = SequentialNativeToolMoveFacts.prepare_native_move
         seen, prepared = [], []
@@ -84,8 +85,10 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
             return result
 
         custody = self.consume()
-        with (patch.object(SequentialNativeToolMoveFacts, "prepare_native_move", capture),
-              patch.object(RunStorage, "start_native_move", observe)):
+        with (
+            patch.object(SequentialNativeToolMoveFacts, "prepare_native_move", capture),
+            patch.object(RunStorage, "start_native_move", observe),
+        ):
             result = execute_function_tool_cli_launch(custody)
         self.assert_search_completed(result)
         self.assertEqual(len(seen), 1)
@@ -115,8 +118,10 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
                 except OSError:
                     caught.append(True)
 
-        with (patch.object(runtime_type, "create_move", fail),
-              patch.object(RunStorage, "native_intent_writer", catch)):
+        with (
+            patch.object(runtime_type, "create_move", fail),
+            patch.object(RunStorage, "native_intent_writer", catch),
+        ):
             result = execute_function_tool_cli_launch(custody)
         self.assertNotEqual(result.state, "succeeded")
         self.assertEqual(caught, [True])
@@ -135,10 +140,14 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
         def changed(session, command, *, dialect):
             read(session, command, dialect=dialect)
             commands.append(command)
-            mutations.append(session.events.append(
-                event_type="fixture.native_intent.unowned_mutation", actor_id="fixture",
-                source="fixture", payload={"attempt": "must_roll_back"},
-            ))
+            mutations.append(
+                session.events.append(
+                    event_type="fixture.native_intent.unowned_mutation",
+                    actor_id="fixture",
+                    source="fixture",
+                    payload={"attempt": "must_roll_back"},
+                )
+            )
 
         with patch.object(native, "_require_parents", changed):
             result = execute_function_tool_cli_launch(custody)
@@ -209,8 +218,10 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
             claims.append(command)
             return start(owner, command, phase=phase)
 
-        with (patch.object(SequentialNativeToolMoveFacts, "__init__", substituted),
-              patch.object(RunStorage, "start_native_move", claim)):
+        with (
+            patch.object(SequentialNativeToolMoveFacts, "__init__", substituted),
+            patch.object(RunStorage, "start_native_move", claim),
+        ):
             result = execute_function_tool_cli_launch(custody)
         self.assert_search_completed(result)
         self.assertIn("move.intent", calls)
@@ -227,13 +238,16 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
             self.assertEqual(phase.operation, "move.intent")
             self.assertEqual(phase.session.runtime.get_move(move.id), move)
             observed.append(move)
-            read(owner, **(values | {"evidence": replace(
-                values["evidence"], intent_event_id=str(uuid4())
-            )}))
+            read(
+                owner,
+                **(
+                    values | {"evidence": replace(values["evidence"], intent_event_id=str(uuid4()))}
+                ),
+            )
 
-        with (patch.object(
+        with patch.object(
             SequentialNativeToolMoveFacts, "require_web_search_intent_readback", mismatched
-        )):
+        ):
             result = execute_function_tool_cli_launch(custody)
         self.assertEqual(len(observed), 1)
         self.assertEqual(result.state, "failed", result.reason_code)
@@ -241,8 +255,9 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertIsNone(reader.runtime.get_move(observed[0].id))
             self.assertEqual(reader.runtime.list_moves_for_run(result.run_id), ())
-            self.assertEqual(reader.events.list_events_by_type(
-                event_types=(INTENT,), move_id=observed[0].id), ())
+            self.assertEqual(
+                reader.events.list_events_by_type(event_types=(INTENT,), move_id=observed[0].id), ()
+            )
 
     def test_native_intent_rejects_unowned_write_from_phase_ledger_factory(self):
         custody = self.consume()
@@ -255,10 +270,14 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
 
             def ledger(phase):
                 if phase.operation == "move.intent":
-                    mutations.append(phase.session.events.append(
-                        event_type="fixture.native_intent.foreign_write", source="fixture",
-                        actor_id="fixture", payload={},
-                    ))
+                    mutations.append(
+                        phase.session.events.append(
+                            event_type="fixture.native_intent.foreign_write",
+                            source="fixture",
+                            actor_id="fixture",
+                            payload={},
+                        )
+                    )
                 return original(phase)
 
             owner._ledger_for_phase = ledger
@@ -423,7 +442,8 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
                     self.revoke_search()
                 elif change == "cancellation":
                     cancellation_fixture.SelectedCancellationContract.request_turn_cancellation(
-                        self, live._turn,
+                        self,
+                        live._turn,
                     )
                 else:
                     with self.reopen().session() as writer, writer.transaction() as scope:
@@ -431,22 +451,28 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
                             previous = writer.runtime.list_moves_for_run(live._run.id)
                             self.assertEqual(len(previous), 1)
                             writer.runtime.update_move_state(
-                                move_id=previous[0].id, state=MoveState.COMPLETED,
+                                move_id=previous[0].id,
+                                state=MoveState.COMPLETED,
                             )
                             writer.runtime.create_move(
-                                run_id=live._run.id, move_type="fixture.contradictory", payload={},
+                                run_id=live._run.id,
+                                move_type="fixture.contradictory",
+                                payload={},
                             )
                         else:
                             authority = live._execution_facts.model_scope
                             ScopedPermissionGrantService(
-                                grants=writer.scoped_permissions, events=writer.events,
+                                grants=writer.scoped_permissions,
+                                events=writer.events,
                                 transactions=writer,
                             ).revoke_in_current_transaction(
                                 scope=scope,
                                 caller_plugin_id=live._execution_facts.caller_plugin_id,
-                                capability_name="model.infer", risk_class=RiskClass.HIGH,
+                                capability_name="model.infer",
+                                risk_class=RiskClass.HIGH,
                                 authority_scope_schema_id=authority.schema_id,
-                                authority_scope_digest=authority.digest, actor_id="fixture.operator",
+                                authority_scope_digest=authority.digest,
+                                actor_id="fixture.operator",
                             )
             except Exception as error:
                 mutation_errors.append(type(error).__name__)
@@ -458,8 +484,9 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
         with (
             patch.object(SelectedFunctionToolCurrentness, "observe_move_currentness", inspect),
             patch.object(RunStorage, "currentness_facts", acquired),
-            patch.object(SequentialComputerCurrentnessProof,
-                         "inspect_fixture_computer_currentness", mutate),
+            patch.object(
+                SequentialComputerCurrentnessProof, "inspect_fixture_computer_currentness", mutate
+            ),
         ):
             result = execute_function_tool_cli_launch(custody)
         self.assertEqual(mutation_errors, [])
@@ -568,7 +595,9 @@ def handler(request, context):
             provider_type = type(invocation._storage_provider)
             with (
                 patch.object(provider_type, "session", side_effect=AssertionError("reporter read")),
-                patch.object(provider_type, "phase_session", side_effect=AssertionError("reporter phase")),
+                patch.object(
+                    provider_type, "phase_session", side_effect=AssertionError("reporter phase")
+                ),
                 patch.object(fallback, "_unavailable") as unavailable,
             ):
                 reporter = capture(invocation, **values)
@@ -602,9 +631,16 @@ def handler(request, context):
             return membrane(**values)
 
         with (
-            patch.object(FunctionToolRunCurrentness, "require_callback_delegation_revision",
-                         side_effect=AssertionError("native claim must own its revision read")),
-            patch.object(FunctionToolRunCurrentness, "require_callback_admission_in_current_transaction", admit),
+            patch.object(
+                FunctionToolRunCurrentness,
+                "require_callback_delegation_revision",
+                side_effect=AssertionError("native claim must own its revision read"),
+            ),
+            patch.object(
+                FunctionToolRunCurrentness,
+                "require_callback_admission_in_current_transaction",
+                admit,
+            ),
             patch.object(bound_invocations, "_invoke_provider_handler_membrane", effect),
         ):
             self.assert_search_completed(execute_function_tool_cli_launch(self.consume()))
@@ -672,7 +708,9 @@ def handler(request, context):
         self.assertEqual(enqueued, [])
         self.assertEqual(self.source.native_calls.read_text(), "web.search called\n")
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertIs(reader.runtime.list_moves_for_run(result.run_id)[0].state, MoveState.COMPLETED)
+            self.assertIs(
+                reader.runtime.list_moves_for_run(result.run_id)[0].state, MoveState.COMPLETED
+            )
             self.assertEqual(len(self.native_traces(reader)), 1)
             self.assertIs(reader.runtime.get_run(result.run_id).state, RunState.FAILED)
         self.assertEqual(result.state, "failed", result.reason_code)
@@ -742,7 +780,9 @@ def handler(request, context):
             appended.append(claim(owner, **values))
             raise RuntimeError("synthetic native intent rollback")
 
-        with patch.object(SequentialNativeToolMoveFacts, "start_native_move_in_current_transaction", fail):
+        with patch.object(
+            SequentialNativeToolMoveFacts, "start_native_move_in_current_transaction", fail
+        ):
             result = execute_function_tool_cli_launch(self.consume())
         self.assertEqual(len(appended), 1)
         self.assertEqual(result.state, "failed", result.reason_code)
@@ -839,11 +879,15 @@ class MySQLWebSearchTests(_NativeWebSearchFixture, SelectedWebSearchContract, My
     fixture_type = MySQLRestoreFixture
 
 
-class OracleWebSearchTests(_NativeWebSearchFixture, SelectedWebSearchContract, OracleRestoreFixture):
+class OracleWebSearchTests(
+    _NativeWebSearchFixture, SelectedWebSearchContract, OracleRestoreFixture
+):
     fixture_type = OracleRestoreFixture
 
 
-class SQLServerWebSearchTests(_NativeWebSearchFixture, SelectedWebSearchContract, SQLServerRestoreFixture):
+class SQLServerWebSearchTests(
+    _NativeWebSearchFixture, SelectedWebSearchContract, SQLServerRestoreFixture
+):
     fixture_type = SQLServerRestoreFixture
 
 

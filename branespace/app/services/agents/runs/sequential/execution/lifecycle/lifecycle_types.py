@@ -254,7 +254,9 @@ class SequentialMemoryRecallMoveFacts(Protocol):
 
     def bind_admission_revision(self, revision: int) -> Mapping[str, Any]: ...
 
-    def acknowledge_intent_commit(self, *, move: Move, intent: SequentialMoveIntentEvidence) -> None: ...
+    def acknowledge_intent_commit(
+        self, *, move: Move, intent: SequentialMoveIntentEvidence
+    ) -> None: ...
 
     def append_memory_recall_intent_in_current_transaction(
         self,
@@ -338,10 +340,15 @@ class SequentialModelInferenceMoveFacts(Protocol):
 class SequentialComputerExecutionMoveFacts(Protocol):
     """Exact computer fact/relation adapter; it owns no resource execution."""
 
-    def acknowledge_intent_commit(self, *, move: Move, intent: SequentialMoveIntentEvidence) -> None: ...
+    def acknowledge_intent_commit(
+        self, *, move: Move, intent: SequentialMoveIntentEvidence
+    ) -> None: ...
 
     def acknowledge_terminal_commit(
-        self, *, move: Move, intent: SequentialMoveIntentEvidence,
+        self,
+        *,
+        move: Move,
+        intent: SequentialMoveIntentEvidence,
         terminal: SequentialMoveTerminalEvidence,
     ) -> None: ...
 
@@ -389,13 +396,23 @@ class SequentialImageGenerationMoveFacts(Protocol):
     def bind_admission_revision(self, revision: int) -> Mapping[str, Any]: ...
 
     def prepare_native_move(
-        self, *, history: CoreHistoryAdmission, job: Job, run: Run,
-        prefix: tuple[Move, ...], actor_id: str, move_metadata: Mapping[str, Any],
+        self,
+        *,
+        history: CoreHistoryAdmission,
+        job: Job,
+        run: Run,
+        prefix: tuple[Move, ...],
+        actor_id: str,
+        move_metadata: Mapping[str, Any],
     ) -> FunctionToolNativeStartCommand: ...
 
     def start_native_move_in_current_transaction(
-        self, *, command: FunctionToolNativeStartCommand, storage_phase: RunStoragePhase,
-        role: SequentialMoveRole, callback_ordinal: int,
+        self,
+        *,
+        command: FunctionToolNativeStartCommand,
+        storage_phase: RunStoragePhase,
+        role: SequentialMoveRole,
+        callback_ordinal: int,
     ) -> tuple[Move, SequentialMoveIntentEvidence]: ...
 
     def require_image_generation_intent_readback(
@@ -433,13 +450,23 @@ class SequentialWebSearchMoveFacts(Protocol):
     def bind_admission_revision(self, revision: int) -> Mapping[str, Any]: ...
 
     def prepare_native_move(
-        self, *, history: CoreHistoryAdmission, job: Job, run: Run,
-        prefix: tuple[Move, ...], actor_id: str, move_metadata: Mapping[str, Any],
+        self,
+        *,
+        history: CoreHistoryAdmission,
+        job: Job,
+        run: Run,
+        prefix: tuple[Move, ...],
+        actor_id: str,
+        move_metadata: Mapping[str, Any],
     ) -> FunctionToolNativeStartCommand: ...
 
     def start_native_move_in_current_transaction(
-        self, *, command: FunctionToolNativeStartCommand, storage_phase: RunStoragePhase,
-        role: SequentialMoveRole, callback_ordinal: int,
+        self,
+        *,
+        command: FunctionToolNativeStartCommand,
+        storage_phase: RunStoragePhase,
+        role: SequentialMoveRole,
+        callback_ordinal: int,
     ) -> tuple[Move, SequentialMoveIntentEvidence]: ...
 
     def require_web_search_intent_readback(
@@ -475,7 +502,10 @@ class SequentialComputerArtifactAcquisitionMoveFacts(Protocol):
     """Exact computer-artifact acquisition fact adapter; it owns no provider dispatch."""
 
     def acknowledge_terminal_commit(
-        self, *, move: Move, intent: SequentialMoveIntentEvidence,
+        self,
+        *,
+        move: Move,
+        intent: SequentialMoveIntentEvidence,
         terminal: SequentialMoveTerminalEvidence,
     ) -> None: ...
 

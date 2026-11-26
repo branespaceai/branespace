@@ -34,20 +34,31 @@ class RoutingCurrentProjection:
         read = self._read
         owner = getattr(read, "__self__", None)
         native = (
-            type(owner) is RoutingAccess and owner.connection is self._connection and owner.dialect == self._dialect
-            and getattr(read, "__func__", None) is RoutingAccess.read
-        ) if native_read is None else (
-            owner is store and getattr(read, "__func__", None) is native_read
-            and getattr(type(store), "_read", None) is native_read
+            (
+                type(owner) is RoutingAccess
+                and owner.connection is self._connection
+                and owner.dialect == self._dialect
+                and getattr(read, "__func__", None) is RoutingAccess.read
+            )
+            if native_read is None
+            else (
+                owner is store
+                and getattr(read, "__func__", None) is native_read
+                and getattr(type(store), "_read", None) is native_read
+            )
         )
-        if (phase is None or phase.session.routing_profiles is not store or store._current is not self
-                or self._connection is not store._connection
-                or type(self) is not RoutingCurrentProjection
-                or self._event is not _types(self._dialect)[2]
-                or getattr(self.get, "__func__", None) is not _CURRENT_GET
-                or getattr(self._acquire, "__func__", None) is not _CURRENT_ACQUIRE
-                or not native
-                or any(globals()[name] is not value for name, value in _PROFILE_READERS)):
+        if (
+            phase is None
+            or phase.session.routing_profiles is not store
+            or store._current is not self
+            or self._connection is not store._connection
+            or type(self) is not RoutingCurrentProjection
+            or self._event is not _types(self._dialect)[2]
+            or getattr(self.get, "__func__", None) is not _CURRENT_GET
+            or getattr(self._acquire, "__func__", None) is not _CURRENT_ACQUIRE
+            or not native
+            or any(globals()[name] is not value for name, value in _PROFILE_READERS)
+        ):
             return self.get(profile_id)
         return read_observed_record(
             store, participant="routing_profiles", key=profile_id, read=lambda: self.get(profile_id)

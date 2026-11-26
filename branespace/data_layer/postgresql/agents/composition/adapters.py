@@ -49,32 +49,53 @@ from branespace.data_layer.postgresql.tools.invocations import PostgreSQLToolInv
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 
 _INVOCATION_GRAPH = InvocationGraphAdapter(
-    "postgresql", PostgreSQLFunctionToolTurnStore, PostgreSQLAgentSessionTurnStore,
-    PostgreSQLLocalIdentityStore, PostgreSQLSequentialRunChallengeStore,
-    PostgreSQLPersonalTurnStore, PostgreSQLHistoryReader, PostgreSQLResourceOwnershipStore,
+    "postgresql",
+    PostgreSQLFunctionToolTurnStore,
+    PostgreSQLAgentSessionTurnStore,
+    PostgreSQLLocalIdentityStore,
+    PostgreSQLSequentialRunChallengeStore,
+    PostgreSQLPersonalTurnStore,
+    PostgreSQLHistoryReader,
+    PostgreSQLResourceOwnershipStore,
 )
 
 _CONTEXT_GRAPH = ContextGraphAdapter(
-    "postgresql", PostgreSQLPersonalTurnStore, PostgreSQLAgentSessionTurnStore,
-    PostgreSQLLocalIdentityStore, PostgreSQLHistoryReader, PostgreSQLResourceOwnershipStore,
-    PostgreSQLBraneStore, PostgreSQLEventStore, PostgreSQLFunctionToolTurnStore,
+    "postgresql",
+    PostgreSQLPersonalTurnStore,
+    PostgreSQLAgentSessionTurnStore,
+    PostgreSQLLocalIdentityStore,
+    PostgreSQLHistoryReader,
+    PostgreSQLResourceOwnershipStore,
+    PostgreSQLBraneStore,
+    PostgreSQLEventStore,
+    PostgreSQLFunctionToolTurnStore,
     relation_class=PostgreSQLRelationStore,
     profile_class=PostgreSQLSequentialAgentRunCompositionPresetStore,
     model_preset_class=PostgreSQLAgentRunCompositionPresetStore,
 )
 
 _PERSONAL_READS = PersonalTurnReadAdapter(
-    "postgresql", PostgreSQLPersonalTurnStore, PostgreSQLAgentSessionTurnStore,
-    PostgreSQLLocalIdentityStore, PostgreSQLResourceOwnershipStore, PostgreSQLHistoryReader,
+    "postgresql",
+    PostgreSQLPersonalTurnStore,
+    PostgreSQLAgentSessionTurnStore,
+    PostgreSQLLocalIdentityStore,
+    PostgreSQLResourceOwnershipStore,
+    PostgreSQLHistoryReader,
 )
 
 _TERMINAL_COMMAND = TerminalCommandAdapter(
-    PostgreSQLRuntimeStore, PostgreSQLEventStore,
-    PostgreSQLSequentialRunDelegationStore, PostgreSQLUnitOfWork,
+    PostgreSQLRuntimeStore,
+    PostgreSQLEventStore,
+    PostgreSQLSequentialRunDelegationStore,
+    PostgreSQLUnitOfWork,
 )
 
 _MODEL_SETTLEMENT = ModelSettlementAdapter(
-    'postgresql', PostgreSQLRuntimeStore, PostgreSQLEventStore, PostgreSQLRelationStore, PostgreSQLBraneStore,
+    "postgresql",
+    PostgreSQLRuntimeStore,
+    PostgreSQLEventStore,
+    PostgreSQLRelationStore,
+    PostgreSQLBraneStore,
     PostgreSQLUnitOfWork,
 )
 
@@ -87,23 +108,39 @@ class _RelevanceSessionFacts:
 
         return read_relevance_query_messages(self, request, dialect="postgresql")
 
-
     def projection_planning_fixed_facts(self, request, *, scope=None):
         from branespace.data_layer.relevance.planning.owned import acquire_owned_planning_fixed
 
         from .session import _PLANNING_READERS
 
         return acquire_owned_planning_fixed(
-            self, request, dialect="postgresql", implementations=_PLANNING_READERS, scope=scope,
+            self,
+            request,
+            dialect="postgresql",
+            implementations=_PLANNING_READERS,
+            scope=scope,
         )
 
 
 def conversation_adapters(session_type):
     """Bind the two session-specific programs once, after its class definition."""
     return (
-        ConsentReadAdapter(session_type, PostgreSQLUnitOfWork, _INVOCATION_GRAPH, _PERSONAL_READS,
-                           PostgreSQLBraneStore, PostgreSQLEventStore, PostgreSQLRelationStore),
-        PendingReviewAdapter("postgresql", session_type, PostgreSQLUnitOfWork, PostgreSQLRuntimeStore,
-                             PostgreSQLScopedPermissionGrantStore, PostgreSQLProfilePreparationSessionReader,
-                             PostgreSQLToolInvocationStore),
+        ConsentReadAdapter(
+            session_type,
+            PostgreSQLUnitOfWork,
+            _INVOCATION_GRAPH,
+            _PERSONAL_READS,
+            PostgreSQLBraneStore,
+            PostgreSQLEventStore,
+            PostgreSQLRelationStore,
+        ),
+        PendingReviewAdapter(
+            "postgresql",
+            session_type,
+            PostgreSQLUnitOfWork,
+            PostgreSQLRuntimeStore,
+            PostgreSQLScopedPermissionGrantStore,
+            PostgreSQLProfilePreparationSessionReader,
+            PostgreSQLToolInvocationStore,
+        ),
     )

@@ -144,7 +144,8 @@ class _ProductionRelevanceRouteDiscoveryMixin:
             if getattr(self, "_storage_provider", None) is not None:
                 with query_storage_read(self) as storage:
                     routes = self._discover_routes_in_snapshot(
-                        resolve_grants=resolve_grants, storage=storage,
+                        resolve_grants=resolve_grants,
+                        storage=storage,
                         source_plugin_ids=source_plugin_ids,
                     )
                 return routes
@@ -169,7 +170,8 @@ class _ProductionRelevanceRouteDiscoveryMixin:
             # observation. Keep their global identity/cardinality checks while
             # avoiding a second filesystem scan and lifecycle acquisition.
             runtime = self._mounted_runtime.loading_result_for_host(
-                app_home=self._app_home, source_roots=self._plugin_source_roots,
+                app_home=self._app_home,
+                source_roots=self._plugin_source_roots,
             )
             publication = None if runtime is None else runtime._publication_metadata
             # A source edit is a prospective release, not a replacement for the
@@ -179,17 +181,22 @@ class _ProductionRelevanceRouteDiscoveryMixin:
                 discovery = discover_source_plugins(self._plugin_source_roots)
                 candidates = None
             else:
-                if (publication.home != self._app_home
-                        or publication.storage_provider is not self._storage_provider
-                        or publication.history != self._storage_history):
+                if (
+                    publication.home != self._app_home
+                    or publication.storage_provider is not self._storage_provider
+                    or publication.history != self._storage_history
+                ):
                     raise RelevanceSourceCatalogUnavailable("Relevance publication owner changed.")
                 discovery = None
                 candidates = publication.materialize_activation_candidates()
             candidates, records, statuses = read_relevance_catalog_configuration(
-                discovery, storage.session, candidates=candidates,
+                discovery,
+                storage.session,
+                candidates=candidates,
             )
             activated = currently_activated_plugin_manifests(
-                lifecycle_records=records, activation_candidates=candidates,
+                lifecycle_records=records,
+                activation_candidates=candidates,
                 activation_statuses=statuses,
             )
             sources = relevance_sources_from_activated(activated, statuses)
@@ -479,9 +486,13 @@ def list_activated_relevance_sources(
     return relevance_sources_from_activated(activated, activation_statuses)
 
 
-def read_relevance_catalog_configuration(discovery, session, read_configuration=None, *, candidates=None):
+def read_relevance_catalog_configuration(
+    discovery, session, read_configuration=None, *, candidates=None
+):
     """Keep all declaring-plugin dependencies required by global catalog checks."""
-    candidates = discover_activation_manifest_candidates(discovery) if candidates is None else candidates
+    candidates = (
+        discover_activation_manifest_candidates(discovery) if candidates is None else candidates
+    )
     plugin_ids = tuple(
         sorted(
             {

@@ -691,7 +691,9 @@ def application_work_observer(apps, *, window):
                 )
                 counts["fact_payload_rows"] += sum(
                     not row["record_role"].startswith(
-                        ("retention_", "storage_", "confirmed_preparation_")) for row in rows
+                        ("retention_", "storage_", "confirmed_preparation_")
+                    )
+                    for row in rows
                 )
             return rows
 

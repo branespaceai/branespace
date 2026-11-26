@@ -381,13 +381,21 @@ class BusinessPluginReportTests(unittest.TestCase):
         )
         self.assertTrue(all(row["revision"] == 1 for row in document["rows"]))
         self.assertEqual(document["schema_version"], 2)
-        self.assertEqual(to_json_compatible(document["query"]), {
-            "conditions": [{
-                "kind": "predicate", "field": "lifecycle_stage", "operator": "eq",
-                "text_mode": "exact", "values": [{"kind": "string", "string_value": "lead"}],
-            }],
-            "order_by": [],
-        })
+        self.assertEqual(
+            to_json_compatible(document["query"]),
+            {
+                "conditions": [
+                    {
+                        "kind": "predicate",
+                        "field": "lifecycle_stage",
+                        "operator": "eq",
+                        "text_mode": "exact",
+                        "values": [{"kind": "string", "string_value": "lead"}],
+                    }
+                ],
+                "order_by": [],
+            },
+        )
         self.assertNotIn("conversation_id", document)
 
         events = self.f.owner.harness.events.list_events()

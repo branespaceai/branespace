@@ -47,7 +47,17 @@ class _CatalogContext:
     )
 
     def __init__(
-        self, owner, requirement, scope, route, record, pin, cutoff, *, prefix, observations,
+        self,
+        owner,
+        requirement,
+        scope,
+        route,
+        record,
+        pin,
+        cutoff,
+        *,
+        prefix,
+        observations,
         require_parent_current=None,
     ):
         self._owner, self._requirement, self._scope = owner, requirement, scope
@@ -193,5 +203,7 @@ class _CatalogContext:
         self._raw_admission = None
 
 
-_RELEASE_METHODS = tuple((name, getattr(_CatalogContext, name)) for name in
-                         ("_require_live", "_require_local", "require_oauth_access_token"))
+_RELEASE_METHODS = tuple(
+    (name, getattr(_CatalogContext, name))
+    for name in ("_require_live", "_require_local", "require_oauth_access_token")
+)

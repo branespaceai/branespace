@@ -79,9 +79,14 @@ class LocalStorageChanges:
         with self._lock:
             if self._writers:
                 return None
-            return (self, self._all, self._serial,
-                    tuple(self._versions.items()) if keys is None else
-                    tuple((key, self._versions.get(key, 0)) for key in keys))
+            return (
+                self,
+                self._all,
+                self._serial,
+                tuple(self._versions.items())
+                if keys is None
+                else tuple((key, self._versions.get(key, 0)) for key in keys),
+            )
 
     def narrow(self, stamp, dependencies):
         """Select dependencies from versions captured before the read opened."""
@@ -92,9 +97,14 @@ class LocalStorageChanges:
 
     def current(self, stamp, *, publishing=False):
         with self._lock:
-            return (stamp is not None and stamp[0] is self and not self._writers
-                    and stamp[1] == self._all and (not publishing or stamp[2] == self._serial)
-                    and all(self._versions.get(key, 0) == version for key, version in stamp[3]))
+            return (
+                stamp is not None
+                and stamp[0] is self
+                and not self._writers
+                and stamp[1] == self._all
+                and (not publishing or stamp[2] == self._serial)
+                and all(self._versions.get(key, 0) == version for key, version in stamp[3])
+            )
 
     def begin(self):
         with self._lock:
@@ -104,8 +114,17 @@ class LocalStorageChanges:
             self._serial += 1
             return token
 
-    def settle(self, token, *, outcome, dependencies=None, changed=True, prompt_interval=None, agent_work=True,
-               work_offer=None):
+    def settle(
+        self,
+        token,
+        *,
+        outcome,
+        dependencies=None,
+        changed=True,
+        prompt_interval=None,
+        agent_work=True,
+        work_offer=None,
+    ):
         with self._lock:
             if token not in self._writers:
                 raise RuntimeError("Storage mutation signal lost its owner.")
@@ -114,8 +133,13 @@ class LocalStorageChanges:
             if changed or outcome != "committed":
                 # A concurrent, rolled-back or unknown writer never supplies a
                 # negative scheduling hint. The next wake acquires it afresh.
-                self._agent_work_offer = (work_offer if outcome == "committed"
-                                          and self._agent_work_writer is token and not self._writers else None)
+                self._agent_work_offer = (
+                    work_offer
+                    if outcome == "committed"
+                    and self._agent_work_writer is token
+                    and not self._writers
+                    else None
+                )
             if outcome == "unstarted":
                 # A native admission refusal released its reservation before
                 # the body could run. Readers spanning the reservation still
@@ -123,9 +147,13 @@ class LocalStorageChanges:
                 return
             before, after, preserved = prompt_interval or (None, None, frozenset())
             preserved = _prompt_dependencies(preserved)
-            prompt_changed = (frozenset() if outcome == "committed" and not changed else
-                PROMPT_DEPENDENCIES - preserved if outcome == "committed"
-                and before is not None and before == self._prompt_clock else PROMPT_DEPENDENCIES)
+            prompt_changed = (
+                frozenset()
+                if outcome == "committed" and not changed
+                else PROMPT_DEPENDENCIES - preserved
+                if outcome == "committed" and before is not None and before == self._prompt_clock
+                else PROMPT_DEPENDENCIES
+            )
             for dependency in prompt_changed:
                 self._prompt_epochs[dependency] += 1
             if changed or outcome != "committed":
@@ -148,7 +176,9 @@ class LocalStorageChanges:
                 callbacks += tuple(self._agent_work_listeners)
             prompt_callbacks = tuple(self._prompt_listeners) if prompt_changed else ()
         self._notify(callbacks)
-        self._notify(lambda callback=callback: callback(prompt_changed) for callback in prompt_callbacks)
+        self._notify(
+            lambda callback=callback: callback(prompt_changed) for callback in prompt_callbacks
+        )
 
     def prompt_history_version(self, clock, *, writer=None, interval=None):
         return self.prompt_dependency_version(clock, "history", writer=writer, interval=interval)
@@ -156,7 +186,12 @@ class LocalStorageChanges:
     def preserved_prompt_versions(self, writer, before, dependencies):
         """Read named epochs while the original sole writer still owns its entry clock."""
         with self._lock:
-            if writer is None or self._writers != {writer} or before is None or before != self._prompt_clock:
+            if (
+                writer is None
+                or self._writers != {writer}
+                or before is None
+                or before != self._prompt_clock
+            ):
                 return None
             return {key: self._prompt_epochs[key] for key in dependencies}
 
@@ -189,9 +224,11 @@ class LocalStorageChanges:
     def subscribe_prompt_invalidation(self, callback):
         with self._lock:
             self._prompt_listeners.add(callback)
+
         def remove():
             with self._lock:
                 self._prompt_listeners.discard(callback)
+
         return remove
 
     @property
@@ -209,9 +246,11 @@ class LocalStorageChanges:
         token = object()
         with self._lock:
             self._prompt_history_readers.add(token)
+
         def remove():
             with self._lock:
                 self._prompt_history_readers.discard(token)
+
         return remove
 
     @staticmethod
@@ -229,6 +268,7 @@ class LocalStorageChanges:
         def remove():
             with self._lock:
                 self._listeners.discard(callback)
+
         return remove
 
     def subscribe_agent_work(self, callback):
@@ -239,6 +279,7 @@ class LocalStorageChanges:
         def remove():
             with self._lock:
                 self._agent_work_listeners.discard(callback)
+
         return remove
 
     @property
@@ -255,7 +296,12 @@ class LocalStorageChanges:
             source, value, cleanup = offer
             # Two live copies may have the same store identity and revision.
             # A scheduling hint is private to the actual selected provider.
-            if source is selection and source is not None and cleanup is not None and cleanup.confirmed is True:
+            if (
+                source is selection
+                and source is not None
+                and cleanup is not None
+                and cleanup.confirmed is True
+            ):
                 return value
             return None
 
@@ -266,6 +312,7 @@ class LocalStorageChanges:
         def remove():
             with self._lock:
                 self._reconciliation_listeners.discard(callback)
+
         return remove
 
     @property
@@ -328,7 +375,13 @@ def local_storage_changes(identity):
 
 def _prompt_dependencies(value):
     # Preserve the original internal history-only command marker during migration.
-    domains = frozenset({"history"}) if value is True else frozenset() if value is False else frozenset(value)
+    domains = (
+        frozenset({"history"})
+        if value is True
+        else frozenset()
+        if value is False
+        else frozenset(value)
+    )
     if not domains <= PROMPT_DEPENDENCIES:
         raise ValueError("Prompt command dependency is unavailable.")
     return domains
@@ -356,11 +409,14 @@ def fence_local_storage_mutation(identity, *, scoped_vector_layout=False):
 
 def publishes_storage_changes(transaction):
     """Fence the selected physical owner's reuse through native settlement."""
+
     @wraps(transaction)
     @contextmanager
     def observed(manager, *args, **kwargs):
         lease = getattr(manager._connection, "_lease", None)
-        changes = getattr(manager, "_local_changes", None) if lease is None else lease._owner.changes
+        changes = (
+            getattr(manager, "_local_changes", None) if lease is None else lease._owner.changes
+        )
         if changes is None:
             with transaction(manager, *args, **kwargs) as scope:
                 yield scope
@@ -379,11 +435,23 @@ def publishes_storage_changes(transaction):
             with transaction(manager, *args, **kwargs) as scope:
                 session = getattr(manager, "_prompt_session", None)
                 dialect = getattr(manager, "_prompt_dialect", None)
-                if changes.prompt_reads_active and session is not None and dialect in {"sqlite", "oracle"}:
+                if (
+                    changes.prompt_reads_active
+                    and session is not None
+                    and dialect in {"sqlite", "oracle"}
+                ):
                     from .observations import _PromptWriteInterval
-                    entry_clock = getattr(manager, "_pending_entry_clock", None) if dialect == "sqlite" else None
-                    manager._prompt_write_interval = (_PromptWriteInterval(session, dialect) if entry_clock is None
-                        else _PromptWriteInterval(session, dialect, entry_clock=entry_clock))
+
+                    entry_clock = (
+                        getattr(manager, "_pending_entry_clock", None)
+                        if dialect == "sqlite"
+                        else None
+                    )
+                    manager._prompt_write_interval = (
+                        _PromptWriteInterval(session, dialect)
+                        if entry_clock is None
+                        else _PromptWriteInterval(session, dialect, entry_clock=entry_clock)
+                    )
                 yield scope
                 tracked = manager._prompt_write_interval
                 if tracked is not None:
@@ -391,8 +459,11 @@ def publishes_storage_changes(transaction):
 
                     interval = settle_prompt_write_interval(tracked)
         except BaseException as error:
-            if (scope is None and kwargs.get("defer_unstarted") is True
-                    and error is manager._unstarted_refusal):
+            if (
+                scope is None
+                and kwargs.get("defer_unstarted") is True
+                and error is manager._unstarted_refusal
+            ):
                 entry_outcome = "unstarted"
                 session = getattr(manager, "_prompt_session", None)
                 proof = getattr(session, "_idle_proof", None)
@@ -400,8 +471,11 @@ def publishes_storage_changes(transaction):
                     proof.unstarted(error)
             raise
         finally:
-            outcome = (entry_outcome if scope is None else
-                       getattr(scope, "outcome", getattr(scope, "_outcome", "unknown")))
+            outcome = (
+                entry_outcome
+                if scope is None
+                else getattr(scope, "outcome", getattr(scope, "_outcome", "unknown"))
+            )
             changed = True
             if outcome == "committed" and scope is not None:
                 # Cleanup can already have retired a native handle. Failure to
@@ -426,16 +500,26 @@ def publishes_storage_changes(transaction):
             if observed is not None and observed[0] is scope and outcome == "committed":
                 _, dialect, witness, unchanged, candidate = observed
                 with suppress(Exception):
-                    exact = (manager._connection.total_changes == witness[0] if dialect == "sqlite" else
-                             manager._agent_work_exit == witness)
+                    exact = (
+                        manager._connection.total_changes == witness[0]
+                        if dialect == "sqlite"
+                        else manager._agent_work_exit == witness
+                    )
                     if exact:
                         work, offer = not unchanged, candidate
-            changes.settle(token, outcome=outcome, changed=changed, prompt_interval=interval, agent_work=work,
-                           work_offer=offer)
+            changes.settle(
+                token,
+                outcome=outcome,
+                changed=changed,
+                prompt_interval=interval,
+                agent_work=work,
+                work_offer=offer,
+            )
             manager._context_work_receipt = manager._agent_work_exit = None
             manager._observe_work_signal = False
             manager._observed_work_exit = None
             manager._prompt_write_interval = manager._prompt_writer_token = None
+
     return observed
 
 
@@ -459,7 +543,9 @@ class StorageVisitCounter:
         try:
             while frame is not None:
                 module = frame.f_globals.get("__name__", "")
-                if module.startswith("branespace.") and not module.startswith("branespace.data_layer."):
+                if module.startswith("branespace.") and not module.startswith(
+                    "branespace.data_layer."
+                ):
                     name = module + ":" + frame.f_code.co_name
                     if entry == "unclassified":
                         entry = name
@@ -490,12 +576,22 @@ class StorageVisitCounter:
 
     def snapshot(self):
         with self._lock:
-            rows = [dict(entry_point=key[0], stage=key[1], role=key[2], outcome=key[3],
-                         count=count, acquisition_ms=round(self._elapsed[key] * 1000, 3))
-                    for key, count in sorted(self._counts.items())]
-        return dict(visits=sum(row["count"] for row in rows if row["outcome"] == "acquired"),
-                    failed_acquisitions=sum(row["count"] for row in rows
-                                            if row["outcome"] == "failed"), rows=rows)
+            rows = [
+                dict(
+                    entry_point=key[0],
+                    stage=key[1],
+                    role=key[2],
+                    outcome=key[3],
+                    count=count,
+                    acquisition_ms=round(self._elapsed[key] * 1000, 3),
+                )
+                for key, count in sorted(self._counts.items())
+            ]
+        return dict(
+            visits=sum(row["count"] for row in rows if row["outcome"] == "acquired"),
+            failed_acquisitions=sum(row["count"] for row in rows if row["outcome"] == "failed"),
+            rows=rows,
+        )
 
     @contextmanager
     def capture(self):
@@ -607,8 +703,16 @@ class ConnectionLease:
 class ConnectionOwner:
     """One lazy, bounded owner for all ordinary facets of selected storage."""
 
-    def __init__(self, *, binding, opener, wait_timeout=2.0, root_capacity=2,
-                 root_service_timeout=None, storage_identity=None):
+    def __init__(
+        self,
+        *,
+        binding,
+        opener,
+        wait_timeout=2.0,
+        root_capacity=2,
+        root_service_timeout=None,
+        storage_identity=None,
+    ):
         if not callable(binding) or not callable(opener):
             raise TypeError("Physical resource binding and opener must be callable.")
         if type(root_capacity) is not int or not 1 <= root_capacity <= 4:
@@ -717,15 +821,19 @@ class ConnectionOwner:
                         raise TransactionAdmissionBusy("Physical resource admission wait expired.")
                     available = (
                         self._confirmation is None
-                        if dependent_confirmation else len(self._roots) < self._root_capacity
+                        if dependent_confirmation
+                        else len(self._roots) < self._root_capacity
                     )
                     if available and (not queue or queue[0] is ticket):
                         if queued:
                             queue.popleft()
                             queued = False
                         role = (
-                            "confirmation" if dependent_confirmation else
-                            "standalone_confirmation" if confirmation else "root"
+                            "confirmation"
+                            if dependent_confirmation
+                            else "standalone_confirmation"
+                            if confirmation
+                            else "root"
                         )
                         result = _Reservation(role, get_ident())
                         if dependent_confirmation:
@@ -803,8 +911,14 @@ class ConnectionOwner:
                     transport.state = "leased"
                     return transport
             idle = [item for item in self._transports if item.state == "idle"]
-            stale = next((item for item in idle if item.binding != binding
-                          or item.structure_generation != structure_generation), None)
+            stale = next(
+                (
+                    item
+                    for item in idle
+                    if item.binding != binding or item.structure_generation != structure_generation
+                ),
+                None,
+            )
             retiring = stale or (
                 idle[0] if len(self._transports) == self._physical_capacity and idle else None
             )
@@ -855,7 +969,10 @@ class ConnectionOwner:
                 self._latch_cleanup_failure()
                 return
             reusable = (
-                lease._reusable and not lease._discard and not body_failed and not self._closing
+                lease._reusable
+                and not lease._discard
+                and not body_failed
+                and not self._closing
                 and lease._transport.structure_generation == self.changes.structure_generation
             )
             transport = lease._transport
@@ -880,8 +997,12 @@ class ConnectionOwner:
             )
         except BaseException:
             if counter is not None:
-                counter._record(location, "confirmation" if confirmation else "root", "failed",
-                                monotonic() - started)
+                counter._record(
+                    location,
+                    "confirmation" if confirmation else "root",
+                    "failed",
+                    monotonic() - started,
+                )
             raise
         token = self._context.set(reservation)
         lease = None

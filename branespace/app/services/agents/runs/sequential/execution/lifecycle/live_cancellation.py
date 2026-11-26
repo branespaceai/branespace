@@ -463,6 +463,7 @@ def _live_cancellation_session(currentness):
     from branespace.app.services.agents.runs.function_tools.execution.currentness import (
         FunctionToolRunCurrentness,
     )
+
     if type(currentness) is SequentialAgentExecutionCurrentnessCustody:
         provider, history = currentness._storage_provider, currentness._history
     elif type(currentness) is FunctionToolRunCurrentness:
@@ -566,7 +567,10 @@ class _FunctionToolLiveCancellationCurrentness:
             if durable is not SEQUENTIAL_EXECUTION_CURRENT:
                 return durable
             turn = source._require_turn_current(
-                phase=storage_phase, allow_cancellation=True, persistence=self._selected, rows=rows,
+                phase=storage_phase,
+                allow_cancellation=True,
+                persistence=self._selected,
+                rows=rows,
             )
             if turn is None or turn.state is not AgentSessionTurnState.CANCELLATION_REQUESTED:
                 return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED

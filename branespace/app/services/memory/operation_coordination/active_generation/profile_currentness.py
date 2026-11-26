@@ -40,32 +40,49 @@ class _MemoryProfileCurrentnessMixin:
         runtime = self._VolatileMemoryProfilePlanCoordinationCapsule__runtime
         publication = runtime._publication_metadata
         if storage_session is None and publication is not None:
-            with publication.storage_provider.phase_session(
-                readonly=True, expected_history=publication.history,
-            ) as owner, owner.admitted_read() as (session, history):
+            with (
+                publication.storage_provider.phase_session(
+                    readonly=True,
+                    expected_history=publication.history,
+                ) as owner,
+                owner.admitted_read() as (session, history),
+            ):
                 if history != publication.history:
                     raise _pin_unavailable()
                 with self._runtime_read(storage_session=session) as pair:
                     yield pair
             return
-        with observe_runtime_publications(self._runtime_publications(), storage_session=storage_session) as observed:
+        with observe_runtime_publications(
+            self._runtime_publications(), storage_session=storage_session
+        ) as observed:
             yield storage_session, observed
 
     def _runtime_publications(self):
         self._validate_static_custody()
-        return _runtime_publications(self._VolatileMemoryProfilePlanCoordinationCapsule__admission_custody)
+        return _runtime_publications(
+            self._VolatileMemoryProfilePlanCoordinationCapsule__admission_custody
+        )
 
     def _validate_runtime_currentness(
-        self, *, runtime_observation=None, storage_session=None, settings_observation=None,
+        self,
+        *,
+        runtime_observation=None,
+        storage_session=None,
+        settings_observation=None,
     ) -> None:
         self._validate_static_custody()
         custodies = self._VolatileMemoryProfilePlanCoordinationCapsule__admission_custody
-        boundary = (self._runtime_read(storage_session=storage_session)
-                    if runtime_observation is None else nullcontext((storage_session, runtime_observation)))
+        boundary = (
+            self._runtime_read(storage_session=storage_session)
+            if runtime_observation is None
+            else nullcontext((storage_session, runtime_observation))
+        )
         with boundary as (storage_session, observed):
             for ordinal, custody in enumerate(custodies):
                 self._validate_profile_lane_runtime_currentness_after_static(
-                    custody=custody, ordinal=ordinal, runtime_observation=observed,
+                    custody=custody,
+                    ordinal=ordinal,
+                    runtime_observation=observed,
                     storage_session=storage_session,
                     settings_observation=settings_observation,
                 )
@@ -81,12 +98,17 @@ class _MemoryProfileCurrentnessMixin:
         try:
             self._validate_static_custody()
             owned = self._VolatileMemoryProfilePlanCoordinationCapsule__admission_custody
-            if (type(ordinal) is not int or not 0 <= ordinal < len(owned)
-                    or owned[ordinal] is not custody):
+            if (
+                type(ordinal) is not int
+                or not 0 <= ordinal < len(owned)
+                or owned[ordinal] is not custody
+            ):
                 raise _pin_unavailable()
             with observe_runtime_publications(_runtime_publications((custody,))) as observed:
                 self._validate_profile_lane_runtime_currentness_after_static(
-                    custody=custody, ordinal=ordinal, runtime_observation=observed,
+                    custody=custody,
+                    ordinal=ordinal,
+                    runtime_observation=observed,
                 )
         except BaseException:
             try:

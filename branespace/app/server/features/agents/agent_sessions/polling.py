@@ -30,10 +30,14 @@ class AgentWorkPolling:
         self._fresh_on_resume = False
         self._hold = None
         self._wake = Event()
-        self._changes = (provider.local_changes
-            if hasattr(type(provider), "local_changes") else None)
-        self._unsubscribe = (None if self._changes is None
-            else getattr(self._changes, "subscribe_agent_work", self._changes.subscribe)(self._wake.set))
+        self._changes = provider.local_changes if hasattr(type(provider), "local_changes") else None
+        self._unsubscribe = (
+            None
+            if self._changes is None
+            else getattr(self._changes, "subscribe_agent_work", self._changes.subscribe)(
+                self._wake.set
+            )
+        )
 
     def subscribe(self, kind="all"):
         if kind not in {"all", "pending", "queued"}:
@@ -43,9 +47,11 @@ class AgentWorkPolling:
     def subscribe_relevance(self, callback):
         with self._condition:
             self._relevance_listeners.add(callback)
+
         def remove():
             with self._condition:
                 self._relevance_listeners.discard(callback)
+
         return remove
 
     def start(self):
@@ -116,10 +122,14 @@ class AgentWorkPolling:
                 self._observing = False
                 value = value if self._hold is None and not self._stop.is_set() else None
                 previous = self._value
-                wake_relevance = (value is None or previous is None
+                wake_relevance = (
+                    value is None
+                    or previous is None
                     or value.relevance_revision is None
                     or value.relevance_revision != previous.relevance_revision
-                    or reconcile and (changed or self._changes is None))
+                    or reconcile
+                    and (changed or self._changes is None)
+                )
                 callbacks = tuple(self._relevance_listeners)
                 self._publish(value, force=reconcile)
             for callback in callbacks:
@@ -131,13 +141,23 @@ class AgentWorkPolling:
         previous = self._value
         if force or value is None:
             self._reconciliation += 1
-        if (force or value is None or previous is None or value.pending_revision is None
-                or value.pending_revision != previous.pending_revision
-                or value.pending_inputs != previous.pending_inputs):
+        if (
+            force
+            or value is None
+            or previous is None
+            or value.pending_revision is None
+            or value.pending_revision != previous.pending_revision
+            or value.pending_inputs != previous.pending_inputs
+        ):
             self._pending_sequence += 1
-        if (force or value is None or previous is None or value.queued_revision is None
-                or value.queued_revision != previous.queued_revision
-                or value.queued_turns != previous.queued_turns):
+        if (
+            force
+            or value is None
+            or previous is None
+            or value.queued_revision is None
+            or value.queued_revision != previous.queued_revision
+            or value.queued_turns != previous.queued_turns
+        ):
             self._queued_sequence += 1
         self._value = value
         self._sequence += 1
@@ -198,21 +218,35 @@ class _Subscription:
 
     def acknowledge_pending(self, observed):
         """The writer settled or claimed this revision's sole candidate conversation."""
-        if (self._kind == "pending" and type(observed) is AgentWorkAvailability
-                and observed.pending_inputs and observed.pending_session is not None
-                and observed.pending_revision is not None):
+        if (
+            self._kind == "pending"
+            and type(observed) is AgentWorkAvailability
+            and observed.pending_inputs
+            and observed.pending_session is not None
+            and observed.pending_revision is not None
+        ):
             with self._owner._condition:
-                self._drained = observed.pending_revision, self._last_reconciliation, observed.pending_session
+                self._drained = (
+                    observed.pending_revision,
+                    self._last_reconciliation,
+                    observed.pending_session,
+                )
 
     def _consume_drained(self):
         owner, value = self._owner, self._owner._value
         if self._drained is None or self._interrupted or value is None:
             return False
         if self._kind == "pending":
-            matches = (value.pending_inputs and self._drained ==
-                       (value.pending_revision, owner._reconciliation, value.pending_session))
+            matches = value.pending_inputs and self._drained == (
+                value.pending_revision,
+                owner._reconciliation,
+                value.pending_session,
+            )
         else:
-            matches = value.queued_turns and self._drained == (value.queued_revision, owner._reconciliation)
+            matches = value.queued_turns and self._drained == (
+                value.queued_revision,
+                owner._reconciliation,
+            )
         if matches:
             self._sequence = self._current_sequence()
             return True
@@ -235,8 +269,14 @@ class _Subscription:
         owner = self._owner
         with owner._condition:
             while True:
-                owner._condition.wait_for(lambda: self._current_sequence() != self._sequence
-                    or self._interrupted or owner._stop.is_set() or owner._hold is not None)
+                owner._condition.wait_for(
+                    lambda: (
+                        self._current_sequence() != self._sequence
+                        or self._interrupted
+                        or owner._stop.is_set()
+                        or owner._hold is not None
+                    )
+                )
                 if not self._consume_drained():
                     return self._consume()
 
@@ -246,17 +286,27 @@ class _Subscription:
         with owner._condition:
             if self._consume_drained():
                 return None
-            if (not owner._stop.is_set() and owner._hold is None
-                    and (self._current_sequence() == self._sequence and not self._interrupted
-                         or owner._sequence == 0)):
+            if (
+                not owner._stop.is_set()
+                and owner._hold is None
+                and (
+                    self._current_sequence() == self._sequence
+                    and not self._interrupted
+                    or owner._sequence == 0
+                )
+            ):
                 return None
             return self._consume()
 
     def incremental_pending_session(self, observation):
         """One conversation selected by both inventories since our last full reconciliation."""
         with self._owner._condition:
-            if (self._kind == "pending" and self._incremental is observation and observation is not None
-                    and self._last_reconciliation == self._owner._reconciliation):
+            if (
+                self._kind == "pending"
+                and self._incremental is observation
+                and observation is not None
+                and self._last_reconciliation == self._owner._reconciliation
+            ):
                 return observation.pending_session
             return None
 
@@ -268,8 +318,9 @@ class _Subscription:
         changed = self._sequence != self._current_sequence()
         self._sequence = self._current_sequence()
         value = owner._value
-        self._incremental = (value if changed
-                             and self._last_reconciliation == owner._reconciliation else None)
+        self._incremental = (
+            value if changed and self._last_reconciliation == owner._reconciliation else None
+        )
         self._last_reconciliation = owner._reconciliation
         if value is None or owner._stop.is_set() or owner._hold is not None:
             raise CoreStorageUnavailable("Agent work observation is unavailable.")

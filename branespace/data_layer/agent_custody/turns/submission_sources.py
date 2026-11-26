@@ -94,7 +94,7 @@ def _sources(dialect, read, conversation_ids, principal_scope, current):
         WITH wanted AS ({wanted}), first_acceptance AS (
             SELECT {canonical_key} AS conversation_id, MIN(sequence) AS sequence
             FROM events{source_index} WHERE event_type='{_ACCEPTED}'
-                AND {_accepted_selector(dialect, 'conversation_id')}
+                AND {_accepted_selector(dialect, "conversation_id")}
             GROUP BY {canonical_key}
         )
         SELECT w.slot,w.conversation_id,own.ownership_relation_id,own.source_event_id,
@@ -361,7 +361,9 @@ def read_first_submission_content(
     if not selected:
         return (None,) * len(conversation_ids)
     current = history.current()
-    sources = tuple(dict(item) for item in _sources(dialect, read, selected, principal_scope, current))
+    sources = tuple(
+        dict(item) for item in _sources(dialect, read, selected, principal_scope, current)
+    )
     ownership._require_ownership_facts(
         tuple(
             ResourceOwnership(

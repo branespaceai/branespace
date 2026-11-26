@@ -30,8 +30,11 @@ def apply_native_move(session, command, *, scope, dialect):
     transactions = session.transactions
     admitted = transactions._storage_phase
     if (
-        type(admitted) is not StorageObservationPhase or admitted.session is not session
-        or scope is None or admitted.scope is not scope or transactions._scope is not scope
+        type(admitted) is not StorageObservationPhase
+        or admitted.session is not session
+        or scope is None
+        or admitted.scope is not scope
+        or transactions._scope is not scope
     ):
         raise TransactionScopeError("Native intent requires its original admitted writer.")
     fixed = None
@@ -69,11 +72,14 @@ def _require_parents(session, command, *, dialect):
     if (
         not same_canonical_facts((job, run, moves), (command.job, command.run, command.prefix))
         or delegation is None
-        or delegation.scope.job_id != command.job.id or delegation.scope.run_id != command.run.id
+        or delegation.scope.job_id != command.job.id
+        or delegation.scope.run_id != command.run.id
         or delegation.revision != command.move_metadata["delegation_revision_at_admission"]
         or delegation.delegation_scope_digest != command.move_metadata["delegation_scope_digest"]
-        or prefix is None or prefix.run_id != command.run.id
-        or prefix.delegation_id != delegation.delegation_id or prefix.move_count != len(moves)
+        or prefix is None
+        or prefix.run_id != command.run.id
+        or prefix.delegation_id != delegation.delegation_id
+        or prefix.move_count != len(moves)
         or prefix.last_move_id != (None if not moves else moves[-1].id)
         or prefix.last_move_state != (None if not moves else moves[-1].state)
     ):
@@ -82,16 +88,23 @@ def _require_parents(session, command, *, dialect):
 
 def _write(phase, command):
     events = MoveStartEvents(phase)
-    move, *recorded = start_move(phase, command, command.move_type,
-                                 native=command_implementations_current(_COMMAND_IMPLEMENTATIONS))
+    move, *recorded = start_move(
+        phase,
+        command,
+        command.move_type,
+        native=command_implementations_current(_COMMAND_IMPLEMENTATIONS),
+    )
     if recorded:
         return FunctionToolNativeStartResult(command, move, *recorded)
     intent = events.append(
-        event_type=SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE, actor_id=command.actor_id,
-        source=SEQUENTIAL_NATIVE_TOOL_EVENT_SOURCE, payload=command.intent_payload(move.id),
+        event_type=SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE,
+        actor_id=command.actor_id,
+        source=SEQUENTIAL_NATIVE_TOOL_EVENT_SOURCE,
+        payload=command.intent_payload(move.id),
     )
     return FunctionToolNativeStartResult(command, move, intent)
 
 
-_COMMAND_IMPLEMENTATIONS = (capture_command_implementations(globals())
-                            + capture_command_implementations(vars(_fragments)))
+_COMMAND_IMPLEMENTATIONS = capture_command_implementations(
+    globals()
+) + capture_command_implementations(vars(_fragments))

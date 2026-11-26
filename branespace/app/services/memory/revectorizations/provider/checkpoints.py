@@ -94,8 +94,10 @@ def _checkpoint_memory_revectorization_provider_attempt(
         runtime = exact_attempt.prepared_database._mounted_runtime.loading_result
         publication = runtime._publication_metadata
         provider = runtime_storage_provider(exact_home, runtime)
-        with (provider.phase_session(expected_history=publication.history) as owner,
-                owner.admitted_readback_transaction() as (session, _, history)):
+        with (
+            provider.phase_session(expected_history=publication.history) as owner,
+            owner.admitted_readback_transaction() as (session, _, history),
+        ):
             if history != publication.history:
                 raise ValueError
             job = session.runtime.get_job(exact_attempt.acquisition.job.id)
@@ -121,8 +123,10 @@ def _checkpoint_memory_revectorization_provider_attempt(
         cleanup = getattr(session, "_fact_cleanup_receipt", None)
         if cleanup is not None and cleanup.confirmed is not True:
             raise TransactionOutcomeUnknownError("Memory checkpoint cleanup is unconfirmed.")
-        if (runtime._publication_metadata is not publication
-                or runtime_storage_provider(exact_home, runtime) is not provider):
+        if (
+            runtime._publication_metadata is not publication
+            or runtime_storage_provider(exact_home, runtime) is not provider
+        ):
             raise ValueError
     except TransactionOutcomeUnknownError:
         raise
@@ -131,7 +135,6 @@ def _checkpoint_memory_revectorization_provider_attempt(
     except Exception:
         raise _unavailable() from None
     return checkpoint
-
 
 
 def _reserve_memory_revectorization_cutover(

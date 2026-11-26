@@ -26,11 +26,16 @@ from branespace.kernel.domain.substrate.branes import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
-_ALLOWED = frozenset((
-    (BRANE_CREATED_EVENT_TYPE, BRANE_EVENT_SOURCE), (RELATION_CREATED_EVENT_TYPE, RELATION_EVENT_SOURCE),
-    (CONTEXT_OPERATION_STARTED, CONTEXT_EVENT_SOURCE), (CONTEXT_OPERATION_STATUS, CONTEXT_EVENT_SOURCE),
-    (CONTEXT_GENERATION_PUBLISHED, CONTEXT_EVENT_SOURCE), ("kernel.context.source.omitted", CONTEXT_EVENT_SOURCE),
-))
+_ALLOWED = frozenset(
+    (
+        (BRANE_CREATED_EVENT_TYPE, BRANE_EVENT_SOURCE),
+        (RELATION_CREATED_EVENT_TYPE, RELATION_EVENT_SOURCE),
+        (CONTEXT_OPERATION_STARTED, CONTEXT_EVENT_SOURCE),
+        (CONTEXT_OPERATION_STATUS, CONTEXT_EVENT_SOURCE),
+        (CONTEXT_GENERATION_PUBLISHED, CONTEXT_EVENT_SOURCE),
+        ("kernel.context.source.omitted", CONTEXT_EVENT_SOURCE),
+    )
+)
 
 
 def append_context_events(phase, dialect, actor, facts):
@@ -39,13 +44,23 @@ def append_context_events(phase, dialect, actor, facts):
     store = session.events
     receipts = []
     for group in batched(facts, 100, strict=False):
-        events = tuple(dict(event_type=kind, source=source, actor_id=actor, payload=payload)
-                       for kind, source, payload in group)
+        events = tuple(
+            dict(event_type=kind, source=source, actor_id=actor, payload=payload)
+            for kind, source, payload in group
+        )
         for expected, value in _write_receipts(writer, store, phase.scope, events):
-            if (value is None or receipts and value.sequence <= receipts[-1].sequence
-                    or value.event_type != expected["event_type"] or value.source != expected["source"]
-                    or value.actor_id != actor or value.payload != expected["payload"]):
-                raise TransactionScopeError("Context event receipts differ from their ordered command.")
+            if (
+                value is None
+                or receipts
+                and value.sequence <= receipts[-1].sequence
+                or value.event_type != expected["event_type"]
+                or value.source != expected["source"]
+                or value.actor_id != actor
+                or value.payload != expected["payload"]
+            ):
+                raise TransactionScopeError(
+                    "Context event receipts differ from their ordered command."
+                )
             receipts.append(value)
     return tuple(receipts)
 
@@ -70,6 +85,11 @@ def _write_receipts(writer, store, scope, events):
         yield event, store.append_in_current_transaction(scope=scope, **event)
 
 
-_EVENT_IMPLEMENTATIONS = tuple(capture_command_implementations(namespace) for namespace in (
-    globals(), vars(ordered_events), vars(write),
-))
+_EVENT_IMPLEMENTATIONS = tuple(
+    capture_command_implementations(namespace)
+    for namespace in (
+        globals(),
+        vars(ordered_events),
+        vars(write),
+    )
+)

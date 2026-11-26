@@ -68,7 +68,8 @@ class PermissionReviewRequest(Closed):
         if (
             (self.computer_allowance is None) != (self.delegation_lifetime_seconds is None)
             or len(self.affected_profile_ids) != len(set(self.affected_profile_ids))
-            or self.affected_profile_ids and not self.updated_plugin_ids
+            or self.affected_profile_ids
+            and not self.updated_plugin_ids
             or self.focus_turn_id is not None
             and self.focus_session_id is None
             or len(self.updated_plugin_ids) != len(set(self.updated_plugin_ids))

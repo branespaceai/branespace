@@ -31,15 +31,18 @@ class PromotionProofContract:
 
     def arrange(self):
         promoted = self.promote(self.create())
-        frozen = freeze_operation(self.provider, self.create(
-            2, source=promoted.authorization.payload["source_plugin_id"]))
+        frozen = freeze_operation(
+            self.provider, self.create(2, source=promoted.authorization.payload["source_plugin_id"])
+        )
         claim, _ = self.claim(frozen)
         abandoned = self.abandon(frozen, claim.id)
         request = ProjectionOperationCurrentRequest(frozen, "abandon_generation")
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             dialect = session.relevance_projections.__class__.__module__.split(".")[2]
             components = CurrentComponents(dialect)
-            query, parameters = statement((components.operation_parts(request),), dialect=dialect, maximum_rows=10)
+            query, parameters = statement(
+                (components.operation_parts(request),), dialect=dialect, maximum_rows=10
+            )
             rows = components.read(session._connection, query, parameters)
         self.assertEqual(components.operation_decode(rows, request)["abandoned"], abandoned)
         return frozen, claim, request, components, rows
@@ -62,8 +65,13 @@ class PromotionProofContract:
                     row["operation_ap_event_sequence"] = claim.sequence + 1
                 elif kind == "foreign":
                     payload["promotion_event_id"] = foreign["operation_ap_event_id"]
-                    row.update({key: value for key, value in foreign.items()
-                                if key.startswith("operation_ap_")})
+                    row.update(
+                        {
+                            key: value
+                            for key, value in foreign.items()
+                            if key.startswith("operation_ap_")
+                        }
+                    )
                 elif kind == "duplicate":
                     row["operation_ap_terminal_count"] = 2
                 else:
@@ -79,28 +87,43 @@ class PromotionProofContract:
 
             def changed(owner, identity):
                 event = original(owner, identity)
-                return (replace(event, payload=dict(claim.payload) | {"promotion_event_id": str(uuid4())})
-                        if identity == claim.id else event)
+                return (
+                    replace(
+                        event, payload=dict(claim.payload) | {"promotion_event_id": str(uuid4())}
+                    )
+                    if identity == claim.id
+                    else event
+                )
 
             with patch.object(event_type, "get_event", changed), self.assertRaises(ValueError):
                 session.relevance_projections.read_abandonment(frozen)
 
 
-class SQLitePromotionProofTests(PromotionProofContract, fixture.SQLiteVectorFixture, unittest.TestCase):
+class SQLitePromotionProofTests(
+    PromotionProofContract, fixture.SQLiteVectorFixture, unittest.TestCase
+):
     pass
 
 
 class PromotionQueryShapeTests(unittest.TestCase):
     def test_mysql_json_identity_and_state_comparisons_use_the_native_binary_collation(self):
         promotion, claims = claim_queries("mysql")
-        for query, fields in ((promotion, ("job_id", "to_state")),
-                              (claims, ("job_id", "promotion_event_id"))):
+        for query, fields in (
+            (promotion, ("job_id", "to_state")),
+            (claims, ("job_id", "promotion_event_id")),
+        ):
             for field in fields:
-                self.assertIn(f"JSON_UNQUOTE(JSON_EXTRACT(e.payload_json,'$.{field}')) "
-                              "COLLATE utf8mb4_0900_bin", query)
+                self.assertIn(
+                    f"JSON_UNQUOTE(JSON_EXTRACT(e.payload_json,'$.{field}')) "
+                    "COLLATE utf8mb4_0900_bin",
+                    query,
+                )
         columns, _ = promotion_query_parts("mysql", COLUMN_NAMES, EVENT_COLUMNS)
-        self.assertIn("JSON_UNQUOTE(JSON_EXTRACT(terminal.payload_json,'$.to_state')) "
-                      "COLLATE utf8mb4_0900_bin", " ".join(columns))
+        self.assertIn(
+            "JSON_UNQUOTE(JSON_EXTRACT(terminal.payload_json,'$.to_state')) "
+            "COLLATE utf8mb4_0900_bin",
+            " ".join(columns),
+        )
 
     def test_full_proof_aliases_fit_every_native_identifier_limit(self):
         for dialect in ("sqlite", "postgresql", "mysql", "oracle", "sqlserver"):
@@ -113,28 +136,39 @@ class PromotionQueryShapeTests(unittest.TestCase):
     def test_oracle_aliases_preserve_typed_json_paths(self):
         columns, joins = promotion_query_parts("oracle", ("job_id",), ("id",))
         query = " ".join((*columns, *joins))
-        self.assertIn("JSON_VALUE(terminal.payload_json,'$.to_state.stringOnly()')='completed'", query)
+        self.assertIn(
+            "JSON_VALUE(terminal.payload_json,'$.to_state.stringOnly()')='completed'", query
+        )
         self.assertIn("'$.job_id.stringOnly()'", query)
         self.assertNotIn("to_statterminal", query)
         self.assertIn("operation_ap.job_id", query)
 
 
-@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_POSTGRES_ENV") and
-                     os.environ.get("BRANESPACE_TEST_POSTGRES_PORT"), "requires disposable PostgreSQL")
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV")
+    and os.environ.get("BRANESPACE_TEST_POSTGRES_PORT"),
+    "requires disposable PostgreSQL",
+)
 class PostgreSQLPromotionProofTests(PromotionProofContract, fixture.PostgreSQLVectorFixture):
     pass
 
 
 @unittest.skipUnless(MYSQL_AVAILABLE, MYSQL_REQUIRED)
-class MySQLPromotionProofTests(PromotionProofContract, fixture.MySQLVectorFixture, unittest.TestCase):
+class MySQLPromotionProofTests(
+    PromotionProofContract, fixture.MySQLVectorFixture, unittest.TestCase
+):
     pass
 
 
 @unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
-class OraclePromotionProofTests(PromotionProofContract, fixture.IsolatedOracleVectorFixture, unittest.TestCase):
+class OraclePromotionProofTests(
+    PromotionProofContract, fixture.IsolatedOracleVectorFixture, unittest.TestCase
+):
     pass
 
 
 @unittest.skipUnless(SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED)
-class SQLServerPromotionProofTests(PromotionProofContract, fixture.SQLServerVectorFixture, unittest.TestCase):
+class SQLServerPromotionProofTests(
+    PromotionProofContract, fixture.SQLServerVectorFixture, unittest.TestCase
+):
     pass

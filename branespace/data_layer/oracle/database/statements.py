@@ -155,8 +155,9 @@ def ordered_text_keys(
     # Oracle cannot ORDER BY an unbounded CLOB. Scan only the exact inventory's
     # keys, retain at most `limit` candidates, then let the owner fetch payloads.
     # Never substitute a truncated prefix or impose an extra interface length cap.
-    with closing(iter_rows(connection, statement, parameters,
-                           clob_parameters=clob_parameters)) as records:
+    with closing(
+        iter_rows(connection, statement, parameters, clob_parameters=clob_parameters)
+    ) as records:
         selected = (
             sorted(records, key=key) if limit is None else heapq.nsmallest(limit, records, key=key)
         )

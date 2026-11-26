@@ -156,7 +156,9 @@ class OracleMemoryNativeVectorLayoutProvisioner:
                         "Memory native layout requires its admitted Oracle profile."
                     )
                 transactions = OracleUnitOfWork(connection, local_changes=self._local_changes)
-                authorizations = OracleMemoryRevectorizeJobAuthorizationStore(connection, transactions)
+                authorizations = OracleMemoryRevectorizeJobAuthorizationStore(
+                    connection, transactions
+                )
 
                 def require_current():
                     maintenance.require_held()
@@ -170,7 +172,11 @@ class OracleMemoryNativeVectorLayoutProvisioner:
                         transactions=transactions,
                     )
                     key, corpus_owner, rebuild = require_target(
-                        connection, transactions, request, authorizations, building_index=building_index
+                        connection,
+                        transactions,
+                        request,
+                        authorizations,
+                        building_index=building_index,
                     )
                     populated = row(
                         connection,

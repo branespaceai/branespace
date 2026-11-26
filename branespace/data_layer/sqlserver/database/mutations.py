@@ -8,10 +8,15 @@ def write_and_read(connection, statement, parameters, *, select):
     # The two predicates are distinct: a conditional UPDATE can touch zero
     # rows even when the selected projection exists. Capture the mutation's
     # count immediately. The scalar header also distinguishes a missing row.
-    result = rows(connection, statement + "; DECLARE @affected int=@@ROWCOUNT; "
+    result = rows(
+        connection,
+        statement + "; DECLARE @affected int=@@ROWCOUNT; "
         "SELECT @affected AS core_write_count, found.* FROM (SELECT 1 AS anchor) h "
-        "OUTER APPLY (SELECT checked.*,1 AS core_projection_present FROM (" + select
-        + ") checked WHERE @affected=1) found", parameters)
+        "OUTER APPLY (SELECT checked.*,1 AS core_projection_present FROM ("
+        + select
+        + ") checked WHERE @affected=1) found",
+        parameters,
+    )
     if len(result) == 1:
         values = result[0]
         affected = values.pop("core_write_count")

@@ -49,8 +49,14 @@ class AppUpdateSetupEndpoint:
             require_surface=self._require_surface,
         )
 
-    def _require_surface(self, authority_scope, shell_origin, presenter_session_id,
-                         mutation=False, _storage_session=None):
+    def _require_surface(
+        self,
+        authority_scope,
+        shell_origin,
+        presenter_session_id,
+        mutation=False,
+        _storage_session=None,
+    ):
         if authority_scope != f"app_home:{self._inspection.home}" or (
             shell_origin != self._origin
             if mutation

@@ -189,7 +189,9 @@ class MySQLRoutingAttemptStore:
         from branespace.data_layer.agent_custody.inputs.routing_reads import observed_active_route
 
         if _ROUTING_READS.eligible(self):
-            record = observed_active_route(self, session_id, lambda: self._active_for_conversation(session_id))
+            record = observed_active_route(
+                self, session_id, lambda: self._active_for_conversation(session_id)
+            )
         else:
             record = self._active_for_conversation(session_id)
         if record is not None and (
@@ -247,7 +249,9 @@ class MySQLRoutingAttemptStore:
         with repository_write(self, scope):
             event = self._append(record)
             self._branes.create_brane(
-                brane_id=record.attempt_id, brane_type=ROUTING_ATTEMPT_BRANE, source_event_id=event.id
+                brane_id=record.attempt_id,
+                brane_type=ROUTING_ATTEMPT_BRANE,
+                source_event_id=event.id,
             )
             native_execute(
                 self._connection,
@@ -372,8 +376,8 @@ class MySQLRoutingAttemptStore:
             raise RoutingAttemptConflict("routing_attempt_relation_invalid")
 
 
-
 _ROUTING_READS = RoutingReadAdapter(
-    MySQLRoutingAttemptStore, "mysql",
+    MySQLRoutingAttemptStore,
+    "mysql",
     write_stores=(MySQLEventStore, MySQLBraneStore, MySQLRelationStore),
 )

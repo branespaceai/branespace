@@ -33,7 +33,9 @@ from branespace.app.services.agents.sessions.lifecycle.submission import (
     submit_function_tool_cli_turn,
     submit_function_tool_web_turn,
 )
-from branespace.app.services.agents.sessions.personal.submission_owner import _PersonalSubmissionOwner
+from branespace.app.services.agents.sessions.personal.submission_owner import (
+    _PersonalSubmissionOwner,
+)
 from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     prepare_function_tool_web_roles,
 )
@@ -634,7 +636,9 @@ class IntakeContract(fixture.ProfileFixture):
         @contextmanager
         def no_borrowing(owner, *arguments, **options):
             acquisitions.append(owner)
-            self.assertFalse(active, "Profile validation borrowed storage while holding its native writer")
+            self.assertFalse(
+                active, "Profile validation borrowed storage while holding its native writer"
+            )
             with lease(owner, *arguments, **options) as connection:
                 yield connection
 

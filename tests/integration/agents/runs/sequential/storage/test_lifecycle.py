@@ -116,25 +116,44 @@ class SelectedLifecycleContract:
             ):
                 self.initialize(phase.session, phase.scope)
                 raise LookupError("creation interrupted")
-            with owner.write("fixture.initialize") as phase, meter.enabled(), meter.measure("initialize"):
+            with (
+                owner.write("fixture.initialize") as phase,
+                meter.enabled(),
+                meter.measure("initialize"),
+            ):
                 job, run, delegation = self.initialize(phase.session, phase.scope)
             with owner.read("fixture.readback") as phase:
                 self.assertEqual(phase.session.runtime.list_jobs(), (job,))
                 self.assertEqual(phase.session.runtime.get_run(run.id), run)
                 self.assertEqual(
-                    phase.session.sequential_delegations.get(delegation.delegation_id), delegation,
+                    phase.session.sequential_delegations.get(delegation.delegation_id),
+                    delegation,
                 )
-                self.assertEqual(len(phase.session.events.list_events_by_type(
-                    event_types=("kernel.run.created",),
-                )), 1)
+                self.assertEqual(
+                    len(
+                        phase.session.events.list_events_by_type(
+                            event_types=("kernel.run.created",),
+                        )
+                    ),
+                    1,
+                )
 
-        calls = [call for call in meter.calls if call["method"] == "execute" and not call["driver_internal"]
-                 and any(site.endswith(":initialize_sequential_parents") for site in call["sites"])]
+        calls = [
+            call
+            for call in meter.calls
+            if call["method"] == "execute"
+            and not call["driver_internal"]
+            and any(site.endswith(":initialize_sequential_parents") for site in call["sites"])
+        ]
         # Two set mutations and their exact native readbacks. Nested savepoint
         # controls are separate, and remain in the end-to-end performance timer.
-        issued = [call for call in calls if any(
-            site.endswith((":allocate", ":advance", ":read_receipt")) for site in call["sites"]
-        )]
+        issued = [
+            call
+            for call in calls
+            if any(
+                site.endswith((":allocate", ":advance", ":read_receipt")) for site in call["sites"]
+            )
+        ]
         self.assertEqual(len(issued), 4)
         self.assertTrue(meter.report()["valid"])
 
@@ -155,8 +174,10 @@ class SelectedLifecycleContract:
                         if not callbacks:
                             callbacks.append(True)
                             phase.session.events.append(
-                                event_type="fixture.unowned.input", actor_id="fixture",
-                                source="fixture", payload={},
+                                event_type="fixture.unowned.input",
+                                actor_id="fixture",
+                                source="fixture",
+                                payload={},
                             )
                         return iter(self.values)
 
@@ -168,7 +189,9 @@ class SelectedLifecycleContract:
 
                 def callback_input(*, scope, delegation):
                     object.__setattr__(
-                        delegation.scope, "payload", CallbackMapping(delegation.scope.payload),
+                        delegation.scope,
+                        "payload",
+                        CallbackMapping(delegation.scope.payload),
                     )
                     return create(scope=scope, delegation=delegation)
 
@@ -177,9 +200,12 @@ class SelectedLifecycleContract:
             self.assertEqual(callbacks, [True])
             with owner.read("fixture.readback") as phase:
                 self.assertEqual(phase.session.runtime.list_jobs(), ())
-                self.assertEqual(phase.session.events.list_events_by_type(
-                    event_types=("fixture.unowned.input", "kernel.run.created"),
-                ), ())
+                self.assertEqual(
+                    phase.session.events.list_events_by_type(
+                        event_types=("fixture.unowned.input", "kernel.run.created"),
+                    ),
+                    (),
+                )
 
     def test_delegation_write_failure_rolls_back_whole_application_lifecycle(self):
         with (
@@ -226,15 +252,23 @@ class SelectedLifecycleContract:
                     scope=scope, job_id=str(uuid4()), run_id=str(uuid4())
                 )
                 job = runtime.create_job_in_current_transaction(
-                    scope=scope, job_type="fixture", payload={}, actor_id="fixture.operator",
+                    scope=scope,
+                    job_type="fixture",
+                    payload={},
+                    actor_id="fixture.operator",
                 )
                 with self.assertRaises(RuntimeValidationError):
                     runtime.create_job_in_current_transaction(
-                        scope=scope, job_type="fixture", payload={}, actor_id="fixture.operator",
+                        scope=scope,
+                        job_type="fixture",
+                        payload={},
+                        actor_id="fixture.operator",
                     )
             with session.transaction(), self.assertRaises(TransactionScopeError):
                 runtime.create_run_in_current_transaction(
-                    scope=scope, job_id=job.id, actor_id="fixture.operator",
+                    scope=scope,
+                    job_id=job.id,
+                    actor_id="fixture.operator",
                 )
 
     def test_concurrent_revocation_has_one_winner_and_no_silent_retry(self):
@@ -419,15 +453,11 @@ class PostgreSQLSelectedLifecycleTests(SelectedLifecycleContract, unittest.TestC
 
 class _OwnedLifecycleNativeContract:
     initialize = SelectedLifecycleContract.initialize
-    test_owned_phase_commits_canonical_lifecycle_and_rolls_back_a_failed_creation = (
-        SelectedLifecycleContract.test_owned_phase_commits_canonical_lifecycle_and_rolls_back_a_failed_creation
-    )
+    test_owned_phase_commits_canonical_lifecycle_and_rolls_back_a_failed_creation = SelectedLifecycleContract.test_owned_phase_commits_canonical_lifecycle_and_rolls_back_a_failed_creation
     test_factory_cannot_escape_its_exact_writer_or_reuse_job_identity = (
         SelectedLifecycleContract.test_factory_cannot_escape_its_exact_writer_or_reuse_job_identity
     )
-    test_delegation_input_callback_cannot_smuggle_a_write_into_the_command = (
-        SelectedLifecycleContract.test_delegation_input_callback_cannot_smuggle_a_write_into_the_command
-    )
+    test_delegation_input_callback_cannot_smuggle_a_write_into_the_command = SelectedLifecycleContract.test_delegation_input_callback_cannot_smuggle_a_write_into_the_command
 
     def setUp(self):
         fixture = self.fixture_type()

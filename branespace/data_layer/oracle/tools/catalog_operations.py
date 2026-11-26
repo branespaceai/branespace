@@ -87,9 +87,9 @@ from branespace.kernel.ports.tools.recipient_acceptance import RecipientAcceptan
 
 _LATEST_RESERVATION = (
     "SELECT payload_json FROM events WHERE source = :1 AND event_type = :2 AND "
-                "(JSON_VALUE(payload_json, '$.record.authority_scope.remote_source_id.stringOnly()' RETURNING "
-                "VARCHAR2(4000))) = :3 AND (JSON_VALUE(payload_json, '$.record.connection_id.stringOnly()' "
-                "RETURNING VARCHAR2(4000))) = :4 ORDER BY sequence DESC FETCH FIRST 1 ROWS ONLY"
+    "(JSON_VALUE(payload_json, '$.record.authority_scope.remote_source_id.stringOnly()' RETURNING "
+    "VARCHAR2(4000))) = :3 AND (JSON_VALUE(payload_json, '$.record.connection_id.stringOnly()' "
+    "RETURNING VARCHAR2(4000))) = :4 ORDER BY sequence DESC FETCH FIRST 1 ROWS ONLY"
 )
 
 
@@ -119,8 +119,11 @@ class OracleCatalogOperationStore:
             return ()
         with self._read_snapshot():
             return read_graph_observation(
-                self, operation_ids, lambda: self._get_batch_snapshot(operation_ids),
-                participant="catalog_operations", implementations=_GRAPH_READERS,
+                self,
+                operation_ids,
+                lambda: self._get_batch_snapshot(operation_ids),
+                participant="catalog_operations",
+                implementations=_GRAPH_READERS,
             )
 
     def _get_batch_snapshot(self, identities):
@@ -243,12 +246,24 @@ class OracleCatalogOperationStore:
             return current
 
     def public_saved_binding_facts(
-        self, revision, *, source_id, readiness_revision, scope=None, selected_definitions=None,
+        self,
+        revision,
+        *,
+        source_id,
+        readiness_revision,
+        scope=None,
+        selected_definitions=None,
     ):
         """Complete public metadata in the existing exact read or writer phase."""
         return read_public_saved_binding_facts(
-            self, revision, source_id=source_id, readiness_revision=readiness_revision,
-            scope=scope, selected_definitions=selected_definitions, dialect='oracle', implementations=_SAVED_READERS,
+            self,
+            revision,
+            source_id=source_id,
+            readiness_revision=readiness_revision,
+            scope=scope,
+            selected_definitions=selected_definitions,
+            dialect="oracle",
+            implementations=_SAVED_READERS,
         )
 
     def historical_observation_at(self, revision: int) -> CatalogOperation:
@@ -257,7 +272,10 @@ class OracleCatalogOperationStore:
             if type(revision) is not int or not 0 < revision < 2**63:
                 raise ValueError
             result = read_historical_catalog(
-                self, revision, dialect="oracle", implementations=_GRAPH_READERS,
+                self,
+                revision,
+                dialect="oracle",
+                implementations=_GRAPH_READERS,
                 event_decoder=_event,
             )
             if result is not NotImplemented:
@@ -285,16 +303,25 @@ class OracleCatalogOperationStore:
     def latest_for_sources(self, selectors):
         return latest_catalogs(self, selectors, dialect="oracle", head_query=_LATEST_RESERVATION)
 
-    def saved_observation_with_readiness(self, revision: int, *, readiness_revision=None, selected_definitions=None):
+    def saved_observation_with_readiness(
+        self, revision: int, *, readiness_revision=None, selected_definitions=None
+    ):
         original, revision, readiness, _ = self.saved_observation_with_readiness_and_authorization(
-            revision, readiness_revision=readiness_revision, selected_definitions=selected_definitions
+            revision,
+            readiness_revision=readiness_revision,
+            selected_definitions=selected_definitions,
         )
         return (original, revision, readiness)
 
-    def saved_observation_lineage(self, revision, *, readiness_revision=None, selected_definitions=None):
+    def saved_observation_lineage(
+        self, revision, *, readiness_revision=None, selected_definitions=None
+    ):
         return self.saved_observation_with_readiness_and_authorization(
-            revision, readiness_revision=readiness_revision, selected_definitions=selected_definitions,
-            _lineage_only=True)[:3]
+            revision,
+            readiness_revision=readiness_revision,
+            selected_definitions=selected_definitions,
+            _lineage_only=True,
+        )[:3]
 
     def require_saved_observation_authorization(self, original):
         with self._read_snapshot():
@@ -310,24 +337,42 @@ class OracleCatalogOperationStore:
             acquire_client_selection,
         )
 
-        return acquire_client_selection(self, source_id, connection_id, dialect="oracle",
-                                        implementations=_SAVED_READERS, include_saved=include_saved)
+        return acquire_client_selection(
+            self,
+            source_id,
+            connection_id,
+            dialect="oracle",
+            implementations=_SAVED_READERS,
+            include_saved=include_saved,
+        )
 
     def acquire_client_selection_for_grant(self, source_id, connection_id, grant):
         from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
             acquire_client_selection,
         )
 
-        return acquire_client_selection(self, source_id, connection_id, dialect="oracle",
-                                        implementations=_SAVED_READERS, grant=grant)
+        return acquire_client_selection(
+            self,
+            source_id,
+            connection_id,
+            dialect="oracle",
+            implementations=_SAVED_READERS,
+            grant=grant,
+        )
 
     def acquire_saved_binding_inputs(self, source_id, connection_id):
         from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
             acquire_client_selection,
         )
 
-        return acquire_client_selection(self, source_id, connection_id, dialect="oracle",
-                                        implementations=_SAVED_READERS, include_binding=True)
+        return acquire_client_selection(
+            self,
+            source_id,
+            connection_id,
+            dialect="oracle",
+            implementations=_SAVED_READERS,
+            include_binding=True,
+        )
 
     def select_oauth_source_plugins(self, plugin_ids):
         from branespace.data_layer.authorization_journal.source.provenance import (
@@ -340,7 +385,12 @@ class OracleCatalogOperationStore:
         return saved_binding_guard(self, original, dialect="oracle", implementations=_SAVED_READERS)
 
     def saved_observation_with_readiness_and_authorization(
-        self, revision: int, *, readiness_revision=None, selected_definitions=None, _lineage_only=False
+        self,
+        revision: int,
+        *,
+        readiness_revision=None,
+        selected_definitions=None,
+        _lineage_only=False,
     ):
         """Retain selected lineage and join one equivalent admitted readiness fact.
 
@@ -350,13 +400,23 @@ class OracleCatalogOperationStore:
         """
         with self._read_snapshot():
             pair = NotImplemented
-            if (_lineage_only and type(readiness_revision) is int and type(revision) is int
-                    and revision < readiness_revision):
+            if (
+                _lineage_only
+                and type(readiness_revision) is int
+                and type(revision) is int
+                and revision < readiness_revision
+            ):
                 pair = read_historical_catalog(
-                    self, revision, dialect="oracle", implementations=_GRAPH_READERS,
-                    event_decoder=_event, readiness_revision=readiness_revision,
+                    self,
+                    revision,
+                    dialect="oracle",
+                    implementations=_GRAPH_READERS,
+                    event_decoder=_event,
+                    readiness_revision=readiness_revision,
                 )
-            original = self.historical_observation_at(revision) if pair is NotImplemented else pair[0]
+            original = (
+                self.historical_observation_at(revision) if pair is NotImplemented else pair[0]
+            )
             original_revision, authorization = self._require_loaded_observation_current(
                 original, selected_definitions=selected_definitions, _lineage_only=_lineage_only
             )
@@ -368,7 +428,9 @@ class OracleCatalogOperationStore:
                     self._connection,
                     "SELECT /*+ LEADING(later catalog_keys reserved) USE_NL(reserved) "
                     "INDEX(later events_event_type_idx) INDEX(reserved events_catalog_operation_identity) */ "
-                    "later.sequence FROM events later " + _reserved_catalog_join() + " WHERE later.event_type = "
+                    "later.sequence FROM events later "
+                    + _reserved_catalog_join()
+                    + " WHERE later.event_type = "
                     "'kernel.agent_tool.catalog.observed' AND later.sequence >= :1 AND "
                     "(JSON_VALUE(later.payload_json, '$.source_binding_digest.stringOnly()' RETURNING "
                     "VARCHAR2(4000))) = :2 AND (JSON_VALUE(later.payload_json, "
@@ -388,8 +450,11 @@ class OracleCatalogOperationStore:
             if type(readiness_revision) is not int or readiness_revision < revision:
                 raise ValueError
             readiness = (
-                pair[1] if pair is not NotImplemented else
-                original if readiness_revision == revision else self.historical_observation_at(readiness_revision)
+                pair[1]
+                if pair is not NotImplemented
+                else original
+                if readiness_revision == revision
+                else self.historical_observation_at(readiness_revision)
             )
             if (
                 readiness.record.payload["authority_scope"] != value["authority_scope"]
@@ -398,8 +463,10 @@ class OracleCatalogOperationStore:
                 or (readiness.record.grant != original.record.grant)
                 or (
                     not catalog_selection_matches(
-                    readiness, selected_definitions, original_catalog_digest=original.terminal_fact["catalog_digest"]
-                )
+                        readiness,
+                        selected_definitions,
+                        original_catalog_digest=original.terminal_fact["catalog_digest"],
+                    )
                 )
             ):
                 raise CatalogPersistenceUnavailable("catalog_observation_changed")
@@ -419,7 +486,11 @@ class OracleCatalogOperationStore:
             return self._require_loaded_observation_current(expected)
 
     def _require_loaded_observation_current(
-        self, expected: CatalogOperation, *, selected_definitions=None, _lineage_only=False,
+        self,
+        expected: CatalogOperation,
+        *,
+        selected_definitions=None,
+        _lineage_only=False,
     ):
         """Check currentness after canonical loading in this same snapshot.
 
@@ -433,15 +504,25 @@ class OracleCatalogOperationStore:
         with self._read_snapshot():
             if type(expected) is not CatalogOperation or expected.state != "observed":
                 raise ValueError
-            authorization = None if _lineage_only else self._require_recipient(expected.record, observation=True)
-            ctes, query, parameters = _currentness_parts(expected, selected_definitions=selected_definitions)
+            authorization = (
+                None
+                if _lineage_only
+                else self._require_recipient(expected.record, observation=True)
+            )
+            ctes, query, parameters = _currentness_parts(
+                expected, selected_definitions=selected_definitions
+            )
             currentness = native_row(
-                self._connection, "WITH " + ctes + " " + query, parameters,
+                self._connection,
+                "WITH " + ctes + " " + query,
+                parameters,
             )
             if currentness is None:
                 raise ValueError
             if currentness["conflict_payload_json"] is not None:
-                fact = parse_bounded_json(currentness["conflict_payload_json"], maximum_bytes=32_768)
+                fact = parse_bounded_json(
+                    currentness["conflict_payload_json"], maximum_bytes=32_768
+                )
                 current = self.get(fact["operation_id"])
                 if current is None or current.state != "observed":
                     raise ValueError
@@ -480,13 +561,17 @@ class OracleCatalogOperationStore:
             if self.get(identity) is not None:
                 raise CatalogCompareAndSetLost("catalog_operation_identity_reused")
             self._require_current(record)
-            published = publish_reservation(self, scope, record, fact, dialect="oracle", implementations=_SAVED_READERS)
+            published = publish_reservation(
+                self, scope, record, fact, dialect="oracle", implementations=_SAVED_READERS
+            )
             if published is not NotImplemented:
                 return published
             event = self._append(CATALOG_EVENTS[0], fact)
             with catalog_projection_write(self, self._branes, _PROJECTION_WRITERS):
                 self._branes.create_brane(
-                    brane_id=identity, brane_type=CATALOG_OPERATION_SCHEMA_ID, source_event_id=event.id
+                    brane_id=identity,
+                    brane_type=CATALOG_OPERATION_SCHEMA_ID,
+                    source_event_id=event.id,
                 )
             self._write_relation(record, event, self._participants(record, event))
             return self._readback(replay_catalog_event(None, event.event_type, fact))
@@ -596,7 +681,9 @@ class OracleCatalogOperationStore:
     def _require_current(self, record):
         value, authority = (record.payload, record.payload["authority_scope"])
         authorization = self._require_recipient(record)
-        facts = current_catalog_authority(self, record, dialect="oracle", implementations=_SAVED_READERS)
+        facts = current_catalog_authority(
+            self, record, dialect="oracle", implementations=_SAVED_READERS
+        )
         if facts is NotImplemented:
             connection, connection_revision = OracleConnectionStore(
                 self._connection, self._transactions
@@ -745,12 +832,14 @@ def _brane(row):
 def _reserved_catalog_join():
     """Seek normal and malformed operation candidates; keep complete equality."""
     locator = CATALOG_OPERATION_LOOKUP.replace("payload_json", "reserved.payload_json").replace(
-        "event_type", "reserved.event_type",
+        "event_type",
+        "reserved.event_type",
     )
     return (
         "CROSS APPLY (SELECT JSON_VALUE(later.payload_json,'$.operation_id.stringOnly()' "
         "RETURNING VARCHAR2(36) NULL ON ERROR) AS operation_key FROM dual "
-        "UNION SELECT '?' FROM dual) catalog_keys JOIN events reserved ON (" + locator
+        "UNION SELECT '?' FROM dual) catalog_keys JOIN events reserved ON ("
+        + locator
         + ")=catalog_keys.operation_key AND reserved.event_type='kernel.agent_tool.catalog.reserved' "
         "AND JSON_VALUE(reserved.payload_json,'$.operation_id.stringOnly()' RETURNING VARCHAR2(4000))="
         "JSON_VALUE(later.payload_json,'$.operation_id.stringOnly()' RETURNING VARCHAR2(4000))"
@@ -762,27 +851,31 @@ def _currentness_parts(expected, *, selected_definitions=None):
     value = expected.record.payload
     parts = (
         (
-            'selected_observation AS (SELECT /*+ INDEX(events events_catalog_operation_identity) */ '
-            'sequence FROM events WHERE (' + CATALOG_OPERATION_LOOKUP + ") IN (:sc_operation,'?') AND event_type IN ( "
+            "selected_observation AS (SELECT /*+ INDEX(events events_catalog_operation_identity) */ "
+            "sequence FROM events WHERE ("
+            + CATALOG_OPERATION_LOOKUP
+            + ") IN (:sc_operation,'?') AND event_type IN ( "
             "'kernel.agent_tool.catalog.reserved', 'kernel.agent_tool.catalog.dispatch_started', "
             "'kernel.agent_tool.catalog.observed', 'kernel.agent_tool.catalog.rejected') AND "
             "(JSON_VALUE(payload_json, '$.operation_id.stringOnly()' RETURNING VARCHAR2(4000))) = "
             ":sc_operation AND event_type = 'kernel.agent_tool.catalog.observed'), later_conflict AS "
-            '(SELECT /*+ LEADING(later catalog_keys reserved) USE_NL(reserved) '
-            'INDEX(later events_event_type_idx) INDEX(reserved events_catalog_operation_identity) */ '
-            'later.payload_json FROM events later ' + _reserved_catalog_join() + ' WHERE later.event_type = '
+            "(SELECT /*+ LEADING(later catalog_keys reserved) USE_NL(reserved) "
+            "INDEX(later events_event_type_idx) INDEX(reserved events_catalog_operation_identity) */ "
+            "later.payload_json FROM events later "
+            + _reserved_catalog_join()
+            + " WHERE later.event_type = "
             "'kernel.agent_tool.catalog.observed' AND later.sequence > (SELECT sequence FROM "
-            'selected_observation) AND (JSON_VALUE(later.payload_json, '
+            "selected_observation) AND (JSON_VALUE(later.payload_json, "
             "'$.source_binding_digest.stringOnly()' RETURNING VARCHAR2(4000))) = :sc_source AND "
             "(JSON_VALUE(later.payload_json, '$.client_binding_digest.stringOnly()' RETURNING "
-            'VARCHAR2(4000))) = :sc_client AND (JSON_VALUE(reserved.payload_json, '
+            "VARCHAR2(4000))) = :sc_client AND (JSON_VALUE(reserved.payload_json, "
             "'$.record.connection_id.stringOnly()' RETURNING VARCHAR2(4000))) = :sc_connection AND "
             "coalesce((JSON_VALUE(later.payload_json, '$.catalog_digest.stringOnly()' RETURNING "
-            'VARCHAR2(4000))), CHR(0)) != :sc_digest ORDER BY later.sequence FETCH FIRST 1 ROWS ONLY)'
+            "VARCHAR2(4000))), CHR(0)) != :sc_digest ORDER BY later.sequence FETCH FIRST 1 ROWS ONLY)"
         ),
         (
-            'SELECT selected_observation.sequence, later_conflict.payload_json AS '
-            'conflict_payload_json FROM selected_observation LEFT JOIN later_conflict ON 1 = 1'
+            "SELECT selected_observation.sequence, later_conflict.payload_json AS "
+            "conflict_payload_json FROM selected_observation LEFT JOIN later_conflict ON 1 = 1"
         ),
         {
             "sc_operation": value["operation_id"],
@@ -794,23 +887,35 @@ def _currentness_parts(expected, *, selected_definitions=None):
     )
 
     if selected_definitions is not None and not catalog_selection_matches(
-        expected, selected_definitions, original_catalog_digest=expected.terminal_fact["catalog_digest"],
+        expected,
+        selected_definitions,
+        original_catalog_digest=expected.terminal_fact["catalog_digest"],
     ):
         raise ValueError("Selected definitions do not belong to the saved observation.")
     ctes, query, parameters = parts
     ctes, parameters = selected_currentness_query(
-        ctes, parameters, selected_definitions=selected_definitions, dialect="oracle",
+        ctes,
+        parameters,
+        selected_definitions=selected_definitions,
+        dialect="oracle",
     )
     return ctes, query, parameters
 
 
 _GRAPH_READERS = graph_reader_implementations(
-    OracleCatalogOperationStore, OracleEventStore, OracleBraneStore, OracleRelationStore,
+    OracleCatalogOperationStore,
+    OracleEventStore,
+    OracleBraneStore,
+    OracleRelationStore,
 )
 
 _PROJECTION_WRITERS = catalog_projection_writers(_GRAPH_READERS)
 
 _SAVED_READERS = saved_binding_implementations(
-    OracleCatalogOperationStore, OracleRemoteClientSelectionStore, OracleConnectionStore,
-    OracleEventStore, OracleBraneStore, OracleRelationStore,
+    OracleCatalogOperationStore,
+    OracleRemoteClientSelectionStore,
+    OracleConnectionStore,
+    OracleEventStore,
+    OracleBraneStore,
+    OracleRelationStore,
 )

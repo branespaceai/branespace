@@ -111,7 +111,9 @@ def _exists(connection, dialect):
 
 
 def _head(connection, dialect):
-    return decode_head(_read(connection, dialect, _bound("SELECT * FROM core_schema_current", dialect)))
+    return decode_head(
+        _read(connection, dialect, _bound("SELECT * FROM core_schema_current", dialect))
+    )
 
 
 def decode_head(records):
@@ -277,8 +279,11 @@ def complete_profile_change(connection, dialect, change, *, transactions, scope)
         if _read(
             connection,
             dialect,
-            _bound(f"SELECT completion_event_id FROM {table} WHERE completion_event_id IS NULL",
-                   dialect, limit=1),
+            _bound(
+                f"SELECT completion_event_id FROM {table} WHERE completion_event_id IS NULL",
+                dialect,
+                limit=1,
+            ),
         ):
             raise CoreStorageUnavailable("Profile completion requires settled record preparation.")
     return complete(

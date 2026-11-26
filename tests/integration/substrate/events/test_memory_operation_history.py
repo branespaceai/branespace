@@ -257,11 +257,13 @@ class MemoryOperationHistoryContract:
                     )
                 )
         ledger = observation_adapter.SequentialMemoryObservationLedger(
-            storage=self.owner, expected_history=self.owner.history,
+            storage=self.owner,
+            expected_history=self.owner.history,
         )
         with self.phase(), self.decoded() as decode:
             self.assertEqual(
-                ledger._observation_facts(self.storage, identity), (tuple(claims[:3]), ()),
+                ledger._observation_facts(self.storage, identity),
+                (tuple(claims[:3]), ()),
             )
         self.assertEqual(decode.call_count, 3)
 
@@ -281,7 +283,8 @@ class MemoryOperationHistoryContract:
                 actor=identity.agent_provider_plugin_id,
             )
         ledger = observation_adapter.SequentialMemoryObservationLedger(
-            storage=self.owner, expected_history=self.owner.history,
+            storage=self.owner,
+            expected_history=self.owner.history,
         )
         with (
             self.phase(),
@@ -333,7 +336,9 @@ class PostgreSQLMemoryOperationHistoryTests(MemoryOperationHistoryContract, unit
             with capture_connection_statements(connection) as observed:
                 self.scoped_query()
             ((query, arguments),) = [
-                row for row in observed if row[0].startswith("SELECT * FROM events WHERE event_type = ANY")
+                row
+                for row in observed
+                if row[0].startswith("SELECT * FROM events WHERE event_type = ANY")
             ]
             # Inspect the native planner without disabling sequential scans.
             rows = connection.execute("EXPLAIN (FORMAT JSON) " + query, arguments).fetchall()

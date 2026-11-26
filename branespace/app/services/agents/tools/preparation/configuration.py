@@ -137,17 +137,23 @@ class _UncachedProfileMetadata(NamedTuple):
         return values
 
 
-
 _TRANSFER_DISPATCH = tuple(
-    (name, descriptor) for name, descriptor in _PreparedFunctionToolConfiguration.__dict__.items()
-    if isinstance(descriptor, (_FunctionType, staticmethod, classmethod, property)))
+    (name, descriptor)
+    for name, descriptor in _PreparedFunctionToolConfiguration.__dict__.items()
+    if isinstance(descriptor, (_FunctionType, staticmethod, classmethod, property))
+)
 
 
-_INITIAL_REMOTE_METHODS = (*_remote_methods, *tuple(
-    (name, getattr(PreparedRemoteFunctionTool, name)) for name in (
-        "_require_current_with_observations", "_require_lifetime_current",
-    )
-))
+_INITIAL_REMOTE_METHODS = (
+    *_remote_methods,
+    *tuple(
+        (name, getattr(PreparedRemoteFunctionTool, name))
+        for name in (
+            "_require_current_with_observations",
+            "_require_lifetime_current",
+        )
+    ),
+)
 
 
 def _initial_profile_sources(profile, provider, *, consumer_local=False, native_metadata=False):
@@ -170,62 +176,102 @@ def _initial_profile_sources(profile, provider, *, consumer_local=False, native_
         preparation_materializers_original,
     )
 
-    if (not preparation_materializers_original()
-            or type(profile).__getattribute__ is not object.__getattribute__
-            or getattr(type(profile), "__getattr__", None) is not None
-            or not original_profile_configuration(profile, consumer_local=consumer_local)
-            or not native_metadata and (
-                profile.projections or profile._host_tool_services or not profile.remote_tools
-                or profile.image_generation is not None or profile.web_search is not None)
-            or not original_profile_services(profile, provider)
-            or any(not _original_dispatch(item, ResolvedTypedToolProjection, _PROJECTION_DISPATCH)
-                   for item in profile.projections)):
+    if (
+        not preparation_materializers_original()
+        or type(profile).__getattribute__ is not object.__getattribute__
+        or getattr(type(profile), "__getattr__", None) is not None
+        or not original_profile_configuration(profile, consumer_local=consumer_local)
+        or not native_metadata
+        and (
+            profile.projections
+            or profile._host_tool_services
+            or not profile.remote_tools
+            or profile.image_generation is not None
+            or profile.web_search is not None
+        )
+        or not original_profile_services(profile, provider)
+        or any(
+            not _original_dispatch(item, ResolvedTypedToolProjection, _PROJECTION_DISPATCH)
+            for item in profile.projections
+        )
+    ):
         return False
-    if (type(profile._configuration).__getattribute__ is not tuple.__getattribute__
-            or getattr(type(profile._configuration), "__getattr__", None) is not None):
+    if (
+        type(profile._configuration).__getattribute__ is not tuple.__getattribute__
+        or getattr(type(profile._configuration), "__getattr__", None) is not None
+    ):
         return False
     bindings = profile.record.document.function_tool_bindings.bindings
-    remote_bindings = tuple(binding for binding in bindings
-                            if binding.payload["source_class"] == "remote_mcp")
-    typed = tuple(binding for binding in bindings
-                  if binding.payload["source_class"] == "typed_capability")
-    if (len(remote_bindings) != len(profile.remote_tools)
-            or len(remote_bindings) + len(typed) != len(bindings)
-            or typed and not native_metadata
-            or any(binding.payload["authentication_class"] != "none" for binding in typed)
-            or any(binding.payload["schema_version"] != 1
-                   or binding.payload["authentication_class"] not in
-                   (("none", "static_bearer", "oauth_bearer") if native_metadata
-                    else ("none", "static_bearer")) for binding in remote_bindings)):
+    remote_bindings = tuple(
+        binding for binding in bindings if binding.payload["source_class"] == "remote_mcp"
+    )
+    typed = tuple(
+        binding for binding in bindings if binding.payload["source_class"] == "typed_capability"
+    )
+    if (
+        len(remote_bindings) != len(profile.remote_tools)
+        or len(remote_bindings) + len(typed) != len(bindings)
+        or typed
+        and not native_metadata
+        or any(binding.payload["authentication_class"] != "none" for binding in typed)
+        or any(
+            binding.payload["schema_version"] != 1
+            or binding.payload["authentication_class"]
+            not in (
+                ("none", "static_bearer", "oauth_bearer")
+                if native_metadata
+                else ("none", "static_bearer")
+            )
+            for binding in remote_bindings
+        )
+    ):
         return False
     generation = profile.agent.generation
-    if (provider is not runtime_storage_provider(profile.home, generation)
-            or generation._publication_metadata is None):
+    if (
+        provider is not runtime_storage_provider(profile.home, generation)
+        or generation._publication_metadata is None
+    ):
         return False
     for tool in profile.remote_tools:
-        if (not _original_dispatch(tool, PreparedRemoteFunctionTool, _INITIAL_REMOTE_METHODS)
-                or not _plain_fields(tool, ("binding", "_catalog", "_route", "_cutoff_ns",
-                                           "_expires_at_epoch_ms", "_review_destination"))):
+        if not _original_dispatch(
+            tool, PreparedRemoteFunctionTool, _INITIAL_REMOTE_METHODS
+        ) or not _plain_fields(
+            tool,
+            (
+                "binding",
+                "_catalog",
+                "_route",
+                "_cutoff_ns",
+                "_expires_at_epoch_ms",
+                "_review_destination",
+            ),
+        ):
             return False
         catalog = tool._catalog
-        if (not _plain_fields(catalog, ("_authority", "_mounted", "_provider", "_closed"))
-                or type(catalog).__getattribute__ is not object.__getattribute__
-                or getattr(type(catalog), "__getattr__", None) is not None):
+        if (
+            not _plain_fields(catalog, ("_authority", "_mounted", "_provider", "_closed"))
+            or type(catalog).__getattribute__ is not object.__getattribute__
+            or getattr(type(catalog), "__getattr__", None) is not None
+        ):
             return False
         authority = catalog._authority
-        if (not _plain_fields(authority, ("_options", "_closed", "_home", "_roots"))
-                or not _plain_fields(authority._options, ("_clock", "_mounted", "_published_declarations"))
-                or not _plain_fields(tool._route, ("_runtime_snapshot",))
-                or type(authority).__getattribute__ is not object.__getattribute__
-                or getattr(type(authority), "__getattr__", None) is not None
-                or type(authority._options).__getattribute__ is not object.__getattribute__
-                or getattr(type(authority._options), "__getattr__", None) is not None
-                or not _original_source_pipeline(catalog)
-                or authority._options._clock is not
-                type(authority._options).__init__.__kwdefaults__["monotonic"]
-                or tool._route._runtime_snapshot is not generation
-                or catalog._mounted is not profile.mounted_runtime
-                or catalog._provider is not provider):
+        if (
+            not _plain_fields(authority, ("_options", "_closed", "_home", "_roots"))
+            or not _plain_fields(
+                authority._options, ("_clock", "_mounted", "_published_declarations")
+            )
+            or not _plain_fields(tool._route, ("_runtime_snapshot",))
+            or type(authority).__getattribute__ is not object.__getattribute__
+            or getattr(type(authority), "__getattr__", None) is not None
+            or type(authority._options).__getattribute__ is not object.__getattribute__
+            or getattr(type(authority._options), "__getattr__", None) is not None
+            or not _original_source_pipeline(catalog)
+            or authority._options._clock
+            is not type(authority._options).__init__.__kwdefaults__["monotonic"]
+            or tool._route._runtime_snapshot is not generation
+            or catalog._mounted is not profile.mounted_runtime
+            or catalog._provider is not provider
+        ):
             return False
     state = _mounted_publication_state(profile.home, profile.mounted_runtime, generation)
     with state.lock:
@@ -234,7 +280,17 @@ def _initial_profile_sources(profile, provider, *, consumer_local=False, native_
 
 
 def _configuration_dependencies(
-    home, roots, generation, record, model, image, web, projections, dependencies, discovery, session
+    home,
+    roots,
+    generation,
+    record,
+    model,
+    image,
+    web,
+    projections,
+    dependencies,
+    discovery,
+    session,
 ):
     from branespace.app.services.agents.runs.memory_aware.outer_evidence import (
         _require_source_activation,

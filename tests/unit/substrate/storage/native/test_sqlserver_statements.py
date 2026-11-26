@@ -44,7 +44,8 @@ class SQLServerParameterBindingTests(unittest.TestCase):
         )
         self.assertEqual(
             statements.execute_many(
-                connection, "INSERT INTO example(value) VALUES (%(value)s)",
+                connection,
+                "INSERT INTO example(value) VALUES (%(value)s)",
                 ({"value": None}, {"value": "present"}),
             ),
             2,

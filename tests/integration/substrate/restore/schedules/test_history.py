@@ -143,10 +143,19 @@ class NativeScheduleHistoryContract:
                 session.intake.require_scheduled_submission_available(old, scope=scope)
         with self.storage.session() as session, session.transaction():
             remove_intake_projection(
-                session, table="scheduled_occurrences", key="occurrence_id", identity=old.occurrence_id
+                session,
+                table="scheduled_occurrences",
+                key="occurrence_id",
+                identity=old.occurrence_id,
             )
-        with self.assertRaises(ScheduleConflict), self.storage.session() as session, session.transaction() as scope:
-            session.intake.require_direct_submission_available(old.session_id, "fresh-after-recovery", scope=scope)
+        with (
+            self.assertRaises(ScheduleConflict),
+            self.storage.session() as session,
+            session.transaction() as scope,
+        ):
+            session.intake.require_direct_submission_available(
+                old.session_id, "fresh-after-recovery", scope=scope
+            )
 
 
 class PostgreSQLScheduleHistoryTests(NativeScheduleHistoryContract, PostgreSQLRestoreFixture):

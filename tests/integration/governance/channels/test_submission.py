@@ -221,7 +221,9 @@ class RemoteSubmissionTests(unittest.TestCase):
             # The page already has the locator. Remote disclosure must still
             # acquire its canonical private inventory, without a general reread.
             with patch.object(
-                SQLiteAgentSessionTurnStore, "get", autospec=True,
+                SQLiteAgentSessionTurnStore,
+                "get",
+                autospec=True,
                 side_effect=SQLiteAgentSessionTurnStore.get,
             ) as read:
                 reloaded = client.get(f"{PATH}/{claim.conversation_id}", headers=AUTHORIZATION)

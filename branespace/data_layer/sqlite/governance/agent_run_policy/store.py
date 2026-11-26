@@ -44,7 +44,9 @@ class SQLiteAgentRunPolicyStore(EventBackedSettingStore):
         ):
             raise ValueError("canonical_setting_snapshot_required")
         return read_captured_agent_run_policy(
-            self._connection, run_id=run_id, require_capture=require_capture,
+            self._connection,
+            run_id=run_id,
+            require_capture=require_capture,
             transactions=self._transactions,
         )
 

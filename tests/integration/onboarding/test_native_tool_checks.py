@@ -367,15 +367,20 @@ class NativeToolCompatibilityHttpTests(NativeToolProviderFixture, unittest.TestC
 
     def test_exact_saved_model_review_reads_only_current_local_evidence(self):
         request = self.request()
-        selected = {key: request[key] for key in ("capability_name", "provider_id", "provider_plugin_id", "model_id")}
+        selected = {
+            key: request[key]
+            for key in ("capability_name", "provider_id", "provider_plugin_id", "model_id")
+        }
 
         def review():
             calls_before = self.catalog_calls.read_bytes(), self.paid_calls()
-            response = self.client.post(API + "/query", headers=HEADERS, json={"selections": [selected]})
+            response = self.client.post(
+                API + "/query", headers=HEADERS, json={"selections": [selected]}
+            )
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual((self.catalog_calls.read_bytes(), self.paid_calls()), calls_before)
             self.assertIsNone(response.json()["next_cursor"])
-            option, = response.json()["options"]
+            (option,) = response.json()["options"]
             self.assertEqual({key: option[key] for key in selected}, selected)
             return option
 
@@ -389,7 +394,9 @@ class NativeToolCompatibilityHttpTests(NativeToolProviderFixture, unittest.TestC
         after = review()
         self.assertEqual(after["compatibility"], "unverified")
         self.assertNotEqual(before["check_scope_digest"], after["check_scope_digest"])
-        duplicate = self.client.post(API + "/query", headers=HEADERS, json={"selections": [selected, selected]})
+        duplicate = self.client.post(
+            API + "/query", headers=HEADERS, json={"selections": [selected, selected]}
+        )
         self.assertEqual(duplicate.status_code, 422)
 
     def test_native_unavailable_routes_do_not_report_compatibility_review(self):
@@ -637,7 +644,9 @@ class NativeToolCompatibilityHttpTests(NativeToolProviderFixture, unittest.TestC
 
     def operational_status(self):
         return AppOperationalEndpoint(
-            app_home=self.home, storage_provider=self.provider, mounted_runtime=self.mounted,
+            app_home=self.home,
+            storage_provider=self.provider,
+            mounted_runtime=self.mounted,
         )
 
     @contextmanager
@@ -658,15 +667,20 @@ class NativeToolCompatibilityHttpTests(NativeToolProviderFixture, unittest.TestC
             if missing_receipt:
                 envelope = replace(envelope, invocation_id=str(uuid4()))
             arguments["_operational_result_reporter"] = _capture_invocation(
-                self.home, envelope, arguments["bound_connection_type_id"],
-                storage_provider=self.provider, expected_history=history,
+                self.home,
+                envelope,
+                arguments["bound_connection_type_id"],
+                storage_provider=self.provider,
+                expected_history=history,
                 operation_scope_digest=digest if grouped else None,
                 resolvable_diagnostics=frozenset({"resource_unavailable"}),
                 invalid_response_is_unknown=grouped,
             )
             return membrane(**arguments)
 
-        with patch.object(compatibility_checks, "_invoke_provider_handler_membrane", earlier_membrane):
+        with patch.object(
+            compatibility_checks, "_invoke_provider_handler_membrane", earlier_membrane
+        ):
             yield
 
     def test_candidate_rejections_stay_in_editor_receipts_for_both_tools(self):
@@ -675,9 +689,12 @@ class NativeToolCompatibilityHttpTests(NativeToolProviderFixture, unittest.TestC
         models = (MODEL, "other-model")
         for capability in ("image.generate", "web.search"):
             for mode, expected in (
-                ("resource_unavailable", "not_confirmed"), ("request_rejected", "not_confirmed"),
-                ("rate_or_quota_limited", "not_confirmed"), ("provider_unavailable", "not_confirmed"),
-                ("authentication_failed", "access_denied"), ("access_denied", "access_denied"),
+                ("resource_unavailable", "not_confirmed"),
+                ("request_rejected", "not_confirmed"),
+                ("rate_or_quota_limited", "not_confirmed"),
+                ("provider_unavailable", "not_confirmed"),
+                ("authentication_failed", "access_denied"),
+                ("access_denied", "access_denied"),
             ):
                 with self.subTest(capability=capability, mode=mode):
                     self.configure(mode, models=models)
@@ -685,7 +702,9 @@ class NativeToolCompatibilityHttpTests(NativeToolProviderFixture, unittest.TestC
                     self.assertEqual(self.check(request), expected)
                     self.assertEqual(self.check(request), expected)
                     other = self.request(capability=capability, model_id=models[1])
-                    self.assertNotEqual(other["expected_scope_digest"], request["expected_scope_digest"])
+                    self.assertNotEqual(
+                        other["expected_scope_digest"], request["expected_scope_digest"]
+                    )
         self.assertEqual(endpoint.status()["projection"], before)
         self.assertEqual(endpoint.status()["mode"], "normal")
         self.restart()
@@ -712,11 +731,18 @@ class NativeToolCompatibilityHttpTests(NativeToolProviderFixture, unittest.TestC
         # The user can choose a different model and change the connection in the meantime.
         self.configure(models=("replacement-model",))
         update_connection(
-            storage_provider=self.provider, home=self.home, plugin_source_roots=(self.root,),
-            connection_id=self.connection_id, display_name="Edited account", settings={"account": "changed"},
-            secret_refs={}, command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            storage_provider=self.provider,
+            home=self.home,
+            plugin_source_roots=(self.root,),
+            connection_id=self.connection_id,
+            display_name="Edited account",
+            settings={"account": "changed"},
+            secret_refs={},
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
-        self.assertEqual(old_host.status()["unresolved_count"], 3)  # ordinary reads perform no recovery
+        self.assertEqual(
+            old_host.status()["unresolved_count"], 3
+        )  # ordinary reads perform no recovery
         self.restart()
         calls = [p.read_bytes() for p in (self.calls, self.catalog_calls, self.option_calls)]
         with patch.object(check_reporting, "_PAGE_SIZE", 1):
@@ -724,12 +750,18 @@ class NativeToolCompatibilityHttpTests(NativeToolProviderFixture, unittest.TestC
         self.assertEqual(current.status()["mode"], "normal")
         for row in rows:
             history = current.history(failure_id=row["id"])["items"]
-            self.assertEqual([item["kind"] for item in history], ["observed"] * row["revision"] + ["resolved"])
+            self.assertEqual(
+                [item["kind"] for item in history], ["observed"] * row["revision"] + ["resolved"]
+            )
             self.assertIn("saved result", history[-1]["detail"])
         for request in requests:
             self.assertEqual(self.check(request), "not_confirmed")
-        self.assertEqual(self.operational_status().status()["projection"], current.status()["projection"])
-        self.assertEqual([p.read_bytes() for p in (self.calls, self.catalog_calls, self.option_calls)], calls)
+        self.assertEqual(
+            self.operational_status().status()["projection"], current.status()["projection"]
+        )
+        self.assertEqual(
+            [p.read_bytes() for p in (self.calls, self.catalog_calls, self.option_calls)], calls
+        )
 
     def test_startup_preserves_real_calls_unmatched_receipts_and_unknown_effects(self):
         endpoint = self.operational_status()
@@ -738,10 +770,14 @@ class NativeToolCompatibilityHttpTests(NativeToolProviderFixture, unittest.TestC
         # check UUID cannot substitute for exact operator provenance.
         for params in ({"caller": "fixture.agent"}, {"missing_receipt": True}, {}):
             with self.previous_check_reporting(**params):
-                self.assertEqual(self.check(self.request(capability="image.generate")), "not_confirmed")
+                self.assertEqual(
+                    self.check(self.request(capability="image.generate")), "not_confirmed"
+                )
         self.configure("timeout")
         for _ in range(2):
-            self.assertEqual(self.check(self.request(capability="image.generate")), "outcome_unknown")
+            self.assertEqual(
+                self.check(self.request(capability="image.generate")), "outcome_unknown"
+            )
         self.assertEqual(endpoint.status()["unresolved_count"], 5)
         self.configure()
         self.assertEqual(self.check(self.request(capability="image.generate")), "supported")
@@ -811,7 +847,9 @@ class NativeToolCompatibilityHttpTests(NativeToolProviderFixture, unittest.TestC
     def test_status_withholds_path_like_model_names_and_provider_output(self):
         model = "/private/example/model"
         self.configure("timeout", models=(model,))
-        self.assertEqual(self.check(self.request(capability="image.generate", model_id=model)), "outcome_unknown")
+        self.assertEqual(
+            self.check(self.request(capability="image.generate", model_id=model)), "outcome_unknown"
+        )
         endpoint = self.operational_status()
         [row] = endpoint.status()["failures"]
         self.assertEqual(row["title"], "Image generation compatibility check")

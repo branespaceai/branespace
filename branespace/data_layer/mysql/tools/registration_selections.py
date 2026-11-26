@@ -112,29 +112,49 @@ class MySQLAuthorizationRegistrationSelectionStore:
 
     def get_current_with_registration(self, *, registration_slot_digest, selection_slot_digest):
         owners = selection_readers(self)
-        if (type(registration_slot_digest) is not str or type(selection_slot_digest) is not str
-                or not selection_readers_current(self, owners, _GRAPH_READERS, _PROVENANCE_READERS)):
-            return (self._registrations.get_current(registration_slot_digest),
-                    self.get_current(selection_slot_digest))
+        if (
+            type(registration_slot_digest) is not str
+            or type(selection_slot_digest) is not str
+            or not selection_readers_current(self, owners, _GRAPH_READERS, _PROVENANCE_READERS)
+        ):
+            return (
+                self._registrations.get_current(registration_slot_digest),
+                self.get_current(selection_slot_digest),
+            )
         with self._snapshot():
             return read_provenance(
-                self, ("current_pair", registration_slot_digest, selection_slot_digest),
+                self,
+                ("current_pair", registration_slot_digest, selection_slot_digest),
                 lambda: self._read_current_pair(registration_slot_digest, selection_slot_digest),
-                implementations=_GRAPH_READERS, dependencies=_PROVENANCE_READERS,
-                additional_readers=owners[4:], current_configuration=True,
+                implementations=_GRAPH_READERS,
+                dependencies=_PROVENANCE_READERS,
+                additional_readers=owners[4:],
+                current_configuration=True,
             )
 
     def _read_current_pair(self, registration_slot_digest, selection_slot_digest):
         registration, selection = read_current_slot_pair(
-            self, registration_slot_digest, selection_slot_digest, dialect="mysql", event=_event,
+            self,
+            registration_slot_digest,
+            selection_slot_digest,
+            dialect="mysql",
+            event=_event,
         )
         slot, records, _ = self._registrations._read_checked_slot(
-            registration_slot_digest, _current=registration,
+            registration_slot_digest,
+            _current=registration,
         )
-        current_registration = None if slot.current is None else records[slot.current.registration_id][0]
+        current_registration = (
+            None if slot.current is None else records[slot.current.registration_id][0]
+        )
         slot, records = self._read_checked_slot(
-            selection_slot_digest, _current=selection, **registration_for_pair(self, current_registration))
-        current_selection = None if slot.current is None else records[slot.current.registration_id][0]
+            selection_slot_digest,
+            _current=selection,
+            **registration_for_pair(self, current_registration),
+        )
+        current_selection = (
+            None if slot.current is None else records[slot.current.registration_id][0]
+        )
         return current_registration, current_selection
 
     def get_approved_selection(self, journal, approval):
@@ -147,10 +167,17 @@ class MySQLAuthorizationRegistrationSelectionStore:
     def _validated_record(self, selection_id, **parent):
         identity(selection_id)
         return read_provenance(
-            self, ("selection", selection_id), lambda: self._read_selection(selection_id, **parent),
-            implementations=_GRAPH_READERS, dependencies=_PROVENANCE_READERS,
-            additional_readers=(self._registrations, self._registrations._events,
-                                self._registrations._branes, self._registrations._relations),
+            self,
+            ("selection", selection_id),
+            lambda: self._read_selection(selection_id, **parent),
+            implementations=_GRAPH_READERS,
+            dependencies=_PROVENANCE_READERS,
+            additional_readers=(
+                self._registrations,
+                self._registrations._events,
+                self._registrations._branes,
+                self._registrations._relations,
+            ),
         )
 
     def _read_selection(self, selection_id, **parent):
@@ -234,10 +261,17 @@ class MySQLAuthorizationRegistrationSelectionStore:
         if not provenance_readers_match(_PROVENANCE_READERS):
             return self._read_checked_slot(slot_digest)
         return read_graph_observation(
-            self, ("slot", slot_digest), lambda: self._read_phase_slot(slot_digest),
-            participant=None, implementations=_GRAPH_READERS,
-            additional_readers=(self._registrations, self._registrations._events,
-                                self._registrations._branes, self._registrations._relations),
+            self,
+            ("slot", slot_digest),
+            lambda: self._read_phase_slot(slot_digest),
+            participant=None,
+            implementations=_GRAPH_READERS,
+            additional_readers=(
+                self._registrations,
+                self._registrations._events,
+                self._registrations._branes,
+                self._registrations._relations,
+            ),
         )
 
     def _read_phase_slot(self, slot_digest):
@@ -288,8 +322,16 @@ class MySQLAuthorizationRegistrationSelectionStore:
         return self._read_checked_slot(slot_digest)
 
     def _read_checked_slot(self, slot_digest, *, _current=None, **parent):
-        heads, row = _current if _current is not None else read_current_slot(
-            self, slot_digest, kind="selection", dialect="mysql", event=_event,
+        heads, row = (
+            _current
+            if _current is not None
+            else read_current_slot(
+                self,
+                slot_digest,
+                kind="selection",
+                dialect="mysql",
+                event=_event,
+            )
         )
         last = heads[0] if heads else None
         records = {}
@@ -397,10 +439,17 @@ class MySQLAuthorizationRegistrationSelectionStore:
         for record, _ in records.values():
             self._registration(record, registrations=registrations)
         parents = parent_facts(
-            self, records, registrations, dialect="mysql", event=_event, audit=True,
+            self,
+            records,
+            registrations,
+            dialect="mysql",
+            event=_event,
+            audit=True,
         )
         for record, fact in records.values():
-            self._require_historical_parents(record, fact, registrations=registrations, parents=parents)
+            self._require_historical_parents(
+                record, fact, registrations=registrations, parents=parents
+            )
         return (current, records)
 
     def _publications(self, identities):
@@ -470,20 +519,29 @@ class MySQLAuthorizationRegistrationSelectionStore:
         ):
             raise RegistrationSelectionConflict
 
-    def _require_historical_parents(self, selection, event, *, registrations=None, parents=None,
-                                    paired_registration=None):
+    def _require_historical_parents(
+        self, selection, event, *, registrations=None, parents=None, paired_registration=None
+    ):
         known = registrations
-        if (paired_registration is not None
-                and paired_registration.payload["registration_id"] == selection.payload["registration_id"]):
+        if (
+            paired_registration is not None
+            and paired_registration.payload["registration_id"]
+            == selection.payload["registration_id"]
+        ):
             known = {selection.payload["registration_id"]: paired_registration}
         registration = self._registration(selection, registrations=known)
         if parents is None:
             parents = parent_facts(
-                self, {selection.payload["selection_id"]: (selection, event)},
+                self,
+                {selection.payload["selection_id"]: (selection, event)},
                 {selection.payload["registration_id"]: registration},
-                dialect="mysql", event=_event, audit=registrations is not None,
+                dialect="mysql",
+                event=_event,
+                audit=registrations is not None,
             )
-        require_parent_facts(selection, event, registration, parents[selection.payload["selection_id"]])
+        require_parent_facts(
+            selection, event, registration, parents[selection.payload["selection_id"]]
+        )
 
     @staticmethod
     def _relation(selection):
@@ -622,8 +680,14 @@ _PUBLICATION_READER = MySQLAuthorizationRegistrationSelectionStore._publication
 
 
 _GRAPH_READERS = graph_reader_implementations(
-    MySQLAuthorizationRegistrationSelectionStore, MySQLEventStore, MySQLBraneStore, MySQLRelationStore,
-    MySQLAuthorizationRegistrationStore, MySQLEventStore, MySQLBraneStore, MySQLRelationStore,
+    MySQLAuthorizationRegistrationSelectionStore,
+    MySQLEventStore,
+    MySQLBraneStore,
+    MySQLRelationStore,
+    MySQLAuthorizationRegistrationStore,
+    MySQLEventStore,
+    MySQLBraneStore,
+    MySQLRelationStore,
 )
 
 _PROVENANCE_READERS = provenance_dependencies(_GRAPH_READERS, read_registration_graph)

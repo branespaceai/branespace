@@ -58,11 +58,16 @@ class TerminalStorageTests(unittest.TestCase):
         with (
             patch.object(RunStorage, "write", observed_write),
             patch.object(RunStorage, "read", observed_read),
-            patch.object(SQLiteConversationSession, "apply_sequential_terminal",
-                         side_effect=SequentialRunDelegationCompareAndSetError("lost CAS")),
+            patch.object(
+                SQLiteConversationSession,
+                "apply_sequential_terminal",
+                side_effect=SequentialRunDelegationCompareAndSetError("lost CAS"),
+            ),
         ):
             result = self.terminalizer.terminalize_success(**self.values)
-        self.assertEqual((result.state, result.reason_code), ("unavailable", "delegation_revision_changed"))
+        self.assertEqual(
+            (result.state, result.reason_code), ("unavailable", "delegation_revision_changed")
+        )
         self.assertEqual(writes, ["run_terminal_commit"])
         self.assertEqual(reads, ["run_terminal_cas_readback"])
         self.assertEqual(len(self.phases), 1)
@@ -82,15 +87,19 @@ class TerminalStorageTests(unittest.TestCase):
             return facts
 
         def apply(session, command, *, scope):
-            with (patch.object(session.runtime, "get_job", wraps=session.runtime.get_job) as job,
-                  patch.object(session.runtime, "get_run", wraps=session.runtime.get_run) as run):
+            with (
+                patch.object(session.runtime, "get_job", wraps=session.runtime.get_job) as job,
+                patch.object(session.runtime, "get_run", wraps=session.runtime.get_run) as run,
+            ):
                 result = original(session, command, scope=scope)
             # The writer uses the two prepared parents through their state transitions.
             reads.append((job.call_count, run.call_count))
             return result
 
-        with (patch.object(preparation, "prepare_sequential_terminal", capture),
-              patch.object(native, "apply_sequential_terminal", apply)):
+        with (
+            patch.object(preparation, "prepare_sequential_terminal", capture),
+            patch.object(native, "apply_sequential_terminal", apply),
+        ):
             result = self.terminalizer.terminalize_success(**self.values)
         self.assertEqual(result.state, "succeeded")
         self.assertEqual(len(acquired), 1)
@@ -111,8 +120,10 @@ class TerminalStorageTests(unittest.TestCase):
             object.__setattr__(facts.job, "updated_at", "changed-after-acquisition")
             return facts
 
-        with (patch.object(preparation, "prepare_sequential_terminal", changed),
-              patch.object(native._TerminalWrites, "apply") as write):
+        with (
+            patch.object(preparation, "prepare_sequential_terminal", changed),
+            patch.object(native._TerminalWrites, "apply") as write,
+        ):
             result = self.terminalizer.terminalize_success(**self.values)
         self.assertEqual(result.state, "unavailable")
         self.assertEqual(reached, [True])
@@ -171,8 +182,13 @@ class TerminalStorageTests(unittest.TestCase):
                     command.event_payload["untrusted"] = value
                 return original(session, command, scope=scope)
 
-            with self.subTest(kind=kind), patch.object(
-                native, "apply_sequential_terminal", substitute,
+            with (
+                self.subTest(kind=kind),
+                patch.object(
+                    native,
+                    "apply_sequential_terminal",
+                    substitute,
+                ),
             ):
                 result = self.terminalizer.terminalize_success(**self.values)
             self.assertEqual(result.state, "unavailable")
@@ -218,9 +234,14 @@ class TerminalStorageTests(unittest.TestCase):
             command.replacement.scope.payload["delegation_id"] = str(uuid4())
             return original(session, command, scope=scope)
 
-        with patch.object(
-            native, "apply_sequential_terminal", substitute,
-        ), patch.object(native._TerminalWrites, "apply") as write:
+        with (
+            patch.object(
+                native,
+                "apply_sequential_terminal",
+                substitute,
+            ),
+            patch.object(native._TerminalWrites, "apply") as write,
+        ):
             result = self.terminalizer.terminalize_success(**self.values)
         self.assertEqual(result.state, "unavailable")
         self.assertEqual(reached, [True])
@@ -329,8 +350,11 @@ class TerminalStorageTests(unittest.TestCase):
         self.assertIs(self.job_state(), JobState.RUNNING)
 
     def test_missing_terminal_receipt_rolls_back_without_reporting_success(self):
-        with patch.object(_NoopTerminalFence, "require_terminal_readback",
-                          side_effect=RuntimeError("terminal receipt unavailable")) as readback:
+        with patch.object(
+            _NoopTerminalFence,
+            "require_terminal_readback",
+            side_effect=RuntimeError("terminal receipt unavailable"),
+        ) as readback:
             result = self.terminalizer.terminalize_success(**self.values)
         readback.assert_called_once()
         self.assertEqual(result.state, "unavailable")
@@ -338,10 +362,16 @@ class TerminalStorageTests(unittest.TestCase):
         self.assert_released()
         self.assertIs(self.job_state(), JobState.RUNNING)
         with self.storage.read("test_terminal_rollback") as phase:
-            self.assertEqual(phase.session.sequential_delegations.get(self.values["delegation_id"]),
-                             self.arranged.claim.delegation)
-            self.assertEqual(phase.session.runtime.get_run(self.values["run_id"]), self.arranged.claim.run)
-            self.assertIsNone(phase.session.events.get_event(readback.call_args.kwargs["terminal_event"].id))
+            self.assertEqual(
+                phase.session.sequential_delegations.get(self.values["delegation_id"]),
+                self.arranged.claim.delegation,
+            )
+            self.assertEqual(
+                phase.session.runtime.get_run(self.values["run_id"]), self.arranged.claim.run
+            )
+            self.assertIsNone(
+                phase.session.events.get_event(readback.call_args.kwargs["terminal_event"].id)
+            )
 
 
 class _CommandManager:
@@ -350,7 +380,10 @@ class _CommandManager:
     def __init__(self, connection):
         self._connection, self._uncertain, self._storage_phase = connection, False, None
         self._scope = SimpleNamespace(
-            manager=self, connection=connection, thread_id=get_ident(), outcome="active",
+            manager=self,
+            connection=connection,
+            thread_id=get_ident(),
+            outcome="active",
         )
         self.mutations, self.observations, self.steps = 0, [], []
         self.fail_at = None
@@ -428,25 +461,39 @@ class NativeTerminalCommandOwnershipTests(unittest.TestCase):
         job = Job("job", "fixture", JobState.RUNNING, {}, "fixture", "fixture")
         run = Run("run", job.id, RunState.RUNNING, "fixture", "fixture")
         session = SimpleNamespace(
-            _connection=connection, transactions=manager,
+            _connection=connection,
+            transactions=manager,
             runtime=_CommandRuntime(connection, manager, job, run),
             events=_CommandEvents(connection, manager),
             sequential_delegations=_CommandDelegations(connection, manager),
         )
         phase = manager._storage_phase = StorageObservationPhase(
-            session=session, scope=manager._scope, observation=None,
-            observe=manager.observe, active=lambda: True,
+            session=session,
+            scope=manager._scope,
+            observation=None,
+            observe=manager.observe,
+            active=lambda: True,
         )
         self.addCleanup(phase.close)
         command = SimpleNamespace(
-            job=job, run=run, delegation=SimpleNamespace(revision=1, state="active"),
-            replacement=object(), run_state=RunState.COMPLETED, job_state=JobState.COMPLETED,
-            event_type="kernel.capability.invocation.traced", event_actor_id="fixture",
+            job=job,
+            run=run,
+            delegation=SimpleNamespace(revision=1, state="active"),
+            replacement=object(),
+            run_state=RunState.COMPLETED,
+            job_state=JobState.COMPLETED,
+            event_type="kernel.capability.invocation.traced",
+            event_actor_id="fixture",
             event_source="kernel.capabilities.invocation",
-            event_payload={}, run_actor_id="fixture", job_actor_id="fixture",
+            event_payload={},
+            run_actor_id="fixture",
+            job_actor_id="fixture",
         )
         adapter = TerminalCommandAdapter(
-            _CommandRuntime, _CommandEvents, _CommandDelegations, _CommandManager,
+            _CommandRuntime,
+            _CommandEvents,
+            _CommandDelegations,
+            _CommandManager,
         )
         manager.observations.clear()
         return session, phase, command, adapter
@@ -460,8 +507,10 @@ class NativeTerminalCommandOwnershipTests(unittest.TestCase):
         self.assertIs(result.command, command)
         self.assertIs(result.job.state, JobState.COMPLETED)
         self.assertIs(result.run.state, RunState.COMPLETED)
-        self.assertEqual([step for step, _ in manager.steps],
-                         ["event", "delegation", "run", "event", "job", "event"])
+        self.assertEqual(
+            [step for step, _ in manager.steps],
+            ["event", "delegation", "run", "event", "job", "event"],
+        )
         self.assertTrue(all(owned for _, owned in manager.steps))
         self.assertEqual(manager.observations, [0, 6])
         self.assertIsNone(manager._closed_writer_lifetime)
@@ -520,8 +569,10 @@ class NativeTerminalCommandOwnershipTests(unittest.TestCase):
             manager.mutations += 2  # DML then rollback: final data equality is insufficient.
             return original(writer, value)
 
-        with (patch.object(native._TerminalWrites, "apply", substituted),
-              self.assertRaises(TransactionScopeError)):
+        with (
+            patch.object(native._TerminalWrites, "apply", substituted),
+            self.assertRaises(TransactionScopeError),
+        ):
             native._apply_fixed_writes(session, phase, command, adapter)
         self.assertEqual(entered, [False])
         self.assertEqual(session.transactions.steps, [])
@@ -540,8 +591,10 @@ class NativeTerminalCommandOwnershipTests(unittest.TestCase):
                 manager.mutations += 2  # DML and rollback before the original first guard.
                 return super().apply(value)
 
-        with (patch.object(native, "_TerminalWrites", SubstitutedWrites),
-              self.assertRaises(TransactionScopeError)):
+        with (
+            patch.object(native, "_TerminalWrites", SubstitutedWrites),
+            self.assertRaises(TransactionScopeError),
+        ):
             native._apply_fixed_writes(session, phase, command, adapter)
         self.assertEqual(entered, [False])
         self.assertEqual(session.transactions.steps, [])
@@ -564,7 +617,9 @@ class NativeTerminalCommandOwnershipTests(unittest.TestCase):
     def test_native_adapters_pin_every_original_participant_and_substitution_falls_back(self):
         for dialect in ("mysql", "oracle", "postgresql", "sqlserver"):
             with self.subTest(dialect=dialect):
-                module = import_module(f"branespace.data_layer.{dialect}.agents.composition.session")
+                module = import_module(
+                    f"branespace.data_layer.{dialect}.agents.composition.session"
+                )
                 adapter, connection = module._TERMINAL_COMMAND, object()
                 participants = [object.__new__(cls) for cls, _ in adapter.participants]
                 manager = participants[-1]
@@ -573,13 +628,23 @@ class NativeTerminalCommandOwnershipTests(unittest.TestCase):
                 for owner in participants[:-1]:
                     owner._transactions = manager
                 session = SimpleNamespace(
-                    _connection=connection, runtime=participants[0], events=participants[1],
-                    sequential_delegations=participants[2], transactions=manager,
+                    _connection=connection,
+                    runtime=participants[0],
+                    events=participants[1],
+                    sequential_delegations=participants[2],
+                    transactions=manager,
                 )
                 self.assertTrue(adapter.matches(session))
-                for owner, method in zip(participants, (
-                    "update_run_state", "append", "compare_and_set", "require_active",
-                ), strict=True):
+                for owner, method in zip(
+                    participants,
+                    (
+                        "update_run_state",
+                        "append",
+                        "compare_and_set",
+                        "require_active",
+                    ),
+                    strict=True,
+                ):
                     with patch.object(owner, method, wraps=getattr(owner, method)):
                         self.assertFalse(adapter.matches(session))
                 helper_module = import_module(type(participants[0]).__module__)
@@ -593,6 +658,8 @@ class NativeTerminalCommandOwnershipTests(unittest.TestCase):
                 with patch.object(participants[0], "_transactions", object()):
                     self.assertFalse(adapter.matches(session))
                 if dialect == "postgresql":
-                    moved = import_module("branespace.data_layer.postgresql.agents.composition.adapters")
+                    moved = import_module(
+                        "branespace.data_layer.postgresql.agents.composition.adapters"
+                    )
                     for name in ("_INVOCATION_GRAPH", "_CONTEXT_GRAPH", "_PERSONAL_READS"):
                         self.assertIs(getattr(module, name), getattr(moved, name))

@@ -42,8 +42,12 @@ class SQLServerRuntimeConnections:
         self._revision, self._history = expected_revision, expected_history
         self._structural_profile = None
         self._clock_profiles = {}
-        identity = getattr(expected_revision, "identity", None) or getattr(expected_history, "identity", None)
-        self._owner = ConnectionOwner(binding=self._binding, opener=self._open, storage_identity=identity)
+        identity = getattr(expected_revision, "identity", None) or getattr(
+            expected_history, "identity", None
+        )
+        self._owner = ConnectionOwner(
+            binding=self._binding, opener=self._open, storage_identity=identity
+        )
         self.changes = self._owner.changes
         self._owner._physical_profile_owner = self
 
@@ -63,18 +67,28 @@ class SQLServerRuntimeConnections:
 
         destination = replace(binding.destination, password=lambda: binding.credential)
         receipt = SQLServerCleanupReceipt()
-        with open_connection(destination, strict_cleanup=True, cleanup_receipt=receipt) as connection:
+        with open_connection(
+            destination, strict_cleanup=True, cleanup_receipt=receipt
+        ) as connection:
             connection._physical_cleanup_receipt = receipt
             if self._revision is not None:
-                with (session_lock(connection, destination.namespace, "initialization", shared=True),
-                      session_lock(connection, destination.namespace, "managed:barrier", shared=True)):
+                with (
+                    session_lock(connection, destination.namespace, "initialization", shared=True),
+                    session_lock(connection, destination.namespace, "managed:barrier", shared=True),
+                ):
                     eligible = change_tracking_eligible(connection)
                     head = _head(connection, "sqlserver")
                     if not eligible or head["complete"] != 1:
-                        raise ConversationStorageError("SQL Server runtime mutation profile is unavailable.")
+                        raise ConversationStorageError(
+                            "SQL Server runtime mutation profile is unavailable."
+                        )
                 self._clock_profiles[id(connection)] = (
-                    connection, connection._native_identity, connection._principal,
-                    self._revision, self._history, head["revision"],
+                    connection,
+                    connection._native_identity,
+                    connection._principal,
+                    self._revision,
+                    self._history,
+                    head["revision"],
                 )
             try:
                 yield connection
@@ -86,15 +100,24 @@ class SQLServerRuntimeConnections:
         if self._revision is None:
             return None
         if type(connection) is not LeaseConnection or connection._lease._owner is not self._owner:
-            raise TransactionScopeError("SQL Server mutation profile belongs to another connection.")
+            raise TransactionScopeError(
+                "SQL Server mutation profile belongs to another connection."
+            )
         native = connection._lease.connection
         entry = self._clock_profiles.get(id(native))
-        if (connection._lease._transport.structure_generation != self.changes.structure_generation
-                or entry is None or entry[:5] != (native, native._native_identity, native._principal,
-                    self._revision, self._history)):
-            raise TransactionScopeError("SQL Server mutation profile requires a new physical connection.")
+        if (
+            connection._lease._transport.structure_generation != self.changes.structure_generation
+            or entry is None
+            or entry[:5]
+            != (native, native._native_identity, native._principal, self._revision, self._history)
+        ):
+            raise TransactionScopeError(
+                "SQL Server mutation profile requires a new physical connection."
+            )
         if context is not None and context != (*entry[1][:3], native.destination.namespace):
-            raise TransactionScopeError("SQL Server native context differs from its physical audit.")
+            raise TransactionScopeError(
+                "SQL Server native context differs from its physical audit."
+            )
         return True
 
     def require_structure_revision(self, connection, revision):
@@ -104,7 +127,9 @@ class SQLServerRuntimeConnections:
         if type(revision) is not int or self._clock_profiles[id(native)][5] != revision:
             connection._lease.discard()
             self.changes.invalidate_structure()
-            raise TransactionScopeError("SQL Server schema changed after the physical mutation audit.")
+            raise TransactionScopeError(
+                "SQL Server schema changed after the physical mutation audit."
+            )
 
     @property
     def fact_retention(self):
@@ -200,7 +225,10 @@ class SQLServerRuntimeConnections:
             # The retained/opened transport starts in the pool's fixed profile.
             # Only a private read starting at this exact activity can return its
             # acknowledged cleanup directly; arbitrary borrower SQL cannot.
-            connection._fixed_read_origin = connection._native_activity, connection._execution_failures
+            connection._fixed_read_origin = (
+                connection._native_activity,
+                connection._execution_failures,
+            )
             connection._fixed_read_return = None
             connection._structural_profile_owner = self
             connection._units.clear()
@@ -221,11 +249,7 @@ class SQLServerRuntimeConnections:
                 raise
             finally:
                 try:
-                    clean = (
-                        completed
-                        and not borrowed.discarded
-                        and self._locally_clean(connection)
-                    )
+                    clean = completed and not borrowed.discarded and self._locally_clean(connection)
                     candidates = {
                         unit._structural_profile_candidate
                         for unit in connection._units
@@ -235,7 +259,8 @@ class SQLServerRuntimeConnections:
                         clean = unit.retire() and clean
                     borrowed.retire()
                     fixed_return = connection._fixed_read_return == (
-                        connection._native_activity, connection._execution_failures,
+                        connection._native_activity,
+                        connection._execution_failures,
                     )
                     connection._fixed_read_return = None
                     if clean and self._retain:

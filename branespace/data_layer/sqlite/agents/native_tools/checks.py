@@ -82,8 +82,10 @@ class SQLiteNativeToolCheckStore:
 
     def get(self, operation_id):
         require_correlation_id(operation_id)
-        with nullcontext() if self._db.in_transaction else sqlite_read_snapshot(
-            self._db, transactions=self._transactions
+        with (
+            nullcontext()
+            if self._db.in_transaction
+            else sqlite_read_snapshot(self._db, transactions=self._transactions)
         ):
             return self._read(operation_id)[0]
 
@@ -108,8 +110,10 @@ class SQLiteNativeToolCheckStore:
 
     def supported_models(self, route_digest):
         require_digest(route_digest)
-        with nullcontext() if self._db.in_transaction else sqlite_read_snapshot(
-            self._db, transactions=self._transactions
+        with (
+            nullcontext()
+            if self._db.in_transaction
+            else sqlite_read_snapshot(self._db, transactions=self._transactions)
         ):
             # Bound distinct models, not repeated successful checks of one model.
             # The latest supported receipt must prove its complete lineage; a

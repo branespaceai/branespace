@@ -65,7 +65,7 @@ class OracleRelationStore:
 
         self._transactions.require_readable(self._connection)
         return read_relation_matches(
-            self._connection, selectors, store=self, dialect='oracle', decode=_relation
+            self._connection, selectors, store=self, dialect="oracle", decode=_relation
         )
 
     def get_relations(self, relation_ids) -> dict[str, Relation]:
@@ -122,9 +122,11 @@ class OracleRelationStore:
 
     def get_relation(self, relation_id: str) -> Relation | None:
         records = read_relation_page(
-            self._connection, "SELECT * FROM relations WHERE id=:id",
+            self._connection,
+            "SELECT * FROM relations WHERE id=:id",
             {"id": require_non_empty("relation_id", relation_id)},
-            dialect="oracle", decode=_relation,
+            dialect="oracle",
+            decode=_relation,
         )
         return records[0] if records else None
 
@@ -135,7 +137,8 @@ class OracleRelationStore:
             "WHERE p.relation_id=r.id AND p.target_type='brane' AND p.target_id=:id) "
             "ORDER BY r.created_at,r.id",
             {"id": require_non_empty("brane_id", brane_id)},
-            dialect="oracle", decode=_relation,
+            dialect="oracle",
+            decode=_relation,
         )
 
     def list_relations_for_target_by_types(
@@ -162,7 +165,8 @@ class OracleRelationStore:
             "AND p.target_type=:target_type AND p.target_id=:target_id) ORDER BY r.created_at,r.id "
             "FETCH FIRST :page_limit ROWS ONLY",
             {**parameters, **types},
-            dialect="oracle", decode=_relation,
+            dialect="oracle",
+            decode=_relation,
         )
 
     def find_relation_by_type_and_participants(
@@ -199,7 +203,8 @@ class OracleRelationStore:
             + " OR ".join(alternatives)
             + "))=:total ORDER BY r.created_at,r.id FETCH FIRST 1 ROW ONLY",
             parameters,
-            dialect="oracle", decode=_relation,
+            dialect="oracle",
+            decode=_relation,
         )
         return records[0] if records else None
 
@@ -242,7 +247,8 @@ class OracleRelationStore:
                 + predicate
                 + " ORDER BY r.created_at,r.id FETCH FIRST :page_limit ROWS ONLY",
                 parameters,
-                dialect="oracle", decode=_read_result,
+                dialect="oracle",
+                decode=_read_result,
             )
         except Error, OSError, OverflowError:
             raise RelationReadError(RELATION_READ_FAILED_REASON) from None
@@ -342,7 +348,9 @@ def _read_result(record: dict, participants: list[dict]) -> RelationReadResult:
 
 _MODEL_RELATION_STORE = OracleRelationStore
 _MODEL_RELATION_READERS = tuple(
-    (name, getattr(OracleRelationStore, name)) for name in (
-        "read_matches", "list_relations_for_target_by_types",
+    (name, getattr(OracleRelationStore, name))
+    for name in (
+        "read_matches",
+        "list_relations_for_target_by_types",
     )
 )

@@ -817,6 +817,7 @@ class BatchedSessionTitleTests(unittest.TestCase):
 
     def test_shared_native_page_scenario_uses_real_selected_storage(self):
         from tests.support.agents.runs.session_service import verify_native_session_title_page
+
         verify_native_session_title_page(self, self.provider, self.service.app_home)
 
     def test_page_reuses_raw_ownership_rows_but_revalidates_each_consumer(self):
@@ -831,12 +832,16 @@ class BatchedSessionTitleTests(unittest.TestCase):
             def acquire():
                 acquisitions.append(values["key"])
                 return read()
+
             return original(reader, read=acquire, **values)
 
         store = ownership.SQLiteResourceOwnershipStore
-        with patch.object(ownership, "read_observed_record", side_effect=observe), patch.object(
-            store, "_require_ownership_records", wraps=store._require_ownership_records
-        ) as validate:
+        with (
+            patch.object(ownership, "read_observed_record", side_effect=observe),
+            patch.object(
+                store, "_require_ownership_records", wraps=store._require_ownership_records
+            ) as validate,
+        ):
             for repeat in range(2):
                 self.assertEqual(len(self.service.list_sessions()), 2)
                 self.assertEqual(len(acquisitions), repeat + 1)

@@ -152,7 +152,9 @@ class OriginalMCPGrantReviewTests(unittest.TestCase):
         ):
             self.fixture.setUp()
         self.harness = self.fixture.harness
-        self.roles = self.enterContext(prepare_function_tool_cli_roles(**self.fixture.role_selectors()))
+        self.roles = self.enterContext(
+            prepare_function_tool_cli_roles(**self.fixture.role_selectors())
+        )
         self.acquisitions, self.active, self.displays = [], [], []
 
     @contextmanager
@@ -177,7 +179,8 @@ class OriginalMCPGrantReviewTests(unittest.TestCase):
         return authority.authorize_all(
             grant_requirements_snapshot_id=inspection.grant_requirements_snapshot_id,
             expected_preset_revision=inspection.preset_revision,
-            idempotency_key=str(uuid4()), command_origin="local.cli",
+            idempotency_key=str(uuid4()),
+            command_origin="local.cli",
         )
 
     def review_at_terminal(self, during_prompt=lambda: None):
@@ -210,14 +213,20 @@ class OriginalMCPGrantReviewTests(unittest.TestCase):
             self.fail("Eligibility invoked a replaceable destination getter")
 
         with patch.object(type(tool), "_review_destination", property(custom_destination)):
-            self.assertIsNone(function_tool_grant_storage._review_provider(
-                self.roles.profile, self.roles.computer, self.roles.memory,
-            ))
+            self.assertIsNone(
+                function_tool_grant_storage._review_provider(
+                    self.roles.profile,
+                    self.roles.computer,
+                    self.roles.memory,
+                )
+            )
 
     def test_original_review_joins_requirements_compaction_mcp_and_revisions(self):
         before = self.harness.events.list_events()
         normal = FunctionToolProfileAuthority(
-            profile=self.roles.profile, computer=self.roles.computer, memory=self.roles.memory,
+            profile=self.roles.profile,
+            computer=self.roles.computer,
+            memory=self.roles.memory,
         )
         self.addCleanup(normal.close)
         expected = normal.inspect()
@@ -228,16 +237,27 @@ class OriginalMCPGrantReviewTests(unittest.TestCase):
 
         def content(inspection):
             return replace(
-                inspection, grant_requirements_snapshot_id="", expires_in_seconds=0,
-                requirements=tuple(replace(item, requirement_id="") for item in inspection.requirements),
+                inspection,
+                grant_requirements_snapshot_id="",
+                expires_in_seconds=0,
+                requirements=tuple(
+                    replace(item, requirement_id="") for item in inspection.requirements
+                ),
             )
 
         self.assertEqual(content(actual), content(expected))
         self.assertIsNotNone(actual.compaction_configuration_revision)
-        self.assertEqual({item.role for item in actual.requirements}, {
-            "model_tools", "conversation_context", "context_compaction", "compaction_summary",
-            "agent_use", "leaf_effect",
-        })
+        self.assertEqual(
+            {item.role for item in actual.requirements},
+            {
+                "model_tools",
+                "conversation_context",
+                "context_compaction",
+                "compaction_summary",
+                "agent_use",
+                "leaf_effect",
+            },
+        )
         self.assertEqual(self.harness.events.list_events(), before)
 
     def test_prompt_is_outside_review_and_authorization_keeps_its_probe_and_writer(self):
@@ -260,9 +280,14 @@ class OriginalMCPGrantReviewTests(unittest.TestCase):
         @contextmanager
         def commands():
             with function_tool_grant_storage.grant_writer(provider, history) as (session, scope):
-                yield ScopedPermissionGrantService(
-                    grants=session.scoped_permissions, events=session.events, transactions=session,
-                ), scope
+                yield (
+                    ScopedPermissionGrantService(
+                        grants=session.scoped_permissions,
+                        events=session.events,
+                        transactions=session,
+                    ),
+                    scope,
+                )
 
         def facts():
             with function_tool_grant_storage.grant_read(provider, history) as session:
@@ -273,7 +298,9 @@ class OriginalMCPGrantReviewTests(unittest.TestCase):
 
         with commands() as (service, scope):
             service.revoke_in_current_transaction(
-                scope=scope, **asdict(current.requirements[0].grant), actor_id="local.node.operator",
+                scope=scope,
+                **asdict(current.requirements[0].grant),
+                actor_id="local.node.operator",
             )
         target = current.requirements[-1]
         exact = authority._snapshots[current.grant_requirements_snapshot_id].requirements[-1]
@@ -283,22 +310,32 @@ class OriginalMCPGrantReviewTests(unittest.TestCase):
         def cycle():
             with commands() as (service, scope):
                 service.revoke_in_current_transaction(
-                    scope=scope, **asdict(target.grant), actor_id="local.node.operator",
+                    scope=scope,
+                    **asdict(target.grant),
+                    actor_id="local.node.operator",
                 )
             with commands() as (service, scope):
                 service.grant_many_in_current_transaction(
-                    scope=scope, requests=(exact.request,), actor_id="local.node.operator",
+                    scope=scope,
+                    requests=(exact.request,),
+                    actor_id="local.node.operator",
                 )
             after_cycle.extend(facts()[0])
 
-        with self.assertRaisesRegex(FunctionToolAuthorityConflict, "tool_profile_grant_revision_conflict"):
+        with self.assertRaisesRegex(
+            FunctionToolAuthorityConflict, "tool_profile_grant_revision_conflict"
+        ):
             self.review_at_terminal(cycle)
         events, states = facts()
         self.assertEqual(events, tuple(after_cycle))
-        cycle_events = after_cycle[len(before_cycle):]
-        self.assertEqual([event.event_type for event in cycle_events], [
-            "kernel.permission.scoped_revoked", "kernel.permission.scoped_granted",
-        ])
+        cycle_events = after_cycle[len(before_cycle) :]
+        self.assertEqual(
+            [event.event_type for event in cycle_events],
+            [
+                "kernel.permission.scoped_revoked",
+                "kernel.permission.scoped_granted",
+            ],
+        )
         self.assertEqual(cycle_events[0].payload, cycle_events[1].payload)
         self.assertEqual(states[-1][0].status.value, "active")
         self.assertEqual(states[-1][0].authority_scope, exact.request.authority_scope)
@@ -312,7 +349,9 @@ class OriginalMCPGrantReviewTests(unittest.TestCase):
         def cycle():
             for name in ("Changed during prompt", original):
                 profile_fixture.FunctionToolProfilePreparationTests.replace_profile(
-                    self.fixture, self.harness, display_name=name,
+                    self.fixture,
+                    self.harness,
+                    display_name=name,
                 )
             after_cycle.extend(self.harness.events.list_events())
 

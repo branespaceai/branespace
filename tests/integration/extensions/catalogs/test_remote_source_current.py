@@ -143,9 +143,12 @@ class RemoteSourceCurrentTests(unittest.TestCase):
 
     def test_batched_source_preserves_unexpected_current_event_identity(self):
         with self.transactions.transaction():
-            self.fixture.events.append(event_type=REMOTE_SOURCE_EVENTS[1],
-                source="fixture.unexpected", actor_id="local.node.operator",
-                payload={"source_brane_id": self.source.source_brane_id})
+            self.fixture.events.append(
+                event_type=REMOTE_SOURCE_EVENTS[1],
+                source="fixture.unexpected",
+                actor_id="local.node.operator",
+                payload={"source_brane_id": self.source.source_brane_id},
+            )
         with self.assertRaises(RemoteSourcePersistenceError):
             self.store.get(self.source.source_brane_id)
 

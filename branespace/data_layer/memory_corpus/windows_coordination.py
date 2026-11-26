@@ -21,8 +21,13 @@ _ERROR = "Memory coordination file custody is unavailable."
 
 
 class _Overlapped(c.Structure):
-    _fields_ = [("internal", c.c_size_t), ("internal_high", c.c_size_t),
-                ("offset", c.c_uint32), ("offset_high", c.c_uint32), ("event", c.c_void_p)]
+    _fields_ = [
+        ("internal", c.c_size_t),
+        ("internal_high", c.c_size_t),
+        ("offset", c.c_uint32),
+        ("offset_high", c.c_uint32),
+        ("event", c.c_void_p),
+    ]
 
 
 class WindowsMemoryFenceFile:
@@ -57,11 +62,15 @@ class WindowsMemoryFenceFile:
             self._retain_private_identity(handle)
             import msvcrt
 
-            self.descriptor = msvcrt.open_osfhandle(handle, os.O_BINARY | os.O_NOINHERIT | os.O_RDWR)
+            self.descriptor = msvcrt.open_osfhandle(
+                handle, os.O_BINARY | os.O_NOINHERIT | os.O_RDWR
+            )
             self._handles.pop()  # The CRT descriptor now owns this exact file handle.
             kernel = c.WinDLL("kernel32", use_last_error=True)
             args = [c.c_void_p, c.c_uint32, c.c_uint32, c.c_uint32, c.POINTER(_Overlapped)]
-            self._lock_file = self._api._bind(kernel, "LockFileEx", [c.c_void_p, c.c_uint32, *args[1:]], c.c_int32)
+            self._lock_file = self._api._bind(
+                kernel, "LockFileEx", [c.c_void_p, c.c_uint32, *args[1:]], c.c_int32
+            )
             self._unlock_file = self._api._bind(kernel, "UnlockFileEx", args, c.c_int32)
             self._file_handle = handle
             self.require_active()
@@ -96,7 +105,9 @@ class WindowsMemoryFenceFile:
 
     def try_lock(self, *, exclusive):
         overlap = _Overlapped()
-        if self._lock_file(self._file_handle, 1 | (2 if exclusive else 0), 0, 256, 0, c.byref(overlap)):
+        if self._lock_file(
+            self._file_handle, 1 | (2 if exclusive else 0), 0, 256, 0, c.byref(overlap)
+        ):
             return True
         error = c.get_last_error()
         if error == 33:  # ERROR_LOCK_VIOLATION; FAIL_IMMEDIATELY never queues a request.

@@ -39,16 +39,27 @@ class FixedProbeContract:
         if provider.expected_revision is None:
             from branespace.kernel.domain.substrate.storage import CoreStorageRevision
 
-            provider = replace(provider, expected_revision=CoreStorageRevision(
-                self.identity, 1, "c" * 64, self.identity.bootstrap_digest,
-            ))
+            provider = replace(
+                provider,
+                expected_revision=CoreStorageRevision(
+                    self.identity,
+                    1,
+                    "c" * 64,
+                    self.identity.bootstrap_digest,
+                ),
+            )
         request = self.probe_request(provider)
         expected = probe_currentness(provider, request, dialect=self.dialect)
         with provider.phase_session(readonly=True, expected_history=request.history) as owner:
             manager = type(owner._session.transactions)
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-        with (patch.object(manager, "_observation_witness", side_effect=AssertionError("generic witness")),
-              meter.enabled(), meter.measure("fixed_probe")):
+        with (
+            patch.object(
+                manager, "_observation_witness", side_effect=AssertionError("generic witness")
+            ),
+            meter.enabled(),
+            meter.measure("fixed_probe"),
+        ):
             actual = probe_currentness(provider, request, dialect=self.dialect)
         self.assertEqual(actual, expected)
         self.assertTrue(meter.report()["valid"])
@@ -79,27 +90,41 @@ class PreparationHeadContract:
             self.assertEqual(empty.changed_keys, frozenset())
             self.assertEqual(full.call_count, 0)
             with provider.session() as session, session.transaction():
-                session.events.append(event_type=PLUGIN_DISABLED_EVENT_TYPE,
-                    actor_id="fixture", source=PLUGIN_EVENT_SOURCE,
-                    payload={"plugin_id": "ai.fixture.other_runtime"})
+                session.events.append(
+                    event_type=PLUGIN_DISABLED_EVENT_TYPE,
+                    actor_id="fixture",
+                    source=PLUGIN_EVENT_SOURCE,
+                    payload={"plugin_id": "ai.fixture.other_runtime"},
+                )
             changed = reader._read_with_current_head(cursor=cursor, runtime_only=True)
             self.assertFalse(changed.invalidate_all)
-            self.assertEqual(changed.changed_keys, frozenset({
-                ("plugin", "ai.fixture.other_runtime"),
-                ("plugin_runtime", "ai.fixture.other_runtime"),
-            }))
+            self.assertEqual(
+                changed.changed_keys,
+                frozenset(
+                    {
+                        ("plugin", "ai.fixture.other_runtime"),
+                        ("plugin_runtime", "ai.fixture.other_runtime"),
+                    }
+                ),
+            )
             self.assertEqual(full.call_count, 1)
             self.assertGreater(changed.cursor.sequence, cursor.sequence)
-            self.assertEqual(reader._read_with_current_head(cursor=changed.cursor).cursor, changed.cursor)
+            self.assertEqual(
+                reader._read_with_current_head(cursor=changed.cursor).cursor, changed.cursor
+            )
             self.assertEqual(full.call_count, 1)
         with (
             self.assertRaisesRegex(RuntimeError, "rollback fixture"),
-            provider.session() as session, session.transaction(),
+            provider.session() as session,
+            session.transaction(),
         ):
-            session.events.append(event_type="fixture.rollback", actor_id=None,
-                source="fixture", payload={})
+            session.events.append(
+                event_type="fixture.rollback", actor_id=None, source="fixture", payload={}
+            )
             raise RuntimeError("rollback fixture")
-        self.assertEqual(reader._read_with_current_head(cursor=changed.cursor).cursor, changed.cursor)
+        self.assertEqual(
+            reader._read_with_current_head(cursor=changed.cursor).cursor, changed.cursor
+        )
 
     def test_changed_preparation_probe_keeps_full_fallback_snapshot_coherent(self):
         provider, reader = self.head_reader()
@@ -107,8 +132,12 @@ class PreparationHeadContract:
 
         def append(plugin):
             with provider.session() as session, session.transaction():
-                session.events.append(event_type=PLUGIN_DISABLED_EVENT_TYPE,
-                    actor_id="fixture", source=PLUGIN_EVENT_SOURCE, payload={"plugin_id": plugin})
+                session.events.append(
+                    event_type=PLUGIN_DISABLED_EVENT_TYPE,
+                    actor_id="fixture",
+                    source=PLUGIN_EVENT_SOURCE,
+                    payload={"plugin_id": plugin},
+                )
 
         append("ai.fixture.first")
         original = reader.observe_current
@@ -124,12 +153,18 @@ class PreparationHeadContract:
             changed = reader._read_with_current_head(cursor=cursor)
         self.assertEqual(len(observed), 1)
         self.assertGreater(changed.cursor.sequence, observed[0].sequence)
-        self.assertEqual(changed.changed_keys, frozenset(
-            (kind, plugin) for kind in ("plugin", "plugin_runtime")
-            for plugin in ("ai.fixture.first", "ai.fixture.second")
-        ))
+        self.assertEqual(
+            changed.changed_keys,
+            frozenset(
+                (kind, plugin)
+                for kind in ("plugin", "plugin_runtime")
+                for plugin in ("ai.fixture.first", "ai.fixture.second")
+            ),
+        )
         self.assertFalse(changed.invalidate_all)
-        self.assertEqual(reader._read_with_current_head(cursor=changed.cursor).cursor, changed.cursor)
+        self.assertEqual(
+            reader._read_with_current_head(cursor=changed.cursor).cursor, changed.cursor
+        )
 
     def test_empty_preparation_interval_never_aliases_foreign_or_malformed_cursor(self):
         _, reader = self.head_reader()
@@ -142,10 +177,16 @@ class PreparationHeadContract:
                 self.assertEqual(observed, expected)
                 self.assertTrue(observed.invalidate_all)
         for changes in ({"sequence": True}, {"sequence": -1}, {"sequence": 2**63}):
-            with self.subTest(changes=changes), self.assertRaises(ProfilePreparationChangesUnavailable):
+            with (
+                self.subTest(changes=changes),
+                self.assertRaises(ProfilePreparationChangesUnavailable),
+            ):
                 reader._read_with_current_head(cursor=replace(cursor, **changes))
         for options in ({"cursor": object()}, {"max_events": True}, {"runtime_only": 1}):
-            with self.subTest(options=options), self.assertRaises(ProfilePreparationChangesUnavailable):
+            with (
+                self.subTest(options=options),
+                self.assertRaises(ProfilePreparationChangesUnavailable),
+            ):
                 reader._read_with_current_head(**({"cursor": cursor} | options))
         reader.close()
         with self.assertRaises(ProfilePreparationChangesUnavailable):
@@ -170,11 +211,15 @@ class PreparationHeadContract:
         else:
             module = importlib.import_module(
                 "branespace.data_layer.postgresql.transactions.fixed_reads"
-                if self.dialect == "postgresql" else
-                f"branespace.data_layer.{self.dialect}.extensions.preparation_changes"
+                if self.dialect == "postgresql"
+                else f"branespace.data_layer.{self.dialect}.extensions.preparation_changes"
             )
-            name = {"postgresql": "PostgreSQL", "mysql": "MySQL",
-                "oracle": "Oracle", "sqlserver": "SQLServer"}[self.dialect] + "CleanupReceipt"
+            name = {
+                "postgresql": "PostgreSQL",
+                "mysql": "MySQL",
+                "oracle": "Oracle",
+                "sqlserver": "SQLServer",
+            }[self.dialect] + "CleanupReceipt"
 
             class RefusedReceipt(getattr(module, name)):
                 @property
@@ -204,7 +249,9 @@ class RetainedProfileContract:
         provider, owner = self.selected()
         request = self.probe_request(provider)
         owner._structural_profile = None
-        components = owner.fact_retention.components(self.dialect, lambda: FactComponents(self.dialect))
+        components = owner.fact_retention.components(
+            self.dialect, lambda: FactComponents(self.dialect)
+        )
         audit = Mock(wraps=components.clock.eligible)
         with patch.object(components, "clock", replace(components.clock, eligible=audit)):
             first = probe_currentness(provider, request, dialect=self.dialect)
@@ -229,7 +276,9 @@ class RetainedProfileContract:
         provider, owner = self.selected()
         request = self.probe_request(provider)
         probe_currentness(provider, request, dialect=self.dialect)
-        native = importlib.import_module(f"branespace.data_layer.{self.dialect}.transactions.fixed_reads")
+        native = importlib.import_module(
+            f"branespace.data_layer.{self.dialect}.transactions.fixed_reads"
+        )
         if self.dialect == "sqlserver":
             original = native._control
 
@@ -240,7 +289,9 @@ class RetainedProfileContract:
 
             refusal = patch.object(native, "_control", lost_ack)
         else:
-            manager = getattr(native, ("MySQL" if self.dialect == "mysql" else "Oracle") + "UnitOfWork")
+            manager = getattr(
+                native, ("MySQL" if self.dialect == "mysql" else "Oracle") + "UnitOfWork"
+            )
             original = manager._rollback
 
             def lost_ack(transactions, **kwargs):
@@ -275,7 +326,8 @@ class RetainedProfileContract:
             # SQL Server imports this exact function at module scope.
             target = (
                 importlib.import_module("branespace.data_layer.sqlserver.transactions.unit_of_work")
-                if self.dialect == "sqlserver" else module
+                if self.dialect == "sqlserver"
+                else module
             )
             with patch.object(target, "change_tracking_eligible", wraps=audit) as observed:
                 result = module.readonly_revision(session._connection, session.transactions)
@@ -309,7 +361,9 @@ class RetainedProfileContract:
             provider.session(readonly=True) as session,
             fixed_read_boundary(session, self.dialect),
         ):
-            self.assertIsNotNone(module.readonly_revision(session._connection, session.transactions))
+            self.assertIsNotNone(
+                module.readonly_revision(session._connection, session.transactions)
+            )
             raise RuntimeError("synthetic closed read")
         self.assertIsNone(owner._structural_profile)
 
@@ -319,10 +373,13 @@ class RetainedProfileContract:
             f"branespace.data_layer.{self.dialect}.database.change_tracking"
         )
         with (
-            provider.session(readonly=True) as session, self.assertRaisesRegex(RuntimeError, "caught fixed read"),
+            provider.session(readonly=True) as session,
+            self.assertRaisesRegex(RuntimeError, "caught fixed read"),
             fixed_read_boundary(session, self.dialect),
         ):
-            self.assertIsNotNone(module.readonly_revision(session._connection, session.transactions))
+            self.assertIsNotNone(
+                module.readonly_revision(session._connection, session.transactions)
+            )
             raise RuntimeError("caught fixed read")
         self.assertIsNone(owner._structural_profile)
 
@@ -364,8 +421,9 @@ class MySQLWriterProfileOrderingTests(MySQLRestoreFixture):
 
         with self.provider().session(readonly=True) as session, session.read_snapshot():
             history = session.history.current()
-        owner = MySQLRuntimeConnections(self.runtime, expected_revision=self.revision,
-            expected_history=history)
+        owner = MySQLRuntimeConnections(
+            self.runtime, expected_revision=self.revision, expected_history=history
+        )
         self.addCleanup(owner.close)
         with owner.session() as (_, manager), manager.transaction() as scope:
             manager.phase_checkpoint(scope)
@@ -382,8 +440,11 @@ class MySQLWriterProfileOrderingTests(MySQLRestoreFixture):
                 self.assertTrue(release.wait(5), "Drain release was not signalled")
 
         def dispatch(connection, statement, *args, **kwargs):
-            if (type(connection) is LeaseConnection and connection._lease._owner is owner._owner
-                    and statement == "CALL core_acquire_writer(%s)"):
+            if (
+                type(connection) is LeaseConnection
+                and connection._lease._owner is owner._owner
+                and statement == "CALL core_acquire_writer(%s)"
+            ):
                 dispatched.set()
             return read(connection, statement, *args, **kwargs)
 
@@ -394,24 +455,38 @@ class MySQLWriterProfileOrderingTests(MySQLRestoreFixture):
             self.assertIsNone(previous)
 
             def observe(frame, event, _argument):
-                if event == "call" and frame.f_code is change_tracking.writer_profile_dependencies.__code__:
+                if (
+                    event == "call"
+                    and frame.f_code is change_tracking.writer_profile_dependencies.__code__
+                ):
                     dependencies.append(True)
 
             sys.setprofile(observe)
             try:
-                with self.assertRaises(TransactionScopeError), owner.session() as (connection, unit):
+                with (
+                    self.assertRaises(TransactionScopeError),
+                    owner.session() as (connection, unit),
+                ):
                     self.assertIs(owner._structural_profile_entry, retained)
                     self.assertIsNotNone(unit._native_observations._key(connection))
-                    self.assertEqual(unit_of_work._WRITER_PROFILE_READERS,
-                        (unit_of_work.capture_mutation_profile, unit_of_work.writer_profile_dependencies))
+                    self.assertEqual(
+                        unit_of_work._WRITER_PROFILE_READERS,
+                        (
+                            unit_of_work.capture_mutation_profile,
+                            unit_of_work.writer_profile_dependencies,
+                        ),
+                    )
                     with unit.transaction() as scope:
                         unit.phase_checkpoint(scope)
                 self.assertEqual(scope.outcome, "rolled_back")
             finally:
                 sys.setprofile(previous)
 
-        with (patch.object(self.namespace, "_append", pause_drain),
-              patch.object(unit_of_work, "row", dispatch), ThreadPoolExecutor(max_workers=2) as executor):
+        with (
+            patch.object(self.namespace, "_append", pause_drain),
+            patch.object(unit_of_work, "row", dispatch),
+            ThreadPoolExecutor(max_workers=2) as executor,
+        ):
             drain = executor.submit(self.namespace.drain)
             try:
                 self.assertTrue(appended.wait(5), "Drain did not hold the writer gate")
@@ -427,8 +502,9 @@ class MySQLWriterProfileOrderingTests(MySQLRestoreFixture):
         self.assertIsNone(owner._structural_profile_entry)
 
 
-class MySQLProfileRetentionTests(FixedProbeContract, PreparationHeadContract,
-                                RetainedProfileContract, MySQLRestoreFixture):
+class MySQLProfileRetentionTests(
+    FixedProbeContract, PreparationHeadContract, RetainedProfileContract, MySQLRestoreFixture
+):
     dialect = "mysql"
 
     def test_fixed_probe_rejects_maintenance_hidden_by_its_snapshot(self):
@@ -444,8 +520,10 @@ class MySQLProfileRetentionTests(FixedProbeContract, PreparationHeadContract,
             self.namespace.provision_runtime_access()
             return result
 
-        with (patch.object(fact_readers, "_current_clock", change_after_read),
-              self.assertRaisesRegex(TransactionScopeError, "structural profile changed")):
+        with (
+            patch.object(fact_readers, "_current_clock", change_after_read),
+            self.assertRaisesRegex(TransactionScopeError, "structural profile changed"),
+        ):
             fact_readers.probe_currentness(provider, request, dialect=self.dialect)
         self.assertIsNone(owner._structural_profile)
 
@@ -513,8 +591,9 @@ class MySQLProfileRetentionTests(FixedProbeContract, PreparationHeadContract,
         self.assertIsNone(owner._structural_profile)
 
 
-class OracleProfileRetentionTests(FixedProbeContract, PreparationHeadContract,
-                                 RetainedProfileContract, OracleRestoreFixture):
+class OracleProfileRetentionTests(
+    FixedProbeContract, PreparationHeadContract, RetainedProfileContract, OracleRestoreFixture
+):
     dialect = "oracle"
 
     def test_permitted_enabled_roles_remain_admitted_and_bind_the_retained_profile(self):
@@ -543,8 +622,9 @@ class OracleProfileRetentionTests(FixedProbeContract, PreparationHeadContract,
         self.assertEqual(owner._structural_profile[2][3], (role,))
 
 
-class SQLServerProfileRetentionTests(FixedProbeContract, PreparationHeadContract,
-                                    RetainedProfileContract, SQLServerRestoreFixture):
+class SQLServerProfileRetentionTests(
+    FixedProbeContract, PreparationHeadContract, RetainedProfileContract, SQLServerRestoreFixture
+):
     dialect = "sqlserver"
 
     def test_fixed_read_return_preserves_native_profile_without_repeated_reset(self):
@@ -555,13 +635,20 @@ class SQLServerProfileRetentionTests(FixedProbeContract, PreparationHeadContract
 
         provider = self.head_provider()
         resources = provider.connections
-        options = dict(readonly=True, expected_revision=provider.expected_revision,
-                       expected_history=provider.expected_history)
+        options = dict(
+            readonly=True,
+            expected_revision=provider.expected_revision,
+            expected_history=provider.expected_history,
+        )
         transports = []
-        with patch.object(resources, "_reset", side_effect=AssertionError("redundant native reset")):
+        with patch.object(
+            resources, "_reset", side_effect=AssertionError("redundant native reset")
+        ):
             for _ in range(2):
                 receipt = SQLServerCleanupReceipt()
-                with resources.borrow(provider.destination, cleanup_receipt=receipt, **options) as connection:
+                with resources.borrow(
+                    provider.destination, cleanup_receipt=receipt, **options
+                ) as connection:
                     transports.append(connection.native_for_validation())
                     manager = SQLServerUnitOfWork(connection, readonly=True)
                     with _snapshot(manager):
@@ -570,8 +657,11 @@ class SQLServerProfileRetentionTests(FixedProbeContract, PreparationHeadContract
                 self.assertTrue(manager._retired)
         self.assertIs(transports[0], transports[1])
         with resources.borrow(provider.destination, **options) as connection:
-            observed = row(connection, "SELECT @@TRANCOUNT AS nesting,@@LOCK_TIMEOUT AS timeout,"
-                "transaction_isolation_level AS isolation FROM sys.dm_exec_sessions WHERE session_id=@@SPID")
+            observed = row(
+                connection,
+                "SELECT @@TRANCOUNT AS nesting,@@LOCK_TIMEOUT AS timeout,"
+                "transaction_isolation_level AS isolation FROM sys.dm_exec_sessions WHERE session_id=@@SPID",
+            )
             self.assertEqual(observed, {"nesting": 0, "timeout": 5000, "isolation": 2})
             self.assertEqual(len(rows(connection, "SELECT 1 AS value UNION ALL SELECT 2")), 2)
 
@@ -587,7 +677,9 @@ class SQLServerProfileRetentionTests(FixedProbeContract, PreparationHeadContract
             with self.subTest(fault=fault):
                 commands, states = [], []
 
-                def refuse_begin(connection, statement, *, fault=fault, commands=commands, states=states):
+                def refuse_begin(
+                    connection, statement, *, fault=fault, commands=commands, states=states
+                ):
                     commands.append(statement)
                     if fault == "foreign_transaction":
                         original(connection, "BEGIN TRANSACTION;")
@@ -597,19 +689,30 @@ class SQLServerProfileRetentionTests(FixedProbeContract, PreparationHeadContract
                         original(connection, statement)
                         raise OSError("synthetic lost begin reply")
                     finally:
-                        states.append(row(connection,
-                            "SELECT @@TRANCOUNT AS depth,(@@OPTIONS & 2) AS implicit_mode"))
+                        states.append(
+                            row(
+                                connection,
+                                "SELECT @@TRANCOUNT AS depth,(@@OPTIONS & 2) AS implicit_mode",
+                            )
+                        )
 
-                with (patch.object(fixed_reads, "_control", refuse_begin),
-                      self.assertRaises(TransactionScopeError)):
+                with (
+                    patch.object(fixed_reads, "_control", refuse_begin),
+                    self.assertRaises(TransactionScopeError),
+                ):
                     probe_currentness(provider, request, dialect=self.dialect)
                 # Admission failure never runs either rollback command. The
                 # private transport is discarded, including any acquired locks.
                 self.assertEqual(len(commands), 1)
-                self.assertEqual(states, [{
-                    "depth": 0 if fault == "implicit_mode" else 1,
-                    "implicit_mode": 2 if fault == "implicit_mode" else 0,
-                }])
+                self.assertEqual(
+                    states,
+                    [
+                        {
+                            "depth": 0 if fault == "implicit_mode" else 1,
+                            "implicit_mode": 2 if fault == "implicit_mode" else 0,
+                        }
+                    ],
+                )
                 self.assertIsNone(owner._structural_profile)
                 self.assertEqual(owner.state().owned, 0)
         self.namespace.provision_runtime_access()
@@ -625,8 +728,13 @@ class SQLServerProfileRetentionTests(FixedProbeContract, PreparationHeadContract
         probe_currentness(provider, request, dialect=self.dialect)
         with open_connection(self.operator) as connection:
             for purpose in ("initialization", "managed:barrier"):
-                with self.subTest(purpose=purpose), session_lock(
-                    connection, self.operator.namespace, purpose,
+                with (
+                    self.subTest(purpose=purpose),
+                    session_lock(
+                        connection,
+                        self.operator.namespace,
+                        purpose,
+                    ),
                 ):
                     with self.assertRaises(TransactionScopeError):
                         probe_currentness(provider, request, dialect=self.dialect)
@@ -656,14 +764,21 @@ class SQLServerProfileRetentionTests(FixedProbeContract, PreparationHeadContract
         def release_lock(session, components, **kwargs):
             result = original(session, components, **kwargs)
             key = _maintenance_controls(session._connection)[3][0]
-            self.assertEqual(row(session._connection,
-                "DECLARE @result int; EXEC @result=sys.sp_releaseapplock "
-                "@Resource=%(key)s,@LockOwner='Session',@DbPrincipal='public'; SELECT @result AS result",
-                {"key": key}), {"result": 0})
+            self.assertEqual(
+                row(
+                    session._connection,
+                    "DECLARE @result int; EXEC @result=sys.sp_releaseapplock "
+                    "@Resource=%(key)s,@LockOwner='Session',@DbPrincipal='public'; SELECT @result AS result",
+                    {"key": key},
+                ),
+                {"result": 0},
+            )
             return result
 
-        with (patch.object(fact_readers, "_current_clock", release_lock),
-              self.assertRaises(TransactionRollbackOutcomeUnknownError)):
+        with (
+            patch.object(fact_readers, "_current_clock", release_lock),
+            self.assertRaises(TransactionRollbackOutcomeUnknownError),
+        ):
             fact_readers.probe_currentness(provider, request, dialect=self.dialect)
         self.assertIsNone(owner._structural_profile)
         self.assertEqual(owner.state().owned, 0)
@@ -691,7 +806,9 @@ class SQLServerProfileRetentionTests(FixedProbeContract, PreparationHeadContract
 
                 with (
                     patch.object(ownership, "open_connection", close_boundary),
-                    owner.borrow(self.runtime, readonly=True, cleanup_receipt=receipt) as connection,
+                    owner.borrow(
+                        self.runtime, readonly=True, cleanup_receipt=receipt
+                    ) as connection,
                 ):
                     SQLServerUnitOfWork(connection)
                     self.assertEqual(row(connection, "SELECT 1 AS value"), {"value": 1})
@@ -725,7 +842,6 @@ class SQLitePreparationHeadTests(PreparationHeadContract, TestCase):
         selected = self.enterContext(select_core_storage(self.home))
         self.provider = selected.plugin_configuration_storage()
 
-
     def test_missing_selected_file_cannot_release_empty_preparation(self):
         _, reader = self.head_reader()
         cursor = reader.read().cursor
@@ -750,8 +866,12 @@ class SQLitePreparationHeadTests(PreparationHeadContract, TestCase):
         fixture.setUp()
         history = fixture.enroll()
         provider = fixture.provider(history)
-        owner = SQLiteConnectionOwner(provider.path, expected_identity=provider.expected_identity,
-            expected_revision=provider.expected_revision, expected_history=history)
+        owner = SQLiteConnectionOwner(
+            provider.path,
+            expected_identity=provider.expected_identity,
+            expected_revision=provider.expected_revision,
+            expected_history=history,
+        )
         self.addCleanup(owner.close)
         provider = replace(provider, connection_owner=owner)
         reader = provider.preparation_reader()
@@ -774,7 +894,9 @@ class SQLiteCurrentnessProbeTests(FixedProbeContract, TestCase):
     head_provider = PreparationHeadContract.head_provider
 
 
-class PostgreSQLPreparationHeadTests(FixedProbeContract, PreparationHeadContract, PostgreSQLRestoreFixture):
+class PostgreSQLPreparationHeadTests(
+    FixedProbeContract, PreparationHeadContract, PostgreSQLRestoreFixture
+):
     dialect = "postgresql"
 
 
@@ -790,14 +912,20 @@ class ProfileSetContract:
         provider = self.provider()
         with provider.session() as session:
             service = SequentialAgentRunCompositionPresetService(
-                presets=session.agent_profile_presets, events=session.events, transactions=session,
+                presets=session.agent_profile_presets,
+                events=session.events,
+                transactions=session,
             )
-            records = tuple(service.create(
-                preset_id="preset_" + str(index) * 32,
-                document=replace(document(), display_name=f"Profile {index} — Žluťoučký"),
-                timestamp="2026-11-02T12:00:00.000Z",
-                command_origin="local.cli", actor_id="local.node.operator",
-            ).record for index in range(1, 4))
+            records = tuple(
+                service.create(
+                    preset_id="preset_" + str(index) * 32,
+                    document=replace(document(), display_name=f"Profile {index} — Žluťoučký"),
+                    timestamp="2026-11-02T12:00:00.000Z",
+                    command_origin="local.cli",
+                    actor_id="local.node.operator",
+                ).record
+                for index in range(1, 4)
+            )
             with session.read_snapshot():
                 history = session.history.current()
         return provider, records, history
@@ -812,15 +940,21 @@ class ProfileSetContract:
 
         provider, expected, history = self.create_profiles()
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-        with (provider.phase_session(readonly=True, expected_history=history) as owner,
-              owner.admitted_read() as (session, _)):
+        with (
+            provider.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             store = session.agent_profile_presets
             with meter.enabled(), meter.measure("single"):
                 self.assertEqual(store.get(expected[0].preset_id), expected[0])
             with meter.enabled(), meter.measure("page"):
                 actual = store.list_records(limit=3, after_preset_id=None, include_deleted=False)
             self.assertEqual(actual, expected)
-            with patch.object(profiles, "_BATCH", 2), meter.enabled(), meter.measure("bounded_page"):
+            with (
+                patch.object(profiles, "_BATCH", 2),
+                meter.enabled(),
+                meter.measure("bounded_page"),
+            ):
                 actual = store.list_records(limit=3, after_preset_id=None, include_deleted=False)
             self.assertEqual(actual, expected)
         report = meter.report()
@@ -842,14 +976,18 @@ class ProfileSetContract:
         with provider.session() as session, session.transaction():
             session.events.append(
                 event_type=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
-                actor_id="local.node.operator", source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+                actor_id="local.node.operator",
+                source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
                 payload={"preset_id": expected[2].preset_id},
             )
-        with (provider.phase_session(readonly=True, expected_history=history) as owner,
-              owner.admitted_read() as (session, _)):
+        with (
+            provider.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             store = session.agent_profile_presets
             self.assertEqual(
-                store.list_records(limit=2, after_preset_id=None, include_deleted=False), expected[:2],
+                store.list_records(limit=2, after_preset_id=None, include_deleted=False),
+                expected[:2],
             )
             with self.assertRaises(SequentialAgentRunCompositionPresetValidationError):
                 store.list_records(limit=3, after_preset_id=None, include_deleted=False)
@@ -874,10 +1012,13 @@ class SQLiteProfileSetTests(ProfileSetContract, TestCase):
         with closing(sqlite3.connect(":memory:")) as connection:
             for role, table in (
                 ("profile", "agent_run_sequential_composition_presets"),
-                ("binding", "agent_run_function_tool_preset_bindings"), ("event", "events"),
+                ("binding", "agent_run_function_tool_preset_bindings"),
+                ("event", "events"),
             ):
-                fields = ",".join(name + (" INTEGER" if name in {"sequence", "ordinal"} else " TEXT")
-                                  for name in _COLUMNS[role])
+                fields = ",".join(
+                    name + (" INTEGER" if name in {"sequence", "ordinal"} else " TEXT")
+                    for name in _COLUMNS[role]
+                )
                 connection.execute(f"CREATE TABLE {table} ({fields})")
             connection.execute(
                 "CREATE INDEX profile_history ON events(json_extract(payload_json,'$.preset_id'),sequence DESC)"
@@ -887,14 +1028,23 @@ class SQLiteProfileSetTests(ProfileSetContract, TestCase):
                 (identity, "ordinary"),
             )
             sql, parameters = _query(
-                (identity,), "sqlite", "json_extract(payload_json,'$.preset_id') = w.preset_id",
+                (identity,),
+                "sqlite",
+                "json_extract(payload_json,'$.preset_id') = w.preset_id",
             )
             work = []
             for start, end in ((0, 20), (20, 5000)):
                 connection.executemany(
                     "INSERT INTO events(sequence,id,event_type,payload_json) VALUES(?,?,?,?)",
-                    ((index, str(index), "kernel.agent_run.sequential_composition_preset.replaced",
-                      json.dumps({"preset_id": identity})) for index in range(start, end)),
+                    (
+                        (
+                            index,
+                            str(index),
+                            "kernel.agent_run.sequential_composition_preset.replaced",
+                            json.dumps({"preset_id": identity}),
+                        )
+                        for index in range(start, end)
+                    ),
                 )
                 steps = [0]
 

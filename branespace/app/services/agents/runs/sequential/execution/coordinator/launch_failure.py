@@ -80,7 +80,8 @@ def terminalize_sequential_agent_worker_launch_failure(
                     relations=phase.session.relations,
                     computer_operations=phase.session.sequential_computer_operations,
                     computer_approvals=phase.session.sequential_computer_approvals,
-                    currentness=currentness, storage_phase=phase,
+                    currentness=currentness,
+                    storage_phase=phase,
                 ),
             )
             return terminalizer.terminalize_failure(

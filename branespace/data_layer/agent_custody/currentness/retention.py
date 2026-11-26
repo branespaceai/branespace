@@ -25,7 +25,9 @@ _ACQUISITION_KEY = "00000000-0000-0000-0000-000000000000"
 def fact_key(request):
     request = detached(request)
     if request.context is not None:
-        request = replace(request, context=replace(request.context, acquisition_id=_ACQUISITION_KEY))
+        request = replace(
+            request, context=replace(request.context, acquisition_id=_ACQUISITION_KEY)
+        )
     return FunctionToolFactKey(replace(request, acquisition_id=_ACQUISITION_KEY))
 
 
@@ -37,7 +39,8 @@ def _with_request(facts, request):
 def known_facts(provider, request, *, dialect):
     """Return private backing plus its owner coordinates, without any SQL."""
     attribute = {"mysql": "resources", "sqlserver": "connections"}.get(
-        dialect, "connection_owner",
+        dialect,
+        "connection_owner",
     )
     owner = getattr(provider, attribute)
     if owner is None or provider.expected_revision is None:
@@ -58,10 +61,12 @@ def current_facts(known, request, observation, observed_namespace, clock):
     """Pure comparison after the fresh probe and its physical cleanup succeed."""
     retention, namespace, key, fact = known
     if (
-        observation.history != request.history or observation.revision != namespace.revision
+        observation.history != request.history
+        or observation.revision != namespace.revision
         or observed_namespace != namespace
         or type(clock) is not type(fact.value.clock)
-        or type(clock) is tuple and clock[0] != fact.value.clock[0]
+        or type(clock) is tuple
+        and clock[0] != fact.value.clock[0]
     ):
         retention._discard(namespace, key)
         raise TransactionScopeError("Selected Run retained facts changed storage coordinates.")
@@ -75,7 +80,8 @@ def current_facts(known, request, observation, observed_namespace, clock):
     if (
         observation.cursor != fact.value.facts.profile_changes.cursor
         or observation.cursor != fact.value.facts.runtime_changes.cursor
-        or fact.value.facts.context is not None and any(
+        or fact.value.facts.context is not None
+        and any(
             changes.cursor != observation.cursor
             for changes in fact.value.facts.context.authority.runtime_changes
         )
@@ -106,7 +112,11 @@ def retained_model_facts(session, provider, request, clock, *, dialect):
     if known is None:
         return None
     return current_facts(
-        known, request, session.transactions._storage_phase.observation, scope.namespace, clock,
+        known,
+        request,
+        session.transactions._storage_phase.observation,
+        scope.namespace,
+        clock,
     )
 
 
@@ -117,7 +127,9 @@ def remember(session, request, facts, clock, *, observation=None):
         value = FunctionToolFactValue(clock, _with_request(facts, key.request))
         scope.remember(key, value.head, value)
         phase = session.transactions._storage_phase
-        head = observation if observation is not None else None if phase is None else phase.observation
+        head = (
+            observation if observation is not None else None if phase is None else phase.observation
+        )
         _remember_returned_profile_head(scope, key, value, head)
 
 
@@ -132,15 +144,21 @@ def _remember_returned_profile_head(scope, key, value, observation):
     head = facts.profile_changes.cursor
     if (
         key.request.profile_cursor == head
-        or facts.profile_changes.invalidate_all or facts.runtime_changes.invalidate_all
+        or facts.profile_changes.invalidate_all
+        or facts.runtime_changes.invalidate_all
         or head != facts.runtime_changes.cursor
-        or observation is None or head != observation.cursor
+        or observation is None
+        or head != observation.cursor
     ):
         return
     advanced = replace(key.request, profile_cursor=head)
     advanced_key = FunctionToolFactKey(advanced)
-    advanced_value = FunctionToolFactValue(value.clock, replace(
-        facts, request=advanced,
-        profile_changes=ProfilePreparationChanges(head, frozenset(), False, None),
-    ))
+    advanced_value = FunctionToolFactValue(
+        value.clock,
+        replace(
+            facts,
+            request=advanced,
+            profile_changes=ProfilePreparationChanges(head, frozenset(), False, None),
+        ),
+    )
     scope.remember(advanced_key, advanced_value.head, advanced_value)

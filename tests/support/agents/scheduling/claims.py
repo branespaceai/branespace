@@ -123,7 +123,6 @@ def generic_initial_provider_claims_observed_history(case):
     case.assertEqual(case.service.snapshot()[0]["occurrences"][0]["state"], "claimed")
 
 
-
 def admitted_schedule_writer(case):
     """Match startup-selected scheduling's current-history writer ownership."""
     execution = case.service.execution
@@ -137,15 +136,21 @@ def preserves_admitted_schedule_writes(case):
     first = case.save()
     changed = first["definition"] | {"title": "Changed admitted definition"}
     latest = case.service.save(
-        schedule_id=case.schedule, expected_revision=first["revision"],
-        definition=changed, active=True,
+        schedule_id=case.schedule,
+        expected_revision=first["revision"],
+        definition=changed,
+        active=True,
     )[0]
     paused = case.service.control(
-        schedule_id=case.schedule, expected_revision=latest["revision"], action="pause",
+        schedule_id=case.schedule,
+        expected_revision=latest["revision"],
+        action="pause",
     )[0]
     case.assertEqual(paused["state"], "paused")
     case.service.control(
-        schedule_id=case.schedule, expected_revision=paused["revision"], action="resume",
+        schedule_id=case.schedule,
+        expected_revision=paused["revision"],
+        action="resume",
     )
     case.assertEqual(len(case.due()), 1)
     before = case.service.snapshot()
@@ -170,20 +175,27 @@ def rejects_unowned_schedule_writes(case):
             with case.assertRaises(TransactionScopeError), case.service.transaction() as store:
                 session, scope = store.context.session, store.context.scope
                 previous = store.get(case.schedule)
+
                 def mutate(session=session, scope=scope):
                     session.events.append(
                         event_type="test.schedule.unowned",
-                        source="test.schedule", actor_id=None, payload={},
+                        source="test.schedule",
+                        actor_id=None,
+                        payload={},
                     )
+
                 publish = session.structured_content.publish
+
                 def changed_content(publish=publish, mutate=mutate, **arguments):
                     result = publish(**arguments)
                     mutate()
                     return result
+
                 if not during_content:
                     mutate()
                 with patch.object(
-                    session.structured_content, "publish",
+                    session.structured_content,
+                    "publish",
                     changed_content if during_content else publish,
                 ):
                     store.save(case.schedule, raw, state="paused", next_at=None, previous=previous)
@@ -195,13 +207,19 @@ def failed_admitted_schedule_capture_rolls_back(case):
 
     admitted_schedule_writer(case)
     save = PrivateSchedules.save
+
     def fail(store, *args, **kwargs):
         with patch.object(
-            store.store._definitions._commands, "_insert_text",
+            store.store._definitions._commands,
+            "_insert_text",
             side_effect=RuntimeError("schedule capture failed"),
         ):
             return save(store, *args, **kwargs)
-    with patch.object(PrivateSchedules, "save", fail), case.assertRaisesRegex(RuntimeError, "schedule capture failed"):
+
+    with (
+        patch.object(PrivateSchedules, "save", fail),
+        case.assertRaisesRegex(RuntimeError, "schedule capture failed"),
+    ):
         case.save()
     case.assertEqual(case.service.snapshot(), [])
     with case.service.transaction(readonly=True) as store:

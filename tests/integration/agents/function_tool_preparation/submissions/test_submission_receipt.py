@@ -100,10 +100,15 @@ class FunctionToolSubmissionReceiptTests(unittest.TestCase):
                 return session_id
 
         replacement = Replacement()
-        self.assertEqual(submit_claimed_tool_turn(replacement, Future(), session_id=self.session_id), self.session_id)
+        self.assertEqual(
+            submit_claimed_tool_turn(replacement, Future(), session_id=self.session_id),
+            self.session_id,
+        )
         with patch.object(self.endpoint, "submit", replacement.submit):
-            self.assertEqual(submit_claimed_tool_turn(self.endpoint, Future(), session_id=self.session_id),
-                             self.session_id)
+            self.assertEqual(
+                submit_claimed_tool_turn(self.endpoint, Future(), session_id=self.session_id),
+                self.session_id,
+            )
 
     def test_background_receipt_wait_ends_on_either_shutdown_without_accepting_a_turn(self):
         from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
@@ -120,10 +125,14 @@ class FunctionToolSubmissionReceiptTests(unittest.TestCase):
                 self.assertTrue(release.wait(10))
                 raise FunctionToolWebTurnUnavailable()
 
-            with (self.subTest(stop_owner=stop_owner),
-                  patch.object(function_tool_web, "prepare_function_tool_web_roles", paused),
-                  ThreadPoolExecutor(max_workers=1) as pool):
-                dispatch = pool.submit(self.f.submit, idempotency_key=key, _caller_shutdown=shutdown)
+            with (
+                self.subTest(stop_owner=stop_owner),
+                patch.object(function_tool_web, "prepare_function_tool_web_roles", paused),
+                ThreadPoolExecutor(max_workers=1) as pool,
+            ):
+                dispatch = pool.submit(
+                    self.f.submit, idempotency_key=key, _caller_shutdown=shutdown
+                )
                 try:
                     self.assertTrue(entered.wait(10))
                     owner = self.endpoint._owners[key][1]
@@ -142,8 +151,12 @@ class FunctionToolSubmissionReceiptTests(unittest.TestCase):
 
     def test_startup_failure_resolves_the_background_receipt(self):
         owner, shutdown = self.f.f.hosted, Future()
-        with (patch.object(function_tool_web, "runtime_storage_provider", side_effect=OSError("fixture")),
-              ThreadPoolExecutor(max_workers=1) as pool):
+        with (
+            patch.object(
+                function_tool_web, "runtime_storage_provider", side_effect=OSError("fixture")
+            ),
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
             dispatch = pool.submit(owner.submit, _caller_shutdown=shutdown, **self.f.surface)
             try:
                 with self.assertRaises(FunctionToolWebTurnUnavailable):

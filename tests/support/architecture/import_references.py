@@ -380,8 +380,11 @@ def prompt_decode_composition_imports(source: str) -> frozenset[str]:
     tree = ast.parse(source)
     expected = (
         (0, "branespace.data_layer.transactions.connections", (("PROMPT_DEPENDENCIES", None),)),
-        (0, "branespace.data_layer.transactions.event_commands",
-         (("StoredEventDecodeMemo", None), ("bind_stored_event_decoding", None))),
+        (
+            0,
+            "branespace.data_layer.transactions.event_commands",
+            (("StoredEventDecodeMemo", None), ("bind_stored_event_decoding", None)),
+        ),
     )
     actual, imported = [], []
     for node in ast.walk(tree):
@@ -392,16 +395,37 @@ def prompt_decode_composition_imports(source: str) -> frozenset[str]:
         elif isinstance(node, ast.ImportFrom):
             imported.append(node.module or "")
             if node.module and node.module.startswith("branespace.data_layer"):
-                actual.append((node.level, node.module,
-                               tuple((alias.name, alias.asname) for alias in node.names)))
+                actual.append(
+                    (
+                        node.level,
+                        node.module,
+                        tuple((alias.name, alias.asname) for alias in node.names),
+                    )
+                )
     native = ("sqlite3", "psycopg", "psycopg2", "oracledb", "pymysql", "mysql", "pyodbc")
-    forbidden_calls = any(isinstance(node, ast.Call) and (
-        isinstance(node.func, ast.Name) and node.func.id in {"open", "exec", "eval", "__import__"}
-        or isinstance(node.func, ast.Attribute) and node.func.attr in {"open", "connect", "cursor"}
-    ) for node in ast.walk(tree))
-    if (tuple(actual) != expected or sqlite_boundary_reasons(source) or forbidden_calls
-            or any(name == driver or name.startswith(driver + ".")
-                   for name in imported for driver in native)):
+    forbidden_calls = any(
+        isinstance(node, ast.Call)
+        and (
+            isinstance(node.func, ast.Name)
+            and node.func.id in {"open", "exec", "eval", "__import__"}
+            or isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"open", "connect", "cursor"}
+        )
+        for node in ast.walk(tree)
+    )
+    if (
+        tuple(actual) != expected
+        or sqlite_boundary_reasons(source)
+        or forbidden_calls
+        or any(
+            name == driver or name.startswith(driver + ".")
+            for name in imported
+            for driver in native
+        )
+    ):
         return frozenset()
-    return frozenset(module + suffix for _, module, names in expected
-                     for suffix in ("", *("." + name for name, _ in names)))
+    return frozenset(
+        module + suffix
+        for _, module, names in expected
+        for suffix in ("", *("." + name for name, _ in names))
+    )

@@ -81,9 +81,13 @@ def durable_quarantined_computer_resource_lock_ids(
     """Read canonical quarantine in the supplied storage snapshot."""
     try:
         with (
-            storage_provider.session(readonly=True) if storage_session is None
-            else nullcontext(storage_session)
-        ) as session, (session.read_snapshot() if storage_session is None else nullcontext()):
+            (
+                storage_provider.session(readonly=True)
+                if storage_session is None
+                else nullcontext(storage_session)
+            ) as session,
+            session.read_snapshot() if storage_session is None else nullcontext(),
+        ):
             session.require_coherent_read()
             snapshot = _durable_quarantine_snapshot(
                 session.computer_quarantine.list_quarantining_physical_resource_lock_ids()

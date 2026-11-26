@@ -63,7 +63,9 @@ def bounded(sql, limit, dialect):
     return sql + f" LIMIT {limit}"
 
 
-def query(*, dialect, profile_id=None, limit=1, after_profile_id=None, include_deleted=False, joined=False):
+def query(
+    *, dialect, profile_id=None, limit=1, after_profile_id=None, include_deleted=False, joined=False
+):
     def b(name):
         return bind(dialect, name)
 
@@ -117,7 +119,9 @@ def query(*, dialect, profile_id=None, limit=1, after_profile_id=None, include_d
     # text root preserves its value while allowing equality on the JSON index
     # coordinate, rather than a source-only scan with an affinity conversion.
     selected_identity = "+s.profile_id" if dialect == "sqlite" else "s.profile_id"
-    match = f"e.source='{ROUTING_PROFILE_EVENT_SOURCE}' AND {coordinate(dialect)}={selected_identity}"
+    match = (
+        f"e.source='{ROUTING_PROFILE_EVENT_SOURCE}' AND {coordinate(dialect)}={selected_identity}"
+    )
     ctes += [
         "tails AS (SELECT s.profile_id,(SELECT MAX(e.sequence) FROM "
         + profile_events
@@ -207,7 +211,12 @@ def query(*, dialect, profile_id=None, limit=1, after_profile_id=None, include_d
     # Payloads are joined only after the scalar-key UNION: no native CLOB set operation.
     ctes.append("routing_keys AS (" + " UNION ".join(keys) + ")")
     statement = (
-        "WITH " + ",".join(ctes) + " SELECT " + ",".join(fields) + " FROM routing_keys k " + " ".join(joins)
+        "WITH "
+        + ",".join(ctes)
+        + " SELECT "
+        + ",".join(fields)
+        + " FROM routing_keys k "
+        + " ".join(joins)
     )
     return statement, params, 10 + limit * (4 + 32 * 3)
 

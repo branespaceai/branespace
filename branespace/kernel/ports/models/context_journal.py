@@ -42,11 +42,18 @@ class ContextBeginCommand:
     compaction_revision: str | None = None
 
     def __post_init__(self):
-        if type(self.principal) is not PrincipalScope or type(self.model_target) is not ModelContextTarget:
+        if (
+            type(self.principal) is not PrincipalScope
+            or type(self.model_target) is not ModelContextTarget
+        ):
             raise ContextBudgetError("context begin command has foreign records")
         required = (
-            self.principal.principal_id, self.principal.private_space_id, self.conversation_id,
-            self.compaction_provider_id, self.profile_revision, self.process_generation,
+            self.principal.principal_id,
+            self.principal.private_space_id,
+            self.conversation_id,
+            self.compaction_provider_id,
+            self.profile_revision,
+            self.process_generation,
         )
         optional = (self.actor_id, self.turn_id, self.routing_attempt_id, self.compaction_revision)
         if any(type(value) is not str or not value for value in required) or any(
@@ -67,10 +74,15 @@ class ContextProgressCommand:
     progress: CompactionProgress
 
     def __post_init__(self):
-        if type(self.principal) is not PrincipalScope or type(self.progress) is not CompactionProgress:
+        if (
+            type(self.principal) is not PrincipalScope
+            or type(self.progress) is not CompactionProgress
+        ):
             raise ContextBudgetError("context progress command has foreign records")
         values = (
-            self.principal.principal_id, self.principal.private_space_id, self.conversation_id,
+            self.principal.principal_id,
+            self.principal.private_space_id,
+            self.conversation_id,
         )
         if any(type(value) is not str or not value for value in values) or (
             self.actor_id is not None and (type(self.actor_id) is not str or not self.actor_id)
@@ -102,10 +114,19 @@ class ContextPublicationRequest:
             raise ContextBudgetError("Context generation selector is invalid")
         if type(self.principal) is not PrincipalScope:
             raise ContextBudgetError("context publication has foreign ownership")
-        if any(type(value) is not str or not value for value in (
-            self.principal.principal_id, self.principal.private_space_id,
-            self.conversation_id, self.operation_id,
-        )) or self.actor_id is not None and (type(self.actor_id) is not str or not self.actor_id):
+        if (
+            any(
+                type(value) is not str or not value
+                for value in (
+                    self.principal.principal_id,
+                    self.principal.private_space_id,
+                    self.conversation_id,
+                    self.operation_id,
+                )
+            )
+            or self.actor_id is not None
+            and (type(self.actor_id) is not str or not self.actor_id)
+        ):
             raise ContextBudgetError("context publication has invalid selectors")
         self.principal.__post_init__()
 
@@ -130,12 +151,19 @@ class ContextPublicationUnit:
     content_digest: str
 
     def __post_init__(self):
-        if (type(self.handle) is not str or not self.handle or type(self.role) is not str
-                or self.role not in {"user", "assistant", "summary", "tool_exchange"}
-                or type(self.compactable) is not bool or type(self.splittable) is not bool
-                or self.splittable and (not self.compactable or self.role == "tool_exchange")
-                or type(self.content_digest) is not str or len(self.content_digest) != 64
-                or any(c not in "0123456789abcdef" for c in self.content_digest)):
+        if (
+            type(self.handle) is not str
+            or not self.handle
+            or type(self.role) is not str
+            or self.role not in {"user", "assistant", "summary", "tool_exchange"}
+            or type(self.compactable) is not bool
+            or type(self.splittable) is not bool
+            or self.splittable
+            and (not self.compactable or self.role == "tool_exchange")
+            or type(self.content_digest) is not str
+            or len(self.content_digest) != 64
+            or any(c not in "0123456789abcdef" for c in self.content_digest)
+        ):
             raise ContextBudgetError("context publication has invalid unit coordinates")
         _spans(self.sources)
         if not self.sources:
@@ -143,7 +171,9 @@ class ContextPublicationUnit:
 
 
 def _units(values):
-    if type(values) is not tuple or any(type(value) is not ContextPublicationUnit for value in values):
+    if type(values) is not tuple or any(
+        type(value) is not ContextPublicationUnit for value in values
+    ):
         raise ContextBudgetError("context publication has foreign units")
     for value in values:
         value.__post_init__()
@@ -158,9 +188,15 @@ class ContextPublicationSummary:
     def __post_init__(self):
         _units((self.unit,))
         _units(self.inputs)
-        if (self.unit.role != "summary" or not self.inputs or type(self.text) is not str or not self.text
-                or sha256(self.text.encode()).hexdigest() != self.unit.content_digest
-                or canonical_coverage(span for item in self.inputs for span in item.sources) != self.unit.sources):
+        if (
+            self.unit.role != "summary"
+            or not self.inputs
+            or type(self.text) is not str
+            or not self.text
+            or sha256(self.text.encode()).hexdigest() != self.unit.content_digest
+            or canonical_coverage(span for item in self.inputs for span in item.sources)
+            != self.unit.sources
+        ):
             raise ContextBudgetError("context publication summary differs from its inputs")
 
 
@@ -181,20 +217,34 @@ class ContextPublicationCommand:
             raise ContextBudgetError("context publication request is invalid")
         self.request.__post_init__()
         _units(self.units)
-        if type(self.summaries) is not tuple or any(type(v) is not ContextPublicationSummary for v in self.summaries):
+        if type(self.summaries) is not tuple or any(
+            type(v) is not ContextPublicationSummary for v in self.summaries
+        ):
             raise ContextBudgetError("context publication has foreign summaries")
         for value in self.summaries:
             value.__post_init__()
-        if type(self.existing_summaries) is not tuple or any(
-            type(pair) is not tuple or len(pair) != 2 or any(type(v) is not str or not v for v in pair)
-            for pair in self.existing_summaries
-        ) or len(dict(self.existing_summaries)) != len(self.existing_summaries):
+        if (
+            type(self.existing_summaries) is not tuple
+            or any(
+                type(pair) is not tuple
+                or len(pair) != 2
+                or any(type(v) is not str or not v for v in pair)
+                for pair in self.existing_summaries
+            )
+            or len(dict(self.existing_summaries)) != len(self.existing_summaries)
+        ):
             raise ContextBudgetError("context publication summary selectors are invalid")
         _spans(self.omitted_sources)
-        if type(self.measurement) is not ModelRequestMeasurement or any(
-            value is not None and type(value) not in (str, int, TokenCountKind)
-            for field in fields(self.measurement) for value in (getattr(self.measurement, field.name),)
-        ) or type(self.budget_commitment) is not str or not self.budget_commitment:
+        if (
+            type(self.measurement) is not ModelRequestMeasurement
+            or any(
+                value is not None and type(value) not in (str, int, TokenCountKind)
+                for field in fields(self.measurement)
+                for value in (getattr(self.measurement, field.name),)
+            )
+            or type(self.budget_commitment) is not str
+            or not self.budget_commitment
+        ):
             raise ContextBudgetError("context publication measurement is invalid")
         self.measurement.__post_init__()
 
@@ -208,19 +258,30 @@ class ContextToolSourceContent:
     content: bytes
 
     def __post_init__(self):
-        if (type(self.model_call_id) is not str or not self.model_call_id
-                or type(self.entry_count) is not int or self.entry_count not in (1, 2)
-                or type(self.content) is not bytes or not self.content):
+        if (
+            type(self.model_call_id) is not str
+            or not self.model_call_id
+            or type(self.entry_count) is not int
+            or self.entry_count not in (1, 2)
+            or type(self.content) is not bytes
+            or not self.content
+        ):
             raise ContextBudgetError("tool source content is invalid")
         try:
             value = json.loads(self.content)
-        except (ValueError, UnicodeError):
+        except ValueError, UnicodeError:
             raise ContextBudgetError("tool source content is invalid") from None
         entries = value.get("tool_exchange") if type(value) is dict else None
-        if (type(value) is not dict or set(value) != {"tool_exchange"}
-                or type(entries) is not list or len(entries) != self.entry_count
-                or any(type(item) is not dict or item.get("model_call_id") != self.model_call_id
-                       for item in entries)):
+        if (
+            type(value) is not dict
+            or set(value) != {"tool_exchange"}
+            or type(entries) is not list
+            or len(entries) != self.entry_count
+            or any(
+                type(item) is not dict or item.get("model_call_id") != self.model_call_id
+                for item in entries
+            )
+        ):
             raise ContextBudgetError("tool source content correlation changed")
 
 
@@ -238,13 +299,22 @@ class ContextToolSourcesCommand:
     sources: tuple[ContextToolSourceContent, ...]
 
     def __post_init__(self):
-        if type(self.principal) is not PrincipalScope or any(
-            type(value) is not str or not value for value in (
-                self.conversation_id, self.run_id, self.turn_id, self.disclosure_move_id,
-                self.disclosure_invocation_id, self.disclosure_started_event_id,
+        if (
+            type(self.principal) is not PrincipalScope
+            or any(
+                type(value) is not str or not value
+                for value in (
+                    self.conversation_id,
+                    self.run_id,
+                    self.turn_id,
+                    self.disclosure_move_id,
+                    self.disclosure_invocation_id,
+                    self.disclosure_started_event_id,
+                )
             )
-        ) or type(self.sources) is not tuple or not self.sources or any(
-            type(value) is not ContextToolSourceContent for value in self.sources
+            or type(self.sources) is not tuple
+            or not self.sources
+            or any(type(value) is not ContextToolSourceContent for value in self.sources)
         ):
             raise ContextBudgetError("tool source command is invalid")
         self.principal.__post_init__()
@@ -280,12 +350,22 @@ class TurnAnswerInputs:
 class ContextStorageSession(Protocol):
     """Context facts and fixed commands in their caller-owned transaction."""
 
-    def read_turn_answer_inputs(self, conversation_id: str, turn_id: str, terminal_id: str, invocation_id: str):
+    def read_turn_answer_inputs(
+        self, conversation_id: str, turn_id: str, terminal_id: str, invocation_id: str
+    ):
         """Read the turn's selected context and the model's durable use of it together."""
         return NotImplemented
 
-    def read_answer_with_dispatch(self, conversation_id, turn_id, terminal_id, invocation_id,
-                                  registry, dispatch_scope, dispatch_key):
+    def read_answer_with_dispatch(
+        self,
+        conversation_id,
+        turn_id,
+        terminal_id,
+        invocation_id,
+        registry,
+        dispatch_scope,
+        dispatch_key,
+    ):
         """Read the published dispatch receipt and the selected model input in the answer writer."""
         return NotImplemented
 
@@ -293,22 +373,45 @@ class ContextStorageSession(Protocol):
         """Read the model input link, its sources and Context lifecycle together when supported."""
         return NotImplemented
 
-    def read_answer_publication(self, conversation_id, turn_id, terminal_id, locator,
-                                registry, dispatch_scope, dispatch_key):
+    def read_answer_publication(
+        self, conversation_id, turn_id, terminal_id, locator, registry, dispatch_scope, dispatch_key
+    ):
         """Acquire the exact Run ancestry, selected input and dispatch receipt in one snapshot."""
         return NotImplemented
 
-    def read_answer_history(self, conversation_id, turn_id, terminal_id, locator, registry, dispatch_scope,
-                            dispatch_key, *, turn_ids, graph):
+    def read_answer_history(
+        self,
+        conversation_id,
+        turn_id,
+        terminal_id,
+        locator,
+        registry,
+        dispatch_scope,
+        dispatch_key,
+        *,
+        turn_ids,
+        graph,
+    ):
         """Read the named prior turns beside their actual dispatch, generation and graph evidence."""
         return NotImplemented
 
-    def read_owned_context_status(self, principal: PrincipalScope, conversation_id: str, operation_id: str):
+    def read_owned_context_status(
+        self, principal: PrincipalScope, conversation_id: str, operation_id: str
+    ):
         """Return the operation's private, ordered status events in this snapshot, if supported."""
         return NotImplemented
 
-    def read_model_settlement_inputs(self, principal, conversation_id, operation_id, terminal_id,
-                                     invocation_id, generation_id, *, scope):
+    def read_model_settlement_inputs(
+        self,
+        principal,
+        conversation_id,
+        operation_id,
+        terminal_id,
+        invocation_id,
+        generation_id,
+        *,
+        scope,
+    ):
         """Acquire private operation ownership, the model terminal, publication and existing use in this writer."""
         return NotImplemented
 
@@ -321,7 +424,10 @@ class ContextStorageSession(Protocol):
         return NotImplemented
 
     def context_currentness_facts(
-        self, request: ContextCurrentnessRequest, *, scope: TransactionScope,
+        self,
+        request: ContextCurrentnessRequest,
+        *,
+        scope: TransactionScope,
     ) -> ContextCurrentnessFacts:
         """Read raw Context facts in this serialized writer, without another lease."""
         ...
@@ -334,7 +440,9 @@ class ContextStorageSession(Protocol):
         """
         ...
 
-    def prepare_context_publication(self, request: ContextPublicationRequest, *, scope: TransactionScope) -> None:
+    def prepare_context_publication(
+        self, request: ContextPublicationRequest, *, scope: TransactionScope
+    ) -> None:
         """Acquire canonical ownership/status in this pristine admitted writer.
 
         Source callbacks follow this acquisition; any mutation invalidates it.
@@ -342,7 +450,9 @@ class ContextStorageSession(Protocol):
         """
         ...
 
-    def apply_context_publication(self, command: ContextPublicationCommand, *, scope: TransactionScope):
+    def apply_context_publication(
+        self, command: ContextPublicationCommand, *, scope: TransactionScope
+    ):
         """Consume the original acquisition and apply the fixed graph atomically.
 
         Return generation ID, summary IDs and terminal progress, provisional
@@ -351,9 +461,11 @@ class ContextStorageSession(Protocol):
         """
         ...
 
-
     def apply_context_tool_sources(
-        self, command: ContextToolSourcesCommand, *, scope: TransactionScope,
+        self,
+        command: ContextToolSourcesCommand,
+        *,
+        scope: TransactionScope,
     ) -> tuple[tuple[str, str], ...]:
         """Persist new settled sources in input order under the original writer.
 

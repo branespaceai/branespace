@@ -82,21 +82,29 @@ class BoundStructuredInferenceTests(unittest.TestCase):
             with self.subTest(revoked=revoked), tempfile.TemporaryDirectory() as directory:
                 fixture, runtime = _structured_fixture(self, Path(directory))
                 called = []
-                runtime = _runtime_with_model_handler(runtime, lambda _, called=called: called.append(True))
+                runtime = _runtime_with_model_handler(
+                    runtime, lambda _, called=called: called.append(True)
+                )
                 transaction = bound.model_invocation_events._model_fact_transaction
                 writer_sessions, readers = [], []
 
                 @contextmanager
-                def claim(current, transaction=transaction, writer_sessions=writer_sessions,
-                          revoked=revoked, fixture=fixture):
+                def claim(
+                    current,
+                    transaction=transaction,
+                    writer_sessions=writer_sessions,
+                    revoked=revoked,
+                    fixture=fixture,
+                ):
                     with transaction(current) as values:
                         writer_sessions.append(values[0])
                         yield values
                     if revoked:
                         _revoke(fixture)
 
-                def parent(session, readers=readers, writer_sessions=writer_sessions,
-                           revoked=revoked):
+                def parent(
+                    session, readers=readers, writer_sessions=writer_sessions, revoked=revoked
+                ):
                     session.require_coherent_read()
                     readers.append(session)
                     self.assertEqual(len(writer_sessions), 1)
@@ -109,7 +117,9 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                     patch.object(bound.model_invocation_events, "_model_fact_transaction", claim),
                 ):
                     result = _invoke(fixture, pre_provider_read_revalidation=parent)
-                self.assertEqual(result.invocation_state, "authority_denied" if revoked else "unavailable")
+                self.assertEqual(
+                    result.invocation_state, "authority_denied" if revoked else "unavailable"
+                )
                 self.assertEqual(len(readers), 1)
                 self.assertEqual(called, [])
                 self.assertEqual(len(_model_events(fixture)), 1)
@@ -390,7 +400,9 @@ class BoundStructuredInferenceTests(unittest.TestCase):
             @contextmanager
             def owned(current):
                 with (
-                    patch.object(type(provider), "session", side_effect=AssertionError("raw helper")),
+                    patch.object(
+                        type(provider), "session", side_effect=AssertionError("raw helper")
+                    ),
                     original(current) as values,
                 ):
                     scopes.append(values[1])
@@ -399,7 +411,9 @@ class BoundStructuredInferenceTests(unittest.TestCase):
             with (
                 patch.object(bound, "load_plugin_runtime_providers", return_value=runtime),
                 patch.object(bound.model_invocation_events, "_model_fact_transaction", owned),
-                patch.object(fallback, "_capture_prior_in_history", wraps=fallback._capture_prior_in_history) as prior,
+                patch.object(
+                    fallback, "_capture_prior_in_history", wraps=fallback._capture_prior_in_history
+                ) as prior,
             ):
                 result = _invoke(fixture)
             prior.assert_not_called()
@@ -427,8 +441,11 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                 request = build(**kwargs)
                 session, scope = active[-1]
                 session.events.append_in_current_transaction(
-                    scope=scope, event_type="fixture.validator.mutation", actor_id=None,
-                    source="fixture", payload={},
+                    scope=scope,
+                    event_type="fixture.validator.mutation",
+                    actor_id=None,
+                    source="fixture",
+                    payload={},
                 )
                 return request
 
@@ -441,13 +458,21 @@ class BoundStructuredInferenceTests(unittest.TestCase):
             self.assertEqual(result.invocation_state, "unavailable")
             handler.assert_not_called()
             self.assertEqual(len(_model_events(fixture)), 0)
-            with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
-                self.assertEqual(session.events.list_events_by_type(
-                    event_types=("fixture.validator.mutation",),
-                ), ())
+            with (
+                provider.phase_session(readonly=True) as owner,
+                owner.admitted_read() as (session, _),
+            ):
+                self.assertEqual(
+                    session.events.list_events_by_type(
+                        event_types=("fixture.validator.mutation",),
+                    ),
+                    (),
+                )
 
     def test_actual_commit_or_cleanup_loss_withholds_claim_or_response_without_replay(self):
-        for target, fault in ((stage, fault) for stage in (1, 2) for fault in ("commit", "cleanup")):
+        for target, fault in (
+            (stage, fault) for stage in (1, 2) for fault in ("commit", "cleanup")
+        ):
             with self.subTest(target=target, fault=fault):
                 self.assert_actual_storage_loss(target, fault)
 
@@ -460,13 +485,18 @@ class BoundStructuredInferenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             fixture, runtime = _structured_fixture(self, Path(directory))
             calls, current = [], [0, False]
+
             def handler(request):
                 calls.append(True)
                 return _complete()
+
             runtime = _runtime_with_model_handler(runtime, handler)
             provider = runtime._publication_metadata.storage_provider
             original = bound.model_invocation_events._model_fact_transaction
-            transaction, phase = DeferredStorageSession.admitted_transaction, type(provider).phase_session
+            transaction, phase = (
+                DeferredStorageSession.admitted_transaction,
+                type(provider).phase_session,
+            )
 
             @contextmanager
             def owned(runtime):
@@ -484,7 +514,9 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                 with transaction(owner, **kwargs) as values:
                     yield values
                 if selected and fault == "commit":
-                    raise TransactionCommitOutcomeUnknownError("controlled commit acknowledgement loss")
+                    raise TransactionCommitOutcomeUnknownError(
+                        "controlled commit acknowledgement loss"
+                    )
 
             @contextmanager
             def lost_cleanup(selected_provider, **kwargs):
@@ -505,7 +537,6 @@ class BoundStructuredInferenceTests(unittest.TestCase):
             self.assertIsNone(result.response)
             self.assertEqual(len(calls), target - 1)
             self.assertEqual(len(_model_events(fixture)), target)
-
 
     def test_provider_and_terminal_uncertainty_never_retries_or_returns_a_result(self):
         with tempfile.TemporaryDirectory() as directory:

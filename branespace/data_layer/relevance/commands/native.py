@@ -17,13 +17,19 @@ def settle_checkpoint(session, command, facts, *, dialect):
     record, operation = command.record, command.operation
     extra = {} if dialect in ("sqlite", "postgresql") else {"transactions": session.transactions}
     return operations.advance_checkpoint(
-        session._connection, current=facts.durable, _observed_job=facts.job,
+        session._connection,
+        current=facts.durable,
+        _observed_job=facts.job,
         expected_acquisition_generation=record.acquisition_generation,
         expected_checkpoint_revision=record.checkpoint.revision,
         expected_target_revision=record.checkpoint.target_revision,
-        operation_id=operation.operation_id, operation_kind=operation.operation_kind,
+        operation_id=operation.operation_id,
+        operation_kind=operation.operation_kind,
         batch_digest=operation.batch_digest,
-        indexed_through_revision=command.indexed_through_revision, coverage=command.coverage,
+        indexed_through_revision=command.indexed_through_revision,
+        coverage=command.coverage,
         ranking_descriptor=record.ranking_descriptor,
-        provider_receipt_digest=command.provider_receipt_digest, now=command.now, **extra,
+        provider_receipt_digest=command.provider_receipt_digest,
+        now=command.now,
+        **extra,
     )

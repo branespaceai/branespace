@@ -44,14 +44,35 @@ def start(directory):
     _write(directory / "container.env", "ORACLE_PWD=" + password + "\n")
     image = _docker("image", "inspect", _IMAGE, "--format", "{{.Id}}")
     _write(directory / "launch.json", json.dumps(dict(nonce=nonce, image_id=image, port=port)))
-    container = _docker("create", "--pull=never",
-        "--name", "brane-prompt-tests-" + nonce[:12],
-        "--label", _LABEL + "=" + nonce,
-        "--publish", f"127.0.0.1:{port}:1521",
-        "--memory", "4g", "--cpus", "2", "--shm-size", "1g",
-        "--pids-limit", "1024", "--env-file", str(directory / "container.env"), image)
-    metadata = dict(schema_version=1, container_id=container, nonce=nonce,
-                    image_id=image, port=port, service_name="FREEPDB1")
+    container = _docker(
+        "create",
+        "--pull=never",
+        "--name",
+        "brane-prompt-tests-" + nonce[:12],
+        "--label",
+        _LABEL + "=" + nonce,
+        "--publish",
+        f"127.0.0.1:{port}:1521",
+        "--memory",
+        "4g",
+        "--cpus",
+        "2",
+        "--shm-size",
+        "1g",
+        "--pids-limit",
+        "1024",
+        "--env-file",
+        str(directory / "container.env"),
+        image,
+    )
+    metadata = dict(
+        schema_version=1,
+        container_id=container,
+        nonce=nonce,
+        image_id=image,
+        port=port,
+        service_name="FREEPDB1",
+    )
     _write(directory / "container.json", json.dumps(metadata, indent=2) + "\n")
     (directory / "container.env").unlink()
     _docker("start", container)
@@ -62,28 +83,39 @@ def inspect_owned(directory):
     directory = Path(directory).resolve()
     metadata = json.loads((directory / "container.json").read_text())
     # Select only non-secret fields, never the container environment.
-    shape = '{"id":{{json .Id}},"name":{{json .Name}},"image":{{json .Image}},"labels":{{json .Config.Labels}},' \
-        '"ports":{{json .HostConfig.PortBindings}},"mounts":{{json .Mounts}},' \
-        '"running":{{json .State.Running}},"health":' \
+    shape = (
+        '{"id":{{json .Id}},"name":{{json .Name}},"image":{{json .Image}},"labels":{{json .Config.Labels}},'
+        '"ports":{{json .HostConfig.PortBindings}},"mounts":{{json .Mounts}},'
+        '"running":{{json .State.Running}},"health":'
         '{{if .State.Health}}{{json .State.Health.Status}}{{else}}"none"{{end}}}'
+    )
     actual = json.loads(_docker("inspect", metadata["container_id"], "--format", shape))
     require_owned(metadata, actual)
     if actual["running"] and actual["health"] == "healthy":
         ready = directory / "ready.json"
         if not ready.exists():
             _write(ready, json.dumps({"port": metadata["port"], "service_name": "FREEPDB1"}))
-    return dict(container_id=actual["id"], container_name=actual["name"].removeprefix("/"), port=metadata["port"],
-                running=actual["running"], health=actual["health"])
+    return dict(
+        container_id=actual["id"],
+        container_name=actual["name"].removeprefix("/"),
+        port=metadata["port"],
+        running=actual["running"],
+        health=actual["health"],
+    )
 
 
 def require_owned(metadata, actual):
-    if (metadata.get("schema_version") != 1 or actual["id"] != metadata["container_id"]
-            or actual["name"] != "/brane-prompt-tests-" + metadata["nonce"][:12]
-            or actual["image"] != metadata["image_id"]
-            or actual["labels"].get(_LABEL) != metadata["nonce"]
-            or actual["ports"] != {"1521/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(metadata["port"])}]}
-            or any(mount.get("Type") == "bind" for mount in actual["mounts"])
-            or metadata["port"] == 1521):
+    if (
+        metadata.get("schema_version") != 1
+        or actual["id"] != metadata["container_id"]
+        or actual["name"] != "/brane-prompt-tests-" + metadata["nonce"][:12]
+        or actual["image"] != metadata["image_id"]
+        or actual["labels"].get(_LABEL) != metadata["nonce"]
+        or actual["ports"]
+        != {"1521/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(metadata["port"])}]}
+        or any(mount.get("Type") == "bind" for mount in actual["mounts"])
+        or metadata["port"] == 1521
+    ):
         raise RuntimeError("Oracle target is not this isolated disposable test container.")
 
 
@@ -91,8 +123,11 @@ def test_environment(directory):
     status = inspect_owned(directory)
     if not status["running"] or status["health"] != "healthy":
         raise RuntimeError("Disposable Oracle is not healthy yet.")
-    environment = {key: value for key, value in os.environ.items()
-                   if not key.startswith("BRANESPACE_TEST_ORACLE_")}
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("BRANESPACE_TEST_ORACLE_")
+    }
     environment["BRANESPACE_TEST_ORACLE_FIXTURE"] = str(Path(directory).resolve())
     return environment
 
@@ -121,8 +156,12 @@ class NetworkRoundTrips:
         status = inspect_owned(self.directory)
         credentials = json.loads((self.directory / "credentials.json").read_text())
         self._connection = oracledb.connect(
-            user=credentials["user"], password=credentials["password"], host="127.0.0.1",
-            port=status["port"], service_name="FREEPDB1", mode=oracledb.AUTH_MODE_SYSDBA,
+            user=credentials["user"],
+            password=credentials["password"],
+            host="127.0.0.1",
+            port=status["port"],
+            service_name="FREEPDB1",
+            mode=oracledb.AUTH_MODE_SYSDBA,
         )
         self._connection.call_timeout = 5000
         self._cursor = self._connection.cursor()
@@ -151,12 +190,16 @@ class NetworkRoundTrips:
     def report(self):
         if self._before is None or self._after is None:
             raise RuntimeError("Native network counters require both endpoints.")
-        total, observer = (after - before for before, after in zip(
-            self._before, self._after, strict=True))
+        total, observer = (
+            after - before for before, after in zip(self._before, self._after, strict=True)
+        )
         if min(total, observer, total - observer) < 0:
             raise RuntimeError("Native network counters changed their lifetime.")
-        return dict(round_trips_upper_bound=total - observer, observer_round_trips=observer,
-                    scope="isolated Oracle container clients; may include Docker health probes")
+        return dict(
+            round_trips_upper_bound=total - observer,
+            observer_round_trips=observer,
+            scope="isolated Oracle container clients; may include Docker health probes",
+        )
 
 
 def run_tests(directory, names):
@@ -165,7 +208,8 @@ def run_tests(directory, names):
     try:
         return subprocess.run(
             [sys.executable, "-m", "unittest", "-v", *names],
-            env=environment, timeout=5400,
+            env=environment,
+            timeout=5400,
         ).returncode
     except subprocess.TimeoutExpired:
         raise RuntimeError("Disposable Oracle tests exceeded their 90-minute bound.") from None
@@ -182,10 +226,21 @@ def main():
     args = parser.parse_args()
     if args.action in {"seed", "matrix"}:
         from .oracle_homes import build, measure_matrix
-        if args.root is None or args.sqlite_root is None or args.action == "matrix" and args.output is None:
-            parser.error("Native matrix requires its owned root, SQLite reference and output directory.")
-        result = (build(args.root, args.directory, args.sqlite_root) if args.action == "seed" else
-                  measure_matrix(args.root, args.directory, args.sqlite_root, args.output))
+
+        if (
+            args.root is None
+            or args.sqlite_root is None
+            or args.action == "matrix"
+            and args.output is None
+        ):
+            parser.error(
+                "Native matrix requires its owned root, SQLite reference and output directory."
+            )
+        result = (
+            build(args.root, args.directory, args.sqlite_root)
+            if args.action == "seed"
+            else measure_matrix(args.root, args.directory, args.sqlite_root, args.output)
+        )
         print(json.dumps(result, indent=2))
         raise SystemExit(1 if result.get("failures") else 0)
     if args.action == "test":

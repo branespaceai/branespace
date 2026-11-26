@@ -69,7 +69,9 @@ class AdapterVisitCheckpointTests(unittest.TestCase):
                     read = Mock(return_value=("canonical", self.version))
                     before = self.witness.call_count
                     for _ in range(50):
-                        self.assertEqual(phase._read_records.read("same", read), ("canonical", self.version))
+                        self.assertEqual(
+                            phase._read_records.read("same", read), ("canonical", self.version)
+                        )
                         phase.require_read_unchanged(phase.scope, initial)
                         self.assertEqual(phase.clock_segment(), epoch)
                     self.assertEqual(self.witness.call_count, before)
@@ -93,7 +95,11 @@ class AdapterVisitCheckpointTests(unittest.TestCase):
         from branespace.data_layer.transactions.observations import prompt_domain_command
 
         for failed in (False, True):
-            with self.subTest(failed=failed), self.assertRaises(TransactionScopeError), self.phase():
+            with (
+                self.subTest(failed=failed),
+                self.assertRaises(TransactionScopeError),
+                self.phase(),
+            ):
                 phase = self.transactions._storage_phase
                 read = Mock(side_effect=lambda: self.version)
                 phase._read_records.read("fact", read)
@@ -117,9 +123,12 @@ class AdapterVisitCheckpointTests(unittest.TestCase):
 
         transactions = object.__new__(SQLiteUnitOfWork)
         transactions._phase_guard = object()
-        phase = SimpleNamespace(session=SimpleNamespace(transactions=transactions),
-            _record_checkpoint=(1, "owner"), _read_records=Mock(),
-            _observe=Mock(side_effect=OSError("lost local custody")))
+        phase = SimpleNamespace(
+            session=SimpleNamespace(transactions=transactions),
+            _record_checkpoint=(1, "owner"),
+            _read_records=Mock(),
+            _observe=Mock(side_effect=OSError("lost local custody")),
+        )
         with self.assertRaises(OSError):
             refresh_local_checkpoint(phase)
         self.assertIsNone(phase._record_checkpoint)
@@ -143,13 +152,22 @@ class AdapterVisitCheckpointTests(unittest.TestCase):
         owner = Owner()
         native = owner.observations = TransactionObservations(owner._observation_witness)
         borrowed = TransactionObservations(lambda: "closed native segment")
-        phase = SimpleNamespace(session=SimpleNamespace(transactions=owner), scope=object(),
-            _repository_write_depth=0, _read_records=borrowed, _fixed_graph_records=None)
+        phase = SimpleNamespace(
+            session=SimpleNamespace(transactions=owner),
+            scope=object(),
+            _repository_write_depth=0,
+            _read_records=borrowed,
+            _fixed_graph_records=None,
+        )
         owner._scope = phase.scope
         with (
-            patch("branespace.data_layer.transactions.phase._active_command_owner", return_value=None),
-            patch("branespace.data_layer.transactions.observations.fixed_writer_reads_excluded",
-                  return_value=True) as excluded,
+            patch(
+                "branespace.data_layer.transactions.phase._active_command_owner", return_value=None
+            ),
+            patch(
+                "branespace.data_layer.transactions.observations.fixed_writer_reads_excluded",
+                return_value=True,
+            ) as excluded,
         ):
             self.assertIs(phase_record_observations(phase), native)
             self.assertEqual(native.read("row", lambda: "before"), "before")
@@ -188,18 +206,30 @@ class AdapterVisitCheckpointTests(unittest.TestCase):
             with self.subTest(substitute=substitute), self.phase():
                 phase = self.transactions._storage_phase
                 tracked = object.__new__(_PromptWriteInterval)
-                tracked.session, tracked.transactions, tracked.scope = self.session, self.transactions, self.scope
+                tracked.session, tracked.transactions, tracked.scope = (
+                    self.session,
+                    self.transactions,
+                    self.scope,
+                )
                 tracked.dialect, tracked.depth, tracked.safe = "oracle", 0, True
                 tracked.entry_pending = False
-                tracked.preserved, tracked.fragments, tracked.last = frozenset({"authorization"}), [], self.version
-                self.transactions._prompt_write_interval = tracked
-                self.transactions.accept_phase_owned_writes = (
-                    lambda scope, phase=phase: phase.accept_owned_writes(scope)
+                tracked.preserved, tracked.fragments, tracked.last = (
+                    frozenset({"authorization"}),
+                    [],
+                    self.version,
                 )
-                store = SimpleNamespace(_transactions=self.transactions, _connection=self.session._connection)
+                self.transactions._prompt_write_interval = tracked
+                self.transactions.accept_phase_owned_writes = lambda scope, phase=phase: (
+                    phase.accept_owned_writes(scope)
+                )
+                store = SimpleNamespace(
+                    _transactions=self.transactions, _connection=self.session._connection
+                )
                 original = self.witness.call_count
                 with (
-                    patch.object(tracked, "enter", wraps=tracked.enter) if substitute else nullcontext(),
+                    patch.object(tracked, "enter", wraps=tracked.enter)
+                    if substitute
+                    else nullcontext(),
                     repository_write(store, self.scope, prompt_unchanged=("authorization",)),
                 ):
                     self.version += 1
@@ -218,13 +248,19 @@ class AdapterVisitCheckpointTests(unittest.TestCase):
         with self.assertRaises(TransactionScopeError), self.phase():
             phase = self.transactions._storage_phase
             tracked = object.__new__(_PromptWriteInterval)
-            tracked.session, tracked.transactions, tracked.scope = self.session, self.transactions, self.scope
+            tracked.session, tracked.transactions, tracked.scope = (
+                self.session,
+                self.transactions,
+                self.scope,
+            )
             tracked.dialect, tracked.depth, tracked.safe = "oracle", 0, True
             tracked.entry_pending = False
             tracked.preserved, tracked.fragments, tracked.last = frozenset(), [], self.version
             self.transactions._prompt_write_interval = tracked
             before = phase._accepted
-            store = SimpleNamespace(_transactions=self.transactions, _connection=self.session._connection)
+            store = SimpleNamespace(
+                _transactions=self.transactions, _connection=self.session._connection
+            )
             with self.assertRaises(ValueError), repository_write(store, self.scope):
                 self.version += 1
                 raise ValueError("failed owned fragment")
@@ -236,9 +272,15 @@ class AdapterVisitCheckpointTests(unittest.TestCase):
         with self.phase():
             phase = self.transactions._storage_phase
             checkpoint = phase.read_checkpoint(self.scope)
-            for owner, attribute in ((self.transactions, "_connection"), (self.transactions, "_scope"),
-                                     (self.session, "transactions")):
-                with patch.object(owner, attribute, object()), self.assertRaises(TransactionScopeError):
+            for owner, attribute in (
+                (self.transactions, "_connection"),
+                (self.transactions, "_scope"),
+                (self.session, "transactions"),
+            ):
+                with (
+                    patch.object(owner, attribute, object()),
+                    self.assertRaises(TransactionScopeError),
+                ):
                     phase.require_read_unchanged(self.scope, checkpoint)
             with (
                 patch.object(phase, "_observe", side_effect=OSError("lost native owner")),
@@ -255,18 +297,28 @@ class OracleVisitContextWitnessTests(unittest.TestCase):
     def setUp(self):
         from unittest.mock import MagicMock
 
-        self.values = dict(identity="native-tx", step=1, principal="RUNTIME", namespace="CORE",
-                           current_user="RUNTIME", roles=0)
+        self.values = dict(
+            identity="native-tx",
+            step=1,
+            principal="RUNTIME",
+            namespace="CORE",
+            current_user="RUNTIME",
+            roles=0,
+        )
         self.cursor = MagicMock()
         self.cursor.__enter__.return_value = self.cursor
-        self.cursor.var.side_effect = lambda *_args, **_options: SimpleNamespace(getvalue=lambda: None)
+        self.cursor.var.side_effect = lambda *_args, **_options: SimpleNamespace(
+            getvalue=lambda: None
+        )
 
         def execute(_sql, bindings):
             for name, value in self.values.items():
                 bindings[name].getvalue = lambda value=value: value
+
         self.cursor.execute.side_effect = execute
-        self.connection = SimpleNamespace(cursor=lambda: self.cursor, autocommit=False,
-                                          transaction_in_progress=True)
+        self.connection = SimpleNamespace(
+            cursor=lambda: self.cursor, autocommit=False, transaction_in_progress=True
+        )
         self.transactions = OracleUnitOfWork(self.connection)
 
     def test_entry_check_is_lent_only_to_the_exact_native_boundary(self):
@@ -276,15 +328,27 @@ class OracleVisitContextWitnessTests(unittest.TestCase):
 
         manager = self.transactions
         manager._reading, manager._read_token = True, (object(), ("native-tx", 1))
-        self.assertIs(manager._phase_entry_witness(manager.read_snapshot, None), manager._read_token[0])
-        self.assertIs(manager._phase_entry_witness(lambda: manager.read_snapshot(), None), NotImplemented)
+        self.assertIs(
+            manager._phase_entry_witness(manager.read_snapshot, None), manager._read_token[0]
+        )
+        self.assertIs(
+            manager._phase_entry_witness(lambda: manager.read_snapshot(), None), NotImplemented
+        )
         manager._reading, manager._scope = False, _OracleScope(manager)
         manager._scope.native_transaction_id, manager._admission_step = "native-tx", 1
-        self.assertEqual(manager._phase_entry_witness(manager.transaction, manager._scope), ("native-tx", 1))
-        self.assertEqual(manager._phase_entry_witness(
-            partial(manager.transaction, defer_unstarted=True), manager._scope), ("native-tx", 1))
+        self.assertEqual(
+            manager._phase_entry_witness(manager.transaction, manager._scope), ("native-tx", 1)
+        )
+        self.assertEqual(
+            manager._phase_entry_witness(
+                partial(manager.transaction, defer_unstarted=True), manager._scope
+            ),
+            ("native-tx", 1),
+        )
         with patch.object(manager, "transaction", wraps=manager.transaction):
-            self.assertIs(manager._phase_entry_witness(manager.transaction, manager._scope), NotImplemented)
+            self.assertIs(
+                manager._phase_entry_witness(manager.transaction, manager._scope), NotImplemented
+            )
         self.cursor.execute.assert_not_called()
 
     def test_entry_check_uses_the_protected_clock_lock_witness(self):
@@ -299,9 +363,13 @@ class OracleVisitContextWitnessTests(unittest.TestCase):
         tracked.transactions, tracked.scope, tracked.dialect = manager, manager._scope, "oracle"
         tracked.safe, tracked.depth, tracked.last = True, 0, ("native-tx", 2)
         manager._prompt_write_interval = tracked
-        self.assertEqual(manager._phase_entry_witness(manager.transaction, manager._scope), tracked.last)
+        self.assertEqual(
+            manager._phase_entry_witness(manager.transaction, manager._scope), tracked.last
+        )
         tracked.depth = 1
-        self.assertIs(manager._phase_entry_witness(manager.transaction, manager._scope), NotImplemented)
+        self.assertIs(
+            manager._phase_entry_witness(manager.transaction, manager._scope), NotImplemented
+        )
         self.cursor.execute.assert_not_called()
 
     def test_read_exit_receipt_is_one_use_and_refuses_a_replaced_owner(self):
@@ -312,15 +380,23 @@ class OracleVisitContextWitnessTests(unittest.TestCase):
             manager._reading, manager._read_thread = True, get_ident()
             manager._read_token = object(), ("native-tx", 1)
             session = SimpleNamespace(transactions=manager, _connection=self.connection)
-            phase = StorageObservationPhase(session=session, scope=None, observation=None,
-                observe=lambda: manager._read_token[0], active=lambda: True)
+            phase = StorageObservationPhase(
+                session=session,
+                scope=None,
+                observation=None,
+                observe=lambda: manager._read_token[0],
+                active=lambda: True,
+            )
             manager._storage_phase = phase
             phase.finish()
             manager._seal_phase_read_exit(phase)
             phase.close()
             manager._storage_phase = None
             if replace_owner:
-                with patch.object(manager, "_connection", object()), self.assertRaises(TransactionScopeError):
+                with (
+                    patch.object(manager, "_connection", object()),
+                    self.assertRaises(TransactionScopeError),
+                ):
                     manager._consume_phase_read_exit()
             else:
                 self.assertTrue(manager._consume_phase_read_exit())
@@ -328,7 +404,11 @@ class OracleVisitContextWitnessTests(unittest.TestCase):
         self.cursor.execute.assert_not_called()
 
     def test_writer_witness_rejects_current_schema_user_or_role_drift(self):
-        for field, value in (("namespace", "OTHER"), ("principal", "OTHER"), ("current_user", "OTHER")):
+        for field, value in (
+            ("namespace", "OTHER"),
+            ("principal", "OTHER"),
+            ("current_user", "OTHER"),
+        ):
             with self.subTest(field=field):
                 self.transactions._visit_native_context = None
                 original = self.values[field]
@@ -338,15 +418,19 @@ class OracleVisitContextWitnessTests(unittest.TestCase):
                 self.values[field] = original
         self.transactions._visit_native_context = None
         self.values["roles"] = 1
-        with patch("branespace.data_layer.oracle.transactions.unit_of_work.rows",
-                   side_effect=[({"role": "ONE"},), ({"role": "TWO"},)]):
+        with patch(
+            "branespace.data_layer.oracle.transactions.unit_of_work.rows",
+            side_effect=[({"role": "ONE"},), ({"role": "TWO"},)],
+        ):
             self.assertEqual(self.transactions._native_witness(), ("native-tx", 1))
             self.assertIsNone(self.transactions._native_witness())
 
     def test_read_witness_proves_existing_maintenance_locks(self):
         self.transactions._read_exclusion = (11, 12)
-        self.assertEqual(self.transactions._native_witness(),
-                         ("native-tx", 1, ("RUNTIME", "CORE", "RUNTIME", ())))
+        self.assertEqual(
+            self.transactions._native_witness(),
+            ("native-tx", 1, ("RUNTIME", "CORE", "RUNTIME", ())),
+        )
         statement, bindings = self.cursor.execute.call_args.args
         self.assertIn("DBMS_LOCK.CONVERT", statement)
         self.assertEqual((bindings["schema_lock"], bindings["barrier_lock"]), (11, 12))
@@ -355,9 +439,14 @@ class OracleVisitContextWitnessTests(unittest.TestCase):
         self.connection._lease = lease = object()
         state = dict(active=True, thread=get_ident(), lease=lease, keys=(21, 22))
         self.transactions._structural_profile_owner = SimpleNamespace(
-            _lifecycle_profile=True, _preparation={lease: state},
-            destination=SimpleNamespace(user="RUNTIME", namespace="CORE"))
-        with patch("branespace.data_layer.oracle.transactions.unit_of_work.LeaseConnection", SimpleNamespace):
+            _lifecycle_profile=True,
+            _preparation={lease: state},
+            destination=SimpleNamespace(user="RUNTIME", namespace="CORE"),
+        )
+        with patch(
+            "branespace.data_layer.oracle.transactions.unit_of_work.LeaseConnection",
+            SimpleNamespace,
+        ):
             self.assertEqual(self.transactions._native_witness(), ("native-tx", 1))
             statement, bindings = self.cursor.execute.call_args.args
             self.assertIn("DBMS_LOCK.CONVERT", statement)
@@ -466,12 +555,19 @@ class OracleClosedReadLifetimeTests(unittest.TestCase):
 
 class SourceReadLifetimeTests(unittest.TestCase):
     def test_restricted_owners_never_expose_the_generic_writer(self):
-        for restriction in ("restrict_to_oauth_resource", "restrict_to_oauth_refresh",
-                            "restrict_to_oauth_source_reads"):
+        for restriction in (
+            "restrict_to_oauth_resource",
+            "restrict_to_oauth_refresh",
+            "restrict_to_oauth_source_reads",
+        ):
             session = Mock()
             owner = DeferredStorageSession(session)
             getattr(owner, restriction)()
-            with self.subTest(restriction=restriction), self.assertRaises(TransactionScopeError), owner.transaction():
+            with (
+                self.subTest(restriction=restriction),
+                self.assertRaises(TransactionScopeError),
+                owner.transaction(),
+            ):
                 self.fail("restricted owner exposed its native session")
             self.assertEqual(session.mock_calls, [])
 
@@ -480,8 +576,12 @@ class SourceReadLifetimeTests(unittest.TestCase):
         owner = DeferredStorageSession(session)
         owner.restrict_to_oauth_resource()
         self.assertTrue(owner._resource_only)
-        for factory in (owner.transaction, owner.admitted_read, owner.admitted_transaction,
-                lambda: owner.observation_phase(Mock(), Mock())):
+        for factory in (
+            owner.transaction,
+            owner.admitted_read,
+            owner.admitted_transaction,
+            lambda: owner.observation_phase(Mock(), Mock()),
+        ):
             with self.assertRaises(TransactionScopeError), factory():
                 self.fail("resource writer exposed its native session")
         for action in (
@@ -569,7 +669,9 @@ class LogicalRefreshOwnerTests(unittest.TestCase):
         history = CoreHistoryAdmission(identity, identity.history_id)
         native = Mock()
         provider = SQLiteConversationStorageProvider(
-            Path("unopened.sqlite3"), expected_identity=identity, connection_owner=native,
+            Path("unopened.sqlite3"),
+            expected_identity=identity,
+            connection_owner=native,
         )
         selected = pinned_provider(provider, history)
         self.assertIs(selected.connection_owner, native)
@@ -707,8 +809,10 @@ class LogicalRefreshOwnerTests(unittest.TestCase):
             AuthorizationCeremonyUnavailable,
         )
 
-        for writer, expected in ((False, AuthorizationCeremonyUnavailable),
-                                 (True, TransactionOutcomeUnknownError)):
+        for writer, expected in (
+            (False, AuthorizationCeremonyUnavailable),
+            (True, TransactionOutcomeUnknownError),
+        ):
             owner, opened, active = self.owner()
             factory = owner._factory
 
@@ -720,11 +824,17 @@ class LogicalRefreshOwnerTests(unittest.TestCase):
                 session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
 
             owner._factory = unconfirmed
-            method = ("execute_oauth_refresh_transition" if writer else "read_oauth_refresh_current")
+            method = "execute_oauth_refresh_transition" if writer else "read_oauth_refresh_current"
             values = {"environment": None, "confirm": None} if writer else {}
-            with self.subTest(writer=writer), patch.object(
-                DeferredStorageSession, method, return_value=object(),
-            ) as operation, self.assertRaises(expected):
+            with (
+                self.subTest(writer=writer),
+                patch.object(
+                    DeferredStorageSession,
+                    method,
+                    return_value=object(),
+                ) as operation,
+                self.assertRaises(expected),
+            ):
                 getattr(owner, method)(object(), **values)
             self.assertEqual(active, [])
             self.assertEqual(len(opened), 1)
@@ -752,13 +862,18 @@ class OracleClosedConfirmationTests(unittest.TestCase):
     def test_current_observation_requires_cleanup_receipt_after_native_exit(self):
         from importlib import import_module
 
-        module = import_module(f"branespace.data_layer.{self.dialect}.extensions.preparation_changes")
+        module = import_module(
+            f"branespace.data_layer.{self.dialect}.extensions.preparation_changes"
+        )
         target, name = (
-            (self.owner._connections, "borrow") if self.dialect == "sqlserver"
-            else (module, "runtime_session") if self.dialect == "mysql"
+            (self.owner._connections, "borrow")
+            if self.dialect == "sqlserver"
+            else (module, "runtime_session")
+            if self.dialect == "mysql"
             else (module, "open_connection")
         )
         for confirmed in (False, True):
+
             @contextmanager
             def transport(*args, cleanup_receipt, confirmed=confirmed, **kwargs):
                 self.assertTrue(kwargs["confirmation"])
@@ -772,7 +887,10 @@ class OracleClosedConfirmationTests(unittest.TestCase):
                     with acquire(require_cleanup=True):
                         pass
                 else:
-                    with self.assertRaises(ProfilePreparationChangesUnavailable), acquire(require_cleanup=True):
+                    with (
+                        self.assertRaises(ProfilePreparationChangesUnavailable),
+                        acquire(require_cleanup=True),
+                    ):
                         pass
             self.assertIsNone(self.owner._connection)
 

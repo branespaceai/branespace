@@ -111,7 +111,10 @@ def _captured_memory_child_requirements(*, memory_plugin_id, recall, observe):
         PreparedMemoryRecallPlan,
     )
 
-    if type(recall) is not PreparedMemoryRecallPlan or type(observe) is not PreparedMemoryObservePlan:
+    if (
+        type(recall) is not PreparedMemoryRecallPlan
+        or type(observe) is not PreparedMemoryObservePlan
+    ):
         raise SequentialMemoryChildAuthorityUnavailable("Memory child plans are unavailable.")
     recall.__post_init__()
     observe.__post_init__()
@@ -119,7 +122,9 @@ def _captured_memory_child_requirements(*, memory_plugin_id, recall, observe):
         raise SequentialMemoryChildAuthorityUnavailable("Memory child plans are unavailable.")
     dependency = observe.participants[0].selection.dependency
     retention = dependency.retention_inference
-    embedding = dependency.document_embedding or recall.participants[0].selection.dependency.query_embedding
+    embedding = (
+        dependency.document_embedding or recall.participants[0].selection.dependency.query_embedding
+    )
     if retention is None or embedding is None:
         return None
     requirements = (_retention_requirement(retention), _embedding_requirement(embedding))
@@ -442,7 +447,8 @@ class _PreparedMemoryChildCurrentness:
                 publication = self.runtime._publication_metadata
                 with (
                     publication.storage_provider.phase_session(
-                        readonly=True, expected_history=publication.history,
+                        readonly=True,
+                        expected_history=publication.history,
                     ) as owner,
                     owner.admitted_read() as (session, _),
                 ):
@@ -452,7 +458,8 @@ class _PreparedMemoryChildCurrentness:
                     raise ValueError
                 return
             if storage_session.preparation_changes.read(
-                cursor=self.cursor, scope=transaction_scope,
+                cursor=self.cursor,
+                scope=transaction_scope,
             ).affects(self.dependencies):
                 raise ValueError
             publications = (
@@ -460,7 +467,9 @@ class _PreparedMemoryChildCurrentness:
                 self.embedding_currentness._route._publication,
             )
             with observe_runtime_publications(
-                publications, storage_session=storage_session, transaction_scope=transaction_scope,
+                publications,
+                storage_session=storage_session,
+                transaction_scope=transaction_scope,
             ) as observation:
                 self._require_routes(authority, observation)
         except Exception:
@@ -471,7 +480,8 @@ class _PreparedMemoryChildCurrentness:
     def _require_routes(self, authority, observation):
         for route in self.routes:
             _revalidate_memory_provider_runtime_currentness(
-                runtime_snapshot=self.runtime, currentness=route,
+                runtime_snapshot=self.runtime,
+                currentness=route,
                 runtime_observation=observation,
             )
         _require_retention_references(

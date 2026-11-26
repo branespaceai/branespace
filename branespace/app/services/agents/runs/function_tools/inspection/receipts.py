@@ -285,7 +285,10 @@ def _require_context(rows):
         ):
             raise ValueError
     require_proposal_order(
-        {move.id: move.sequence for move in sources.values()}, rows.invocations, rows.rejections, rows.app_dispatches
+        {move.id: move.sequence for move in sources.values()},
+        rows.invocations,
+        rows.rejections,
+        rows.app_dispatches,
     )
     return selected
 

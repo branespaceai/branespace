@@ -68,15 +68,26 @@ def _query_fact_owner(provider, history, *, dialect, snapshot=False):
     history = read_history_pin(provider.expected_history, history)
     attribute = {"mysql": "resources", "sqlserver": "connections"}.get(dialect, "connection_owner")
     selected = getattr(provider, attribute)
-    components = (installed_fact_components(dialect) if selected is None else
-        selected.fact_retention.components(dialect, lambda: installed_fact_components(dialect)))
-    phase = (provider.phase_session(readonly=True, expected_history=history) if snapshot
-             else closed_read_phase(provider, expected_history=history))
+    components = (
+        installed_fact_components(dialect)
+        if selected is None
+        else selected.fact_retention.components(dialect, lambda: installed_fact_components(dialect))
+    )
+    phase = (
+        provider.phase_session(readonly=True, expected_history=history)
+        if snapshot
+        else closed_read_phase(provider, expected_history=history)
+    )
     with phase as owner:
         if (
-            type(owner) is not DeferredStorageSession or owner._closed
-            or owner._entered or owner._used or owner._refresh_only or owner._source_only
-            or owner._resource_only or owner._thread != get_ident()
+            type(owner) is not DeferredStorageSession
+            or owner._closed
+            or owner._entered
+            or owner._used
+            or owner._refresh_only
+            or owner._source_only
+            or owner._resource_only
+            or owner._thread != get_ident()
         ):
             raise TransactionScopeError("Query authority requires a fresh native owner.")
         session, proof = owner._session, owner._session._idle_proof
@@ -113,7 +124,8 @@ def _acquire(session, request, components):
     # native observation. No permission verdict or earlier admission is reused.
     scope = getattr(session, "_fact_retention_scope", None)
     if scope is not None and (
-        type(scope) is not FactRetentionScope or not scope.readonly
+        type(scope) is not FactRetentionScope
+        or not scope.readonly
         or scope.namespace.history != request.history
         or scope.namespace.revision != session._expected_revision
         or scope.namespace.schema != components.manifest
@@ -121,15 +133,28 @@ def _acquire(session, request, components):
         raise TransactionScopeError("Query facts changed their retained namespace.")
     identity = None if scope is None else scope.known("identity")
     grant = None if scope is None else scope.known(request.grant)
-    grant_part = components.grants.current_grant_query_parts(request.grant, **(
-        {} if scope is None else {"known_head": (-1, -1) if grant is None else grant.head}
-    ))
-    grant_part = (grant_part[0], [key.replace("SELECT 'operation_grant','1',NULL",
-        "SELECT 'operation_grant' AS record_role,'1' AS record_key,NULL AS record_position")
-        for key in grant_part[1]], *grant_part[2:])
-    identity_part = components.identity_parts(**(
-        {} if scope is None else {"known_revision": -1 if identity is None else identity.head[0]}
-    ))
+    grant_part = components.grants.current_grant_query_parts(
+        request.grant,
+        **({} if scope is None else {"known_head": (-1, -1) if grant is None else grant.head}),
+    )
+    grant_part = (
+        grant_part[0],
+        [
+            key.replace(
+                "SELECT 'operation_grant','1',NULL",
+                "SELECT 'operation_grant' AS record_role,'1' AS record_key,NULL AS record_position",
+            )
+            for key in grant_part[1]
+        ],
+        *grant_part[2:],
+    )
+    identity_part = components.identity_parts(
+        **(
+            {}
+            if scope is None
+            else {"known_revision": -1 if identity is None else identity.head[0]}
+        )
+    )
     parts = (identity_part, grant_part)
     if scope is not None:
         parts = (components.head_parts(identity=True, grant=request.grant), *parts)
@@ -146,28 +171,50 @@ def _acquire(session, request, components):
             raise ValueError("Query authority returned unrequested facts.")
     if scope is None:
         identity = components.identity_decode(tuple(identity_rows))
-        record, revision = components.grants.decode_current_grant_records(tuple(grant_rows), request.grant)
+        record, revision = components.grants.decode_current_grant_records(
+            tuple(grant_rows), request.grant
+        )
     else:
         identity_head, grant_head = decode_heads(heads, identity=True, grant=request.grant)
-        identity = identity_value(scope, identity_head, identity, tuple(identity_rows), components.identity_decode)
-        record, revision = grant_value(scope, request.grant, grant_head, grant, tuple(grant_rows),
-            components.grants.decode_current_grant_records)
-    if identity is None or PrincipalScope(identity.principal_id, identity.private_space_id) != request.principal:
+        identity = identity_value(
+            scope, identity_head, identity, tuple(identity_rows), components.identity_decode
+        )
+        record, revision = grant_value(
+            scope,
+            request.grant,
+            grant_head,
+            grant,
+            tuple(grant_rows),
+            components.grants.decode_current_grant_records,
+        )
+    if (
+        identity is None
+        or PrincipalScope(identity.principal_id, identity.private_space_id) != request.principal
+    ):
         raise TransactionScopeError("Query authority belongs to another private scope.")
     return RelevanceQueryAuthorityFacts(request, observation.cursor, identity, record, revision)
 
 
 def _read_admitted_parts(session, history, components, parts):
     """Compose existing native admission with the concrete reader's raw parts."""
-    rows = admitted_records(components, history=history, parts=parts, maximum_rows=MAX_FACT_ROWS,
-        read=lambda sql, values: components.read(session._connection, sql, values))
+    rows = admitted_records(
+        components,
+        history=history,
+        parts=parts,
+        maximum_rows=MAX_FACT_ROWS,
+        read=lambda sql, values: components.read(session._connection, sql, values),
+    )
     admission = tuple(row for row in rows if row["record_role"].startswith("storage_"))
     records = tuple(row for row in rows if not row["record_role"].startswith("storage_"))
     observation = components.storage_decode(
-        admission, expected_identity=history.identity,
-        expected_revision=session._expected_revision, expected_history=history, cursor=None,
+        admission,
+        expected_identity=history.identity,
+        expected_revision=session._expected_revision,
+        expected_history=history,
+        cursor=None,
     )
     require_physical_schema(session._connection, observation)
-    require_observation(observation, identity=history.identity,
-        revision=session._expected_revision, history=history)
+    require_observation(
+        observation, identity=history.identity, revision=session._expected_revision, history=history
+    )
     return observation, records

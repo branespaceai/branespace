@@ -328,8 +328,11 @@ class ProjectionJournalContract:
         self.save(reserved)
         dispatched = self.dispatch(reserved)
         aborted = replace(
-            dispatched, state=State.ABORTED, revision=2,
-            recovery_request_digest=RECOVERY_DIGEST, response_utf8=RESPONSE,
+            dispatched,
+            state=State.ABORTED,
+            revision=2,
+            recovery_request_digest=RECOVERY_DIGEST,
+            response_utf8=RESPONSE,
         )
         self.assertEqual(self.save(aborted, dispatched), aborted)
         self.assertEqual(self.read(aborted), aborted)
@@ -510,8 +513,14 @@ class ProjectionWriterConfirmationContract:
 
     def writer_reservation(self):
         return ProjectionOperationRecord(
-            self.record.job_id, self.record.inflight_operation, EXECUTE_DIGEST,
-            None, State.RESERVED, False, 0, None,
+            self.record.job_id,
+            self.record.inflight_operation,
+            EXECUTE_DIGEST,
+            None,
+            State.RESERVED,
+            False,
+            0,
+            None,
         )
 
     def test_writer_confirms_one_physical_lease_and_releases_committed_journal(self):
@@ -539,8 +548,9 @@ class ProjectionWriterConfirmationContract:
             # Passive identity observation: do not export a raw handle through
             # native_for_validation(), which would fence native fast paths.
             native = object.__getattribute__(connection, "_native")
-            reads.append((object.__getattribute__(connection, "_lease"),
-                          native, physical(native), cursor))
+            reads.append(
+                (object.__getattribute__(connection, "_lease"), native, physical(native), cursor)
+            )
             return read_method(reader, connection, cursor=cursor, retention=retention)
 
         with (
@@ -548,7 +558,8 @@ class ProjectionWriterConfirmationContract:
             patch.object(CurrentOperationReader, "read", read),
         ):
             with self.provider.projection_operation_session(
-                self.request, expected_history=self.history,
+                self.request,
+                expected_history=self.history,
             ) as (session, scope, current):
                 self.assertEqual(session._expected_history, self.history)
                 self.assertEqual(session._expected_revision, self.provider.expected_revision)
@@ -565,10 +576,13 @@ class ProjectionWriterConfirmationContract:
         self.assertIsNone(reads[1][3])
         self.assertIsNotNone(reads[2][3])
         with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(session.relevance_journal.get(
-                job_id=self.record.job_id,
-                operation_id=self.record.inflight_operation.operation_id,
-            ), journal)
+            self.assertEqual(
+                session.relevance_journal.get(
+                    job_id=self.record.job_id,
+                    operation_id=self.record.inflight_operation.operation_id,
+                ),
+                journal,
+            )
         with self.assertRaises(TransactionScopeError):
             current.read()
         self.assertFalse(current.unchanged())
@@ -585,7 +599,8 @@ class ProjectionWriterConfirmationContract:
         with (
             self.assertRaises(CoreStorageUnavailable),
             self.provider.projection_operation_session(
-                self.request, expected_history=self.history,
+                self.request,
+                expected_history=self.history,
             ) as (session, scope, current),
         ):
             session.relevance_journal.save(record=journal, previous=None, scope=scope)
@@ -599,14 +614,17 @@ class ProjectionWriterConfirmationContract:
             mutation_completed = True
         self.assertTrue(mutation_completed)
         with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(session.scoped_permissions.get_current_with_event_revision(
-                **asdict(self.grant)
-            ), grant_before)
+            self.assertEqual(
+                session.scoped_permissions.get_current_with_event_revision(**asdict(self.grant)),
+                grant_before,
+            )
             self.assertEqual(session.runtime.get_job(self.record.job_id), job_before)
-            self.assertIsNone(session.relevance_journal.get(
-                job_id=self.record.job_id,
-                operation_id=self.record.inflight_operation.operation_id,
-            ))
+            self.assertIsNone(
+                session.relevance_journal.get(
+                    job_id=self.record.job_id,
+                    operation_id=self.record.inflight_operation.operation_id,
+                )
+            )
         with self.assertRaises(TransactionScopeError):
             current.read()
         self.assertFalse(current.unchanged())
@@ -634,13 +652,17 @@ def assert_sqlite_independent_confirmation_after_snapshot_cleanup(case):
         entered.append(reader)
         with writer.transaction() as scope:
             revoked = case.permission(writer).revoke_in_current_transaction(
-                **asdict(case.grant), scope=scope, actor_id="fixture",
+                **asdict(case.grant),
+                scope=scope,
+                actor_id="fixture",
             )
             case.assertTrue(revoked.grant_found)
             case.assertFalse(revoked.already_revoked)
         committed.append(revoked.record)  # Only after the actual COMMIT returns.
         with writer.read_snapshot():
-            canonical = writer.scoped_permissions.get_current_with_event_revision(**asdict(case.grant))
+            canonical = writer.scoped_permissions.get_current_with_event_revision(
+                **asdict(case.grant)
+            )
         case.assertEqual(canonical[0], revoked.record)
         case.assertEqual(canonical[0].status.value, "revoked")
         case.assertGreater(canonical[1], original.grant_revision)
@@ -655,7 +677,9 @@ def assert_sqlite_independent_confirmation_after_snapshot_cleanup(case):
         patch.object(SQLiteProfilePreparationChangeReader, "observe_phase", confirm),
         case.assertRaises(CoreStorageUnavailable),
         case.provider.projection_operation_session(
-            case.request, readonly=True, expected_history=case.history,
+            case.request,
+            readonly=True,
+            expected_history=case.history,
         ) as (snapshot, _, observation),
     ):
         original = observation.read()
@@ -669,9 +693,10 @@ def assert_sqlite_independent_confirmation_after_snapshot_cleanup(case):
     case.assertEqual(len(confirmed), 1)
     case.assertTrue(entered[0]._closed)
     with case.provider.session(readonly=True) as session, session.read_snapshot():
-        case.assertEqual(session.scoped_permissions.get_current_with_event_revision(
-            **asdict(case.grant)
-        ), confirmed[0])
+        case.assertEqual(
+            session.scoped_permissions.get_current_with_event_revision(**asdict(case.grant)),
+            confirmed[0],
+        )
     with case.assertRaises(TransactionScopeError):
         observation.read()
     case.assertFalse(observation.unchanged())

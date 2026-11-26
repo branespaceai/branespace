@@ -159,7 +159,9 @@ def _publish_draft(
     expected_history=None,
 ) -> Notification:
     with notification_storage(
-        storage_provider, expected_history=expected_history, require_active=require_active,
+        storage_provider,
+        expected_history=expected_history,
+        require_active=require_active,
         publishing=True,
     ) as (storage, scope, _):
         return notification_service(storage).publish(draft, scope=scope)

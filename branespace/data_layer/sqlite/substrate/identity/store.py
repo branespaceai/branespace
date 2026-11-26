@@ -23,7 +23,9 @@ class SQLiteLocalIdentityStore:
             self,
             participant="local_identity",
             key=(),
-            read=lambda: read_retained_identity(self, read=lambda: read_local_identity(self._connection)),
+            read=lambda: read_retained_identity(
+                self, read=lambda: read_local_identity(self._connection)
+            ),
         )
 
     def create(self, identity: LocalIdentity, *, scope: TransactionScope) -> None:

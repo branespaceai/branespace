@@ -7,9 +7,12 @@ def validate_wordings(items, groups):
     if type(groups) is not tuple or len(groups) != len(items):
         raise MemoryCorpusStorageError("Memory wording batch is invalid.")
     for item, group in zip(items, groups, strict=True):
-        if (type(group) is not tuple or not 1 <= len(group) <= 8
-                or any(type(text) is not str or not 1 <= len(text) <= 8192 for text in group)
-                or item.proposition not in group):
+        if (
+            type(group) is not tuple
+            or not 1 <= len(group) <= 8
+            or any(type(text) is not str or not 1 <= len(text) <= 8192 for text in group)
+            or item.proposition not in group
+        ):
             raise MemoryCorpusStorageError("Memory equivalent wordings are invalid.")
 
 

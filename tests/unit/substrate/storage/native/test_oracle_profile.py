@@ -25,8 +25,14 @@ class OracleNativeWitnessLeaseTests(unittest.TestCase):
         test_oracle_read_reuse.OracleConnectionOwnershipTests.setUp(self)
         self.addCleanup(self.owner.close)
         self.cleanup = self.adapter.OracleCleanupReceipt()
-        self.values = dict(identity="fixture-transaction", step=10, principal="BRANE_RUNTIME",
-                           namespace="BRANE_OWNER", current_user="BRANE_RUNTIME", roles=0)
+        self.values = dict(
+            identity="fixture-transaction",
+            step=10,
+            principal="BRANE_RUNTIME",
+            namespace="BRANE_OWNER",
+            current_user="BRANE_RUNTIME",
+            roles=0,
+        )
         self.cursor = MagicMock()
         self.cursor.__enter__.return_value = self.cursor
         self.cursor.var.side_effect = lambda *args, **kwargs: Mock()
@@ -60,8 +66,10 @@ class OracleNativeWitnessLeaseTests(unittest.TestCase):
     def test_unpinned_fixed_read_preserves_explicit_maintenance_custody(self):
         with self.witness() as (unit, _):
             unit._read_exclusion = (17, 19)
-            self.assertEqual(unit._native_witness(), (
-                "fixture-transaction", 10, ("BRANE_RUNTIME", "BRANE_OWNER", "BRANE_RUNTIME", ())))
+            self.assertEqual(
+                unit._native_witness(),
+                ("fixture-transaction", 10, ("BRANE_RUNTIME", "BRANE_OWNER", "BRANE_RUNTIME", ())),
+            )
             sql, bindings = self.cursor.execute.call_args.args
             self.assertEqual(sql.count("DBMS_LOCK.CONVERT"), 2)
             self.assertEqual((bindings["schema_lock"], bindings["barrier_lock"]), (17, 19))
@@ -71,9 +79,12 @@ class OracleNativeWitnessLeaseTests(unittest.TestCase):
 
         with self.witness() as (unit, lease):
             self.owner._lifecycle_profile = True
-            for state in (None, dict(active=False, thread=get_ident(), lease=lease),
-                          dict(active=True, thread=-1, lease=lease),
-                          dict(active=True, thread=get_ident(), lease=object())):
+            for state in (
+                None,
+                dict(active=False, thread=get_ident(), lease=lease),
+                dict(active=True, thread=-1, lease=lease),
+                dict(active=True, thread=get_ident(), lease=object()),
+            ):
                 with self.subTest(state=state):
                     if state is None:
                         self.owner._preparation.clear()
@@ -89,7 +100,8 @@ class OracleNativeWitnessLeaseTests(unittest.TestCase):
         with self.witness() as (unit, lease):
             self.owner._lifecycle_profile = True
             self.owner._preparation[lease] = dict(
-                active=True, thread=get_ident(), lease=lease, keys=(23, 29))
+                active=True, thread=get_ident(), lease=lease, keys=(23, 29)
+            )
             self.assertEqual(unit._native_witness(), ("fixture-transaction", 10))
             sql, bindings = self.cursor.execute.call_args.args
             self.assertEqual(sql.count("DBMS_LOCK.CONVERT"), 2)
@@ -106,8 +118,13 @@ class OracleStandaloneCleanupTests(unittest.TestCase):
         )
 
         destination = connection.OracleDestination(
-            "127.0.0.1", 1521, "synthetic", "BRANE_RUNTIME", "BRANE_OWNER",
-            password=lambda: "synthetic", local_tcp=True,
+            "127.0.0.1",
+            1521,
+            "synthetic",
+            "BRANE_RUNTIME",
+            "BRANE_OWNER",
+            password=lambda: "synthetic",
+            local_tcp=True,
         )
 
         @contextmanager
@@ -139,8 +156,11 @@ class OracleMutationProfileTests(unittest.TestCase):
         self.catalog = sqlite3.connect(":memory:")
         self.addCleanup(self.catalog.close)
         self.catalog.row_factory = sqlite3.Row
-        self.catalog.create_function("SYS_CONTEXT", 2, lambda _scope, key: {
-            "SESSION_USER": "RUNTIME", "CURRENT_SCHEMA": "OWNER"}[key])
+        self.catalog.create_function(
+            "SYS_CONTEXT",
+            2,
+            lambda _scope, key: {"SESSION_USER": "RUNTIME", "CURRENT_SCHEMA": "OWNER"}[key],
+        )
         self.catalog.executescript("""
             CREATE TABLE dual(user TEXT);
             INSERT INTO dual VALUES ('RUNTIME');
@@ -155,14 +175,20 @@ class OracleMutationProfileTests(unittest.TestCase):
         self.guards = []
         for migration in migrations.load_migrations():
             source = migration.source
-            if re.match(r"CREATE TRIGGER \S+ BEFORE INSERT OR UPDATE OR DELETE ON \S+\s+BEGIN\b",
-                        source, re.IGNORECASE):
+            if re.match(
+                r"CREATE TRIGGER \S+ BEFORE INSERT OR UPDATE OR DELETE ON \S+\s+BEGIN\b",
+                source,
+                re.IGNORECASE,
+            ):
                 declaration, body = re.split(r"\s+(?=BEGIN\b)", source, maxsplit=1)
-                self.guards.append({
-                    "trigger_name": declaration.split()[2].upper(),
-                    "table_name": declaration.rsplit(" ON ", 1)[1].upper(),
-                    "trigger_body": body,
-                })
+                self.guards.append(
+                    {
+                        "trigger_name": declaration.split()[2].upper(),
+                        "table_name": declaration.rsplit(" ON ", 1)[1].upper(),
+                        "trigger_body": body,
+                    }
+                )
+
         def row(connection, statement):
             self.assertIs(connection, self.connection)
             return dict(self.catalog.execute(statement).fetchone())
@@ -208,8 +234,10 @@ class OracleMutationProfileTests(unittest.TestCase):
         for table in ("all_tab_privs", "all_col_privs"):
             for grantee in ("RUNTIME", "PUBLIC", "FIXTURE_ROLE"):
                 with self.subTest(table=table, grantee=grantee):
-                    self.catalog.execute(f"INSERT INTO {table} VALUES (?,?,?,?)",
-                                         ("OWNER", "ORACLE_STORAGE_CHANGES", grantee, "UPDATE"))
+                    self.catalog.execute(
+                        f"INSERT INTO {table} VALUES (?,?,?,?)",
+                        ("OWNER", "ORACLE_STORAGE_CHANGES", grantee, "UPDATE"),
+                    )
                     self.assertFalse(self.module.change_tracking_eligible(self.connection))
                     self.catalog.rollback()
 
@@ -239,18 +267,34 @@ class OracleWriterProfileTests(unittest.TestCase):
         from unittest.mock import MagicMock
 
         from branespace.data_layer.oracle.database import change_tracking
+
         test_oracle_read_reuse.OracleConnectionOwnershipTests.setUp(self)
         self.addCleanup(self.owner.close)
         self.module = change_tracking
-        self.head = dict(singleton=1, format_version=1, revision=1, complete=1,
-            store_id="fixture-store", initialization_event_id="fixture-initialization",
-            source_event_id="fixture-source", migration_digest="a" * 64,
-            migration_count=1, terminal_version="fixture-version", terminal_checksum="b" * 64)
-        self.identity = dict(principal="BRANE_RUNTIME", namespace="BRANE_OWNER",
-                             current_user="BRANE_RUNTIME", proxy=None)
+        self.head = dict(
+            singleton=1,
+            format_version=1,
+            revision=1,
+            complete=1,
+            store_id="fixture-store",
+            initialization_event_id="fixture-initialization",
+            source_event_id="fixture-source",
+            migration_digest="a" * 64,
+            migration_count=1,
+            terminal_version="fixture-version",
+            terminal_checksum="b" * 64,
+        )
+        self.identity = dict(
+            principal="BRANE_RUNTIME",
+            namespace="BRANE_OWNER",
+            current_user="BRANE_RUNTIME",
+            proxy=None,
+        )
         self.roles, self.managed, self.fail_probe = [], "ready", False
         self.probes = []
-        self.audit = self.enterContext(patch.object(change_tracking, "change_tracking_eligible", return_value=True))
+        self.audit = self.enterContext(
+            patch.object(change_tracking, "change_tracking_eligible", return_value=True)
+        )
         self.enterContext(patch.object(self.owner, "_prepare_owned", return_value=None))
         self.owner._revision = object()
         self.owner._history = object()
@@ -259,16 +303,25 @@ class OracleWriterProfileTests(unittest.TestCase):
         def native_cursor():
             cursor = MagicMock()
             cursor.__enter__.return_value = cursor
-            cursor.var.side_effect = lambda *args, **kwargs: SimpleNamespace(value=None, getvalue=lambda: None)
+            cursor.var.side_effect = lambda *args, **kwargs: SimpleNamespace(
+                value=None, getvalue=lambda: None
+            )
 
             def execute(statement, parameters):
                 self.probes.append(statement)
                 if self.fail_probe:
                     raise RuntimeError("synthetic lost maintenance lock")
-                values = self.head | self.identity | dict(managed_phase=self.managed,
-                    roles=SimpleNamespace(read=lambda: json.dumps(self.roles)))
+                values = (
+                    self.head
+                    | self.identity
+                    | dict(
+                        managed_phase=self.managed,
+                        roles=SimpleNamespace(read=lambda: json.dumps(self.roles)),
+                    )
+                )
                 for name, value in values.items():
                     parameters[name].getvalue = lambda value=value: value
+
             cursor.execute.side_effect = execute
             return cursor
 
@@ -282,9 +335,14 @@ class OracleWriterProfileTests(unittest.TestCase):
         from branespace.data_layer.oracle.transactions.unit_of_work import _OracleScope
 
         self.cleanup = self.adapter.OracleCleanupReceipt()
-        with self.adapter.open_connection(self.destination, connection_owner=self.owner,
-                cleanup_receipt=self.cleanup, readonly=False,
-                expected_revision=self.owner._revision, expected_history=self.owner._history) as connection:
+        with self.adapter.open_connection(
+            self.destination,
+            connection_owner=self.owner,
+            cleanup_receipt=self.cleanup,
+            readonly=False,
+            expected_revision=self.owner._revision,
+            expected_history=self.owner._history,
+        ) as connection:
             native = connection.native_for_validation()
             native.cursor = self.native_cursor
             transactions = self.unit(connection)
@@ -293,9 +351,16 @@ class OracleWriterProfileTests(unittest.TestCase):
             scope.native_transaction_id = "fixture-writer"
             transactions._scope = scope
             native.transaction_in_progress = True
-            state = dict(lease=connection._lease, native=native, active=True, thread=get_ident(),
-                         keys=tuple(_lock_id(self.destination.namespace, purpose)
-                                    for purpose in ("initialization", "managed:barrier")))
+            state = dict(
+                lease=connection._lease,
+                native=native,
+                active=True,
+                thread=get_ident(),
+                keys=tuple(
+                    _lock_id(self.destination.namespace, purpose)
+                    for purpose in ("initialization", "managed:barrier")
+                ),
+            )
             self.owner._preparation[connection._lease] = state
             try:
                 yield transactions, state
@@ -378,13 +443,24 @@ class OracleWriterProfileTests(unittest.TestCase):
         from branespace.data_layer.transactions import observations
 
         with self.writer() as (unit, _):
-            components = SimpleNamespace(clock=SimpleNamespace(parts=lambda: (), decode=lambda rows: rows[0]),
-                                         read=Mock(side_effect=[(("OWNER", 5, 10),), (("OWNER", 6, 11),)]))
+            components = SimpleNamespace(
+                clock=SimpleNamespace(parts=lambda: (), decode=lambda rows: rows[0]),
+                read=Mock(side_effect=[(("OWNER", 5, 10),), (("OWNER", 6, 11),)]),
+            )
             session = SimpleNamespace(transactions=unit, _connection=unit._connection)
-            with (patch.object(observations, "clock_components", return_value=components),
-                  patch("branespace.data_layer.transactions.query_parts.statement", return_value=("CLOCK", {}))):
-                before = observations.read_serialized_clock(session, dialect="oracle", scope=unit._scope)[1]
-                after = observations.read_serialized_clock(session, dialect="oracle", scope=unit._scope)[1]
+            with (
+                patch.object(observations, "clock_components", return_value=components),
+                patch(
+                    "branespace.data_layer.transactions.query_parts.statement",
+                    return_value=("CLOCK", {}),
+                ),
+            ):
+                before = observations.read_serialized_clock(
+                    session, dialect="oracle", scope=unit._scope
+                )[1]
+                after = observations.read_serialized_clock(
+                    session, dialect="oracle", scope=unit._scope
+                )[1]
             self.assertNotEqual(before, after)
             self.assertEqual(components.read.call_count, 2)
         self.audit.assert_called_once()
@@ -415,8 +491,13 @@ class OracleFixedGraphReadTests(unittest.TestCase):
         self.connection.transaction_in_progress = True
         scope = self.owner._scope = _OracleScope(self.owner)
         session = SimpleNamespace(transactions=self.owner, _connection=self.connection)
-        phase = StorageObservationPhase(session=session, scope=scope, observation=object(),
-                                        observe=self.witness, active=lambda: True)
+        phase = StorageObservationPhase(
+            session=session,
+            scope=scope,
+            observation=object(),
+            observe=self.witness,
+            active=lambda: True,
+        )
         self.owner._storage_phase = phase
         tracked = object.__new__(observations._PromptWriteInterval)
         tracked.session, tracked.transactions = session, self.owner
@@ -426,20 +507,28 @@ class OracleFixedGraphReadTests(unittest.TestCase):
         tracked._counter_value = tracked._counter_segment = None
         tracked._witness = self.witness
         self.owner._prompt_write_interval = tracked
-        components = SimpleNamespace(clock=SimpleNamespace(parts=lambda: (), decode=lambda rows: rows[0]),
-                                     read=Mock(side_effect=lambda *_: (("OWNER", self.native[1], 10),)))
+        components = SimpleNamespace(
+            clock=SimpleNamespace(parts=lambda: (), decode=lambda rows: rows[0]),
+            read=Mock(side_effect=lambda *_: (("OWNER", self.native[1], 10),)),
+        )
 
         def read():
             checkpoint = phase.read_checkpoint(scope)
-            result = observations.read_serialized_clock(session, dialect="oracle", scope=scope,
-                                                        checkpoint=checkpoint)[1]
+            result = observations.read_serialized_clock(
+                session, dialect="oracle", scope=scope, checkpoint=checkpoint
+            )[1]
             phase.require_read_unchanged(scope, checkpoint)
             return result
 
         try:
-            with (patch.object(observations, "clock_components", return_value=components),
-                  patch.object(self.owner, "_writer_change_tracking", return_value=True) as eligible,
-                  patch("branespace.data_layer.transactions.query_parts.statement", return_value=("CLOCK", {}))):
+            with (
+                patch.object(observations, "clock_components", return_value=components),
+                patch.object(self.owner, "_writer_change_tracking", return_value=True) as eligible,
+                patch(
+                    "branespace.data_layer.transactions.query_parts.statement",
+                    return_value=("CLOCK", {}),
+                ),
+            ):
                 first = read()
                 self.assertEqual(read(), first)
                 self.assertEqual(components.read.call_count, 1)
@@ -456,7 +545,9 @@ class OracleFixedGraphReadTests(unittest.TestCase):
                 self.owner._prompt_write_interval = None
                 read()
                 read()
-                self.assertEqual(components.read.call_count, 4)  # Unlocked READ COMMITTED remains fresh.
+                self.assertEqual(
+                    components.read.call_count, 4
+                )  # Unlocked READ COMMITTED remains fresh.
         finally:
             phase.close()
             self.owner._scope = self.owner._storage_phase = None
@@ -472,8 +563,13 @@ class OracleFixedGraphReadTests(unittest.TestCase):
         self.connection.transaction_in_progress = True
         scope = self.owner._scope = _OracleScope(self.owner)
         session = SimpleNamespace(transactions=self.owner, _connection=self.connection)
-        phase = StorageObservationPhase(session=session, scope=scope, observation=object(),
-                                        observe=self.witness, active=lambda: True)
+        phase = StorageObservationPhase(
+            session=session,
+            scope=scope,
+            observation=object(),
+            observe=self.witness,
+            active=lambda: True,
+        )
         self.owner._storage_phase = phase
         try:
             self.assertIsNone(initial_writer_admission(phase))  # Ordinary READ COMMITTED writer.
@@ -484,7 +580,9 @@ class OracleFixedGraphReadTests(unittest.TestCase):
             with patch.object(self.owner, "_writer_change_tracking", return_value=True) as eligible:
                 self.assertIs(initial_writer_admission(phase), phase.observation)
                 self.assertIs(initial_writer_admission(phase), phase.observation)
-                self.assertEqual(eligible.call_count, 2)  # Roles and maintenance custody stay fresh.
+                self.assertEqual(
+                    eligible.call_count, 2
+                )  # Roles and maintenance custody stay fresh.
                 eligible.return_value = False
                 self.assertIsNone(initial_writer_admission(phase))
                 eligible.return_value = True
@@ -553,8 +651,13 @@ class OracleFixedGraphReadTests(unittest.TestCase):
         self.connection.transaction_in_progress = True
         scope = self.owner._scope = _OracleScope(self.owner)
         session = SimpleNamespace(transactions=self.owner, _connection=self.connection)
-        phase = StorageObservationPhase(session=session, scope=scope, observation=object(),
-                                        observe=lambda: ("original", 1), active=lambda: True)
+        phase = StorageObservationPhase(
+            session=session,
+            scope=scope,
+            observation=object(),
+            observe=lambda: ("original", 1),
+            active=lambda: True,
+        )
         self.owner._storage_phase = phase
         try:
             original = self.owner.observations, phase._read_records
@@ -596,7 +699,9 @@ class OracleFixedLoanSegmentTests(unittest.TestCase):
         loan.program = lambda: True
         loan._program = loan.program
         loan.frontier = tuple(self.native)
-        loan.proofs = {"authorization": SimpleNamespace(local_owner=SimpleNamespace(prompt_generation=(1, 2)))}
+        loan.proofs = {
+            "authorization": SimpleNamespace(local_owner=SimpleNamespace(prompt_generation=(1, 2)))
+        }
         loan.records = Mock()
         phase._prompt_observation_loan = phase._invocation_observations = loan
         phase._invocation_store = object()
@@ -686,12 +791,16 @@ class OracleDiscardCleanupTests(unittest.TestCase):
         def open_session(entry, readonly):
             resources = self.adapter.OracleConnectionOwner(self.destination)
             provider = composition.OracleConversationProofProvider(
-                self.destination, identity.store_id, expected_history=history,
+                self.destination,
+                identity.store_id,
+                expected_history=history,
                 connection_owner=resources,
             )
             try:
                 with (
-                    patch.object(composition, "require_current_session_admission", return_value=history),
+                    patch.object(
+                        composition, "require_current_session_admission", return_value=history
+                    ),
                     getattr(provider, entry)(readonly=readonly) as yielded,
                 ):
                     session = getattr(yielded, "_session", yielded)
@@ -842,10 +951,23 @@ class OracleDriverDiagnosticsTests(unittest.TestCase):
                 raise AssertionError("Metadata must not be coerced.")
 
         values = (
-            None, 904, True, b"ORA-00904", DerivedCode("ORA-00904"), CoercibleCode(),
-            "", "ORA-904", "ORA-000904", "ora-00904", "DPY-10001", "DPI-104",
-            "ORA-００９０４", "ORA-00904\n", "ORA-00904: synthetic-private-detail",
-            "ORA-00904 DPY-1001", "x" * 10000,
+            None,
+            904,
+            True,
+            b"ORA-00904",
+            DerivedCode("ORA-00904"),
+            CoercibleCode(),
+            "",
+            "ORA-904",
+            "ORA-000904",
+            "ora-00904",
+            "DPY-10001",
+            "DPI-104",
+            "ORA-００９０４",
+            "ORA-00904\n",
+            "ORA-00904: synthetic-private-detail",
+            "ORA-00904 DPY-1001",
+            "x" * 10000,
         )
         for value in values:
             with self.subTest(kind=type(value).__name__):
@@ -906,15 +1028,19 @@ class OracleDriverDiagnosticsTests(unittest.TestCase):
                 with (
                     patch.object(self.adapter.logging, "getLogger", return_value=logger),
                     self.assertRaises(ConversationStorageError) as caught,
-                    self.adapter.open_connection(self.destination, cleanup_receipt=receipt) as native,
+                    self.adapter.open_connection(
+                        self.destination, cleanup_receipt=receipt
+                    ) as native,
                 ):
                     raise error
                 self.assert_conversion(caught, error)
                 native.close.assert_called_once()
                 self.assertTrue(receipt.confirmed)
                 logger.warning.assert_called_once_with(
-                    "Oracle storage driver failure: %s", "ORA-00904",
-                    exc_info=False, stack_info=False,
+                    "Oracle storage driver failure: %s",
+                    "ORA-00904",
+                    exc_info=False,
+                    stack_info=False,
                 )
 
     def test_direct_preparation_failure_closes_transport_and_logs_once(self):

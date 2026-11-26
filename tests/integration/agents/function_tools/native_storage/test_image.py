@@ -279,16 +279,28 @@ def handler(request, context):
                 with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
                     (move,) = reader.runtime.list_moves_for_run(values["semantic_input"].run_id)
                     self.assertIs(move.state, MoveState.COMPLETED)
-                    self.assertEqual(len(reader.events.list_events_by_type(
-                        event_types=(TERMINAL,), capability_name="image.generate")), 1)
+                    self.assertEqual(
+                        len(
+                            reader.events.list_events_by_type(
+                                event_types=(TERMINAL,), capability_name="image.generate"
+                            )
+                        ),
+                        1,
+                    )
                 authority = self.profile.image_generation.authority_scope
                 with self.reopen().session() as writer:
                     revoked = ScopedPermissionGrantService(
-                        grants=writer.scoped_permissions, events=writer.events, transactions=writer,
-                    ).revoke(caller_plugin_id=self.document.agent_provider_plugin_id,
-                        capability_name="image.generate", risk_class=RiskClass.HIGH,
+                        grants=writer.scoped_permissions,
+                        events=writer.events,
+                        transactions=writer,
+                    ).revoke(
+                        caller_plugin_id=self.document.agent_provider_plugin_id,
+                        capability_name="image.generate",
+                        risk_class=RiskClass.HIGH,
                         authority_scope_schema_id=authority.schema_id,
-                        authority_scope_digest=authority.digest, actor_id="fixture.operator")
+                        authority_scope_digest=authority.digest,
+                        actor_id="fixture.operator",
+                    )
                 self.assertTrue(revoked.grant_found)
                 self.assertFalse(revoked.already_revoked)
                 reached.append(True)
@@ -307,7 +319,9 @@ def handler(request, context):
         self.assertEqual(enqueued, [])
         self.assertEqual(self.source.requests(), [])
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertIs(reader.runtime.list_moves_for_run(turn.run_id)[0].state, MoveState.COMPLETED)
+            self.assertIs(
+                reader.runtime.list_moves_for_run(turn.run_id)[0].state, MoveState.COMPLETED
+            )
             self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.FAILED)
         self.assert_unpublished(turn, AgentSessionTurnState.FAILED)
 

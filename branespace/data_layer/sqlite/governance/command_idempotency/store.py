@@ -28,8 +28,9 @@ from branespace.kernel.domain.governance.command_idempotency import (
 _CANONICAL_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
-_RECEIPT_OPERATIONS = MappingProxyType({
-    "reserve": """
+_RECEIPT_OPERATIONS = MappingProxyType(
+    {
+        "reserve": """
         INSERT INTO command_idempotency (
             command_name,
             command_origin,
@@ -58,7 +59,7 @@ _RECEIPT_OPERATIONS = MappingProxyType({
         ) DO NOTHING
         RETURNING *
         """,
-    "complete": """
+        "complete": """
         UPDATE command_idempotency
         SET state = ?,
             selected_provider_id = ?,
@@ -108,7 +109,7 @@ _RECEIPT_OPERATIONS = MappingProxyType({
             updated_at,
             expires_at
         """,
-    "fail": """
+        "fail": """
         UPDATE command_idempotency
         SET state = ?,
             selected_provider_id = ?,
@@ -158,11 +159,12 @@ _RECEIPT_OPERATIONS = MappingProxyType({
             updated_at,
             expires_at
         """,
-    "prune": """
+        "prune": """
         DELETE FROM command_idempotency
         WHERE expires_at <= ?
         """,
-})
+    }
+)
 
 
 class SQLiteCommandIdempotencyRegistry:
@@ -176,14 +178,19 @@ class SQLiteCommandIdempotencyRegistry:
         original = command_implementations_current(_RECEIPT_IMPLEMENTATIONS, participants=(self,))
         if original and operation == "prune" and expiry_already_checked(self, parameters[0]):
             return None
-        with command_receipt_write(self, scope, original=original, counts_all_changes=True) as changed_other_tables:
+        with command_receipt_write(
+            self, scope, original=original, counts_all_changes=True
+        ) as changed_other_tables:
             before = self._connection.total_changes if scope is not None and original else None
             cursor = self._connection.execute(statement, parameters)
             try:
                 result = cursor.fetchone() if cursor.description is not None else None
                 # Each affected receipt row also advances the bundled change clock once.
                 # A different trigger invalidates every retained dependency in this writer.
-                if before is not None and self._connection.total_changes - before != 2 * cursor.rowcount:
+                if (
+                    before is not None
+                    and self._connection.total_changes - before != 2 * cursor.rowcount
+                ):
                     changed_other_tables()
                 return result
             finally:

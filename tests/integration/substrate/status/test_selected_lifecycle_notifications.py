@@ -147,9 +147,12 @@ class SelectedLifecycleContract:
         def competing_writer():
             if hasattr(self, "destination"):
                 with self.reopen().session() as held:
-                    yield held._connection, (
-                        ("BEGIN", "SELECT singleton FROM core_write_serialization FOR UPDATE"),
-                        ("BEGIN", "LOCK TABLE events IN ACCESS EXCLUSIVE MODE"),
+                    yield (
+                        held._connection,
+                        (
+                            ("BEGIN", "SELECT singleton FROM core_write_serialization FOR UPDATE"),
+                            ("BEGIN", "LOCK TABLE events IN ACCESS EXCLUSIVE MODE"),
+                        ),
                     )
             else:
                 # A separate connection holds the lock. Core owns transaction

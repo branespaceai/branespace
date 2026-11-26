@@ -254,7 +254,11 @@ class SelectedTypedContract(SelectedTypedFixture):
         )
         self.assertNotIn(execution.PRIVATE_DIAGNOSTIC, repr(exchange))
         facts = repr([event.payload for event in self.event_rows()])
-        for marker in (execution.PRIVATE_TEXT, execution.PRIVATE_DIAGNOSTIC, "private-request-marker"):
+        for marker in (
+            execution.PRIVATE_TEXT,
+            execution.PRIVATE_DIAGNOSTIC,
+            "private-request-marker",
+        ):
             self.assertNotIn(marker, facts)
         with self.assertRaises(execution.ToolCustodyError):
             self.invoke()

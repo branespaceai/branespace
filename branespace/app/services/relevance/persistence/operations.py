@@ -113,8 +113,10 @@ def _session_query_grants(session, key):
 def query_grant_revision(owner, grant, *, storage=None):
     """Current canonical occurrence, including equal-value revoke/regrant cycles."""
     if storage is None:
-        if (type(getattr(owner, "_storage_history", None)) is CoreHistoryAdmission
-                and type(getattr(owner, "_storage_principal", None)) is PrincipalScope):
+        if (
+            type(getattr(owner, "_storage_history", None)) is CoreHistoryAdmission
+            and type(getattr(owner, "_storage_principal", None)) is PrincipalScope
+        ):
             from .query_reads import RelevanceQueryGrantReads
 
             reads = RelevanceQueryGrantReads(owner)
@@ -150,6 +152,9 @@ def query_storage_read(owner):
         storage = QueryStorage(source, principal=principal)
         with storage.snapshot():
             yield storage
-    if (owner._storage_provider is not provider or owner._storage_history != history
-            or owner._storage_principal != principal):
+    if (
+        owner._storage_provider is not provider
+        or owner._storage_history != history
+        or owner._storage_principal != principal
+    ):
         raise CoreStorageUnavailable("Query read changed its selected owner.")

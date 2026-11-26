@@ -232,7 +232,10 @@ class MountedRoutingHandoffTests(MountedRoutingHandoffContract, unittest.TestCas
                     try:
                         with session.transaction():
                             session.events.append(
-                                event_type="test.unrelated", source="test", actor_id=None, payload={}
+                                event_type="test.unrelated",
+                                source="test",
+                                actor_id=None,
+                                payload={},
                             )
                     finally:
                         native.set_trace_callback(None)
@@ -275,8 +278,12 @@ class MountedRoutingHandoffTests(MountedRoutingHandoffContract, unittest.TestCas
 
         with (
             patch.object(route_storage, "personal_turn_session", held_snapshot),
-            patch.object(type(binding), "require_session_current", autospec=True,
-                         side_effect=type(binding).require_session_current) as check_binding,
+            patch.object(
+                type(binding),
+                "require_session_current",
+                autospec=True,
+                side_effect=type(binding).require_session_current,
+            ) as check_binding,
             patch.object(
                 binding.publication._state.reader,
                 "read",
@@ -322,12 +329,19 @@ class MountedRoutingEntryAdmissionTests(unittest.TestCase):
                 if reads <= 2:
                     if reads == 2 and revoke:
                         fixture.revoke("classifier_model")
-                    with patch.object(ConnectionOwner, "_reserve", side_effect=TransactionAdmissionBusy):
+                    with patch.object(
+                        ConnectionOwner, "_reserve", side_effect=TransactionAdmissionBusy
+                    ):
                         return original(**kwargs)
                 return original(**kwargs)
 
-            with self.subTest(revoke=revoke), patch.object(context, "read_routing_context_current", read):
-                result = fixture.invoke(context_source=source, _binding=source.context_owner.binding)
+            with (
+                self.subTest(revoke=revoke),
+                patch.object(context, "read_routing_context_current", read),
+            ):
+                result = fixture.invoke(
+                    context_source=source, _binding=source.context_owner.binding
+                )
                 self.assertGreaterEqual(reads, 3)
                 self.assertEqual(result.state, "failed" if revoke else "selected", result)
                 self.assertEqual(len(fixture.model_calls()) - calls_before, 0 if revoke else 1)
@@ -338,19 +352,29 @@ class MountedRoutingEntryAdmissionTests(unittest.TestCase):
         fixture = self.fixture
         for cancel in (True, False):
             cancellation = Event()
-            with (self.subTest(cancel=cancel),
-                  patch.object(invocation, "monotonic_ns", return_value=1) as clock):
+            with (
+                self.subTest(cancel=cancel),
+                patch.object(invocation, "monotonic_ns", return_value=1) as clock,
+            ):
+
                 def busy(cancel=cancel, cancellation=cancellation):
                     if cancel:
                         cancellation.set()
                     clock.return_value = 2
                     raise TransactionAdmissionBusy()
 
-                with patch.object(invocation._RoutingContext, "require_current", side_effect=busy) as read:
+                with patch.object(
+                    invocation._RoutingContext, "require_current", side_effect=busy
+                ) as read:
                     result = fixture.invoke(cancellation=cancellation, deadline_ns=2)
-                self.assertEqual((result.state, result.reason_code), (
-                    ("cancelled", "routing_cancelled") if cancel else ("failed", "routing_storage_busy")
-                ))
+                self.assertEqual(
+                    (result.state, result.reason_code),
+                    (
+                        ("cancelled", "routing_cancelled")
+                        if cancel
+                        else ("failed", "routing_storage_busy")
+                    ),
+                )
                 read.assert_called_once()
                 self.assertIsNone(result.classifier_invocation_id)
                 self.assertEqual(fixture.model_calls(), [])

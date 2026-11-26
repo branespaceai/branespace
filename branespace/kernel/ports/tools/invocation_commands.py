@@ -17,20 +17,26 @@ def _json(value):
 def _record_json(record):
     if type(record) is not ToolInvocationRecord or type(record.move) is not Move:
         raise ValueError("tool_invocation_command_record_invalid")
-    return _json({
-        "reservation": record.reservation.payload,
-        "dispatch": record.dispatch,
-        "settlement": record.settlement,
-        "move": {
-            "id": record.move.id, "run_id": record.move.run_id,
-            "sequence": record.move.sequence, "move_type": record.move.move_type,
-            "state": record.move.state.value, "payload": record.move.payload,
-            "created_at": record.move.created_at, "updated_at": record.move.updated_at,
-        },
-        "reservation_event_id": record.reservation_event_id,
-        "dispatch_event_id": record.dispatch_event_id,
-        "settlement_event_id": record.settlement_event_id,
-    })
+    return _json(
+        {
+            "reservation": record.reservation.payload,
+            "dispatch": record.dispatch,
+            "settlement": record.settlement,
+            "move": {
+                "id": record.move.id,
+                "run_id": record.move.run_id,
+                "sequence": record.move.sequence,
+                "move_type": record.move.move_type,
+                "state": record.move.state.value,
+                "payload": record.move.payload,
+                "created_at": record.move.created_at,
+                "updated_at": record.move.updated_at,
+            },
+            "reservation_event_id": record.reservation_event_id,
+            "dispatch_event_id": record.dispatch_event_id,
+            "settlement_event_id": record.settlement_event_id,
+        }
+    )
 
 
 def invocation_command_record(encoded):
@@ -54,8 +60,11 @@ class ToolInvocationReserveCommand:
     def capture(cls, history, operation_fields, *, expected_oauth_fences=None):
         if "move_id" in operation_fields or "oauth_fences" in operation_fields:
             raise ValueError("tool_invocation_command_fields_invalid")
-        return cls(history, _json(operation_fields),
-                   None if expected_oauth_fences is None else _json(expected_oauth_fences))
+        return cls(
+            history,
+            _json(operation_fields),
+            None if expected_oauth_fences is None else _json(expected_oauth_fences),
+        )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -67,8 +76,12 @@ class ToolInvocationDispatchCommand:
 
     @classmethod
     def capture(cls, history, expected, *, dispatched_at, protected_resource_dispatch=None):
-        return cls(history, _record_json(expected), dispatched_at,
-                   None if protected_resource_dispatch is None else _json(protected_resource_dispatch))
+        return cls(
+            history,
+            _record_json(expected),
+            dispatched_at,
+            None if protected_resource_dispatch is None else _json(protected_resource_dispatch),
+        )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -81,10 +94,17 @@ class ToolInvocationSettleCommand:
     settled_at: str
 
     @classmethod
-    def capture(cls, history, expected, *, observation, response_admission_digest,
-                result_bytes, settled_at):
-        return cls(history, _record_json(expected), _json(observation.payload),
-                   response_admission_digest, result_bytes, settled_at)
+    def capture(
+        cls, history, expected, *, observation, response_admission_digest, result_bytes, settled_at
+    ):
+        return cls(
+            history,
+            _record_json(expected),
+            _json(observation.payload),
+            response_admission_digest,
+            result_bytes,
+            settled_at,
+        )
 
 
 ToolInvocationCommand = (

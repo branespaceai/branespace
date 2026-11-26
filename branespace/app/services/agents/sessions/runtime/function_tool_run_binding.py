@@ -111,10 +111,16 @@ def read_bound_function_tool_turn(
     try:
         if expected_history is None:
             raise FunctionToolTurnBindingUnavailable()
-        with (storage_provider.phase_session(readonly=True, expected_history=expected_history) as owner,
-              owner.admitted_read() as (storage, _)):
+        with (
+            storage_provider.phase_session(
+                readonly=True, expected_history=expected_history
+            ) as owner,
+            owner.admitted_read() as (storage, _),
+        ):
             return read_bound_function_tool_turn_in_session(
-                consent=consent, challenge=challenge, storage=storage,
+                consent=consent,
+                challenge=challenge,
+                storage=storage,
             )
     except Exception:
         raise FunctionToolTurnBindingUnavailable() from None
@@ -128,7 +134,8 @@ def read_bound_function_tool_turn_in_session(*, consent, challenge, storage):
         turn, event = rows.turn, rows.lifecycle[-1]
         if (
             event.event_type != FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE
-            or event.payload != _payload(turn, consent, challenge, previous_revision=turn.revision - 1)
+            or event.payload
+            != _payload(turn, consent, challenge, previous_revision=turn.revision - 1)
             or turn.move_id is not None
         ):
             raise ValueError
@@ -138,7 +145,14 @@ def read_bound_function_tool_turn_in_session(*, consent, challenge, storage):
 
 
 def claimed_consent_facts(
-    storage, turn_id, claimed, profile, binding, memory, *, execution_facts=None,
+    storage,
+    turn_id,
+    claimed,
+    profile,
+    binding,
+    memory,
+    *,
+    execution_facts=None,
 ):
     """Acquire the current private turn, its input graph and the selected grant rows together."""
     from branespace.app.services.agents.sessions.context.function_tool_context import (
@@ -156,12 +170,17 @@ def claimed_consent_facts(
     if type(reader) is not FunctionType or "consent_facts" in vars(store):
         return NotImplemented
     hinted = vars(type(store)).get("consent_facts_for_claim")
-    if claimed is not None and type(hinted) is FunctionType and "consent_facts_for_claim" not in vars(store):
+    if (
+        claimed is not None
+        and type(hinted) is FunctionType
+        and "consent_facts_for_claim" not in vars(store)
+    ):
         # These keys only prefetch rows. The disclosure boundary independently
         # derives both scopes and checks the current records and their payloads.
         if type(execution_facts) is FunctionToolExecutionFacts:
             selectors = model_grant_selectors(
-                execution_facts, risk_class=profile.agent.model.provider.risk_class,
+                execution_facts,
+                risk_class=profile.agent.model.provider.risk_class,
             )
         else:
             _, selectors = context_grant_selectors(profile, binding, memory)
@@ -182,7 +201,12 @@ def _turn_for_consent(connection, consent, *, storage):
     owner = getattr(consent.conversation_source, "context_owner", None)
     claimed = getattr(owner, "claimed", None)
     facts = claimed_consent_facts(
-        storage, metadata["turn_id"], claimed, consent.profile, consent.binding, consent.memory,
+        storage,
+        metadata["turn_id"],
+        claimed,
+        consent.profile,
+        consent.binding,
+        consent.memory,
         execution_facts=getattr(consent, "execution_facts", None),
     )
     if facts is NotImplemented:
@@ -260,7 +284,12 @@ def require_function_tool_initial_input(*, consent, turn, storage):
         plan = consent.prepare_result.plan.payload
         request = AgentRunRequest.from_sequential_payload(plan["request"])
         facts = claimed_consent_facts(
-            storage, turn.turn_id, turn, consent.profile, consent.binding, consent.memory,
+            storage,
+            turn.turn_id,
+            turn,
+            consent.profile,
+            consent.binding,
+            consent.memory,
             execution_facts=getattr(consent, "execution_facts", None),
         )
         if facts is not NotImplemented and (
@@ -268,8 +297,13 @@ def require_function_tool_initial_input(*, consent, turn, storage):
         ):
             raise ValueError
         _require_submitted_input(
-            None, home=consent.profile.home, turn=turn, text_blocks=request.text_goals,
-            actor=plan["actor_id"], storage=storage, facts=None if facts is NotImplemented else facts,
+            None,
+            home=consent.profile.home,
+            turn=turn,
+            text_blocks=request.text_goals,
+            actor=plan["actor_id"],
+            storage=storage,
+            facts=None if facts is NotImplemented else facts,
         )
     except Exception:
         raise FunctionToolTurnBindingUnavailable() from None
@@ -283,8 +317,11 @@ def _require_submitted_input(
     events, branes, relations = storage.events, storage.branes, storage.relations
     if facts is not None and (
         type(facts) is not FunctionToolTurnConsentFacts
-        or facts.rows.turn != turn or len(facts.branes) != 2 or len(facts.brane_events) != 2
-        or len(facts.relations) != 3 or len(facts.relation_events) != 2
+        or facts.rows.turn != turn
+        or len(facts.branes) != 2
+        or len(facts.brane_events) != 2
+        or len(facts.relations) != 3
+        or len(facts.relation_events) != 2
     ):
         raise ValueError
     selectors = (
@@ -295,11 +332,15 @@ def _require_submitted_input(
         selected_branes = branes.get_branes(tuple(identity for identity, _ in selectors))
         origins = tuple(item.source_event_id for item in selected_branes if item is not None)
         selected_events = dict(zip(origins, events.get_events(origins), strict=True))
-        brane_events = tuple(None if item is None else selected_events[item.source_event_id]
-                             for item in selected_branes)
+        brane_events = tuple(
+            None if item is None else selected_events[item.source_event_id]
+            for item in selected_branes
+        )
     else:
         selected_branes, brane_events = facts.branes, facts.brane_events
-    for (identity, kind), brane, event in zip(selectors, selected_branes, brane_events, strict=True):
+    for (identity, kind), brane, event in zip(
+        selectors, selected_branes, brane_events, strict=True
+    ):
         if (
             brane is None
             or brane.brane_type != kind
@@ -315,22 +356,52 @@ def _require_submitted_input(
     from branespace.kernel.ports.substrate.relations import RelationMatch, RelationTargetWindow
 
     matches = (
-        RelationMatch(CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE, (
-            RelationParticipant("conversation", RelationTargetType.BRANE, turn.conversation_id, 1),
-            RelationParticipant("message", RelationTargetType.BRANE, turn.submitted_message_id, 2))),
-        RelationMatch(CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE, (
-            RelationParticipant("message", RelationTargetType.BRANE, turn.submitted_message_id, 1),
-            RelationParticipant("content", RelationTargetType.OBJECT, turn.submitted_content_object_id, 2))),
+        RelationMatch(
+            CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
+            (
+                RelationParticipant(
+                    "conversation", RelationTargetType.BRANE, turn.conversation_id, 1
+                ),
+                RelationParticipant(
+                    "message", RelationTargetType.BRANE, turn.submitted_message_id, 2
+                ),
+            ),
+        ),
+        RelationMatch(
+            CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
+            (
+                RelationParticipant(
+                    "message", RelationTargetType.BRANE, turn.submitted_message_id, 1
+                ),
+                RelationParticipant(
+                    "content", RelationTargetType.OBJECT, turn.submitted_content_object_id, 2
+                ),
+            ),
+        ),
     )
-    rows = facts.relations if facts is not None else relations.read_matches((
-        RelationTargetWindow("brane", turn.submitted_message_id, (CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,), 2),
-        *matches,
-    ))
+    rows = (
+        facts.relations
+        if facts is not None
+        else relations.read_matches(
+            (
+                RelationTargetWindow(
+                    "brane",
+                    turn.submitted_message_id,
+                    (CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,),
+                    2,
+                ),
+                *matches,
+            )
+        )
+    )
     if len(rows) != 3 or any(len(group) != 1 for group in rows):
         raise ValueError
     selected = tuple(group[0] for group in rows[1:])
-    origins = (facts.relation_events if facts is not None else
-               events.get_events(tuple(item.source_event_id for item in selected)))
+    origins = (
+        facts.relation_events
+        if facts is not None
+        else events.get_events(tuple(item.source_event_id for item in selected))
+    )
     for selector, relation, event in zip(matches, selected, origins, strict=True):
         kind, participants = selector.relation_type, selector.participants
         if (
@@ -355,7 +426,9 @@ def _require_submitted_input(
     if text_blocks is None:
         from branespace.app.services.agents.sessions.projections.queries import _read_text_blocks
 
-        blocks, error = _read_text_blocks(storage, turn.submitted_message_id, turn.submitted_content_object_id)
+        blocks, error = _read_text_blocks(
+            storage, turn.submitted_message_id, turn.submitted_content_object_id
+        )
         if error is not None or not blocks:
             raise ValueError
         expected = message_content_bytes_from_text_blocks(blocks)

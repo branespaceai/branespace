@@ -309,8 +309,12 @@ class FunctionToolWebTurn:
         """Start at most once and return this owner's acceptance receipt."""
         self._require_surface(preliminary=True, **surface)
         with self._condition:
-            if (self._stop.is_set() or self._waiters >= _MAX_WAITERS
-                    or _caller_shutdown is not None and _caller_shutdown.done()):
+            if (
+                self._stop.is_set()
+                or self._waiters >= _MAX_WAITERS
+                or _caller_shutdown is not None
+                and _caller_shutdown.done()
+            ):
                 raise FunctionToolWebTurnUnavailable()
             self._waiters += 1
             if self._thread is None:
@@ -360,7 +364,9 @@ class FunctionToolWebTurn:
                     raise FunctionToolWebTurnUnavailable()
                 result = self._snapshot
             self._require_surface(
-                preliminary=result.state != "prepared" or result.revision <= after_revision, **surface)
+                preliminary=result.state != "prepared" or result.revision <= after_revision,
+                **surface,
+            )
             return result
         with self._condition:
             if after_revision > self._snapshot.revision or self._waiters >= _MAX_WAITERS:
@@ -377,7 +383,8 @@ class FunctionToolWebTurn:
             finally:
                 self._waiters -= 1
         self._require_surface(
-                preliminary=result.state != "prepared" or result.revision <= after_revision, **surface)
+            preliminary=result.state != "prepared" or result.revision <= after_revision, **surface
+        )
         return result
 
     def decide_initial(
@@ -487,9 +494,12 @@ class FunctionToolWebTurn:
             publication = runtime._publication_metadata
             # Keep nested repositories on the mounted history's admitted writer.
             service = AgentSessionService(
-                app_home=self._home, plugin_source_roots=self._roots, storage_provider=provider,
-                execution_storage=PersonalExecutionStorage(provider,
-                    expected_history=None if publication is None else publication.history),
+                app_home=self._home,
+                plugin_source_roots=self._roots,
+                storage_provider=provider,
+                execution_storage=PersonalExecutionStorage(
+                    provider, expected_history=None if publication is None else publication.history
+                ),
             )
             generation = str(uuid4())
             stage = "roles"
@@ -503,8 +513,11 @@ class FunctionToolWebTurn:
                 shell_origin=self._origin,
                 presenter_session_id=self._surface["presenter_session_id"],
                 _read_cancellation=preparation_input_cancellation(
-                    session_id=self._session_id, routing_attempt_id=self._routing_attempt_id,
-                    idempotency_key=self._idempotency_key, stop=self._stop),
+                    session_id=self._session_id,
+                    routing_attempt_id=self._routing_attempt_id,
+                    idempotency_key=self._idempotency_key,
+                    stop=self._stop,
+                ),
                 **self._selectors,
             ) as roles:
                 if self._stop.is_set():
@@ -518,20 +531,25 @@ class FunctionToolWebTurn:
                     from branespace.kernel.domain.agents.inputs.tools import FunctionToolCommand
                     from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
-                    pending_request = FunctionToolCommand.from_payload(dict(
-                        family="function_tools", surface=self._surface,
-                        submission=dict(
-                            preset_id=self._selectors["preset_id"],
-                            expected_revision=self._selectors["expected_revision"],
-                            goal=[dict(type="text", text=text) for text in self._blocks],
-                            computer_allowance=self._selectors["computer_allowance"],
-                            delegation_lifetime_seconds=self._selectors["delegation_lifetime_seconds"],
-                            attachments=[asdict(item) for item in self._attachments],
-                            attachment_egress_confirmed=self._attachment_egress_confirmed,
-                            read_requests=to_json_compatible(self._read_requests),
-                            response_construction=self._response_construction,
-                        ),
-                    ))
+                    pending_request = FunctionToolCommand.from_payload(
+                        dict(
+                            family="function_tools",
+                            surface=self._surface,
+                            submission=dict(
+                                preset_id=self._selectors["preset_id"],
+                                expected_revision=self._selectors["expected_revision"],
+                                goal=[dict(type="text", text=text) for text in self._blocks],
+                                computer_allowance=self._selectors["computer_allowance"],
+                                delegation_lifetime_seconds=self._selectors[
+                                    "delegation_lifetime_seconds"
+                                ],
+                                attachments=[asdict(item) for item in self._attachments],
+                                attachment_egress_confirmed=self._attachment_egress_confirmed,
+                                read_requests=to_json_compatible(self._read_requests),
+                                response_construction=self._response_construction,
+                            ),
+                        )
+                    )
                 submitted, claimed = submit_function_tool_web_turn(
                     service=service,
                     roles=roles,
@@ -595,7 +613,9 @@ class FunctionToolWebTurn:
                     if initialized.state.value != "initialized":
                         report_run_failure(turn_id=claimed.turn_id, stage=stage)
                         self._fail_unpublished_turn(
-                            service, claimed, unknown=initialized.state.value == "outcome_unknown",
+                            service,
+                            claimed,
+                            unknown=initialized.state.value == "outcome_unknown",
                             initial_storage_check_failed=(
                                 initialized.failure_code == "initial_storage_check_failed"
                             ),
@@ -845,9 +865,11 @@ class FunctionToolWebTurn:
             if self._stop.is_set() or self._artifact_presenter is not None:
                 raise FunctionToolWebTurnUnavailable()
             self._artifact_presenter = presenter
-        self._observation_links.append(presenter._wake.subscribe(
-            lambda: self._wake.signal("publication"),
-        ))
+        self._observation_links.append(
+            presenter._wake.subscribe(
+                lambda: self._wake.signal("publication"),
+            )
+        )
         self._wake.signal("publication")
 
     def artifact_presentation(self, *, job_id, **surface):
@@ -862,9 +884,11 @@ class FunctionToolWebTurn:
             if self._stop.is_set() or self._presenter is not None:
                 raise FunctionToolWebTurnUnavailable()
             self._presenter, self._tool_session = presenter, session
-        self._observation_links.append(presenter._wake.subscribe(
-            lambda: self._wake.signal("publication"),
-        ))
+        self._observation_links.append(
+            presenter._wake.subscribe(
+                lambda: self._wake.signal("publication"),
+            )
+        )
         self._publish("running")
 
     def _fail_unpublished_turn(
@@ -914,7 +938,9 @@ class FunctionToolWebTurn:
             )
             self._wake.signal("publication")
 
-    def _require_surface(self, *, authority_scope, shell_origin, presenter_session_id, preliminary=False):
+    def _require_surface(
+        self, *, authority_scope, shell_origin, presenter_session_id, preliminary=False
+    ):
         try:
             if (
                 authority_scope != f"app_home:{self._home}"

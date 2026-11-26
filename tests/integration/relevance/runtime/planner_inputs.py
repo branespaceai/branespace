@@ -42,10 +42,12 @@ class PlannerStageInputsContract:
             inspect.unwrap(reference.resolver).__code__: "metadata"
             for reference in loaded.model_provider_option_resolvers
         }
-        codes.update({
-            inspect.unwrap(facet._handler).__code__: "planner"
-            for facet in loaded.relevance_host_projection_planner_runtime_facets
-        })
+        codes.update(
+            {
+                inspect.unwrap(facet._handler).__code__: "planner"
+                for facet in loaded.relevance_host_projection_planner_runtime_facets
+            }
+        )
         self.assertEqual(set(codes.values()), {"metadata", "planner"})
         prefix, phase_counts, owners, entries = [], [], set(), []
         original_prefix = runtime._reconcile_host_inputs
@@ -710,8 +712,10 @@ class WorkerCurrentInputsContract:
             promoted = session.relevance_projections.get_promoted_for_route(route)
         self.assertIsNotNone(promoted)
         return dict(
-            sealed_route=current.sealed_route, source_coordinate=current.source_coordinate,
-            generation=current.generation, reuse_record=promoted,
+            sealed_route=current.sealed_route,
+            source_coordinate=current.source_coordinate,
+            generation=current.generation,
+            reuse_record=promoted,
         )
 
     def test_promoted_selection_retains_only_the_unchanged_current_recipe(self):
@@ -727,7 +731,8 @@ class WorkerCurrentInputsContract:
                 planner_configuration(self.resolver) as observation,
                 patch.object(self.resolver, "_invoke_planner", side_effect=AssertionError("I/O")),
                 patch.object(
-                    embedding_plans, "resolve_projection_embedding_binding",
+                    embedding_plans,
+                    "resolve_projection_embedding_binding",
                     side_effect=AssertionError("metadata inside snapshot"),
                 ),
             ):
@@ -740,9 +745,11 @@ class WorkerCurrentInputsContract:
                     dict(source_coordinate=replace(inputs["source_coordinate"], corpus_revision=0)),
                 ):
                     with self.subTest(changes=tuple(changes)):
-                        self.assertIsNone(self.resolver._select_embedding(
-                            **(inputs | changes), configuration=observation
-                        ))
+                        self.assertIsNone(
+                            self.resolver._select_embedding(
+                                **(inputs | changes), configuration=observation
+                            )
+                        )
                 self.assertIs(
                     self.resolver._select_embedding(**inputs, configuration=observation), selected
                 )
@@ -750,12 +757,18 @@ class WorkerCurrentInputsContract:
             criteria["reuse_source_proof"] = None
             for changed in (
                 replace(selected, target=replace(selected.target, model_id="synthetic.other")),
-                replace(selected, binding=replace(
-                    selected.binding, caller_activated_manifest_digest="sha256:" + "f" * 64
-                )),
-                replace(selected, compatible_promoted_generation=(
-                    inputs["reuse_record"].as_promoted_base_generation()
-                )),
+                replace(
+                    selected,
+                    binding=replace(
+                        selected.binding, caller_activated_manifest_digest="sha256:" + "f" * 64
+                    ),
+                ),
+                replace(
+                    selected,
+                    compatible_promoted_generation=(
+                        inputs["reuse_record"].as_promoted_base_generation()
+                    ),
+                ),
             ):
                 self.assertFalse(can_retain_current_selection(selected=changed, **criteria))
             criteria["source_coordinate"] = replace(
@@ -773,13 +786,17 @@ class WorkerCurrentInputsContract:
             authority = selected.authority_scope
             with self.storage.session() as session, session.transaction() as transaction:
                 ScopedPermissionGrantService(
-                    grants=session.scoped_permissions, events=session.events, transactions=session,
+                    grants=session.scoped_permissions,
+                    events=session.events,
+                    transactions=session,
                 ).revoke_in_current_transaction(
-                    scope=transaction, caller_plugin_id=selected.facts.activated_provider.plugin_id,
+                    scope=transaction,
+                    caller_plugin_id=selected.facts.activated_provider.plugin_id,
                     capability_name=MODEL_EMBED_CAPABILITY_NAME,
                     risk_class=MODEL_EMBED_REQUIRED_RISK_CLASS,
                     authority_scope_schema_id=authority.schema_id,
-                    authority_scope_digest=authority.digest, actor_id=None,
+                    authority_scope_digest=authority.digest,
+                    actor_id=None,
                 )
             with (
                 self.assertRaises(RelevanceEmbeddingPermissionNeeded),
@@ -803,7 +820,9 @@ class WorkerCurrentInputsContract:
                 patch.object(self.resolver, "_invoke_planner", side_effect=AssertionError("I/O")),
             ):
                 self.resolver.resolve_embedding_preplan(
-                    source=source, **inputs, configuration=observation,
+                    source=source,
+                    **inputs,
+                    configuration=observation,
                 )
         self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
 
@@ -929,12 +948,21 @@ class WorkerCurrentInputsContract:
         )
 
         service, _ = self.start()
-        for error in (TransactionAdmissionBusy("already entered"), TransactionOutcomeUnknownError("unknown")):
+        for error in (
+            TransactionAdmissionBusy("already entered"),
+            TransactionOutcomeUnknownError("unknown"),
+        ):
             with self.subTest(error=type(error).__name__):
-                with self.assertRaises(TransactionError) as caught, service._write_projection() as selected:
+                with (
+                    self.assertRaises(TransactionError) as caught,
+                    service._write_projection() as selected,
+                ):
                     job = selected.jobs.create_job_in_current_transaction(
-                        scope=selected.scope, job_type="synthetic.admission.body",
-                        payload={}, actor_id=None)
+                        scope=selected.scope,
+                        job_type="synthetic.admission.body",
+                        payload={},
+                        actor_id=None,
+                    )
                     raise error
                 self.assertNotIsInstance(caught.exception, _ProjectionAdmissionBusy)
                 if type(error) is TransactionOutcomeUnknownError:

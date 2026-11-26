@@ -68,24 +68,42 @@ class MountedRoutingInspectionTests(unittest.TestCase):
         with counter.capture():
             expected = fixture.binding()
         self.assertEqual(counter.snapshot()["visits"], 1)
-        with (fixture.storage_provider.phase_session(readonly=True) as owner,
-              owner.admitted_read() as (session, _)):
+        with (
+            fixture.storage_provider.phase_session(readonly=True) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             joined = StorageVisitCounter()
             with joined.capture():
                 binding = inspect_router_binding(
-                    fixture.home, fixture.router_provider_id, (fixture.root,), fixture.mounted,
-                    storage_provider=fixture.storage_provider, storage_session=session,
+                    fixture.home,
+                    fixture.router_provider_id,
+                    (fixture.root,),
+                    fixture.mounted,
+                    storage_provider=fixture.storage_provider,
+                    storage_session=session,
                 )
             self.assertEqual(joined.snapshot()["visits"], 0)
             self.assertEqual(binding.settings_revision, expected.settings_revision)
             self.assertEqual(
-                (binding.classifier.provider_id, binding.classifier.model_id, binding.classifier.authority_scope),
-                (expected.classifier.provider_id, expected.classifier.model_id, expected.classifier.authority_scope),
+                (
+                    binding.classifier.provider_id,
+                    binding.classifier.model_id,
+                    binding.classifier.authority_scope,
+                ),
+                (
+                    expected.classifier.provider_id,
+                    expected.classifier.model_id,
+                    expected.classifier.authority_scope,
+                ),
             )
         with self.assertRaises(RouterBindingUnavailable):
             inspect_router_binding(
-                fixture.home, fixture.router_provider_id, (fixture.root,), fixture.mounted,
-                storage_provider=fixture.storage_provider, storage_session=session,
+                fixture.home,
+                fixture.router_provider_id,
+                (fixture.root,),
+                fixture.mounted,
+                storage_provider=fixture.storage_provider,
+                storage_session=session,
             )
         self.assertEqual(fixture.model_calls(), [])
 
@@ -106,16 +124,24 @@ class MountedRoutingInspectionTests(unittest.TestCase):
             visits = StorageVisitCounter()
             with visits.capture():
                 binding = inspect_router_binding(
-                    fixture.home, fixture.router_provider_id, (fixture.root,), fixture.mounted,
-                    storage_provider=fixture.storage_provider, storage_session=session,
+                    fixture.home,
+                    fixture.router_provider_id,
+                    (fixture.root,),
+                    fixture.mounted,
+                    storage_provider=fixture.storage_provider,
+                    storage_session=session,
                     transaction_scope=scope,
                 )
                 binding.require_current(session, scope=scope)
             self.assertEqual(visits.snapshot()["visits"], 0)
         with self.assertRaises(RouterBindingUnavailable):
             inspect_router_binding(
-                fixture.home, fixture.router_provider_id, (fixture.root,), fixture.mounted,
-                storage_provider=fixture.storage_provider, storage_session=session,
+                fixture.home,
+                fixture.router_provider_id,
+                (fixture.root,),
+                fixture.mounted,
+                storage_provider=fixture.storage_provider,
+                storage_session=session,
                 transaction_scope=scope,
             )
         self.assertEqual(fixture.model_calls(), [])
@@ -293,8 +319,10 @@ class MountedRoutingInspectionTests(unittest.TestCase):
             self.assertEqual(
                 {item["role"]: item["grant_status"] for item in reviewed.json()["requirements"]},
                 {
-                    "routing_disclosure": "missing", "classifier_model": "active",
-                    "context_compaction": "missing", "compaction_summary": "active",
+                    "routing_disclosure": "missing",
+                    "classifier_model": "active",
+                    "context_compaction": "missing",
+                    "compaction_summary": "active",
                 },
             )
             self.assertTrue(

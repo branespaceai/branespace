@@ -61,8 +61,12 @@ def assert_preparation_cursor_row_owned_reuse(case, provider):
         history = session.history.current()
         reader_type = type(session.preparation_changes)
     with provider.session() as session, session.transaction():
-        session.events.append(event_type="kernel.plugin_settings.replaced", actor_id=None,
-                              source="kernel.plugin_settings", payload={"plugin_id": "ai.fixture.cursor"})
+        session.events.append(
+            event_type="kernel.plugin_settings.replaced",
+            actor_id=None,
+            source="kernel.plugin_settings",
+            payload={"plugin_id": "ai.fixture.cursor"},
+        )
     module = import_module(reader_type.__module__)
     original = module._cursor_head
     with patch.object(module, "_cursor_head", wraps=original) as read:
@@ -79,7 +83,9 @@ def assert_preparation_cursor_row_owned_reuse(case, provider):
                 case.assertEqual(second.changed_keys, frozenset({("plugin", "ai.fixture.cursor")}))
                 case.assertEqual(read.call_count, phase_index + 1)
                 # Reuse is only raw identity: a contradictory expected event still fails.
-                changed = session.preparation_changes.read(cursor=replace(cursor, event_id=str(uuid.uuid4())))
+                changed = session.preparation_changes.read(
+                    cursor=replace(cursor, event_id=str(uuid.uuid4()))
+                )
                 case.assertTrue(changed.invalidate_all)
                 case.assertEqual(read.call_count, phase_index + 1)
 
@@ -538,47 +544,72 @@ class SQLiteConversationStorageTests(ConversationStorageContract, unittest.TestC
 
         with self.provider.session(readonly=True) as reader, reader.read_snapshot():
             history = reader.history.current()
-        revision = CoreStorageRevision(history.identity, 1, "b" * 64, history.identity.bootstrap_digest)
-        provider = replace(self.provider, expected_history=history, expected_revision=revision,
-                           connection_owner=SQLiteConnectionOwner(
-            self.path, expected_history=history, expected_revision=revision,
-        ))
+        revision = CoreStorageRevision(
+            history.identity, 1, "b" * 64, history.identity.bootstrap_digest
+        )
+        provider = replace(
+            self.provider,
+            expected_history=history,
+            expected_revision=revision,
+            connection_owner=SQLiteConnectionOwner(
+                self.path,
+                expected_history=history,
+                expected_revision=revision,
+            ),
+        )
         self.addCleanup(provider.connection_owner.close)
         with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
             cursor = session.preparation_changes.read().cursor
         with provider.session() as writer, writer.transaction():
-            writer.events.append(event_type="fixture.observed", source="fixture", actor_id=None, payload={})
-        with (provider.phase_session(readonly=True) as owner,
-              owner.admitted_read(runtime_hint=cursor, profile_hint=cursor) as (session, _)):
+            writer.events.append(
+                event_type="fixture.observed", source="fixture", actor_id=None, payload={}
+            )
+        with (
+            provider.phase_session(readonly=True) as owner,
+            owner.admitted_read(runtime_hint=cursor, profile_hint=cursor) as (session, _),
+        ):
             observation = session.transactions._storage_phase.observation
             self.assertEqual(observation.visit_runtime, cursor)
             self.assertEqual(observation.visit_profile, cursor)
             self.assertGreater(observation.cursor.sequence, cursor.sequence)
             current = session.preparation_changes.read(cursor=cursor, runtime_only=True)
-            self.assertEqual(session.preparation_changes.read(cursor=cursor).cursor, observation.cursor)
+            self.assertEqual(
+                session.preparation_changes.read(cursor=cursor).cursor, observation.cursor
+            )
             self.assertEqual(current.cursor, observation.cursor)
             self.assertFalse(current.invalidate_all)
         with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
             observed = session.transactions._storage_phase.observation
             self.assertEqual((observed.visit_runtime, observed.visit_profile), (cursor, cursor))
         different_event = replace(cursor, event_id=str(uuid.uuid4()))
-        with (provider.phase_session(readonly=True) as owner,
-              owner.admitted_read(runtime_hint=different_event) as (session, _)):
+        with (
+            provider.phase_session(readonly=True) as owner,
+            owner.admitted_read(runtime_hint=different_event) as (session, _),
+        ):
             self.assertIsNone(session.transactions._storage_phase.observation.visit_runtime)
         with self.provider.session() as writer, writer.transaction():
-            writer.events.append(event_type="kernel.plugin_settings.replaced", source="kernel.plugin_settings",
-                                 actor_id=None, payload={"plugin_id": "ai.fixture.cursor"})
-        with (provider.phase_session(readonly=True) as owner,
-              owner.admitted_read() as (session, _)):
+            writer.events.append(
+                event_type="kernel.plugin_settings.replaced",
+                source="kernel.plugin_settings",
+                actor_id=None,
+                payload={"plugin_id": "ai.fixture.cursor"},
+            )
+        with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
             observation = session.transactions._storage_phase.observation
             self.assertEqual(observation.visit_runtime, cursor)
             self.assertIsNone(observation.visit_profile)
             self.assertTrue(session.preparation_changes.read(cursor=cursor).changed_keys)
         with provider.session() as writer, writer.transaction():
-            writer.events.append(event_type=PLUGIN_DISABLED_EVENT_TYPE, source=PLUGIN_EVENT_SOURCE,
-                                 actor_id=None, payload={})
-        with (provider.phase_session(readonly=True) as owner,
-              owner.admitted_read(runtime_hint=cursor) as (session, _)):
+            writer.events.append(
+                event_type=PLUGIN_DISABLED_EVENT_TYPE,
+                source=PLUGIN_EVENT_SOURCE,
+                actor_id=None,
+                payload={},
+            )
+        with (
+            provider.phase_session(readonly=True) as owner,
+            owner.admitted_read(runtime_hint=cursor) as (session, _),
+        ):
             self.assertIsNone(session.transactions._storage_phase.observation.visit_runtime)
 
     def test_repeated_scope_checks_do_not_reread_pristine_admission(self):
@@ -641,7 +672,9 @@ class SQLiteConversationStorageTests(ConversationStorageContract, unittest.TestC
                     raise OSError("synthetic acknowledgement loss")
                 return result
 
-            with patch.object(session.transactions, "_execute_owned_transaction", lose_acknowledgement):
+            with patch.object(
+                session.transactions, "_execute_owned_transaction", lose_acknowledgement
+            ):
                 yield session
 
     def test_native_busy_error_after_body_entry_is_not_safe_admission(self):
@@ -757,8 +790,8 @@ class PostgreSQLConversationStorageTests(ConversationStorageContract, unittest.T
 
     def reopen(self):
         from branespace.data_layer.postgresql.agents.composition.provider import (
-    PostgreSQLConversationProofProvider,
-)
+            PostgreSQLConversationProofProvider,
+        )
 
         return PostgreSQLConversationProofProvider(self.destination, self.store_id)
 
@@ -766,8 +799,8 @@ class PostgreSQLConversationStorageTests(ConversationStorageContract, unittest.T
         from dataclasses import replace
 
         from branespace.data_layer.postgresql.agents.composition.provider import (
-    PostgreSQLConversationProofProvider,
-)
+            PostgreSQLConversationProofProvider,
+        )
 
         for provider in (
             PostgreSQLConversationProofProvider(self.destination, str(uuid.uuid4())),

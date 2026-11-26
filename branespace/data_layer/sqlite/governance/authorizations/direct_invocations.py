@@ -80,6 +80,8 @@ class SQLiteDirectResourceInvocationStore(DirectResourceInvocationJournal):
 
 
 _DIRECT_APPEND_IMPLEMENTATIONS = capture_direct_append_implementations(
-    globals(), SQLiteDirectResourceInvocationStore, SQLiteEventStore,
+    globals(),
+    SQLiteDirectResourceInvocationStore,
+    SQLiteEventStore,
     dialect="sqlite",
 )

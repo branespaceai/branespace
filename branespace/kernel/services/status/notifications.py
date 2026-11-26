@@ -67,8 +67,16 @@ class NotificationService:
             return current
         publish = getattr(type(self.store), "publish_new", None)
         if callable(publish) and self.commands is not None:
-            notice = publish(self.store, draft, scope=scope, events=self.events, branes=self.branes,
-                             relations=self.relations, transactions=self.transactions, commands=self.commands)
+            notice = publish(
+                self.store,
+                draft,
+                scope=scope,
+                events=self.events,
+                branes=self.branes,
+                relations=self.relations,
+                transactions=self.transactions,
+                commands=self.commands,
+            )
             if notice is not NotImplemented:
                 return notice
         return self._record(PUBLISHED, draft, None, actor_id=draft.source_id)
@@ -255,10 +263,13 @@ def project_notification_links(notice, branes: BraneStore, relations: RelationSt
     for relation_id, participants in links:
         current_relation = existing.get(relation_id)
         if current_relation is None:
-            missing.append(RelationProjection(
-                relation_id, notice.published_event_id,
-                RelationDraft("core.notification.evidence", participants),
-            ))
+            missing.append(
+                RelationProjection(
+                    relation_id,
+                    notice.published_event_id,
+                    RelationDraft("core.notification.evidence", participants),
+                )
+            )
         else:
             _require_evidence_relation(notice, current_relation, relation_id, participants)
     if missing:

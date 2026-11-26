@@ -70,7 +70,9 @@ from .profile_currentness import _MemoryProfileCurrentnessMixin
 from .profile_database_cleanup import _MemoryProfileSelectedCleanupMixin
 
 
-class _MemoryProfileValidationMixin(_MemoryProfileCurrentnessMixin, _MemoryProfileSelectedCleanupMixin):
+class _MemoryProfileValidationMixin(
+    _MemoryProfileCurrentnessMixin, _MemoryProfileSelectedCleanupMixin
+):
     __slots__ = ()
 
     def _profile_participant_metadata(self, participant):
@@ -532,7 +534,9 @@ class _MemoryProfileValidationMixin(_MemoryProfileCurrentnessMixin, _MemoryProfi
             caller_seal=caller_seal,
             participant_seals=participant_seals,
         )
-        self._validate_runtime_currentness(runtime_observation=runtime_observation, storage_session=storage_session)
+        self._validate_runtime_currentness(
+            runtime_observation=runtime_observation, storage_session=storage_session
+        )
         self._validate_finalized_profile_caller(
             final_plan=final_plan,
             execution_identity=execution_identity,
@@ -778,7 +782,8 @@ class _MemoryProfileValidationMixin(_MemoryProfileCurrentnessMixin, _MemoryProfi
                 )
             )
             or (
-                self._VolatileMemoryProfilePlanCoordinationCapsule__state not in ("prepared", "revoked")
+                self._VolatileMemoryProfilePlanCoordinationCapsule__state
+                not in ("prepared", "revoked")
                 and self._VolatileMemoryProfilePlanCoordinationCapsule__lane_execution_custodies
                 is not None
             )
@@ -835,5 +840,6 @@ class _MemoryProfileValidationMixin(_MemoryProfileCurrentnessMixin, _MemoryProfi
         # plan's cardinality and identity checks inspect their fields.
         if plan_snapshot is None:
             final_plan.__post_init__()
+
 
 __all__: tuple[str, ...] = ()

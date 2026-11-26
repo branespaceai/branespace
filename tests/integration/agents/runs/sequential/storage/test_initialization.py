@@ -174,14 +174,20 @@ class SelectedInitializationContract:
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             history = session.history.current()
         provider = self.provider if provider is None else provider
-        with closing(RunStorage(provider, history)) as owner, owner.read("fixture.authority") as phase:
+        with (
+            closing(RunStorage(provider, history)) as owner,
+            owner.read("fixture.authority") as phase,
+        ):
             return authority._capture_sequential_run_consumption_authority_snapshot(
                 app_home=self.consent.app_home,
-                storage_provider=provider, storage_phase=phase,
+                storage_provider=provider,
+                storage_phase=phase,
                 activations=self.activations,
                 grants=self.grants,
                 binding_digest=self.binding.digest,
-                physical_resource_lock_id=self.binding.computer_binding["physical_resource_lock_id"],
+                physical_resource_lock_id=self.binding.computer_binding[
+                    "physical_resource_lock_id"
+                ],
             )
 
     def consume(self, sealed, *, clock=CONSUMED_AT):
@@ -265,8 +271,12 @@ class SelectedInitializationContract:
             phases.append(values.get("storage_phase"))
             return challenge(**values)
 
-        with (patch.object(initialization, "_strict_session_initialization_readback", read_lifecycle),
-              patch.object(initialization, "_strict_sequential_run_challenge_readback", read_challenge)):
+        with (
+            patch.object(initialization, "_strict_session_initialization_readback", read_lifecycle),
+            patch.object(
+                initialization, "_strict_sequential_run_challenge_readback", read_challenge
+            ),
+        ):
             result = self.consume(sealed)
         self.assertEqual(result.state, "initialized", result.reason)
         self.assertEqual(len(phases), 2)
@@ -459,7 +469,9 @@ class SelectedInitializationContract:
         result = self.consume(self.seal())
         self.assertEqual(result.state, "initialized")
         claim = result.custody.claim_for_worker_launch()
-        foreign = self.enterContext(select_core_storage(self.consent.app_home)).conversation_storage()
+        foreign = self.enterContext(
+            select_core_storage(self.consent.app_home)
+        ).conversation_storage()
 
         class Current:
             def session_is_current_in_current_transaction(self, **kwargs):
@@ -495,7 +507,9 @@ class SQLiteSelectedInitializationTests(SelectedInitializationContract, unittest
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         initialize_selected_core(self.home)
         self.provider = self.enterContext(select_core_storage(self.home)).conversation_storage()
-        self.reopen = lambda: self.enterContext(select_core_storage(self.home)).conversation_storage()
+        self.reopen = lambda: self.enterContext(
+            select_core_storage(self.home)
+        ).conversation_storage()
         self.arrange()
 
 
@@ -522,18 +536,24 @@ class _NativeInitializationSetup:
 
 
 class MySQLSelectedInitializationTests(
-    SelectedInitializationContract, _NativeInitializationSetup, MySQLRestoreFixture,
+    SelectedInitializationContract,
+    _NativeInitializationSetup,
+    MySQLRestoreFixture,
 ):
     fixture_type = MySQLRestoreFixture
 
 
 class OracleSelectedInitializationTests(
-    SelectedInitializationContract, _NativeInitializationSetup, OracleRestoreFixture,
+    SelectedInitializationContract,
+    _NativeInitializationSetup,
+    OracleRestoreFixture,
 ):
     fixture_type = OracleRestoreFixture
 
 
 class SQLServerSelectedInitializationTests(
-    SelectedInitializationContract, _NativeInitializationSetup, SQLServerRestoreFixture,
+    SelectedInitializationContract,
+    _NativeInitializationSetup,
+    SQLServerRestoreFixture,
 ):
     fixture_type = SQLServerRestoreFixture

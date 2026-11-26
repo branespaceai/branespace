@@ -385,9 +385,12 @@ class PostgreSQLConnectionOwner:
         self._clock_profiles = {}
         selection = (expected_revision, expected_history)
         self._resources = ConnectionOwner(
-            binding=lambda: _runtime_binding(destination, selection), opener=self._open,
-            storage_identity=(getattr(expected_revision, "identity", None)
-                              or getattr(expected_history, "identity", None)),
+            binding=lambda: _runtime_binding(destination, selection),
+            opener=self._open,
+            storage_identity=(
+                getattr(expected_revision, "identity", None)
+                or getattr(expected_history, "identity", None)
+            ),
         )
         self.fact_retention = self._resources.fact_retention
         self.changes = self._resources.changes
@@ -421,12 +424,20 @@ class PostgreSQLConnectionOwner:
                         require_physical_mutation_profile,
                     )
 
-                    with (_initialization_lock(connection, destination.namespace, shared=True),
-                          _custody_lock(connection, "branespace.managed:" + destination.namespace + ":barrier",
-                                        shared=True)):
+                    with (
+                        _initialization_lock(connection, destination.namespace, shared=True),
+                        _custody_lock(
+                            connection,
+                            "branespace.managed:" + destination.namespace + ":barrier",
+                            shared=True,
+                        ),
+                    ):
                         schema_revision = require_physical_mutation_profile(connection, destination)
                     self._clock_profiles[id(connection)] = (
-                        connection, self._revision, self._history, schema_revision,
+                        connection,
+                        self._revision,
+                        self._history,
+                        schema_revision,
                     )
                 yielded = True
                 try:
@@ -445,16 +456,27 @@ class PostgreSQLConnectionOwner:
     def require_structure_revision(self, connection, revision):
         if self._revision is None:
             return
-        if type(connection) is not LeaseConnection or connection._lease._owner is not self._resources:
-            raise TransactionScopeError("PostgreSQL mutation profile belongs to another connection.")
+        if (
+            type(connection) is not LeaseConnection
+            or connection._lease._owner is not self._resources
+        ):
+            raise TransactionScopeError(
+                "PostgreSQL mutation profile belongs to another connection."
+            )
         native = connection._lease.connection
         entry = self._clock_profiles.get(id(native))
-        if (connection._lease._transport.structure_generation != self.changes.structure_generation
-                or entry is None or entry[:3] != (native, self._revision, self._history)
-                or type(revision) is not int or entry[3] != revision):
+        if (
+            connection._lease._transport.structure_generation != self.changes.structure_generation
+            or entry is None
+            or entry[:3] != (native, self._revision, self._history)
+            or type(revision) is not int
+            or entry[3] != revision
+        ):
             connection._lease.discard()
             self.changes.invalidate_structure()
-            raise TransactionScopeError("PostgreSQL schema changed after the physical mutation audit.")
+            raise TransactionScopeError(
+                "PostgreSQL schema changed after the physical mutation audit."
+            )
 
     def close(self):
         self._resources.close()

@@ -53,8 +53,10 @@ class MySQLRuntimeConnections:
         self._revision, self._history = expected_revision, expected_history
         self._clock_profiles = {}
         self._owner = ConnectionOwner(
-            storage_identity=(getattr(expected_revision, "identity", None)
-                              or getattr(expected_history, "identity", None)),
+            storage_identity=(
+                getattr(expected_revision, "identity", None)
+                or getattr(expected_history, "identity", None)
+            ),
             binding=lambda: resolve_runtime_binding(destination),
             opener=self._open,
         )
@@ -69,18 +71,30 @@ class MySQLRuntimeConnections:
         from branespace.data_layer.mysql.database.locks import session_lock
         from branespace.data_layer.transactions.schema_maintenance import _head
 
-        with open_connection(self.destination, runtime_binding=binding, strict_cleanup=True) as native:
+        with open_connection(
+            self.destination, runtime_binding=binding, strict_cleanup=True
+        ) as native:
             if self._revision is not None:
-                with (session_lock(native, self.destination.database, "initialization", shared=True),
-                      session_lock(native, self.destination.database, "managed:barrier", shared=True)):
+                with (
+                    session_lock(native, self.destination.database, "initialization", shared=True),
+                    session_lock(native, self.destination.database, "managed:barrier", shared=True),
+                ):
                     head = _head(native, "mysql")
                     # Selection's provenance inspection must remain available
                     # to explicit recovery while an earlier DDL is nonready.
                     # Such a transport cannot supply committed-clock evidence.
                     profile = capture_mutation_profile(native) if head["complete"] == 1 else None
                     if head["complete"] == 1 and type(profile) is not MutationProfile:
-                        raise CoreStorageUnavailable("MySQL runtime mutation profile is unavailable.")
-                self._clock_profiles[id(native)] = native, self._revision, self._history, profile, head["revision"]
+                        raise CoreStorageUnavailable(
+                            "MySQL runtime mutation profile is unavailable."
+                        )
+                self._clock_profiles[id(native)] = (
+                    native,
+                    self._revision,
+                    self._history,
+                    profile,
+                    head["revision"],
+                )
             try:
                 yield native
             finally:
@@ -94,9 +108,14 @@ class MySQLRuntimeConnections:
             raise TransactionScopeError("MySQL mutation profile belongs to another connection.")
         native = connection._lease.connection
         entry = self._clock_profiles.get(id(native))
-        if (connection._lease._transport.structure_generation != self.changes.structure_generation
-                or entry is None or entry[:3] != (native, self._revision, self._history)):
-            raise TransactionScopeError("MySQL mutation profile requires a new physical connection.")
+        if (
+            connection._lease._transport.structure_generation != self.changes.structure_generation
+            or entry is None
+            or entry[:3] != (native, self._revision, self._history)
+        ):
+            raise TransactionScopeError(
+                "MySQL mutation profile requires a new physical connection."
+            )
         return entry[3]
 
     def require_structure_revision(self, connection, revision):

@@ -235,7 +235,10 @@ class WebShellPresenterProofSchema(StrictSchema):
     schema_version: ExactOne
     presenter_session_id: CanonicalUuid
     target_kind: Literal[
-        "run_plan", "computer_operation", "computer_operation_for_request", "computer_folder_for_request"
+        "run_plan",
+        "computer_operation",
+        "computer_operation_for_request",
+        "computer_folder_for_request",
     ]
     target_id: CanonicalUuid
     decision: Literal["approve", "deny"]

@@ -21,38 +21,87 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals
 )
 
 _EVENT_COLUMNS = (
-    "id", "sequence", "event_type", "actor_id", "source", "payload_json", "created_at",
+    "id",
+    "sequence",
+    "event_type",
+    "actor_id",
+    "source",
+    "payload_json",
+    "created_at",
 )
 _EVENT_ROLES = (
-    "connection_head", "connection_creation", "registration_publication", "registration_head",
-    "selection_publication", "selection_head", "source_head", "source_creation",
+    "connection_head",
+    "connection_creation",
+    "registration_publication",
+    "registration_head",
+    "selection_publication",
+    "selection_head",
+    "source_head",
+    "source_creation",
     "source_relation_event",
 )
 INPUT_COLUMNS = {
     **{f"input_{name}": _EVENT_COLUMNS for name in _EVENT_ROLES},
     "input_connection": (
-        "connection_id", "display_name", "connection_type_id", "declaring_plugin_id",
-        "connection_type_digest", "status", "settings_json", "secret_refs_json", "created_at",
-        "updated_at", "disabled_at", "deleted_at",
+        "connection_id",
+        "display_name",
+        "connection_type_id",
+        "declaring_plugin_id",
+        "connection_type_digest",
+        "status",
+        "settings_json",
+        "secret_refs_json",
+        "created_at",
+        "updated_at",
+        "disabled_at",
+        "deleted_at",
     ),
     "input_registration_pointer": (
-        "slot_digest", "revision", "registration_id", "record_digest", "last_event_id",
+        "slot_digest",
+        "revision",
+        "registration_id",
+        "record_digest",
+        "last_event_id",
     ),
     "input_selection_pointer": (
-        "slot_digest", "revision", "selection_id", "record_digest", "last_event_id",
+        "slot_digest",
+        "revision",
+        "selection_id",
+        "record_digest",
+        "last_event_id",
     ),
     "input_source_projection": (
-        "source_brane_id", "revision", "state", "content_json", "content_digest", "connection_id",
-        "connection_created_event_id", "source_binding_digest", "source_event_id", "relation_event_id",
+        "source_brane_id",
+        "revision",
+        "state",
+        "content_json",
+        "content_digest",
+        "connection_id",
+        "connection_created_event_id",
+        "source_binding_digest",
+        "source_event_id",
+        "relation_event_id",
     ),
     "input_branes": ("id", "brane_type", "source_event_id", "created_at"),
     "input_relations": (
-        "id", "relation_type", "source_event_id", "weight", "schema_version", "created_at",
+        "id",
+        "relation_type",
+        "source_event_id",
+        "weight",
+        "schema_version",
+        "created_at",
     ),
     "input_participants": ("relation_id", "position", "role", "target_type", "target_id"),
     "input_adjacency": (
-        "anchor_target_type", "anchor_target_id", "relation_type", "source_event_sequence",
-        "relation_id", "peer_role", "peer_target_type", "peer_target_id", "relation_created_at",
+        "anchor_target_type",
+        "anchor_target_id",
+        "relation_type",
+        "source_event_sequence",
+        "relation_id",
+        "peer_role",
+        "peer_target_type",
+        "peer_target_id",
+        "relation_created_at",
         "source_event_id",
     ),
 }
@@ -65,8 +114,10 @@ ROLE_ALIASES = {
 # Each union row carries one role. The other joined columns are padding;
 # keep the complete columns consumed by that role's decoder, including NULLs.
 _CATALOG_FIELDS = {
-    **{role: tuple(f"{ROLE_ALIASES[role]}_{name}" for name in names)
-       for role, names in INPUT_COLUMNS.items()},
+    **{
+        role: tuple(f"{ROLE_ALIASES[role]}_{name}" for name in names)
+        for role, names in INPUT_COLUMNS.items()
+    },
     "catalog_coordinate": tuple(f"catalog_ev_{name}" for name in _EVENT_COLUMNS),
     "catalog_recipient": ("recipient_binding", "recipient_rejected"),
 }
@@ -79,7 +130,12 @@ def catalog_source_rows(rows):
         if fields is None:
             result.append(row)  # Leave an unexpected role to the ordinary decoder.
         else:
-            result.append({name: row[name] for name in ("record_role", "record_key", "record_position", *fields)})
+            result.append(
+                {
+                    name: row[name]
+                    for name in ("record_role", "record_key", "record_position", *fields)
+                }
+            )
     return tuple(result)
 
 
@@ -111,9 +167,7 @@ def _event_keys(name, statement):
 
 
 def _key(role, key, source=None, position="NULL", dialect="sqlite"):
-    statement = (
-        f"SELECT '{role}' AS record_role,{key} AS record_key,{position} AS record_position"
-    )
+    statement = f"SELECT '{role}' AS record_role,{key} AS record_key,{position} AS record_position"
     return statement + f" FROM {source}" if source else _constant(statement, dialect)
 
 
@@ -123,7 +177,8 @@ def _head_from_slots(name, kinds, maximum, dialect):
     select = _bounded(
         f"SELECT {hint}id FROM events WHERE oauth_slot_digest=input_slot.slot_digest "
         f"AND event_type IN ({literals}) ORDER BY sequence DESC",
-        maximum, dialect,
+        maximum,
+        dialect,
     )
     source = f"input_{name}_slots input_slot"
     if dialect == "oracle":
@@ -162,17 +217,23 @@ def _graph_parts(roots, bind, dialect, parameters):
         hint = "/*+ INDEX(relations relations_source_event_idx) */ " if dialect == "oracle" else ""
         selected = _bounded(
             f"SELECT {hint}id FROM relations WHERE source_event_id=input_origin.id ORDER BY id",
-            3, dialect,
+            3,
+            dialect,
         )
         origins = (
             "(SELECT id FROM input_registration_publication_keys UNION "
             "SELECT id FROM input_selection_publication_keys) input_origin"
         )
         relation_keys = (
-            "SELECT input_relation.id FROM " + origins
-            + (" JOIN LATERAL (" + selected + ") input_relation ON TRUE" if dialect == "mysql"
-               else " CROSS APPLY (" + selected + ") input_relation" if dialect == "oracle"
-               else " JOIN relations input_relation ON input_relation.id IN (" + selected + ")")
+            "SELECT input_relation.id FROM "
+            + origins
+            + (
+                " JOIN LATERAL (" + selected + ") input_relation ON TRUE"
+                if dialect == "mysql"
+                else " CROSS APPLY (" + selected + ") input_relation"
+                if dialect == "oracle"
+                else " JOIN relations input_relation ON input_relation.id IN (" + selected + ")"
+            )
         )
     else:
         relation_keys = " UNION ".join(
@@ -181,21 +242,26 @@ def _graph_parts(roots, bind, dialect, parameters):
     hint = "/*+ INDEX(relation_participants) */ " if dialect == "oracle" else ""
     positions = _bounded(
         f"SELECT {hint}position FROM relation_participants WHERE relation_id=input_relation.id "
-        "ORDER BY position", 3, dialect,
+        "ORDER BY position",
+        3,
+        dialect,
     )
     if dialect in ("mysql", "oracle"):
         participants = (
             "SELECT input_relation.id AS relation_id,input_participant.position "
             "FROM input_relation_keys input_relation "
             + ("JOIN LATERAL (" if dialect == "mysql" else "CROSS APPLY (")
-            + positions + ") input_participant" + (" ON TRUE" if dialect == "mysql" else "")
+            + positions
+            + ") input_participant"
+            + (" ON TRUE" if dialect == "mysql" else "")
         )
     else:
         participants = (
             "SELECT input_participant.relation_id,input_participant.position "
             "FROM input_relation_keys input_relation JOIN relation_participants input_participant "
             "ON input_participant.relation_id=input_relation.id AND input_participant.position IN ("
-            + positions + ")"
+            + positions
+            + ")"
         )
     ctes = [
         "input_brane_keys AS (" + brane_keys + ")",
@@ -223,9 +289,9 @@ def _graph_parts(roots, bind, dialect, parameters):
             "ON input_edge.rowid IN (SELECT rowid FROM relation_adjacency "
             "WHERE relation_id=input_relation.id ORDER BY rowid LIMIT 3))"
         )
-        keys.append(_key(
-            "input_adjacency", "relation_id", "input_adjacency_keys", position="row_id"
-        ))
+        keys.append(
+            _key("input_adjacency", "relation_id", "input_adjacency_keys", position="row_id")
+        )
         joins.append(
             "LEFT JOIN relation_adjacency input_adjacency ON k.record_role='input_adjacency' "
             "AND input_adjacency.rowid=k.record_position "
@@ -244,7 +310,9 @@ def catalog_coordinate_parts(bind, dialect):
     )
 
     connection = bind("input_connection_id")
-    lookup = reservation_sql(dialect, bind("catalog_reserved"), connection, connection, ids_only=True)
+    lookup = reservation_sql(
+        dialect, bind("catalog_reserved"), connection, connection, ids_only=True
+    )
     # The extra row selects the ordinary unbounded lookup for older, long-lived connections.
     return (
         ("catalog_reservations AS (" + _bounded(lookup, 33, dialect) + ")",),
@@ -258,13 +326,18 @@ def catalog_coordinate_parts(bind, dialect):
 def catalog_recipient_parts(bind, authorization_id):
     """Read the denial row for the same authorization's current binding."""
     return (
-        ("catalog_recipient AS (SELECT h.authorization_id,h.binding_digest,CASE WHEN EXISTS "
-         "(SELECT 1 FROM oauth_recipient_rejections r WHERE r.binding_digest=h.binding_digest) "
-         "THEN h.binding_digest END AS rejected_digest FROM oauth_ceremony_heads h WHERE h.authorization_id="
-         + bind("catalog_authorization") + " AND h.binding_digest IS NOT NULL)",),
+        (
+            "catalog_recipient AS (SELECT h.authorization_id,h.binding_digest,CASE WHEN EXISTS "
+            "(SELECT 1 FROM oauth_recipient_rejections r WHERE r.binding_digest=h.binding_digest) "
+            "THEN h.binding_digest END AS rejected_digest FROM oauth_ceremony_heads h WHERE h.authorization_id="
+            + bind("catalog_authorization")
+            + " AND h.binding_digest IS NOT NULL)",
+        ),
         (_key("catalog_recipient", "authorization_id", "catalog_recipient"),),
         ("cr.binding_digest AS recipient_binding", "cr.rejected_digest AS recipient_rejected"),
-        ("LEFT JOIN catalog_recipient cr ON k.record_role='catalog_recipient' AND cr.authorization_id=k.record_key",),
+        (
+            "LEFT JOIN catalog_recipient cr ON k.record_role='catalog_recipient' AND cr.authorization_id=k.record_key",
+        ),
         {"catalog_authorization": authorization_id},
     )
 
@@ -282,6 +355,7 @@ def current_input_query_parts(roots, *, bind, dialect):
 
 def binding_input_query_parts(*, bind, dialect):
     """Cold typed-resource inputs selected by the same statement's binding roots."""
+
     def selected(name):
         if name in {"input_connection_id", "input_registration_id", "input_selection_id"}:
             return "(SELECT " + name.removeprefix("input_") + " FROM resource_input_roots)"
@@ -293,40 +367,79 @@ def binding_input_query_parts(*, bind, dialect):
 def _input_query_parts(roots, *, bind, dialect):
     if dialect not in {"sqlite", "postgresql", "oracle", "mysql", "sqlserver"}:
         raise ValueError("unsupported source-input SQL dialect")
-    parameters = {} if roots is None else {
-        "input_connection_id": roots.connection_id,
-        "input_registration_id": roots.registration_id,
-        "input_selection_id": roots.selection_id,
-    }
+    parameters = (
+        {}
+        if roots is None
+        else {
+            "input_connection_id": roots.connection_id,
+            "input_registration_id": roots.registration_id,
+            "input_selection_id": roots.selection_id,
+        }
+    )
     ctes = []
     for name, coordinate in (
         ("registration", _registration_identity(dialect)),
         ("selection", "oauth_selection_id"),
     ):
-        ctes.append(_event_keys(name + "_publication", _bounded(
-            "SELECT id,oauth_slot_digest FROM events WHERE " + coordinate + "="
-            + bind("input_" + name + "_id") + " ORDER BY sequence", 2, dialect,
-        )))
+        ctes.append(
+            _event_keys(
+                name + "_publication",
+                _bounded(
+                    "SELECT id,oauth_slot_digest FROM events WHERE "
+                    + coordinate
+                    + "="
+                    + bind("input_" + name + "_id")
+                    + " ORDER BY sequence",
+                    2,
+                    dialect,
+                ),
+            )
+        )
         ctes.append(
             f"input_{name}_slots AS (SELECT DISTINCT oauth_slot_digest AS slot_digest "
             f"FROM input_{name}_publication_keys)"
         )
-    connection_hint = "/*+ INDEX(events oauth_connection_head_idx) */ " if dialect == "oracle" else ""
-    ctes.extend((
-        _event_keys("registration_head", _head_from_slots(
-            "registration", REGISTRATION_EVENTS, 3, dialect,
-        )),
-        _event_keys("selection_head", _head_from_slots("selection", SELECTION_EVENTS, 2, dialect)),
-        _event_keys("connection_head", _bounded(
-            "SELECT id FROM events WHERE oauth_connection_id=" + bind("input_connection_id")
-            + " ORDER BY sequence DESC", 1, dialect,
-        )),
-        _event_keys("connection_creation", _bounded(
-            f"SELECT {connection_hint}id FROM events WHERE oauth_connection_id="
-            + bind("input_connection_id")
-            + " AND event_type='" + CONNECTION_CREATED_EVENT_TYPE + "' ORDER BY sequence", 2, dialect,
-        )),
-    ))
+    connection_hint = (
+        "/*+ INDEX(events oauth_connection_head_idx) */ " if dialect == "oracle" else ""
+    )
+    ctes.extend(
+        (
+            _event_keys(
+                "registration_head",
+                _head_from_slots(
+                    "registration",
+                    REGISTRATION_EVENTS,
+                    3,
+                    dialect,
+                ),
+            ),
+            _event_keys(
+                "selection_head", _head_from_slots("selection", SELECTION_EVENTS, 2, dialect)
+            ),
+            _event_keys(
+                "connection_head",
+                _bounded(
+                    "SELECT id FROM events WHERE oauth_connection_id="
+                    + bind("input_connection_id")
+                    + " ORDER BY sequence DESC",
+                    1,
+                    dialect,
+                ),
+            ),
+            _event_keys(
+                "connection_creation",
+                _bounded(
+                    f"SELECT {connection_hint}id FROM events WHERE oauth_connection_id="
+                    + bind("input_connection_id")
+                    + " AND event_type='"
+                    + CONNECTION_CREATED_EVENT_TYPE
+                    + "' ORDER BY sequence",
+                    2,
+                    dialect,
+                ),
+            ),
+        )
+    )
     event_roles = list(_EVENT_ROLES[:6])
     keys = [
         _key("input_connection", bind("input_connection_id"), dialect=dialect),
@@ -346,19 +459,35 @@ def _input_query_parts(roots, *, bind, dialect):
     if roots is not None and roots.source_id is not None:
         parameters["input_source_id"] = roots.source_id
         event_roles.extend(_EVENT_ROLES[6:])
-        ctes.extend((
-            _event_keys("source_head", _bounded(
-                "SELECT id FROM events WHERE remote_source_id=" + bind("input_source_id")
-                + " ORDER BY sequence DESC", 4, dialect,
-            )),
-            _event_keys("source_creation", _bounded(
-                "SELECT id FROM events WHERE remote_source_id=" + bind("input_source_id")
-                + " ORDER BY sequence", 1, dialect,
-            )),
-            _event_keys("source_relation_event",
-                "SELECT relation_event_id AS id FROM agent_tool_remote_sources "
-                "WHERE source_brane_id=" + bind("input_source_id")),
-        ))
+        ctes.extend(
+            (
+                _event_keys(
+                    "source_head",
+                    _bounded(
+                        "SELECT id FROM events WHERE remote_source_id="
+                        + bind("input_source_id")
+                        + " ORDER BY sequence DESC",
+                        4,
+                        dialect,
+                    ),
+                ),
+                _event_keys(
+                    "source_creation",
+                    _bounded(
+                        "SELECT id FROM events WHERE remote_source_id="
+                        + bind("input_source_id")
+                        + " ORDER BY sequence",
+                        1,
+                        dialect,
+                    ),
+                ),
+                _event_keys(
+                    "source_relation_event",
+                    "SELECT relation_event_id AS id FROM agent_tool_remote_sources "
+                    "WHERE source_brane_id=" + bind("input_source_id"),
+                ),
+            )
+        )
         keys.append(_key("input_source_projection", bind("input_source_id"), dialect=dialect))
         joins.append(
             "LEFT JOIN agent_tool_remote_sources input_source_projection "
@@ -368,9 +497,7 @@ def _input_query_parts(roots, *, bind, dialect):
         roles.add("input_source_projection")
     else:
         roles.difference_update("input_" + name for name in _EVENT_ROLES[6:])
-    keys.extend(
-        _key("input_" + name, "id", "input_" + name + "_keys") for name in event_roles
-    )
+    keys.extend(_key("input_" + name, "id", "input_" + name + "_keys") for name in event_roles)
     literals = ",".join(f"'input_{name}'" for name in event_roles)
     joins.append(
         f"LEFT JOIN events input_event ON k.record_role IN ({literals}) "

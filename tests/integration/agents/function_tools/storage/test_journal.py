@@ -269,15 +269,21 @@ class SelectedJournalContract(SelectedJournalFixture):
     def test_admitted_commands_preserve_the_complete_durable_workflow(self):
         # This storage fixture supplies synthetic authority. Select the same
         # fixed writer used by the separately measured production coordinator.
-        with patch.object(FunctionToolInvocationJournal, "_uses_selected_revalidation", return_value=True):
+        with patch.object(
+            FunctionToolInvocationJournal, "_uses_selected_revalidation", return_value=True
+        ):
             self.test_signed_approval_reservation_dispatch_settlement_and_restart()
 
     def test_admitted_reservation_failure_rolls_back_all_canonical_state(self):
-        with patch.object(FunctionToolInvocationJournal, "_uses_selected_revalidation", return_value=True):
+        with patch.object(
+            FunctionToolInvocationJournal, "_uses_selected_revalidation", return_value=True
+        ):
             self.test_reservation_failure_rolls_back_approval_move_budget_and_events()
 
     def test_admitted_unknown_settlement_is_not_released_or_retried(self):
-        with patch.object(FunctionToolInvocationJournal, "_uses_selected_revalidation", return_value=True):
+        with patch.object(
+            FunctionToolInvocationJournal, "_uses_selected_revalidation", return_value=True
+        ):
             self.test_unknown_settlement_keeps_one_fact_and_cannot_retry()
 
     def test_caught_fixed_command_failure_still_aborts_the_outer_writer(self):
@@ -288,12 +294,18 @@ class SelectedJournalContract(SelectedJournalFixture):
         expected = self.journal.mark_dispatch_started(seal)
         before = self.event_rows()
         command = ToolInvocationSettleCommand.capture(
-            self.history, expected, observation=self.observation(success=True),
-            response_admission_digest=None, result_bytes=-1, settled_at=existing.NOW,
+            self.history,
+            expected,
+            observation=self.observation(success=True),
+            response_admission_digest=None,
+            result_bytes=-1,
+            settled_at=existing.NOW,
         )
-        with (self.assertRaises(TransactionScopeError),
-              self.run_storage.write("fixture_poisoned_settlement") as phase,
-              self.assertRaises((ToolInvocationPersistenceError, ValueError))):
+        with (
+            self.assertRaises(TransactionScopeError),
+            self.run_storage.write("fixture_poisoned_settlement") as phase,
+            self.assertRaises((ToolInvocationPersistenceError, ValueError)),
+        ):
             phase.session.tool_invocations.apply_command(command, scope=phase.scope)
         self.assertEqual(self.event_rows(), before)
         self.assertEqual(self.records(), (expected,))
@@ -539,8 +551,11 @@ class SelectedJournalContract(SelectedJournalFixture):
         ):
             store = phase.session.tool_approvals
             with (
-                patch.object(store, "_insert_projection",
-                             side_effect=self.database_error("synthetic failure")),
+                patch.object(
+                    store,
+                    "_insert_projection",
+                    side_effect=self.database_error("synthetic failure"),
+                ),
                 self.assertRaises(ToolApprovalPersistenceError),
             ):
                 store.create_prepared(scope=phase.scope, approval=self.prepared)
@@ -848,7 +863,10 @@ class SQLiteJournalTests(SelectedJournalContract, unittest.TestCase):
             if mode == "savepoint":
                 connection.execute("SAVEPOINT mcp_guard")
             values = dict(
-                event_type="fixture.mcp_readback_mutation", actor_id=None, source="fixture", payload={}
+                event_type="fixture.mcp_readback_mutation",
+                actor_id=None,
+                source="fixture",
+                payload={},
             )
             event = (
                 phase.session.events.append_in_current_transaction(scope=phase.scope, **values)

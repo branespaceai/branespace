@@ -53,7 +53,9 @@ class AgentRunCompositionPresetPersistenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             home = initialized_home(Path(tmpdir))
             create_agent_run_composition_preset(
-                home=home, **document_values("Starter"), command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                home=home,
+                **document_values("Starter"),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 preset_id_factory=lambda: PRESET_ID,
             )
             with closing(connect_database(database_path(home))) as connection:
@@ -65,7 +67,8 @@ class AgentRunCompositionPresetPersistenceTests(unittest.TestCase):
                 self.assertEqual(len(statements), 1)
                 connection.set_trace_callback(None)
                 connection.execute(
-                    "DELETE FROM agent_run_model_only_composition_presets WHERE preset_id=?", (PRESET_ID,)
+                    "DELETE FROM agent_run_model_only_composition_presets WHERE preset_id=?",
+                    (PRESET_ID,),
                 )
                 self.assertEqual(store.get_with_latest_event(PRESET_ID), (None, expected[1]))
                 with patch.object(store, "get", return_value=expected[0]) as get:

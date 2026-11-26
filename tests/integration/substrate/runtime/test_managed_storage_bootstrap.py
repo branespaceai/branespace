@@ -692,8 +692,8 @@ finally:
 
     def test_retained_provider_and_cursor_reader_deny_a_new_artifact_revision(self):
         from branespace.data_layer.postgresql.agents.composition.provider import (
-    PostgreSQLConversationProofProvider,
-)
+            PostgreSQLConversationProofProvider,
+        )
         from branespace.kernel.domain.extensions.preparation_changes import (
             ProfilePreparationChangesUnavailable,
         )
@@ -885,8 +885,8 @@ finally:
         from psycopg import Connection
 
         from branespace.data_layer.postgresql.agents.composition.provider import (
-    PostgreSQLConversationProofProvider,
-)
+            PostgreSQLConversationProofProvider,
+        )
         from branespace.data_layer.postgresql.runtime.namespace import PostgreSQLManagedNamespace
         from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
 

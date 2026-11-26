@@ -95,7 +95,9 @@ class OAuthDiscoveryScenario:
         runtime = self.commands._mounted.loading_result_for_host(
             app_home=self.home, source_roots=self.roots
         )
-        return sqlite_storage_provider(self.home, expected_history=runtime._publication_metadata.history)
+        return sqlite_storage_provider(
+            self.home, expected_history=runtime._publication_metadata.history
+        )
 
     def open_attempt(self, source, *, replace_existing=False):
         return discovery.open_oauth_metadata_discovery(

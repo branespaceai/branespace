@@ -172,9 +172,14 @@ class LeaseConnectionSQLiteTests(unittest.TestCase):
         with self.borrow() as view:
             previous = view.native_observation_key(sqlite3.Connection)
             for statement in (
-                "CREATE TABLE custody(value)", "BEGIN", "SAVEPOINT changed",
-                "INSERT INTO custody VALUES (1)", "ROLLBACK TO changed",
-                "RELEASE changed", "SELECT * FROM custody", "ROLLBACK",
+                "CREATE TABLE custody(value)",
+                "BEGIN",
+                "SAVEPOINT changed",
+                "INSERT INTO custody VALUES (1)",
+                "ROLLBACK TO changed",
+                "RELEASE changed",
+                "SELECT * FROM custody",
+                "ROLLBACK",
             ):
                 with self.subTest(statement=statement), view.cursor() as cursor:
                     self.assertIsNone(view.native_observation_key(sqlite3.Connection))
@@ -275,7 +280,10 @@ class LeaseConnectionSQLiteTests(unittest.TestCase):
     def test_custody_key_has_exact_thread_task_and_borrower_identity(self):
         with self.borrow() as view:
             original = view.native_observation_key(sqlite3.Connection)
-            with ThreadPoolExecutor(max_workers=1) as executor, self.assertRaises(TransactionScopeError):
+            with (
+                ThreadPoolExecutor(max_workers=1) as executor,
+                self.assertRaises(TransactionScopeError),
+            ):
                 executor.submit(view.native_observation_key, sqlite3.Connection).result(timeout=1)
 
             async def child():

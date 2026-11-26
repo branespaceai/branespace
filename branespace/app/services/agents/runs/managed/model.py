@@ -234,10 +234,16 @@ def begin_model_in_transaction(
         expected_revision=retained_authority_revision,
         scope=scope,
     )
-    prior = read_windows(session.events.read_event_windows, (
-        EventReadWindow((AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,), 256,
-                       agent_run_invocation_id=operation.origin.operation_id),
-    ))
+    prior = read_windows(
+        session.events.read_event_windows,
+        (
+            EventReadWindow(
+                (AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,),
+                256,
+                agent_run_invocation_id=operation.origin.operation_id,
+            ),
+        ),
+    )
     if any(
         event.payload.get("agent_run_invocation_id") == operation.origin.operation_id
         for event in prior
@@ -247,7 +253,10 @@ def begin_model_in_transaction(
         )
     context = model_context(operation, request)
     intent, started = append_model_start_in_current_transaction(
-        session=session, scope=scope, context=context, intent_payload=operation.intent_payload(request.invocation_id),
+        session=session,
+        scope=scope,
+        context=context,
+        intent_payload=operation.intent_payload(request.invocation_id),
     )
     session.events.append_in_current_transaction(
         scope=scope,

@@ -119,7 +119,11 @@ def conversation_candidates(
     connection, conversation_id, *, after_sequence, before_sequence, limit, terminal
 ):
     query, parameters = conversation_inventory_query(
-        conversation_id, dialect="mysql", after_sequence=after_sequence,
-        before_sequence=before_sequence, limit=limit, terminal=terminal,
+        conversation_id,
+        dialect="mysql",
+        after_sequence=after_sequence,
+        before_sequence=before_sequence,
+        limit=limit,
+        terminal=terminal,
     )
     return rows(connection, query, parameters)

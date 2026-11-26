@@ -60,7 +60,9 @@ class SingleMoveRows:
     unique_invocation_id: str | None
 
 
-def read_job_and_run(store, job_id: str, run_id: str, *, run_first: bool = False) -> tuple[Job | None, Run | None]:
+def read_job_and_run(
+    store, job_id: str, run_id: str, *, run_first: bool = False
+) -> tuple[Job | None, Run | None]:
     """Acquire both independent parent records in the caller's current storage scope."""
     if getattr(type(store), "get_job_and_run", None) is not None:
         parents = store.get_job_and_run(job_id, run_id)
@@ -80,16 +82,31 @@ class RuntimeCommands(Protocol):
     """
 
     def initialize_running_move(
-        self, identities: tuple[str, str, str], *, scope: TransactionScope, job_type: str,
-        job_payload: Mapping[str, Any], move_type: str, move_payload: Mapping[str, Any],
-        job_actor: str | None, run_actor: str | None,
+        self,
+        identities: tuple[str, str, str],
+        *,
+        scope: TransactionScope,
+        job_type: str,
+        job_payload: Mapping[str, Any],
+        move_type: str,
+        move_payload: Mapping[str, Any],
+        job_actor: str | None,
+        run_actor: str | None,
     ) -> tuple[Job, Run, Move] | NotImplementedType:
         """Start the given identities and return the post-write running records."""
         return NotImplemented
 
     def advance_sequence_move(
-        self, *, scope: TransactionScope, run: Run, ordinal: int, move_type: str,
-        payload: Mapping[str, Any], actor_id: str | None, target: MoveState, current: Move | None = None,
+        self,
+        *,
+        scope: TransactionScope,
+        run: Run,
+        ordinal: int,
+        move_type: str,
+        payload: Mapping[str, Any],
+        actor_id: str | None,
+        target: MoveState,
+        current: Move | None = None,
     ) -> Move | NotImplementedType:
         """Allocate/start or settle the exact next Move and its ordered lifecycle events."""
         return NotImplemented
@@ -113,21 +130,38 @@ class RuntimeCommands(Protocol):
     ) -> Job: ...
 
     def create_run_in_current_transaction(
-        self, *, scope: TransactionScope, job_id: str, actor_id: str | None,
+        self,
+        *,
+        scope: TransactionScope,
+        job_id: str,
+        actor_id: str | None,
     ) -> Run: ...
 
     def transition_run_in_current_transaction(
-        self, *, scope: TransactionScope, run_id: str, state: RunState | str,
+        self,
+        *,
+        scope: TransactionScope,
+        run_id: str,
+        state: RunState | str,
         actor_id: str | None,
     ) -> Run: ...
 
     def create_move_in_current_transaction(
-        self, *, scope: TransactionScope, run_id: str, move_type: str,
-        payload: Mapping[str, Any], actor_id: str | None,
+        self,
+        *,
+        scope: TransactionScope,
+        run_id: str,
+        move_type: str,
+        payload: Mapping[str, Any],
+        actor_id: str | None,
     ) -> Move: ...
 
     def transition_move_in_current_transaction(
-        self, *, scope: TransactionScope, move_id: str, state: MoveState | str,
+        self,
+        *,
+        scope: TransactionScope,
+        move_id: str,
+        state: MoveState | str,
         actor_id: str | None,
     ) -> Move: ...
 
@@ -146,7 +180,12 @@ class RuntimeStore(Protocol):
         ...
 
     def read_jobs_for_agent_invocation(
-        self, *, job_type: str, invocation_id: str, limit: int, offset: int = 0,
+        self,
+        *,
+        job_type: str,
+        invocation_id: str,
+        limit: int,
+        offset: int = 0,
     ) -> tuple[Job, ...] | NotImplementedType:
         """Optional complete agent_run_invocation_id candidates in one snapshot.
 
@@ -192,7 +231,9 @@ class RuntimeStore(Protocol):
 
     def get_move(self, move_id: str) -> Move | None: ...
 
-    def get_job_run_moves(self, job_id: str, run_id: str, move_ids: tuple[str, ...] = (), *, prefix_limit=None):
+    def get_job_run_moves(
+        self, job_id: str, run_id: str, move_ids: tuple[str, ...] = (), *, prefix_limit=None
+    ):
         """Read the parents with exact Moves or a bounded, ordered Run prefix at one cut."""
         return NotImplemented
 

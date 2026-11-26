@@ -127,7 +127,9 @@ class OAuthProtectedResourceCompatibility:
     def digest(self):
         return value_digest(OAUTH_PROTECTED_RESOURCE_COMPATIBILITY_SCHEMA_ID, self.payload)
 
-    def activated_digest(self, *, provider_plugin_id, activated_manifest_digest, runtime_artifact_revision):
+    def activated_digest(
+        self, *, provider_plugin_id, activated_manifest_digest, runtime_artifact_revision
+    ):
         """Bind this inert declaration to the exact activated provider artifact."""
         _identifier(provider_plugin_id)
         digest(activated_manifest_digest)

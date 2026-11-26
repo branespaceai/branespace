@@ -45,9 +45,13 @@ class FunctionToolCallbackLockOrderTests(unittest.TestCase):
         storage = journal.run_storage
         for kind in ("read", "write", "_tool_revalidation_readback"):
             with self.subTest(kind=kind):
+
                 def acquire(kind=kind):
-                    context = (getattr(storage, kind)() if kind.startswith("_")
-                               else getattr(storage, kind)("fixture_lock_order"))
+                    context = (
+                        getattr(storage, kind)()
+                        if kind.startswith("_")
+                        else getattr(storage, kind)("fixture_lock_order")
+                    )
                     with context as phase:
                         storage.require_phase(phase)
                         return phase.session.events.list_events_by_type(
@@ -85,20 +89,27 @@ class FunctionToolCallbackLockOrderTests(unittest.TestCase):
                     held.set()
                     if not waiting.wait(5):
                         raise AssertionError("owner did not approach the callback gate")
-                    with (closing(manager.connect_existing_database(
-                        journal.path, busy_timeout_ms=100
-                    )) as connection, SQLiteUnitOfWork(connection).transaction()):
+                    with (
+                        closing(
+                            manager.connect_existing_database(journal.path, busy_timeout_ms=100)
+                        ) as connection,
+                        SQLiteUnitOfWork(connection).transaction(),
+                    ):
                         SQLiteEventStore(connection).append(
-                            event_type="fixture.callback.progress", actor_id=None,
-                            source="fixture.callback", payload={},
+                            event_type="fixture.callback.progress",
+                            actor_id=None,
+                            source="fixture.callback",
+                            payload={},
                         )
                     committed.set()
                 outcomes.append("committed")
             except BaseException as error:
                 outcomes.append(error)
 
-        with (patch.object(snapshot_imports, "_PLUGIN_RUNTIME_IMPORT_LOCK", ObservedLock()),
-              patch.object(type(journal.provider), "phase_session", after_callback)):
+        with (
+            patch.object(snapshot_imports, "_PLUGIN_RUNTIME_IMPORT_LOCK", ObservedLock()),
+            patch.object(type(journal.provider), "phase_session", after_callback),
+        ):
             worker = threading.Thread(target=callback, daemon=True)
             worker.start()
             try:

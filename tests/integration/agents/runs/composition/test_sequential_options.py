@@ -146,7 +146,9 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
                 ) as list_options,
                 patch(
                     "branespace.app.services.agents.runs.sequential.inspection.options.resolve_model_provider_option",
-                    return_value=replace(listed, model_id=exact_model_id, supports_image_input=True),
+                    return_value=replace(
+                        listed, model_id=exact_model_id, supports_image_input=True
+                    ),
                 ) as resolve,
             ):
                 result = _query(

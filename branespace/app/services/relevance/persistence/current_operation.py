@@ -15,8 +15,12 @@ def current_operation_request(record, *, recovery=False, retirement=False):
     return ProjectionOperationCurrentRequest(
         record=record,
         mode="abandon_generation" if retirement else "recover_receipt" if recovery else "execute",
-        grant=None if recovery or retirement else relevance_host_projection_maintenance_grant(
-            authority_scope_digest=record.authorization.payload["maintenance_authority_scope_digest"],
+        grant=None
+        if recovery or retirement
+        else relevance_host_projection_maintenance_grant(
+            authority_scope_digest=record.authorization.payload[
+                "maintenance_authority_scope_digest"
+            ],
         ),
     )
 
@@ -29,8 +33,7 @@ def operation_authority_facts(storage, request):
         # consumes it and checks its complete selector. Never relax an explicit
         # source request, or any original operation authority coordinate.
         observed_request = (
-            replace(current.request, material=None) if request.material is None
-            else current.request
+            replace(current.request, material=None) if request.material is None else current.request
         )
         if observed_request != request:
             raise CoreStorageUnavailable("Relevance operation facts belong to another request.")
@@ -52,7 +55,14 @@ def operation_authority_facts(storage, request):
 
 
 def require_operation_authority_current(
-    *, storage_owner, request, record, prepared, operation, retirement=False, selected=None,
+    *,
+    storage_owner,
+    request,
+    record,
+    prepared,
+    operation,
+    retirement=False,
+    selected=None,
 ):
     """Fence one selected-database effect without reconstructing the full plan."""
     from ..maintenance.authorization import (
@@ -96,8 +106,12 @@ class _ProjectionNoEntryProof:
 
     def take(self, record, history):
         with self._lock:
-            if (self.used or get_ident() != self._thread
-                    or record != self.record or history != self.history):
+            if (
+                self.used
+                or get_ident() != self._thread
+                or record != self.record
+                or history != self.history
+            ):
                 raise ValueError("Projection non-entry proof is unavailable.")
             self.used = True
         return True

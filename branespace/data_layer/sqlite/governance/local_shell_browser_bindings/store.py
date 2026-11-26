@@ -81,9 +81,12 @@ class SQLiteLocalShellBrowserBindingStore:
         retirement = []
         try:
             with ordinary_connection(
-                self._database_file, owner=self._connection_owner, readonly=readonly,
+                self._database_file,
+                owner=self._connection_owner,
+                readonly=readonly,
                 retirement=retirement,
-                expected_identity=self._expected_identity, expected_revision=self._expected_revision,
+                expected_identity=self._expected_identity,
+                expected_revision=self._expected_revision,
                 expected_history=self._expected_history,
             ) as connection:
                 transactions = SQLiteUnitOfWork(connection)
@@ -92,9 +95,11 @@ class SQLiteLocalShellBrowserBindingStore:
                     current_read = readonly and self._expected_revision is not None
                     if current_read:
                         history = require_current_session_admission(
-                            connection, expected_identity=self._expected_identity,
+                            connection,
+                            expected_identity=self._expected_identity,
                             expected_revision=self._expected_revision,
-                            expected_history=self._expected_history, transactions=transactions,
+                            expected_history=self._expected_history,
+                            transactions=transactions,
                         )
                     elif self._expected_identity is not None:
                         require_core_store_identity(connection, self._expected_identity)
@@ -328,8 +333,11 @@ def _verified_binding_by_column(connection, column, value, *, cutoff=0):
         identity_value = facts[0].payload.get(identity_column)
         if type(identity_value) is not str:
             raise BindingProjectionError("browser-binding registration identity is invalid.")
-        canonical = (facts if (identity_column, identity_value) == (column, value) else
-                     _registered_candidates(connection, identity_column, identity_value))
+        canonical = (
+            facts
+            if (identity_column, identity_value) == (column, value)
+            else _registered_candidates(connection, identity_column, identity_value)
+        )
         if len(canonical) != 1 or canonical[0] != facts[0]:
             raise BindingProjectionError("browser-binding registration provenance is ambiguous.")
     revoked = connection.execute(
@@ -360,8 +368,11 @@ def _verified_binding_by_column(connection, column, value, *, cutoff=0):
         )
     except ValueError, TypeError, KeyError:
         raise BindingProjectionError("browser-binding canonical history is invalid.") from None
-    binding = (projected if (column, value) == ("binding_id", binding_id) else
-               _binding_by_column(connection, "binding_id", binding_id))
+    binding = (
+        projected
+        if (column, value) == ("binding_id", binding_id)
+        else _binding_by_column(connection, "binding_id", binding_id)
+    )
     if (
         binding is None
         or projected != binding

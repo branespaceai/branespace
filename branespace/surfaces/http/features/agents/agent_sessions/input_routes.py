@@ -102,7 +102,8 @@ async def snapshot(
 ):
     endpoint, surface = await _controls(request, services, session_id, joined_snapshot=True)
     return JSONResponse(
-        await _call(endpoint.snapshot, session_id=session_id, surface=surface), headers=NO_STORE_HEADERS
+        await _call(endpoint.snapshot, session_id=session_id, surface=surface),
+        headers=NO_STORE_HEADERS,
     )
 
 

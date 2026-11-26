@@ -59,9 +59,13 @@ class CoreLocalRecordStorage:
                 provider = self._owner.conversation_storage()
             self.provider = provider
             with (
-                self.provider.session(readonly=True) if storage_session is None
-                else nullcontext(storage_session)
-            ) as session, (session.read_snapshot() if storage_session is None else nullcontext()):
+                (
+                    self.provider.session(readonly=True)
+                    if storage_session is None
+                    else nullcontext(storage_session)
+                ) as session,
+                session.read_snapshot() if storage_session is None else nullcontext(),
+            ):
                 session.require_coherent_read()
                 self.history = session.history.require_current(
                     session.admitted_history if expected_history is None else expected_history
@@ -178,7 +182,9 @@ class CoreLocalRecordStorage:
                 raise CoreStorageUnavailable("Private record storage is closed.")
             with self.provider.session() as session:
                 with self.transaction(session) as scope:
-                    session.domain_records = session.domain_records.for_private_scope(self.principal)
+                    session.domain_records = session.domain_records.for_private_scope(
+                        self.principal
+                    )
                     fields = getattr(session, "record_fields", None)
                     if fields is not None:
                         session.record_fields = fields.for_private_scope(self.principal)
@@ -192,12 +198,21 @@ class CoreLocalRecordStorage:
             raise
         except BaseException as error:
             if committed:
-                raise TransactionOutcomeUnknownError("Committed record owner is uncertain.") from error
-            if isinstance(error, (
-                CoreStorageUnavailable, ConversationStorageError,
-                ResourceAuthorityError, LocalIdentityUnavailable,
-            )):
-                raise DomainRecordAuthorityUnavailable("Private record storage is unavailable.") from error
+                raise TransactionOutcomeUnknownError(
+                    "Committed record owner is uncertain."
+                ) from error
+            if isinstance(
+                error,
+                (
+                    CoreStorageUnavailable,
+                    ConversationStorageError,
+                    ResourceAuthorityError,
+                    LocalIdentityUnavailable,
+                ),
+            ):
+                raise DomainRecordAuthorityUnavailable(
+                    "Private record storage is unavailable."
+                ) from error
             raise
 
 

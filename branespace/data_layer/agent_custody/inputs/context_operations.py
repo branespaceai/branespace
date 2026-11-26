@@ -131,26 +131,37 @@ def _published_summaries(dialect):
     )
     match = native.match("operation_id", value=operation)
     if dialect in {"postgresql", "mysql", "sqlserver"}:
-        match = "(" + match + ") OR " + _uncertain_field(
-            "e.payload_json", "operation_id", "string", dialect
+        match = (
+            "("
+            + match
+            + ") OR "
+            + _uncertain_field("e.payload_json", "operation_id", "string", dialect)
         )
     if dialect == "sqlite":
-        modern = ("json_type(e.payload_json,'$.record') IS NOT NULL OR "
-                  "json_type(e.payload_json,'$.has_summary_units') IS NOT NULL")
-        ambiguous = "EXISTS (SELECT 1 FROM json_each(e.payload_json) GROUP BY key HAVING COUNT(*)>1)"
+        modern = (
+            "json_type(e.payload_json,'$.record') IS NOT NULL OR "
+            "json_type(e.payload_json,'$.has_summary_units') IS NOT NULL"
+        )
+        ambiguous = (
+            "EXISTS (SELECT 1 FROM json_each(e.payload_json) GROUP BY key HAVING COUNT(*)>1)"
+        )
         summary = (
             "json_type(e.payload_json,'$.has_summary_units') IS NOT 'false' OR "
             "(SELECT COUNT(*) FROM json_each(e.payload_json) WHERE key='has_summary_units')<>1"
         )
     elif dialect in {"postgresql", "mysql", "sqlserver"}:
         if dialect == "postgresql":
-            modern = ("EXISTS (SELECT 1 FROM json_each(e.payload_json::json) v "
-                      "WHERE v.key IN ('record','has_summary_units'))")
+            modern = (
+                "EXISTS (SELECT 1 FROM json_each(e.payload_json::json) v "
+                "WHERE v.key IN ('record','has_summary_units'))"
+            )
         elif dialect == "mysql":
             modern = "JSON_CONTAINS_PATH(e.payload_json,'one','$.record','$.has_summary_units')=1"
         else:
-            modern = ("EXISTS (SELECT 1 FROM OPENJSON(e.payload_json) v "
-                      "WHERE v.[key] IN (N'record',N'has_summary_units'))")
+            modern = (
+                "EXISTS (SELECT 1 FROM OPENJSON(e.payload_json) v "
+                "WHERE v.[key] IN (N'record',N'has_summary_units'))"
+            )
         ambiguous = _uncertain_field("e.payload_json", "operation_id", "string", dialect)
         summary = _uncertain_field("e.payload_json", "has_summary_units", "false", dialect)
     else:
@@ -193,8 +204,10 @@ def _uncertain_field(document, field, expected, dialect):
         )
         kind = "BOOLEAN" if expected == "false" else expected.upper()
         value = f"JSON_EXTRACT({document},'$.{field}')"
-        test = f"JSON_CONTAINS_PATH({document},'one','$.{field}')=1" if expected == "present" else (
-            f"JSON_TYPE({value}) COLLATE utf8mb4_0900_bin='{kind}'"
+        test = (
+            f"JSON_CONTAINS_PATH({document},'one','$.{field}')=1"
+            if expected == "present"
+            else (f"JSON_TYPE({value}) COLLATE utf8mb4_0900_bin='{kind}'")
         )
         if expected == "false":
             test += f" AND JSON_UNQUOTE({value}) COLLATE utf8mb4_0900_bin='false'"
@@ -205,8 +218,12 @@ def _uncertain_field(document, field, expected, dialect):
         test = ("1=1" if expected == "present" else f"v.[type]={kind}") + (
             " AND v.[value]=N'false'" if expected == "false" else ""
         )
-        count = (f"(SELECT COUNT(*) FROM OPENJSON({document}) v WHERE v.[key]=N'{field}' "
-                 f"AND DATALENGTH(v.[key])={2 * len(field)})")
-        exact = (f"(SELECT COUNT(*) FROM OPENJSON({document}) v WHERE v.[key]=N'{field}' "
-                 f"AND DATALENGTH(v.[key])={2 * len(field)} AND {test})")
+        count = (
+            f"(SELECT COUNT(*) FROM OPENJSON({document}) v WHERE v.[key]=N'{field}' "
+            f"AND DATALENGTH(v.[key])={2 * len(field)})"
+        )
+        exact = (
+            f"(SELECT COUNT(*) FROM OPENJSON({document}) v WHERE v.[key]=N'{field}' "
+            f"AND DATALENGTH(v.[key])={2 * len(field)} AND {test})"
+        )
     return f"({count}<>1 OR {exact}<>1)"

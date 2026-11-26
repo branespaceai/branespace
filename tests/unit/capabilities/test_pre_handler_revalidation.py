@@ -54,14 +54,18 @@ class PreHandlerRevalidationTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             preparation, request = invocation_inputs(Path(tmpdir))
-            request = replace(request, capability_name="model.infer",
-                              selected_capability_name="model.infer")
+            request = replace(
+                request, capability_name="model.infer", selected_capability_name="model.infer"
+            )
             preparation.capability_name = "model.infer"
             preparation.request_envelope = request
             prepared = prepared_native_model_request(
-                core_request=request.payload, native_request={"input": "fixture"},
-                facts=ModelContextFacts("fixture"), input_tokens=1,
-                kind="estimated", method="fixture",
+                core_request=request.payload,
+                native_request={"input": "fixture"},
+                facts=ModelContextFacts("fixture"),
+                input_tokens=1,
+                kind="estimated",
+                method="fixture",
             )
             allowed, released, checked = [mode in {"released", "released_error"}], [], []
 
@@ -97,19 +101,27 @@ class PreHandlerRevalidationTests(unittest.TestCase):
 
             with patch.object(ProviderInvocationContext, "_invalidate_operation_scope", cleanup):
                 result = invoke_provider_handler(
-                    preparation=preparation, request_envelope=request,
-                    handler_ref=ProviderHandlerReference(provider_id=PROVIDER_ID,
+                    preparation=preparation,
+                    request_envelope=request,
+                    handler_ref=ProviderHandlerReference(
+                        provider_id=PROVIDER_ID,
                         provider_plugin_id=PROVIDER_PLUGIN_ID,
-                        capability_name="model.infer", handler=handler),
-                    plugin_source_roots=(), vault=None, storage_provider=object(),
-                    native_model_request=prepared, operation_authority_guard=authority,
+                        capability_name="model.infer",
+                        handler=handler,
+                    ),
+                    plugin_source_roots=(),
+                    vault=None,
+                    storage_provider=object(),
+                    native_model_request=prepared,
+                    operation_authority_guard=authority,
                     provider_exception_is_outcome_unknown=True,
                 )
             self.assertEqual(result.invocation_state, expected)
             self.assertIsNone(result.response_envelope)
             self.assertEqual(len(released), int(mode in {"released", "released_error"}))
-            self.assertEqual(len(checked), 0 if mode == "provider_error"
-                             else 2 if mode == "released" else 1)
+            self.assertEqual(
+                len(checked), 0 if mode == "provider_error" else 2 if mode == "released" else 1
+            )
 
     def test_cleanup_failure_after_denial_does_not_invent_provider_uncertainty(self) -> None:
         calls = []

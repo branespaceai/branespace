@@ -24,8 +24,8 @@ from tests.support.extensions.mcp_gateway import fault_server, reply, tool
 
 def slow_refresh_clock(wait_started):
     clock = Mock(wraps=time)
-    clock.monotonic_ns.side_effect = lambda: time.monotonic_ns() + (
-        14_000_000_000 if wait_started.is_set() else 0
+    clock.monotonic_ns.side_effect = lambda: (
+        time.monotonic_ns() + (14_000_000_000 if wait_started.is_set() else 0)
     )
     return clock
 
@@ -43,17 +43,25 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
         for field in ("runtime_artifact_revision", "steward_activated_manifest_digest"):
             with self.subTest(field=field):
                 old = replace(tool, payload={**tool.payload, field: "sha256:" + "f" * 64})
-                document = replace(profile.document, function_tool_bindings=replace(saved, bindings=(old, *others)))
+                document = replace(
+                    profile.document, function_tool_bindings=replace(saved, bindings=(old, *others))
+                )
                 with (
                     patch.object(catalog_readiness, "selected_binding_observations") as read,
                     patch.object(remote.catalog, "discover_command") as discover,
                     self.assertRaises(RoutingCatalogPreflightFailed) as failure,
                 ):
-                    refresh_routed_catalogs(remote.catalog, profile=replace(profile, document=document),
-                                            attempt_id="stale-plugin", deadline_ns=time.monotonic_ns() + 10**10,
-                                            require_current=lambda: None)
-                self.assertEqual((failure.exception.state, failure.exception.reason_code),
-                                 ("failed", "routing_catalog_tools_changed"))
+                    refresh_routed_catalogs(
+                        remote.catalog,
+                        profile=replace(profile, document=document),
+                        attempt_id="stale-plugin",
+                        deadline_ns=time.monotonic_ns() + 10**10,
+                        require_current=lambda: None,
+                    )
+                self.assertEqual(
+                    (failure.exception.state, failure.exception.reason_code),
+                    ("failed", "routing_catalog_tools_changed"),
+                )
                 read.assert_not_called()
                 discover.assert_not_called()
 
@@ -70,8 +78,10 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
         @contextmanager
         def stage():
             history = catalog._mounted.loading_result._publication_metadata.history
-            with (provider.phase_session(readonly=True, expected_history=history) as owner,
-                  owner.admitted_read() as (session, _)):
+            with (
+                provider.phase_session(readonly=True, expected_history=history) as owner,
+                owner.admitted_read() as (session, _),
+            ):
                 yield session
             if fail_cleanup:
                 raise RuntimeError("unconfirmed routing read")
@@ -86,7 +96,8 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
             counter = StorageVisitCounter()
             with counter.capture():
                 grouped, pending, (key, review) = catalog_readiness._catalog_stage(
-                    catalog, bindings, stage, review_provider=provider)
+                    catalog, bindings, stage, review_provider=provider
+                )
             self.assertFalse(pending)
             self.assertIn(key, grouped)
             self.assertEqual(review.grant_status, "active")
@@ -105,8 +116,10 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
 
         @contextmanager
         def read_stage():
-            with (provider.phase_session(readonly=True) as owner,
-                  owner.admitted_read() as (session, _history)):
+            with (
+                provider.phase_session(readonly=True) as owner,
+                owner.admitted_read() as (session, _history),
+            ):
                 stages.append(session)
                 yield session
 
@@ -114,21 +127,38 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
             raise AssertionError("Warm metadata repeated the parent's read")
 
         counter = StorageVisitCounter()
-        with (counter.capture(),
-              patch("socket.getaddrinfo", side_effect=AssertionError("Warm readiness made DNS"))):
-            refresh_routed_catalogs(remote.catalog, profile=remote.harness.preset,
-                attempt_id="ready-stage", deadline_ns=time.monotonic_ns() + 30_000_000_000,
-                require_current=independent_read, read_stage=read_stage)
+        with (
+            counter.capture(),
+            patch("socket.getaddrinfo", side_effect=AssertionError("Warm readiness made DNS")),
+        ):
+            refresh_routed_catalogs(
+                remote.catalog,
+                profile=remote.harness.preset,
+                attempt_id="ready-stage",
+                deadline_ns=time.monotonic_ns() + 30_000_000_000,
+                require_current=independent_read,
+                read_stage=read_stage,
+            )
         self.assertEqual(counter.snapshot()["visits"], 1)
         self.assertEqual(len(stages), 1)
-        disable_connection(home=remote.harness.home,
+        disable_connection(
+            home=remote.harness.home,
             connection_id=remote.connection.connection_id,
-            command_origin="local.cli", storage_provider=provider)
-        with (patch("socket.getaddrinfo", side_effect=AssertionError("Changed binding made DNS")),
-              self.assertRaises(RoutingCatalogPreflightFailed)):
-            refresh_routed_catalogs(remote.catalog, profile=remote.harness.preset,
-                attempt_id="changed-stage", deadline_ns=time.monotonic_ns() + 30_000_000_000,
-                require_current=independent_read, read_stage=read_stage)
+            command_origin="local.cli",
+            storage_provider=provider,
+        )
+        with (
+            patch("socket.getaddrinfo", side_effect=AssertionError("Changed binding made DNS")),
+            self.assertRaises(RoutingCatalogPreflightFailed),
+        ):
+            refresh_routed_catalogs(
+                remote.catalog,
+                profile=remote.harness.preset,
+                attempt_id="changed-stage",
+                deadline_ns=time.monotonic_ns() + 30_000_000_000,
+                require_current=independent_read,
+                read_stage=read_stage,
+            )
         self.assertEqual(len(stages), 2)
 
     def test_ready_catalog_cannot_escape_failed_stage_cleanup(self):
@@ -138,16 +168,25 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
 
         @contextmanager
         def read_stage():
-            with (remote.catalog._provider.phase_session(readonly=True) as owner,
-                  owner.admitted_read() as (session, _history)):
+            with (
+                remote.catalog._provider.phase_session(readonly=True) as owner,
+                owner.admitted_read() as (session, _history),
+            ):
                 yield session
             raise ValueError("Simulated unconfirmed read cleanup")
 
-        with (patch("socket.getaddrinfo", side_effect=AssertionError("Failed cleanup made DNS")),
-              self.assertRaises(RoutingCatalogPreflightFailed) as caught):
-            refresh_routed_catalogs(remote.catalog, profile=remote.harness.preset,
-                attempt_id="failed-cleanup", deadline_ns=time.monotonic_ns() + 30_000_000_000,
-                require_current=lambda: None, read_stage=read_stage)
+        with (
+            patch("socket.getaddrinfo", side_effect=AssertionError("Failed cleanup made DNS")),
+            self.assertRaises(RoutingCatalogPreflightFailed) as caught,
+        ):
+            refresh_routed_catalogs(
+                remote.catalog,
+                profile=remote.harness.preset,
+                attempt_id="failed-cleanup",
+                deadline_ns=time.monotonic_ns() + 30_000_000_000,
+                require_current=lambda: None,
+                read_stage=read_stage,
+            )
         self.assertEqual(caught.exception.reason_code, "routing_catalog_unavailable")
 
     def test_refresh_preparation_is_joined_before_a_catalog_operation_exists(self):
@@ -187,7 +226,9 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
             return wait(owner, timeout)
 
         def fresh(observations):
-            return all(item.readiness_revision != initial.readiness_revision for item in observations)
+            return all(
+                item.readiness_revision != initial.readiness_revision for item in observations
+            )
 
         def current():
             if cancelled.is_set():
@@ -197,29 +238,44 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
         def read_stage():
             stage_entered.set()
             current()
-            with (remote.catalog._provider.phase_session(readonly=True) as owner,
-                  owner.admitted_read() as (session, _)):
+            with (
+                remote.catalog._provider.phase_session(readonly=True) as owner,
+                owner.admitted_read() as (session, _),
+            ):
                 yield session
 
         with (
-            patch("branespace.app.services.governance.connections.catalog.discovery."
-                  "prepare_catalog_credentials", side_effect=prepare_credentials),
+            patch(
+                "branespace.app.services.governance.connections.catalog.discovery."
+                "prepare_catalog_credentials",
+                side_effect=prepare_credentials,
+            ),
             patch.object(RemoteCatalogDiscoveryBusy, "wait_for_owner", wait_for_owner),
             patch.object(catalog_readiness, "time", slow_refresh_clock(busy_seen)),
             patch.object(catalog_readiness, "_fresh", side_effect=fresh),
-            fault_server(remote.http, lambda body, _: reply(
-                body, {"tools": [tool(name) for name in (
-                    ("changed",) if changed else ("first", "second")
-                )]}
-            )) as requests,
+            fault_server(
+                remote.http,
+                lambda body, _: reply(
+                    body,
+                    {
+                        "tools": [
+                            tool(name)
+                            for name in (("changed",) if changed else ("first", "second"))
+                        ]
+                    },
+                ),
+            ) as requests,
             ThreadPoolExecutor(max_workers=2) as pool,
         ):
             refresh = pool.submit(remote.catalog.discover, **remote.command)
             try:
                 self.assertTrue(preparing.wait(5))
                 readiness = pool.submit(
-                    refresh_routed_catalogs, remote.catalog, profile=profile,
-                    attempt_id="overlapping-credential-preparation", require_current=current,
+                    refresh_routed_catalogs,
+                    remote.catalog,
+                    profile=profile,
+                    attempt_id="overlapping-credential-preparation",
+                    require_current=current,
                     deadline_ns=time.monotonic_ns() + 30_000_000_000,
                     read_stage=read_stage if staged else None,
                 )

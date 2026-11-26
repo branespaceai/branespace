@@ -140,5 +140,3 @@ def _confirm_event(
             f"{description} commit readback did not match the written event."
         )
     return readback
-
-

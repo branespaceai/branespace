@@ -123,8 +123,13 @@ class ClosedSourceConfirmationReader:
     def writer_confirmation(self, source_reader, provider):
         """Offer the default adapter's fresh confirmation to its existing writer."""
         binding = _source_writer_confirmation(self, source_reader, provider)
-        return NotImplemented if binding is None else partial(
-            _observe_source_writer_confirmation, binding,
+        return (
+            NotImplemented
+            if binding is None
+            else partial(
+                _observe_source_writer_confirmation,
+                binding,
+            )
         )
 
 
@@ -137,7 +142,8 @@ def source_confirmation_reader(provider):
 
 
 _CONFIRMATION_DISPATCH = (
-    ClosedSourceConfirmationReader, tuple(vars(ClosedSourceConfirmationReader).items()),
+    ClosedSourceConfirmationReader,
+    tuple(vars(ClosedSourceConfirmationReader).items()),
 )
 _REQUEST_DISPATCH = (SourcePhaseConfirmation, tuple(vars(SourcePhaseConfirmation).items()))
 
@@ -148,8 +154,11 @@ def _original_dispatch(value, captured):
         type(value) is kind
         and getattr_static(kind, "__getattribute__") is object.__getattribute__
         and getattr_static(kind, "__getattr__", None) is None
-        and all(getattr_static(value, name, None) is original for name, original in members
-                if name not in ("__module__", "__doc__"))
+        and all(
+            getattr_static(value, name, None) is original
+            for name, original in members
+            if name not in ("__module__", "__doc__")
+        )
     )
 
 
@@ -200,21 +209,33 @@ def _source_writer_confirmation(confirmation, source_reader, provider):
     captured = _native_dispatch(dialect)
     if captured is None or not _original_dispatch(native, captured):
         return None
-    coordinates = [("_expected_revision", "expected_revision"),
-                   ("_expected_history", "expected_history")]
+    coordinates = [
+        ("_expected_revision", "expected_revision"),
+        ("_expected_history", "expected_history"),
+    ]
     if dialect == "sqlite":
-        coordinates.extend((("_path", "path"), ("_expected_identity", "expected_identity"),
-                            ("_connection_owner", "connection_owner")))
+        coordinates.extend(
+            (
+                ("_path", "path"),
+                ("_expected_identity", "expected_identity"),
+                ("_connection_owner", "connection_owner"),
+            )
+        )
     else:
-        coordinates.extend((("_destination", "destination"),
-                            ("_expected_store_id", "expected_store_id")))
-        resource = "resources" if dialect == "mysql" else (
-            "connections" if dialect == "sqlserver" else "connection_owner"
+        coordinates.extend(
+            (("_destination", "destination"), ("_expected_store_id", "expected_store_id"))
+        )
+        resource = (
+            "resources"
+            if dialect == "mysql"
+            else ("connections" if dialect == "sqlserver" else "connection_owner")
         )
         coordinates.append(("_" + resource, resource))
     for native_field, name in coordinates:
         expected = getattr_static(provider, name, None)
-        if type(expected) is not MemberDescriptorType or expected.__objclass__ is not type(provider):
+        if type(expected) is not MemberDescriptorType or expected.__objclass__ is not type(
+            provider
+        ):
             return None
         expected = expected.__get__(provider, type(provider))
         if getattr_static(native, native_field, None) is not expected:
@@ -224,8 +245,10 @@ def _source_writer_confirmation(confirmation, source_reader, provider):
         or type(getattr_static(native, "_closed", None)) is not bool
         or getattr_static(native, "_connection", None) is not None
         or dialect in ("mysql", "oracle", "sqlserver")
-        and (getattr_static(native, "_oauth_confirmation_only", None) is not True
-             or getattr_static(native, "_current_admission_only", None) is not False)
+        and (
+            getattr_static(native, "_oauth_confirmation_only", None) is not True
+            or getattr_static(native, "_current_admission_only", None) is not False
+        )
     ):
         return None
     return confirmation, source_reader, provider, native
@@ -248,7 +271,8 @@ def _observe_source_writer_confirmation(binding, storage, scope, request, *, cur
     confirmation, source_reader, provider, native = binding
     current = _source_writer_confirmation(confirmation, source_reader, provider)
     if (
-        current is None or any(a is not b for a, b in zip(current, binding, strict=True))
+        current is None
+        or any(a is not b for a, b in zip(current, binding, strict=True))
         or not _original_dispatch(request, _REQUEST_DISPATCH)
     ):
         return NotImplemented
@@ -264,17 +288,22 @@ def _observe_source_writer_confirmation(binding, storage, scope, request, *, cur
             phase = storage.transactions._storage_phase
             if (
                 native._closed
-                or type(phase) is not StorageObservationPhase or scope is None
-                or phase.session is not storage or phase.scope is not scope
+                or type(phase) is not StorageObservationPhase
+                or scope is None
+                or phase.session is not storage
+                or phase.scope is not scope
                 or storage.transactions._scope is not scope
                 or storage.transactions._connection is not storage._connection
-                or request._pins != _pins(storage) or request._pins != source_reader._pins
+                or request._pins != _pins(storage)
+                or request._pins != source_reader._pins
                 or cursor != phase.observation.cursor
             ):
                 raise AuthorizationCeremonyUnavailable
             phase.require_scope(scope)
             identity, revision, history = request._pins
-            require_observation(phase.observation, identity=identity, revision=revision, history=history)
+            require_observation(
+                phase.observation, identity=identity, revision=revision, history=history
+            )
             file_identity = None
             if request.dialect == "sqlite":
                 from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes import (
@@ -288,9 +317,13 @@ def _observe_source_writer_confirmation(binding, storage, scope, request, *, cur
             elif request.dialect in ("mysql", "oracle", "sqlserver"):
                 native._used = True
             observation, facts = SourcePhaseConfirmation.__call__(
-                request, storage._connection, dialect=request.dialect,
-                expected_identity=identity, expected_revision=revision,
-                expected_history=history, cursor=cursor,
+                request,
+                storage._connection,
+                dialect=request.dialect,
+                expected_identity=identity,
+                expected_revision=revision,
+                expected_history=history,
+                cursor=cursor,
             )
             require_observation(observation, identity=identity, revision=revision, history=history)
             if observation.cursor.sequence < cursor.sequence or native._closed:

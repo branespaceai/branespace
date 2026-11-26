@@ -103,12 +103,15 @@ class SQLiteToolOperationApprovalStore:
         require_correlation_id(approval_id)
         with (
             self._read_boundary(),
-            nullcontext() if self._connection.in_transaction else sqlite_read_snapshot(
-                self._connection, transactions=self._transactions
-            ),
+            nullcontext()
+            if self._connection.in_transaction
+            else sqlite_read_snapshot(self._connection, transactions=self._transactions),
         ):
             acquired = read_approval_snapshot(
-                self, approval_id, dialect="sqlite", implementations=_APPROVAL_READERS,
+                self,
+                approval_id,
+                dialect="sqlite",
+                implementations=_APPROVAL_READERS,
                 lineage_sql=_APPROVAL_LINEAGE_SQL,
             )
             if acquired is not NotImplemented:
@@ -386,8 +389,13 @@ class SQLiteToolOperationApprovalStore:
         return canonical_json_bytes(approval.payload).decode("utf-8")
 
     def _readback(self, expected: ToolOperationApproval) -> ToolOperationApproval:
-        persisted = final_approval_snapshot(self, expected, dialect="sqlite", implementations=_APPROVAL_READERS,
-                                            lineage_sql=_APPROVAL_LINEAGE_SQL)
+        persisted = final_approval_snapshot(
+            self,
+            expected,
+            dialect="sqlite",
+            implementations=_APPROVAL_READERS,
+            lineage_sql=_APPROVAL_LINEAGE_SQL,
+        )
         if persisted is None or persisted.payload != expected.payload:
             raise ToolApprovalPersistenceError("approval_readback_uncertain")
         return persisted
@@ -430,7 +438,7 @@ class SQLiteToolOperationApprovalStore:
 
 
 _APPROVAL_LINEAGE_SQL = (
-    'SELECT id, payload_json FROM events WHERE source = ? AND event_type = ?\n               AND '
+    "SELECT id, payload_json FROM events WHERE source = ? AND event_type = ?\n               AND "
     "json_extract(payload_json, '$.approval_id') = ? ORDER BY sequence LIMIT 4"
 )
 _APPROVAL_READERS = graph_reader_implementations(SQLiteToolOperationApprovalStore, SQLiteBraneStore)

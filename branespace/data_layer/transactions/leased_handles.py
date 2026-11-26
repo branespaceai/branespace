@@ -43,8 +43,10 @@ def _inert_native_value(value, depth=0):
     if type(value) in (tuple, list):
         return all(_inert_native_value(item, depth + 1) for item in value)
     if type(value) is dict:
-        return all(_inert_native_value(key, depth + 1) and _inert_native_value(item, depth + 1)
-                   for key, item in value.items())
+        return all(
+            _inert_native_value(key, depth + 1) and _inert_native_value(item, depth + 1)
+            for key, item in value.items()
+        )
     return False
 
 
@@ -126,7 +128,12 @@ class LeaseConnection:
         object.__setattr__(self, "_native_activity", self._native_activity + 1)
 
     def native_observation_key(
-        self, native_type, *, implementations=(), cursor_factories=(), default_cursor_factory=None,
+        self,
+        native_type,
+        *,
+        implementations=(),
+        cursor_factories=(),
+        default_cursor_factory=None,
     ):
         """Activity evidence only; never native liveness or authority evidence.
 
@@ -135,9 +142,13 @@ class LeaseConnection:
         Every native call invalidates the key without interpreting SQL.
         """
         self._require_live()
-        if (type(self._native) is not native_type or self._observation_disabled
-                or self._lease._transport.observation_exposed
-                or self._open_cursors or self._lease.discarded):
+        if (
+            type(self._native) is not native_type
+            or self._observation_disabled
+            or self._lease._transport.observation_exposed
+            or self._open_cursors
+            or self._lease.discarded
+        ):
             return None
         policy = native_type, implementations, cursor_factories, default_cursor_factory
         if self._observation_policy is None:
@@ -181,7 +192,8 @@ class LeaseConnection:
         for cls, methods in policy[1]:
             if type(native) is cls:
                 if any(
-                    name == method and getattr(value, "__func__", None) is original
+                    name == method
+                    and getattr(value, "__func__", None) is original
                     and getattr(value, "__self__", None) is native
                     for method, original in methods
                 ):
@@ -196,8 +208,13 @@ class LeaseConnection:
         if policy is not None:
             for cls, methods in policy[1]:
                 for name, original in methods:
-                    if getattr(cls, name, None) is not original or cls is policy[0] and (
-                        getattr(getattr(self._native, name, None), "__func__", None) is not original
+                    if (
+                        getattr(cls, name, None) is not original
+                        or cls is policy[0]
+                        and (
+                            getattr(getattr(self._native, name, None), "__func__", None)
+                            is not original
+                        )
                     ):
                         self._disable_observation()
                         return False
@@ -261,10 +278,16 @@ class LeaseConnection:
             if name == "cursor" and not self._observation_disabled:
                 policy = self._observation_policy
                 factories = tuple(value for value in (*args, *kwargs.values()) if value is not None)
-                if policy is None or any(
-                    not any(factory is admitted for admitted in policy[2]) for factory in factories
-                ) or policy[3] is not None and not any(
-                    getattr(self._native, policy[3]) is admitted for admitted in policy[2]
+                if (
+                    policy is None
+                    or any(
+                        not any(factory is admitted for admitted in policy[2])
+                        for factory in factories
+                    )
+                    or policy[3] is not None
+                    and not any(
+                        getattr(self._native, policy[3]) is admitted for admitted in policy[2]
+                    )
                 ):
                     self._disable_observation()
             return self._result(
@@ -419,7 +442,9 @@ class LeaseCursor:
         if self._connection._cursor_context_closes:
             object.__setattr__(self, "_closed", True)
             self._connection._cursors.discard(self)
-            object.__setattr__(self._connection, "_open_cursors", self._connection._open_cursors - 1)
+            object.__setattr__(
+                self._connection, "_open_cursors", self._connection._open_cursors - 1
+            )
         return self._connection._exposed_result(result)
 
     def _close_native(self):
@@ -433,7 +458,9 @@ class LeaseCursor:
             self._connection._lease.cleanup_failed()
             raise
         finally:
-            object.__setattr__(self._connection, "_open_cursors", self._connection._open_cursors - 1)
+            object.__setattr__(
+                self._connection, "_open_cursors", self._connection._open_cursors - 1
+            )
 
     def close(self):
         self._connection._require_live()

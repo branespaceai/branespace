@@ -154,7 +154,9 @@ def _inspect_memory_plan_snapshot_authorities(*, app_home, snapshots, runtime_sn
     records = (
         _read_scoped_permission_grant_snapshot(
             app_home, runtime_snapshot=runtime_snapshot, grants=grants
-        ) if grants else ()
+        )
+        if grants
+        else ()
     )
     if type(records) is not tuple or len(records) != len(grants):
         raise ValueError
@@ -576,9 +578,11 @@ class _MemoryAuthorityRead:
 
         self._observed = False
         if (
-            self._consumed or _get_ident() != self._thread
+            self._consumed
+            or _get_ident() != self._thread
             or self._runtime._publication_metadata is not self._publication
-            or type(facts) is not RuntimeScopedGrantFacts or facts.selector != self._expected
+            or type(facts) is not RuntimeScopedGrantFacts
+            or facts.selector != self._expected
         ):
             raise _memory_authority_unavailable()
         self._record, self._observed = facts.record, True
@@ -601,8 +605,10 @@ def _read_scoped_permission_grant_snapshot(app_home, *, grants, runtime_snapshot
         if publication is not None:
             session.require_observed_history(publication.history)
         return tuple(
-            record for record, _ in
-            session.scoped_permissions.get_current_set_with_event_revisions(grants=grants)
+            record
+            for record, _ in session.scoped_permissions.get_current_set_with_event_revisions(
+                grants=grants
+            )
         )
 
 

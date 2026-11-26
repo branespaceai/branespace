@@ -38,8 +38,11 @@ class QueryAuthorityContract:
 
     def revoke(self):
         with self.case.storage.session() as session:
-            ScopedPermissionGrantService(grants=session.scoped_permissions, events=session.events,
-                transactions=session.transactions).revoke(**asdict(self.grant), actor_id="synthetic.operator")
+            ScopedPermissionGrantService(
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session.transactions,
+            ).revoke(**asdict(self.grant), actor_id="synthetic.operator")
 
     def test_actual_query_uses_closed_facts_and_preserves_four_audit_boundaries(self):
         from branespace.app.services.relevance.runtime.context import (
@@ -50,16 +53,27 @@ class QueryAuthorityContract:
         self.assertIs(type(expected), int)
         self.assertEqual(self.reads.closed_revision(self.grant), expected)
         with (
-            patch.object(RelevanceQueryGrantReads, "revision", RelevanceQueryGrantReads.closed_revision),
-            patch.object(RelevanceQueryGrantReads, "snapshot", side_effect=AssertionError("Generic grant snapshot")),
-            patch.object(RelevanceQueryLocalExecutionBinding, "_require_recovery_current",
-                         side_effect=AssertionError("Healthy query has no captured failure to recover")) as recovery,
+            patch.object(
+                RelevanceQueryGrantReads, "revision", RelevanceQueryGrantReads.closed_revision
+            ),
+            patch.object(
+                RelevanceQueryGrantReads,
+                "snapshot",
+                side_effect=AssertionError("Generic grant snapshot"),
+            ),
+            patch.object(
+                RelevanceQueryLocalExecutionBinding,
+                "_require_recovery_current",
+                side_effect=AssertionError("Healthy query has no captured failure to recover"),
+            ) as recovery,
         ):
             response = self.case.query()
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIn(self.case.target, response.text)
-        self.assertEqual([event.payload["record"]["state"] for event in self.case.query_facts()],
-                         ["prepared", "prepared", "in_flight", "succeeded"])
+        self.assertEqual(
+            [event.payload["record"]["state"] for event in self.case.query_facts()],
+            ["prepared", "prepared", "in_flight", "succeeded"],
+        )
         self.assertEqual(self.case.call_log.read_text().splitlines(), ["called"])
         recovery.assert_not_called()
         self.assertFalse(self.case.query_facts()[-1].payload["record"]["availability_proven"])
@@ -67,19 +81,30 @@ class QueryAuthorityContract:
     def test_revoke_and_same_value_regrant_preserve_canonical_occurrence(self):
         before = self.reads.closed_revision(self.grant)
         with self.case.storage.session(readonly=True) as session, session.read_snapshot():
-            record, revision = session.scoped_permissions.get_current_with_event_revision(**asdict(self.grant))
+            record, revision = session.scoped_permissions.get_current_with_event_revision(
+                **asdict(self.grant)
+            )
         self.assertEqual(before, revision)
         self.revoke()
         self.assertIsNone(self.reads.closed_revision(self.grant))
         with self.case.storage.session() as session:
-            ScopedPermissionGrantService(grants=session.scoped_permissions, events=session.events,
-                transactions=session.transactions).grant(**asdict(self.grant),
-                    authority_scope=record.authority_scope, actor_id="synthetic.operator")
+            ScopedPermissionGrantService(
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session.transactions,
+            ).grant(
+                **asdict(self.grant),
+                authority_scope=record.authority_scope,
+                actor_id="synthetic.operator",
+            )
         after = self.reads.closed_revision(self.grant)
         self.assertGreater(after, before)
         self.assertEqual(after, self.reads.revision(self.grant))
-        self.assertFalse(self.owner._grant_is_current(self.grant, expected=self.grant,
-            expected_revision=before, reads=self.reads))
+        self.assertFalse(
+            self.owner._grant_is_current(
+                self.grant, expected=self.grant, expected_revision=before, reads=self.reads
+            )
+        )
 
     def test_warm_reads_check_fresh_heads_without_rebuilding_unchanged_payloads(self):
         from branespace.data_layer.relevance.query import authority
@@ -109,14 +134,18 @@ class QueryAuthorityContract:
 
         original = SelectedProjectionQueryController.with_snapshot
         completed = []
+
         def callback(controller, work):
             result = original(controller, work)
             completed.append(controller)
             if len(completed) == 1:
                 self.revoke()
             return result
+
         with (
-            patch.object(RelevanceQueryGrantReads, "revision", RelevanceQueryGrantReads.closed_revision),
+            patch.object(
+                RelevanceQueryGrantReads, "revision", RelevanceQueryGrantReads.closed_revision
+            ),
             patch.object(SelectedProjectionQueryController, "with_snapshot", callback),
         ):
             response = self.case.query()
@@ -167,16 +196,25 @@ class QueryAuthorityContract:
         reads = RelevanceQueryStorageReads(lambda: None)
         with reads.scope():
             before = reads.grant_record(storage, scope.grant)
-            self.assertEqual(require_relevance_host_projection_maintenance_grant_record(
-                record=before, authority_scope=scope), scope.grant)
+            self.assertEqual(
+                require_relevance_host_projection_maintenance_grant_record(
+                    record=before, authority_scope=scope
+                ),
+                scope.grant,
+            )
             self.case.revoke(self.case.maintenance_authorization)
             after = reads.grant_record(storage, scope.grant)
             self.assertNotEqual(before, after)
             with self.assertRaises(RelevanceHostProjectionPermissionUnavailable):
-                require_relevance_host_projection_maintenance_grant_record(record=after, authority_scope=scope)
+                require_relevance_host_projection_maintenance_grant_record(
+                    record=after, authority_scope=scope
+                )
             with (
-                patch.object(type(storage.provider), "relevance_query_authority_facts",
-                             side_effect=CoreStorageUnavailable),
+                patch.object(
+                    type(storage.provider),
+                    "relevance_query_authority_facts",
+                    side_effect=CoreStorageUnavailable,
+                ),
                 self.assertRaises(CoreStorageUnavailable),
             ):
                 reads.grant_record(storage, scope.grant)
@@ -189,22 +227,34 @@ class QueryAuthorityContract:
                 executor.submit(self.reads.closed_revision, self.grant).result(timeout=30)
             provider_type = type(self.owner._storage_provider)
             original = provider_type.relevance_query_authority_facts
+
             def reenter(provider, request):
                 self.reads.closed_revision(self.grant)
                 return original(provider, request)
-            with (patch.object(provider_type, "relevance_query_authority_facts", reenter),
-                  self.assertRaises(CoreStorageUnavailable)):
+
+            with (
+                patch.object(provider_type, "relevance_query_authority_facts", reenter),
+                self.assertRaises(CoreStorageUnavailable),
+            ):
                 self.reads.closed_revision(self.grant)
             # A caught acquisition failure poisons this exact worker scope.
             with self.assertRaises(CoreStorageUnavailable):
                 self.reads.closed_revision(self.grant)
-        request = RelevanceQueryAuthorityRequest(self.owner._storage_history,
-            PrincipalScope(str(uuid4()), str(uuid4())), self.grant)
-        with self.assertRaises((TransactionScopeError, ConversationStorageError, CoreStorageUnavailable)):
+        request = RelevanceQueryAuthorityRequest(
+            self.owner._storage_history, PrincipalScope(str(uuid4()), str(uuid4())), self.grant
+        )
+        with self.assertRaises(
+            (TransactionScopeError, ConversationStorageError, CoreStorageUnavailable)
+        ):
             self.owner._storage_provider.relevance_query_authority_facts(request)
-        with (patch.object(self.owner, "_storage_principal", replace(
-                self.owner._storage_principal, private_space_id=str(uuid4()))),
-              self.assertRaises(CoreStorageUnavailable)):
+        with (
+            patch.object(
+                self.owner,
+                "_storage_principal",
+                replace(self.owner._storage_principal, private_space_id=str(uuid4())),
+            ),
+            self.assertRaises(CoreStorageUnavailable),
+        ):
             self.reads.closed_revision(self.grant)
 
 
@@ -246,7 +296,6 @@ class SQLiteQueryAuthorityTests(QueryAuthorityContract, unittest.TestCase):
             finally:
                 setattr(self.owner, name, before)
 
-
     def test_unconfirmed_native_cleanup_withholds_facts_and_poisoned_scope(self):
         from contextlib import contextmanager
         from types import SimpleNamespace
@@ -262,8 +311,10 @@ class SQLiteQueryAuthorityTests(QueryAuthorityContract, unittest.TestCase):
             owner._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
 
         with self.reads.scope():
-            with (patch.object(authority, "closed_read_phase", unconfirmed),
-                  self.assertRaises(TransactionScopeError)):
+            with (
+                patch.object(authority, "closed_read_phase", unconfirmed),
+                self.assertRaises(TransactionScopeError),
+            ):
                 self.reads.closed_revision(self.grant)
             with self.assertRaises(CoreStorageUnavailable):
                 self.reads.closed_revision(self.grant)
@@ -286,12 +337,18 @@ class OracleQueryAuthorityTests(QueryAuthorityContract, unittest.TestCase):
         from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 
         expected = self.reads.closed_revision(self.grant)
-        with patch.object(OracleUnitOfWork, "_native_witness",
-                          side_effect=AssertionError("Closed acquisition used a callback witness")):
+        with patch.object(
+            OracleUnitOfWork,
+            "_native_witness",
+            side_effect=AssertionError("Closed acquisition used a callback witness"),
+        ):
             self.assertEqual(self.reads.closed_revision(self.grant), expected)
         self.revoke()
-        with patch.object(OracleUnitOfWork, "_native_witness",
-                          side_effect=AssertionError("Closed acquisition used a callback witness")):
+        with patch.object(
+            OracleUnitOfWork,
+            "_native_witness",
+            side_effect=AssertionError("Closed acquisition used a callback witness"),
+        ):
             self.assertIsNone(self.reads.closed_revision(self.grant))
 
 

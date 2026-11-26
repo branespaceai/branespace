@@ -68,12 +68,14 @@ def append_test_event(
     plugin_id: str,
 ) -> int:
     activation = event_type in {
-        PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE, PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+        PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+        PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     }
     payload = {"plugin_id": plugin_id}
     if activation:
         payload.update(
-            version="0.1.0", manifest_path="fixture/plugin.json",
+            version="0.1.0",
+            manifest_path="fixture/plugin.json",
             manifest_digest="sha256:" + "1" * 64,
         )
     with closing(connect_database(database_path(app_home))) as connection, connection:

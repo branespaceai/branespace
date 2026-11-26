@@ -147,9 +147,14 @@ def grant_model_embedding_authority(
                 authority_scope=derived.scope.payload,
             )
             record, prior = ScopedPermissionGrantService(
-                grants=session.scoped_permissions, events=session.events, transactions=session.transactions,
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session.transactions,
             ).grant_with_prior_status_in_current_transaction(
-                scope=transaction_scope, request=request, actor_id=actor_id, verify_event_revision=True,
+                scope=transaction_scope,
+                request=request,
+                actor_id=actor_id,
+                verify_event_revision=True,
             )
     except TransactionOutcomeUnknownError as exc:
         raise ModelEmbeddingAuthorityOutcomeUnknown(AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON) from exc

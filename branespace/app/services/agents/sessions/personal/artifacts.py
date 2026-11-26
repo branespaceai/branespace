@@ -141,8 +141,9 @@ def read_private_attachment_blocks(*, home, storage, principal_scope, record):
     )
 
 
-def read_submitted_request_blocks(service, *, claimed, generation_id, authority_revalidator=None,
-                                  include_cancellation=False):
+def read_submitted_request_blocks(
+    service, *, claimed, generation_id, authority_revalidator=None, include_cancellation=False
+):
     from .projections import inspected_turn_text, require_session, submitted_text_in_snapshot
 
     _require_claimed_record(claimed, generation_id=generation_id)
@@ -153,15 +154,22 @@ def read_submitted_request_blocks(service, *, claimed, generation_id, authority_
         raise AgentSessionUnavailable("Contextual input authority is unavailable.")
     if not contextual and not claimed.attachments:
         with personal_operation("Submitted contextual content could not be read."):
-            selected = inspected_turn_text(service, claimed.conversation_id, claimed.turn_id, include_progress=False)
+            selected = inspected_turn_text(
+                service, claimed.conversation_id, claimed.turn_id, include_progress=False
+            )
         if selected is not NotImplemented:
             facts, blocks = selected
-            if include_cancellation and facts.turn.state is AgentSessionTurnState.CANCELLATION_REQUESTED:
+            if (
+                include_cancellation
+                and facts.turn.state is AgentSessionTurnState.CANCELLATION_REQUESTED
+            ):
                 from branespace.app.services.agents.sessions.lifecycle.command_support import (
                     _require_current_generation,
                 )
 
-                _require_current_generation(facts.turn, claimed=claimed, generation_id=generation_id)
+                _require_current_generation(
+                    facts.turn, claimed=claimed, generation_id=generation_id
+                )
                 return (), True
             _require_current_claim(facts.turn, claimed=claimed, generation_id=generation_id)
             material = tuple({"type": "text", "text": text} for text in blocks[0])
@@ -172,8 +180,11 @@ def read_submitted_request_blocks(service, *, claimed, generation_id, authority_
     ):
         require_session(context, claimed.conversation_id, turn_id=claimed.turn_id)
         current = context.turns.require(claimed.turn_id)
-        if (include_cancellation and current.conversation_id == claimed.conversation_id
-                and current.state is AgentSessionTurnState.CANCELLATION_REQUESTED):
+        if (
+            include_cancellation
+            and current.conversation_id == claimed.conversation_id
+            and current.state is AgentSessionTurnState.CANCELLATION_REQUESTED
+        ):
             from branespace.app.services.agents.sessions.lifecycle.command_support import (
                 _require_current_generation,
             )
@@ -187,7 +198,9 @@ def read_submitted_request_blocks(service, *, claimed, generation_id, authority_
             authority_revalidator(context.session, context.scope)
             require_session(context, claimed.conversation_id, turn_id=claimed.turn_id)
             if context.turns.require(claimed.turn_id) != current:
-                raise AgentSessionUnavailable("The durable personal turn changed before disclosure.")
+                raise AgentSessionUnavailable(
+                    "The durable personal turn changed before disclosure."
+                )
         submitted, error = submitted_text_in_snapshot(service, context, current)
         if error is not None:
             raise AgentSessionUnavailable("Submitted contextual text is unavailable.")
@@ -349,16 +362,21 @@ def require_attachment_facts(facts, request):
         raise ValueError("function_tool_currentness_attachment_invalid")
     item, principal = facts.attachment, request.expected_principal
     if facts.ownership is None or (
-        facts.ownership.resource_id, facts.ownership.principal_id, facts.ownership.private_space_id
+        facts.ownership.resource_id,
+        facts.ownership.principal_id,
+        facts.ownership.private_space_id,
     ) != (item.artifact_id, principal.principal_id, principal.private_space_id):
         raise ValueError("function_tool_currentness_attachment_invalid")
     creations = {event.id: event for event in facts.creation_events}
     relations = {relation.relation_type: relation for relation in facts.relations}
     events = {event.id: event for event in facts.relation_events}
     if (
-        len(facts.creation_events) != 2 or len(creations) != 2
-        or len(facts.relations) != 3 or len(relations) != 3
-        or len(facts.relation_events) != 3 or len(events) != 3
+        len(facts.creation_events) != 2
+        or len(creations) != 2
+        or len(facts.relations) != 3
+        or len(relations) != 3
+        or len(facts.relation_events) != 3
+        or len(events) != 3
     ):
         raise ValueError("function_tool_currentness_attachment_invalid")
     sequences = []
@@ -373,18 +391,37 @@ def require_attachment_facts(facts, request):
         sequences.append(event.sequence)
     selected = []
     for kind, participants in (
-        (CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE, (
-            RelationParticipant("artifact", RelationTargetType.BRANE, item.artifact_id, 1),
-            RelationParticipant("version", RelationTargetType.BRANE, item.artifact_version_id, 2),
-        )),
-        (CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE, (
-            RelationParticipant("version", RelationTargetType.BRANE, item.artifact_version_id, 1),
-            RelationParticipant("content", RelationTargetType.OBJECT, item.content_object_id, 2),
-        )),
-        (CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE, (
-            RelationParticipant("turn", RelationTargetType.BRANE, request.expected_turn.turn_id, 1),
-            RelationParticipant("artifact_version", RelationTargetType.BRANE, item.artifact_version_id, 2),
-        )),
+        (
+            CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE,
+            (
+                RelationParticipant("artifact", RelationTargetType.BRANE, item.artifact_id, 1),
+                RelationParticipant(
+                    "version", RelationTargetType.BRANE, item.artifact_version_id, 2
+                ),
+            ),
+        ),
+        (
+            CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE,
+            (
+                RelationParticipant(
+                    "version", RelationTargetType.BRANE, item.artifact_version_id, 1
+                ),
+                RelationParticipant(
+                    "content", RelationTargetType.OBJECT, item.content_object_id, 2
+                ),
+            ),
+        ),
+        (
+            CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,
+            (
+                RelationParticipant(
+                    "turn", RelationTargetType.BRANE, request.expected_turn.turn_id, 1
+                ),
+                RelationParticipant(
+                    "artifact_version", RelationTargetType.BRANE, item.artifact_version_id, 2
+                ),
+            ),
+        ),
     ):
         relation = relations.get(kind)
         event = None if relation is None else events.get(relation.source_event_id)
@@ -392,7 +429,8 @@ def require_attachment_facts(facts, request):
         selected.append(event.sequence)
     version, content, accepted = selected
     if (
-        max(sequences) >= version or sequences[1] >= content
+        max(sequences) >= version
+        or sequences[1] >= content
         or max(version, content) >= accepted
         or accepted >= request.expected_turn.accepted_event_sequence
     ):

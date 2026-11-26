@@ -324,8 +324,13 @@ class RefreshPhaseReader:
         runtime_cursor=None,
         _receipt=None,
     ):
-        if (_pins(storage) != self._pins or type(live) is not bool or type(plugin_ids) is not tuple
-                or _receipt is not None and type(_receipt) is not Event):
+        if (
+            _pins(storage) != self._pins
+            or type(live) is not bool
+            or type(plugin_ids) is not tuple
+            or _receipt is not None
+            and type(_receipt) is not Event
+        ):
             raise AuthorizationCeremonyUnavailable
         storage._require_read_participants()
         coordinate = (connection_id, profile_id)
@@ -405,8 +410,10 @@ class RefreshPhaseReader:
             )
 
             return ceremony_parts(
-                options["connection_type_id"], profile_id=options["profile_id"],
-                bind=access.bind, dialect=self._components.dialect,
+                options["connection_type_id"],
+                profile_id=options["profile_id"],
+                bind=access.bind,
+                dialect=self._components.dialect,
             )
         return ceremony.current_query_parts(
             operation_id=options["operation_id"],
@@ -416,7 +423,9 @@ class RefreshPhaseReader:
             dialect=self._components.dialect,
         )
 
-    def _read(self, connection, options, extra_parts, *, cursor=None, clob_parameters=(), closure=None):
+    def _read(
+        self, connection, options, extra_parts, *, cursor=None, clob_parameters=(), closure=None
+    ):
         access = self._components.access(connection)
         part = self._ceremony_parts(access, options) if closure is None else closure.guard.part
         # Keep the original published runtime generation fence at every gate.
@@ -440,20 +449,29 @@ class RefreshPhaseReader:
             # Bind finite locators once. Expanding the ceremony dependency DAG
             # beneath every other owner overwhelms these native query planners.
             ceremony_records = (
-                acquire_actor_witnesses(part, read=access.read, event=self._components.event,
-                    bind=access.bind, dialect="oracle")
-                if self._components.dialect == "oracle" else acquire_current(
+                acquire_actor_witnesses(
+                    part,
+                    read=access.read,
+                    event=self._components.event,
+                    bind=access.bind,
+                    dialect="oracle",
+                )
+                if self._components.dialect == "oracle"
+                else acquire_current(
                     part, read=access.read, bind=access.bind, dialect=self._components.dialect
                 )
             )
             roots = resource_roots_part if "connection_type_id" in options else phase_roots_part
-            first_part = roots(
-                ceremony_records, access.bind, dialect=self._components.dialect
-            )
-        records = queries.acquire_admitted(self._components, history=self._pins[2], cursor=runtime_cursor,
+            first_part = roots(ceremony_records, access.bind, dialect=self._components.dialect)
+        records = queries.acquire_admitted(
+            self._components,
+            history=self._pins[2],
+            cursor=runtime_cursor,
             parts=(first_part, *extra_parts, *checkpoint),
-            read=lambda sql, parameters, maximum: access.read(sql, parameters, maximum,
-                                                               clob_parameters=clob_parameters))
+            read=lambda sql, parameters, maximum: access.read(
+                sql, parameters, maximum, clob_parameters=clob_parameters
+            ),
+        )
         if len(records) > queries.MAX_PHASE_ROWS:
             raise AuthorizationCeremonyUnavailable
         if checkpoint:
@@ -485,7 +503,10 @@ class RefreshPhaseReader:
             from branespace.data_layer.authorization_journal.ceremony.acquisition.reuse import (
                 guard_records,
             )
-            if grouped["ceremony"] or not guard_records(closure.guard, grouped["guard"], prefix="guard_"):
+
+            if grouped["ceremony"] or not guard_records(
+                closure.guard, grouped["guard"], prefix="guard_"
+            ):
                 raise _ClosureChanged
             grouped["guard"] = ()
             return observation, closure.rows, closure.events, closure.graph, grouped, records
@@ -569,9 +590,15 @@ class RefreshPhaseReader:
         )
         inputs = authority = idle = None
         activations = ()
-        acknowledged = (None if receipt is None else receipts.decode(
-            grouped["receipt"], receipt, event=self._components.event,
-        ))
+        acknowledged = (
+            None
+            if receipt is None
+            else receipts.decode(
+                grouped["receipt"],
+                receipt,
+                event=self._components.event,
+            )
+        )
         if receipt is None and grouped["receipt"]:
             raise AuthorizationCeremonyUnavailable
         if options["live"]:
@@ -615,10 +642,13 @@ class RefreshPhaseReader:
             # A concurrent refresh may preserve binding/source but advance that
             # generation; an absence proof for the older identity is insufficient.
             if new_subjects and new_subjects != (
-                options["planned_operation_id"], options["planned_effect_id"],
+                options["planned_operation_id"],
+                options["planned_effect_id"],
                 custody_id(
-                    facts.authorization_id, facts.state.publications[2]["generation"],
-                    "credential", facts.state.lease.generation + 1,
+                    facts.authorization_id,
+                    facts.state.publications[2]["generation"],
+                    "credential",
+                    facts.state.lease.generation + 1,
                 ),
             ):
                 raise AuthorizationCeremonyUnavailable

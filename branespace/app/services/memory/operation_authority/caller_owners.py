@@ -338,7 +338,9 @@ class _MemoryRecallProfileCallerConstructionClaim(_ProfileCallerConstructionClai
         selections: tuple[_MemoryRecallPrebindingSelection, ...],
         runtime_observation=None,
     ) -> _MemoryRecallProfilePlanAdmissionLease:
-        lease = self._begin_plan_admission_for_lane(selections=selections, runtime_observation=runtime_observation)
+        lease = self._begin_plan_admission_for_lane(
+            selections=selections, runtime_observation=runtime_observation
+        )
         if type(lease) is not _MemoryRecallProfilePlanAdmissionLease:
             self._revoke()
             raise _unavailable()
@@ -354,7 +356,9 @@ class _MemoryObserveProfileCallerConstructionClaim(_ProfileCallerConstructionCla
         selections: tuple[_MemoryObservePrebindingSelection, ...],
         runtime_observation=None,
     ) -> _MemoryObserveProfilePlanAdmissionLease:
-        lease = self._begin_plan_admission_for_lane(selections=selections, runtime_observation=runtime_observation)
+        lease = self._begin_plan_admission_for_lane(
+            selections=selections, runtime_observation=runtime_observation
+        )
         if type(lease) is not _MemoryObserveProfilePlanAdmissionLease:
             self._revoke()
             raise _unavailable()
@@ -789,7 +793,9 @@ class _MemoryRecallProfilePlanAdmissionLease(_ProfilePlanAdmissionLease):
             _MemoryRecallPrebindingSelection,
         )
 
-        sealed_selection = super()._claim_selection_once(selection=selection, runtime_observation=runtime_observation)
+        sealed_selection = super()._claim_selection_once(
+            selection=selection, runtime_observation=runtime_observation
+        )
         if type(sealed_selection) is not _MemoryRecallPrebindingSelection:
             self._revoke()
             raise _unavailable()
@@ -812,7 +818,9 @@ class _MemoryObserveProfilePlanAdmissionLease(_ProfilePlanAdmissionLease):
             _MemoryObservePrebindingSelection,
         )
 
-        sealed_selection = super()._claim_selection_once(selection=selection, runtime_observation=runtime_observation)
+        sealed_selection = super()._claim_selection_once(
+            selection=selection, runtime_observation=runtime_observation
+        )
         if type(sealed_selection) is not _MemoryObservePrebindingSelection:
             self._revoke()
             raise _unavailable()

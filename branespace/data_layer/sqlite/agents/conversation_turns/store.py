@@ -141,7 +141,9 @@ class SQLiteAgentSessionTurnStore:
         if record.attachments:
             from branespace.data_layer.agent_custody.turns.records import insert_turn_attachments
 
-            insert_turn_attachments(self._connection, record, attachment_relation_ids, dialect="sqlite")
+            insert_turn_attachments(
+                self._connection, record, attachment_relation_ids, dialect="sqlite"
+            )
         return self._required(record.turn_id)
 
     def insert_session_metadata(
@@ -377,19 +379,21 @@ class SQLiteAgentSessionTurnStore:
             raise AgentSessionTurnValidationError("event sequence is invalid.")
         if scope is not None:
             self._transactions.require_active_for_connection(scope, connection=self._connection)
-        parameters = to_json_compatible([
-            agent_run_invocation_id,
-            job_id,
-            run_id,
-            move_id,
-            event_id,
-            event_sequence,
-            timestamp,
-            timestamp,
-            turn_id,
-            expected_state.value,
-            expected_revision,
-        ])
+        parameters = to_json_compatible(
+            [
+                agent_run_invocation_id,
+                job_id,
+                run_id,
+                move_id,
+                event_id,
+                event_sequence,
+                timestamp,
+                timestamp,
+                turn_id,
+                expected_state.value,
+                expected_revision,
+            ]
+        )
         with repository_write(self, scope) if scope is not None else nullcontext():
             cursor = self._connection.execute(
                 """
@@ -407,7 +411,8 @@ class SQLiteAgentSessionTurnStore:
                     updated_at = ?,
                     terminal_at = ?
                 WHERE turn_id = ? AND state = ? AND revision = ?
-                """, parameters,
+                """,
+                parameters,
             )
             if cursor.rowcount != 1:
                 raise AgentSessionTurnValidationError("turn cancellation is no longer current.")
@@ -453,24 +458,26 @@ class SQLiteAgentSessionTurnStore:
             raise AgentSessionTurnValidationError("event sequence is invalid.")
         if scope is not None:
             self._transactions.require_active_for_connection(scope, connection=self._connection)
-        parameters = to_json_compatible([
-            state.value,
-            agent_run_invocation_id,
-            job_id,
-            run_id,
-            move_id,
-            output_message_id,
-            output_content_object_id,
-            event_id,
-            event_sequence,
-            reason_code,
-            reason,
-            timestamp,
-            timestamp,
-            turn_id,
-            expected_state.value,
-            expected_revision,
-        ])
+        parameters = to_json_compatible(
+            [
+                state.value,
+                agent_run_invocation_id,
+                job_id,
+                run_id,
+                move_id,
+                output_message_id,
+                output_content_object_id,
+                event_id,
+                event_sequence,
+                reason_code,
+                reason,
+                timestamp,
+                timestamp,
+                turn_id,
+                expected_state.value,
+                expected_revision,
+            ]
+        )
         with repository_write(self, scope) if scope is not None else nullcontext():
             cursor = self._connection.execute(
                 """
@@ -490,7 +497,8 @@ class SQLiteAgentSessionTurnStore:
                     updated_at = ?,
                     terminal_at = ?
                 WHERE turn_id = ? AND state = ? AND revision = ?
-                """, parameters,
+                """,
+                parameters,
             )
             if cursor.rowcount != 1:
                 raise AgentSessionTurnValidationError("active turn terminalization is not current.")
@@ -499,9 +507,14 @@ class SQLiteAgentSessionTurnStore:
     def get(self, turn_id: str) -> AgentSessionTurnRecord | None:
         from branespace.data_layer.agent_custody.turns.records import read_projection
 
-        return read_projection(self._connection, validate_uuid("turn_id", turn_id), dialect="sqlite",
-            decode_with_attachments=self._record_from_row, decode_empty=_record_from_row,
-            original=getattr(self._record_from_row, "__func__", None) is _PROJECTION_RECORD)
+        return read_projection(
+            self._connection,
+            validate_uuid("turn_id", turn_id),
+            dialect="sqlite",
+            decode_with_attachments=self._record_from_row,
+            decode_empty=_record_from_row,
+            original=getattr(self._record_from_row, "__func__", None) is _PROJECTION_RECORD,
+        )
 
     def latest_for_conversation(self, conversation_id: str) -> AgentSessionTurnRecord | None:
         from .history import latest_turn_record
@@ -522,8 +535,12 @@ class SQLiteAgentSessionTurnStore:
 
         transactions = self._transactions
         phase = getattr(transactions, "_storage_phase", None)
-        if (type(phase) is StorageObservationPhase and phase.session.turns is self
-                and phase.session._connection is self._connection and phase.session.transactions is transactions):
+        if (
+            type(phase) is StorageObservationPhase
+            and phase.session.turns is self
+            and phase.session._connection is self._connection
+            and phase.session.transactions is transactions
+        ):
             phase.require_scope(phase.scope)
             retained = phase_record_observations(phase)
             if retained is not None:

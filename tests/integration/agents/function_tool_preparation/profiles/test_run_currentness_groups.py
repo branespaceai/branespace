@@ -80,7 +80,9 @@ class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
         catalog = remote.harness.mounted.computer_resources
         reference = remote.harness.computer_reference
         with prepare_function_tool_cli_roles(
-            **remote.arguments(), predicate_count=1, computer_allowance=1,
+            **remote.arguments(),
+            predicate_count=1,
+            computer_allowance=1,
             delegation_lifetime_seconds=600,
         ) as roles:
             operation = catalog.prepare_resource(
@@ -127,10 +129,14 @@ class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
             monitor.use_tool_id(observer, "profile-currentness-test")
             read = Mock()
             try:
-                monitor.register_callback(observer, monitor.events.PY_START,
-                                          lambda code, offset: read())
-                monitor.set_local_events(observer, f.catalog._saved_binding_observation_at.__func__.__code__,
-                                         monitor.events.PY_START)
+                monitor.register_callback(
+                    observer, monitor.events.PY_START, lambda code, offset: read()
+                )
+                monitor.set_local_events(
+                    observer,
+                    f.catalog._saved_binding_observation_at.__func__.__code__,
+                    monitor.events.PY_START,
+                )
                 yield read
             finally:
                 monitor.free_tool_id(observer)
@@ -138,8 +144,11 @@ class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
         before = f.harness.events.list_events()
         with (
             patch.object(type(native), "phase_session", phase),
-            patch.object(saved_observations.time, "time_ns",
-                         lambda: wall_time() + (600_000_000_000 if expired else 0)),
+            patch.object(
+                saved_observations.time,
+                "time_ns",
+                lambda: wall_time() + (600_000_000_000 if expired else 0),
+            ),
             observe_read() as read,
             patch("socket.getaddrinfo", side_effect=AssertionError("Currentness used DNS")),
         ):
@@ -488,7 +497,8 @@ class FunctionToolCurrentBindingFactsTests(unittest.TestCase):
                         lambda **kwargs: self.live.model_effect_currentness(phase=None, **kwargs),
                         lambda **kwargs: self.live.native_tool_effect_currentness(
                             storage=self.live._storage,
-                            role=currentness_module.SequentialMoveRole.WEB_SEARCH, **kwargs
+                            role=currentness_module.SequentialMoveRole.WEB_SEARCH,
+                            **kwargs,
                         ),
                     ):
                         self.assertEqual(
@@ -661,7 +671,8 @@ class FunctionToolCurrentBindingFactsTests(unittest.TestCase):
             challenge=SimpleNamespace(payload={"delegation_id": "delegation"}),
         )
         phase = SimpleNamespace(
-            session=SimpleNamespace(runtime=Mock(), sequential_delegations=Mock()), scope=None,
+            session=SimpleNamespace(runtime=Mock(), sequential_delegations=Mock()),
+            scope=None,
         )
         phase.session.runtime.get_move.return_value = SimpleNamespace(
             id="move",

@@ -84,7 +84,8 @@ def projection_query_session(
     """
     if (
         type(generation) is not RelevanceHostProjectionBaseGeneration
-        or type(vector_space) not in (ModelEmbeddingVectorSpace, ModelMultimodalEmbeddingVectorSpace)
+        or type(vector_space)
+        not in (ModelEmbeddingVectorSpace, ModelMultimodalEmbeddingVectorSpace)
         or type(expected_history) is not CoreHistoryAdmission
         or type(authorization_digest) is not str
         or len(authorization_digest) != 71

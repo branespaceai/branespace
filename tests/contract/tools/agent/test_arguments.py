@@ -214,7 +214,12 @@ class AgentToolArgumentsTests(unittest.TestCase):
 
     def test_frozen_size_boundary_matches_canonical_encoding_for_keys_and_values(self):
         values = (
-            {}, [], None, False, -(1 << 63), (1 << 63) - 1,
+            {},
+            [],
+            None,
+            False,
+            -(1 << 63),
+            (1 << 63) - 1,
             {"\0\n\t\\": ["\b\f\r", "\\n", '"', "🙂", "\x1f"]},
             {str(i): [i, True, None] for i in range(190)},
         )
@@ -233,7 +238,9 @@ class AgentToolArgumentsTests(unittest.TestCase):
                 raise AssertionError("The underlying string determines its size.")
 
         original = {CustomText("key"): [CustomText("🙂")]}
-        with patch.object(json_values, "canonical_json_bytes", wraps=canonical_json_bytes) as encode:
+        with patch.object(
+            json_values, "canonical_json_bytes", wraps=canonical_json_bytes
+        ) as encode:
             snapshot = bounded_json_value(original)
             encode.assert_not_called()
         original["key"].clear()

@@ -60,7 +60,9 @@ class SelectedCatalogDiscoveryContract:
         with (
             patch.object(socket, "getaddrinfo", resolve),
             patch.object(
-                self.http, "_open_connection", side_effect=AssertionError("Catalog operation opened MCP transport")
+                self.http,
+                "_open_connection",
+                side_effect=AssertionError("Catalog operation opened MCP transport"),
             ) as connect,
         ):
             yield
@@ -249,7 +251,9 @@ class SelectedCatalogDiscoveryContract:
 
     def test_lost_marker_ack_never_reads_a_secret_or_sends_request_bytes(self):
         self.prepare(static=True)
-        lost = self.enterContext(lose_catalog_writer_acknowledgement(self.discovery, "dispatch_started"))
+        lost = self.enterContext(
+            lose_catalog_writer_acknowledgement(self.discovery, "dispatch_started")
+        )
         with fault_server(self.http, lambda body, _: reply(body, {"tools": []})) as seen:
             result = self.discovery.discover_command(**self.body)
         self.assertEqual(lost, [result.operation_id])
@@ -283,8 +287,12 @@ class SelectedCatalogDiscoveryContract:
 
         def lose_completed_read(store, **values):
             receipt = original(store, **values)
-            if (receipt is not None and receipt.idempotency_key == self.body["idempotency_key"]
-                    and receipt.state.value == "completed" and store._transactions._scope is None):
+            if (
+                receipt is not None
+                and receipt.idempotency_key == self.body["idempotency_key"]
+                and receipt.state.value == "completed"
+                and store._transactions._scope is None
+            ):
                 lost.append(receipt.invocation_id)
                 raise RuntimeError("synthetic independent receipt acknowledgement loss")
             return receipt
@@ -413,8 +421,8 @@ class OracleCatalogDiscoveryTests(SelectedCatalogDiscoveryContract, OracleRestor
         _NativeClientSelectionReads.setUp(self)
         self.database_endpoint = self.fixture.runtime.host, self.fixture.runtime.port
         self.provider = select_initialized_native_provider(
-            self, self.provider, engine="oracle", identity=self.fixture.identity)
-
+            self, self.provider, engine="oracle", identity=self.fixture.identity
+        )
 
 
 @unittest.skipUnless(

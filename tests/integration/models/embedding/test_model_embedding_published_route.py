@@ -109,6 +109,7 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
                 self.assertEqual(self.failed_cleanup_owner.state().owned, 0)
             else:
                 asyncio.run(mounted.stop())
+
         self.addCleanup(stop)
 
     def host_current(self):
@@ -447,7 +448,9 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
         self.assertFalse(owner.reader._closed)
         self.revalidate(second)
         with (
-            patch.object(owner.reader, "read", side_effect=OSError("fixture snapshot fault")) as failed,
+            patch.object(
+                owner.reader, "read", side_effect=OSError("fixture snapshot fault")
+            ) as failed,
             self.assertRaises(bindings.ModelEmbeddingBindingError),
         ):
             self.revalidate(second)
@@ -505,8 +508,9 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
         reverify()  # Warm both native read profiles before measuring reuse.
         with (
             patch.object(reader, "_borrow", observe_borrow),
-            patch.object(resources, "connect_readonly_database",
-                         wraps=resources.connect_readonly_database) as opens,
+            patch.object(
+                resources, "connect_readonly_database", wraps=resources.connect_readonly_database
+            ) as opens,
             patch.object(
                 changes,
                 "read_distinct_plugin_runtime_fallback_events",
@@ -635,25 +639,34 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
         _, compatible, seal = self.compatible_route()
         proof = seal._route._publication
         reader, failed = proof._state.reader, []
-        self.failed_cleanup_mount, self.failed_cleanup_owner = self.mounted, reader._connection_owner
+        self.failed_cleanup_mount, self.failed_cleanup_owner = (
+            self.mounted,
+            reader._connection_owner,
+        )
         read_history = changes.read_distinct_plugin_runtime_fallback_events
 
         def fail_rollback(*args, **kwargs):
             result = read_history(*args, **kwargs)
             native = native_sqlite_connection(kwargs["connection"])
             failed.append(native)
-            native.set_authorizer(lambda operation, argument, *_: (
-                sqlite3.SQLITE_DENY
-                if operation == sqlite3.SQLITE_TRANSACTION and argument == "ROLLBACK"
-                else sqlite3.SQLITE_OK
-            ))
+            native.set_authorizer(
+                lambda operation, argument, *_: (
+                    sqlite3.SQLITE_DENY
+                    if operation == sqlite3.SQLITE_TRANSACTION and argument == "ROLLBACK"
+                    else sqlite3.SQLITE_OK
+                )
+            )
             return result
 
-        with (patch.object(changes, "read_distinct_plugin_runtime_fallback_events", fail_rollback),
-              self.assertRaises(bindings.ModelEmbeddingBindingError)):
+        with (
+            patch.object(changes, "read_distinct_plugin_runtime_fallback_events", fail_rollback),
+            self.assertRaises(bindings.ModelEmbeddingBindingError),
+        ):
             bindings._seal_profile_scoped_model_embedding_operation_binding(
-                plugin_source_roots=self.roots, runtime_snapshot=self.runtime,
-                binding=compatible, route=seal._route,
+                plugin_source_roots=self.roots,
+                runtime_snapshot=self.runtime,
+                binding=compatible,
+                route=seal._route,
             )
         self.assertEqual(len(failed), 1)
         self.assertEqual(reader._connection_owner.state().active, 0)

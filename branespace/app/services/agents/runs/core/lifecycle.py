@@ -126,7 +126,8 @@ def initialize_agent_run_lifecycle(
         app_home=app_home,
         job_payload=job_payload,
         move_payload=move_payload,
-        storage_provider=storage_provider, http_preparation=http_preparation,
+        storage_provider=storage_provider,
+        http_preparation=http_preparation,
     )
 
 
@@ -196,15 +197,24 @@ def initialize_agent_run_lifecycle_in_current_transaction(
     """
     session.require_participants(scope)
     allocation = AgentRunLifecycleAllocation() if allocation is None else allocation
-    if any(value is not None for value in (allocation.job, allocation.run, allocation.move, allocation.intended)):
+    if any(
+        value is not None
+        for value in (allocation.job, allocation.run, allocation.move, allocation.intended)
+    ):
         raise ValueError("agent lifecycle allocation was already used.")
     job_payload, move_payload, actor_id, provider_id = _validate_agent_run_lifecycle_payload_pair(
         job_payload, move_payload
     )
     service = session.runtime_commands
-    options = dict(scope=scope, job_type=AGENT_RUN_JOB_TYPE, job_payload=job_payload,
-                   move_type=AGENT_RUN_MOVE_TYPE, move_payload=move_payload,
-                   job_actor=actor_id, run_actor=provider_id)
+    options = dict(
+        scope=scope,
+        job_type=AGENT_RUN_JOB_TYPE,
+        job_payload=job_payload,
+        move_type=AGENT_RUN_MOVE_TYPE,
+        move_payload=move_payload,
+        job_actor=actor_id,
+        run_actor=provider_id,
+    )
     start = getattr(type(service), "initialize_running_move", None)
     if _running_rows and start is not None:
         from uuid import uuid4
@@ -219,8 +229,10 @@ def initialize_agent_run_lifecycle_in_current_transaction(
         allocation.intended = None
     staged = RuntimeAllocation()
     try:
-        if (getattr(type(service), "initialize_first_move", None) is None
-                or service.initialize_first_move(staged, **options) is NotImplemented):
+        if (
+            getattr(type(service), "initialize_first_move", None) is None
+            or service.initialize_first_move(staged, **options) is NotImplemented
+        ):
             start_initial_move(service, staged, **options)
     finally:
         allocation.job, allocation.run, allocation.move = staged.job, staged.run, staged.move
@@ -251,13 +263,25 @@ def _initialize_agent_run_lifecycle_with_payloads(
 
             from .invocation import admitted_http_binding
 
-            admission = owner.admitted_transaction() if http_preparation is None else preparation_admission(
-                provider, owner, writer=True, runtime_hint=http_preparation.runtime_loading_result._publication_metadata.cursor)
+            admission = (
+                owner.admitted_transaction()
+                if http_preparation is None
+                else preparation_admission(
+                    provider,
+                    owner,
+                    writer=True,
+                    runtime_hint=http_preparation.runtime_loading_result._publication_metadata.cursor,
+                )
+            )
             with (
                 admission as (session, scope, _),
                 atomic_write_command(session.transactions, scope),
             ):
-                rejection = None if http_preparation is None else admitted_http_binding(http_preparation, session, scope)
+                rejection = (
+                    None
+                    if http_preparation is None
+                    else admitted_http_binding(http_preparation, session, scope)
+                )
                 if rejection is None:
                     initialize_agent_run_lifecycle_in_current_transaction(
                         session=session,
@@ -339,7 +363,8 @@ def transition_agent_run_lifecycle_in_current_transaction(
     caller_plugin_id: str | None,
     agent_provider_plugin_id: str,
     initiator: AgentRunInitiator | None = None,
-    expected_records=None, closing=None,
+    expected_records=None,
+    closing=None,
 ) -> tuple[Move, Run, Job]:
     resolved_initiator = _resolve_initiator(
         initiator=initiator,
@@ -356,14 +381,31 @@ def transition_agent_run_lifecycle_in_current_transaction(
     else:
         raise ValueError("terminal_state is unsupported.")
 
-    options = dict(scope=scope, job_id=lifecycle.job_id, run_id=lifecycle.run_id, move_id=lifecycle.move_id,
-                   move_state=move_state, run_state=run_state, job_state=job_state,
-                   job_actor=resolved_initiator.actor_id, run_actor=agent_provider_plugin_id)
-    if closing is not None and expected_records is not None and getattr(type(service), "finish_validated_agent_run", None):
-        result = service.finish_validated_agent_run(closing=closing, expected_records=expected_records, **options)
+    options = dict(
+        scope=scope,
+        job_id=lifecycle.job_id,
+        run_id=lifecycle.run_id,
+        move_id=lifecycle.move_id,
+        move_state=move_state,
+        run_state=run_state,
+        job_state=job_state,
+        job_actor=resolved_initiator.actor_id,
+        run_actor=agent_provider_plugin_id,
+    )
+    if (
+        closing is not None
+        and expected_records is not None
+        and getattr(type(service), "finish_validated_agent_run", None)
+    ):
+        result = service.finish_validated_agent_run(
+            closing=closing, expected_records=expected_records, **options
+        )
         if result is not NotImplemented:
             return result
-    if expected_records is not None and getattr(type(service), "finish_observed_single_move", None) is not None:
+    if (
+        expected_records is not None
+        and getattr(type(service), "finish_observed_single_move", None) is not None
+    ):
         result = service.finish_observed_single_move(expected_records=expected_records, **options)
         if result is not NotImplemented:
             return result

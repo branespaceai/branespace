@@ -40,12 +40,20 @@ class ToolCommandContract:
             meter.watch(acquire_command_rows, kind="count", label="captured_command_set")
             with self.provider.session(readonly=True) as session, session.read_snapshot():
                 store = session.personal_inputs._commands
-                arguments = dict(brane_id=saved.input_id, object_id=ObjectId(saved.command_object_id))
+                arguments = dict(
+                    brane_id=saved.input_id, object_id=ObjectId(saved.command_object_id)
+                )
                 with meter:
                     actual = store.read(**arguments)
                 self.assertEqual(actual, command)
-                self.assertEqual(sum(row["calls"] for row in meter.snapshot()["calls"]
-                    if row["boundary"] == "captured_command_set"), 1)
+                self.assertEqual(
+                    sum(
+                        row["calls"]
+                        for row in meter.snapshot()["calls"]
+                        if row["boundary"] == "captured_command_set"
+                    ),
+                    1,
+                )
                 # An explicitly supplied reader keeps its old scalar program.
                 with patch.object(store, "_kind", wraps=store._kind) as supplied:
                     self.assertEqual(store.read(**arguments), actual)
@@ -57,24 +65,46 @@ class ToolCommandContract:
         for arrange in (self.tool_queue_fixture, self.router_queue_fixture):
             queue, conversation, command, profile = arrange()
             saved = self.capture_contextual(queue, conversation, command)
-            for table in ("personal_execution_controls", "personal_command_text_blocks",
-                          "personal_command_attachments", "personal_execution_read_requests",
-                          "personal_execution_read_arguments", "personal_execution_read_bindings",
-                          "personal_execution_response_operators"):
-                with (self.subTest(family=command["family"], table=table),
-                      self.assertRaises((ValueError, ObjectStoreIntegrityError)),
-                      self.provider.session() as session, session.transaction()):
+            for table in (
+                "personal_execution_controls",
+                "personal_command_text_blocks",
+                "personal_command_attachments",
+                "personal_execution_read_requests",
+                "personal_execution_read_arguments",
+                "personal_execution_read_bindings",
+                "personal_execution_response_operators",
+            ):
+                with (
+                    self.subTest(family=command["family"], table=table),
+                    self.assertRaises((ValueError, ObjectStoreIntegrityError)),
+                    self.provider.session() as session,
+                    session.transaction(),
+                ):
                     self.native_delete(session, table, "object_id", saved.command_object_id)
                     session.personal_inputs._commands.read(
-                        brane_id=saved.input_id, object_id=ObjectId(saved.command_object_id))
-            table = ("captured_routing_profile_revisions" if command["family"] == "routing"
-                     else "captured_sequential_profile_revisions")
-            with (self.assertRaises(ObjectStoreIntegrityError),
-                  self.provider.session() as session, session.transaction()):
-                self.native_update(session, table, "source_event_id", session.events.list_events()[-1].id,
-                                   "revision", profile.revision)
+                        brane_id=saved.input_id, object_id=ObjectId(saved.command_object_id)
+                    )
+            table = (
+                "captured_routing_profile_revisions"
+                if command["family"] == "routing"
+                else "captured_sequential_profile_revisions"
+            )
+            with (
+                self.assertRaises(ObjectStoreIntegrityError),
+                self.provider.session() as session,
+                session.transaction(),
+            ):
+                self.native_update(
+                    session,
+                    table,
+                    "source_event_id",
+                    session.events.list_events()[-1].id,
+                    "revision",
+                    profile.revision,
+                )
                 session.personal_inputs._commands.read(
-                    brane_id=saved.input_id, object_id=ObjectId(saved.command_object_id))
+                    brane_id=saved.input_id, object_id=ObjectId(saved.command_object_id)
+                )
             with queue.transaction() as store:
                 store.advance(saved, state="removed")
 

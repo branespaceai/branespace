@@ -12,8 +12,11 @@ from tests.integration.relevance.runtime import test_selected_retrieval as nativ
 
 @contextmanager
 def candidate_pages():
-    with patch.object(RelevanceQuerySourceAccess, "_continuation_in_snapshot",
-                      RelevanceQuerySourceAccess._coherent_continuation):
+    with patch.object(
+        RelevanceQuerySourceAccess,
+        "_continuation_in_snapshot",
+        RelevanceQuerySourceAccess._coherent_continuation,
+    ):
         yield
 
 
@@ -54,9 +57,12 @@ class SourcePageSnapshotContract:
                 yield owner
             raise CoreStorageUnavailable("Synthetic native cleanup failure")
 
-        with (candidate_pages(), patch.object(access, "_storage", failed_exit),
-              patch.object(fixture.MessageContentReader, "get_bounded", content),
-              self.assertRaises(CoreStorageUnavailable)):
+        with (
+            candidate_pages(),
+            patch.object(access, "_storage", failed_exit),
+            patch.object(fixture.MessageContentReader, "get_bounded", content),
+            self.assertRaises(CoreStorageUnavailable),
+        ):
             access.read_focus_page(include_text=True)
         self.assertTrue(materialized)
 
@@ -84,12 +90,18 @@ class SourcePageSnapshotContract:
             phase._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
             ended.append(True)
 
-        with (patch.object(type(provider), "phase_session", unconfirmed),
-              self.assertRaises(CoreStorageUnavailable)):
+        with (
+            patch.object(type(provider), "phase_session", unconfirmed),
+            self.assertRaises(CoreStorageUnavailable),
+        ):
             RelevanceQuerySourceAccess(
-                app_home=self.case.home, focus=focus.context_focus, query=focus.authority_query,
-                require_authority=lambda: True, target_authority_id=fixture.AUTHORITY,
-                storage_provider=provider, expected_history=self.case.history,
+                app_home=self.case.home,
+                focus=focus.context_focus,
+                query=focus.authority_query,
+                require_authority=lambda: True,
+                target_authority_id=fixture.AUTHORITY,
+                storage_provider=provider,
+                expected_history=self.case.history,
             )
         self.assertTrue(ended)
 
@@ -98,7 +110,8 @@ class SourcePageSnapshotContract:
             with (
                 patch.object(type(provider), "phase_session", unconfirmed),
                 relevance_source_read(
-                    provider=provider, expected_history=access._history,
+                    provider=provider,
+                    expected_history=access._history,
                 ) as source,
             ):
                 yield source
@@ -111,8 +124,10 @@ class SourcePageSnapshotContract:
             decoded.append(True)
             return result
 
-        with (patch.object(access, "_storage", source_unconfirmed),
-              patch.object(fixture.MessageContentReader, "get_bounded", decode)):
+        with (
+            patch.object(access, "_storage", source_unconfirmed),
+            patch.object(fixture.MessageContentReader, "get_bounded", decode),
+        ):
             with self.assertRaises(CoreStorageUnavailable):
                 access.read_focus_page(include_text=True)
             self.assertTrue(decoded)
@@ -129,21 +144,29 @@ class SourcePageSnapshotContract:
 
         self._pinned_source_fixture()
         with relevance_source_read(
-            provider=self.case.storage, expected_history=self.case.history,
+            provider=self.case.storage,
+            expected_history=self.case.history,
         ) as source:
             identity = source.session.local_identity.read()
             changed = replace(identity, principal_id=str(uuid4()))
-            with (patch.object(source.session.local_identity, "read", return_value=changed),
-                  self.assertRaises(CoreStorageUnavailable), source.snapshot()):
+            with (
+                patch.object(source.session.local_identity, "read", return_value=changed),
+                self.assertRaises(CoreStorageUnavailable),
+                source.snapshot(),
+            ):
                 self.fail("Changed identity admitted")
             with (
                 self.assertRaises(CoreStorageUnavailable),
                 ExitStack() as changed_read,
                 source.snapshot(),
             ):
-                changed_read.enter_context(patch.object(
-                    source.session.local_identity, "read", return_value=changed,
-                ))
+                changed_read.enter_context(
+                    patch.object(
+                        source.session.local_identity,
+                        "read",
+                        return_value=changed,
+                    )
+                )
             with source.snapshot():
                 source.require_owned_conversation(self.case.focus)
         with self.assertRaises(TransactionScopeError), source.snapshot():
@@ -153,10 +176,15 @@ class SourcePageSnapshotContract:
         self._pinned_source_fixture()
         provider = self.case.storage
         focus = self.case.focus_value()
-        with patch.object(type(provider), "phase_session", side_effect=AssertionError("native phase")):
+        with patch.object(
+            type(provider), "phase_session", side_effect=AssertionError("native phase")
+        ):
             access = RelevanceQuerySourceAccess(
-                app_home=self.case.home, focus=focus.context_focus, query=focus.authority_query,
-                require_authority=lambda: True, target_authority_id=fixture.AUTHORITY,
+                app_home=self.case.home,
+                focus=focus.context_focus,
+                query=focus.authority_query,
+                require_authority=lambda: True,
+                target_authority_id=fixture.AUTHORITY,
                 storage_provider=provider,
             )
         self.assertEqual(access._history, self.case.history)
@@ -171,8 +199,11 @@ class PostgreSQLSourcePageSnapshotTests(SourcePageSnapshotContract, unittest.Tes
 
 
 def _native_source_fixture(retrieval_fixture):
-    return type("SelectedSourcePageFixture", (fixture.SelectedSourcesContract, unittest.TestCase),
-                {"setUp": retrieval_fixture.setUp})
+    return type(
+        "SelectedSourcePageFixture",
+        (fixture.SelectedSourcesContract, unittest.TestCase),
+        {"setUp": retrieval_fixture.setUp},
+    )
 
 
 @unittest.skipUnless(native_fixture.MYSQL_AVAILABLE, native_fixture.MYSQL_REQUIRED)

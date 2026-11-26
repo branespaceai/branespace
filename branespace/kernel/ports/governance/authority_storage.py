@@ -51,15 +51,19 @@ class RuntimeAuthorityRequest:
     def __post_init__(self):
         if (
             type(self.history) is not CoreHistoryAdmission
-            or type(self.runtime_cursors) is not tuple or not self.runtime_cursors
-            or any(type(value) is not ProfilePreparationChangeCursor for value in self.runtime_cursors)
+            or type(self.runtime_cursors) is not tuple
+            or not self.runtime_cursors
+            or any(
+                type(value) is not ProfilePreparationChangeCursor for value in self.runtime_cursors
+            )
             or type(self.settings_plugin_ids) is not tuple
             or any(type(value) is not str for value in self.settings_plugin_ids)
             or len(set(self.settings_plugin_ids)) != len(self.settings_plugin_ids)
             or type(self.scoped_grants) is not tuple
             or any(type(value) is not ScopedPermissionGrant for value in self.scoped_grants)
             or len(set(self.scoped_grants)) != len(self.scoped_grants)
-            or self.permission_request is not None and type(self.permission_request) is not PermissionRequest
+            or self.permission_request is not None
+            and type(self.permission_request) is not PermissionRequest
             or type(self.include_identity) is not bool
         ):
             raise ValueError("Runtime authority selectors are invalid.")
@@ -73,7 +77,8 @@ class RuntimeAuthorityRequest:
             if (
                 (cursor.store_id, cursor.history_id)
                 != (self.history.identity.store_id, self.history.history_id)
-                or type(cursor.sequence) is not int or not 0 <= cursor.sequence < 2**63
+                or type(cursor.sequence) is not int
+                or not 0 <= cursor.sequence < 2**63
             ):
                 raise ValueError("Runtime authority cursor belongs to another history.")
 
@@ -102,7 +107,10 @@ class RuntimeAuthorityFacts:
 
 
 class AuthorityScopedPermissions(
-    ScopedPermissionGrantStore, ScopedPermissionGrantCurrentReader, ScopedPermissionGrantSetReader, Protocol
+    ScopedPermissionGrantStore,
+    ScopedPermissionGrantCurrentReader,
+    ScopedPermissionGrantSetReader,
+    Protocol,
 ):
     def get_projection_set(
         self, *, grants: tuple[ScopedPermissionGrant, ...]

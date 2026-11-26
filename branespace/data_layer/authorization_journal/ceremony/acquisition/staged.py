@@ -222,7 +222,13 @@ def _assemble(first_records, second_records):
 _CUSTODY_SENTINEL = _MAX_ROOTS * 3 + 3 + 1
 # One overflow row per finite family; none may be truncated into a valid proof.
 _ROLE_SENTINELS = {
-    "p1": 11, "p2": 21, "p3": 41, "p4": _CUSTODY_SENTINEL, "p5": 12, "p6": 11, "p7": 11,
+    "p1": 11,
+    "p2": 21,
+    "p3": 41,
+    "p4": _CUSTODY_SENTINEL,
+    "p5": 12,
+    "p6": 11,
+    "p7": 11,
 }
 _ROOT_FIELDS = (
     "initial_operation_id",
@@ -306,8 +312,11 @@ def _projections(part, first, bind, dialect):
         head = {
             "p0_" + key: None
             for key in (
-                *_ROOT_FIELDS, "current_custody_id", "current_validation_digest",
-                "last_event_id", "authorization_id",
+                *_ROOT_FIELDS,
+                "current_custody_id",
+                "current_validation_digest",
+                "last_event_id",
+                "authorization_id",
             )
         }
     roots = {head["p0_" + field] for field in _ROOT_FIELDS if head["p0_" + field] is not None}
@@ -335,7 +344,9 @@ def _projections(part, first, bind, dialect):
     authorization = values("authorization", (head["p0_authorization_id"],))
     validations = values("validation", (head["p0_current_validation_digest"],))
     lifecycle = values("lifecycle", (head["p0_lifecycle_operation_id"],))
-    json_field = _json_field(dialect, "validation_fact_digest").replace("payload_json", "e.payload_json")
+    json_field = _json_field(dialect, "validation_fact_digest").replace(
+        "payload_json", "e.payload_json"
+    )
     prior_validation = (
         f"SELECT {json_field} FROM {schema.OPERATION} o JOIN events e "
         f"ON e.id=o.prior_pointer_event_id WHERE o.operation_id IN {lifecycle}"
@@ -391,7 +402,12 @@ def _evidence(part, first, bind, dialect):
             continue
         subjects.extend((row["record_key"],) for row in first if row["record_role"] == role)
     definitions["direct_subjects"] = _literal(
-        "direct_subjects", ("subject_id",), tuple(dict.fromkeys(subjects)), parameters, bind, dialect
+        "direct_subjects",
+        ("subject_id",),
+        tuple(dict.fromkeys(subjects)),
+        parameters,
+        bind,
+        dialect,
     )
     if dialect == "mysql":
         definitions["paths"] = (
@@ -403,7 +419,8 @@ def _evidence(part, first, bind, dialect):
             "SELECT e.id FROM direct_subjects s JOIN events e ON e.id IN ("
             + _limit(
                 "SELECT id FROM events WHERE oauth_ceremony_subject_id=s.subject_id ORDER BY sequence",
-                8, dialect,
+                8,
+                dialect,
             )
             + ")"
         )
@@ -505,7 +522,8 @@ def resource_roots_part(records, bind, *, dialect):
     ):
         values = [
             tuple(row[role + "_" + column] for column in columns)
-            for row in records if row["record_role"] == role
+            for row in records
+            if row["record_role"] == role
         ]
         selected = _literal("resource_" + name, columns, values, parameters, bind, dialect)
         ctes.append(name + " AS (" + selected + ")")

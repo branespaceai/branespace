@@ -147,7 +147,10 @@ class StructuredContentReadResult:
     content: bytes | None = field(default=None, repr=False)
 
     def __post_init__(self):
-        if type(self.request) is not StructuredContentReadRequest or type(self.state) is not StructuredContentReadState:
+        if (
+            type(self.request) is not StructuredContentReadRequest
+            or type(self.state) is not StructuredContentReadState
+        ):
             raise ObjectValidationError("Structured content read result is invalid.")
         if (self.state is StructuredContentReadState.AVAILABLE) != (type(self.content) is bytes):
             raise ObjectValidationError("Structured content read result is invalid.")
@@ -170,7 +173,7 @@ def require_content_set(requests, max_bytes):
     if type(requests) is not tuple or len(requests) > MAX_CONTENT_SET_ITEMS:
         raise ObjectValidationError("Structured content set exceeds its selector bound.")
     for offset in range(0, max(1, len(requests)), MAX_CONTENT_BATCH_ITEMS):
-        require_content_batch(requests[offset:offset + MAX_CONTENT_BATCH_ITEMS], max_bytes)
+        require_content_batch(requests[offset : offset + MAX_CONTENT_BATCH_ITEMS], max_bytes)
 
 
 def require_content_batch(requests, max_bytes):

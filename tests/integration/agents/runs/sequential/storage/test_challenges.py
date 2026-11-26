@@ -89,7 +89,9 @@ class SelectedChallengeContract:
     def read(self):
         return app.read_durable_sequential_run_challenge(
             app_home=self.app_home,
-            storage_provider=replace(self.reopen(), expected_history=self.provider.expected_history),
+            storage_provider=replace(
+                self.reopen(), expected_history=self.provider.expected_history
+            ),
             challenge_id=self.challenge.challenge_id,
         )
 
@@ -449,7 +451,9 @@ class SelectedChallengeContract:
             owner.admitted_transaction() as (session, scope, _),
         ):
             prepared = session.sequential_challenges.prepare(
-                scope=scope, challenge=self.challenge, now=fixture._ISSUED,
+                scope=scope,
+                challenge=self.challenge,
+                now=fixture._ISSUED,
             )
         self.assertEqual(prepared.state.value, "prepared")
         self.assertEqual(self.read(), prepared.challenge)
@@ -459,7 +463,9 @@ class SelectedChallengeContract:
             owner.admitted_transaction() as (session, scope, _),
         ):
             refused = session.sequential_challenges.prepare(
-                scope=scope, challenge=self.candidate(), now=fixture._AFTER_APPROVAL,
+                scope=scope,
+                challenge=self.candidate(),
+                now=fixture._AFTER_APPROVAL,
             )
         self.assertEqual(refused.state.value, "approved_exists")
         self.assertIsNone(refused.challenge)

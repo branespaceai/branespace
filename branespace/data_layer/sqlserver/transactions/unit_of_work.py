@@ -269,8 +269,10 @@ class SQLServerUnitOfWork(AtomicCommands):
         if head["complete"] != 1:
             return False
         key = (
-            owner._revision, owner._history,
-            self._read_token[1][4:-1], tuple(sorted(head.items())),
+            owner._revision,
+            owner._history,
+            self._read_token[1][4:-1],
+            tuple(sorted(head.items())),
         )
         if owner._structural_profile == key:
             return True
@@ -309,9 +311,16 @@ class SQLServerUnitOfWork(AtomicCommands):
         if reusable:
             native._require_borrower()
             reusable = not (native._raw_exposed or native._cursor_failed or native._cursor_count)
-        return None if not reusable else (
-            native, get_ident(), native._native_activity, native._execution_failures,
-            self._read_exclusion,
+        return (
+            None
+            if not reusable
+            else (
+                native,
+                get_ident(),
+                native._native_activity,
+                native._execution_failures,
+                self._read_exclusion,
+            )
         )
 
     def _native_read_state(self):

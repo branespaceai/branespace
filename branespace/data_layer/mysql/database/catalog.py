@@ -81,7 +81,15 @@ def _definition(connection, kind, name):
     return value
 
 
-def read_catalog(connection, *, transactions=None, runtime=None, tables=None, captured_grants=None, migrations=None):
+def read_catalog(
+    connection,
+    *,
+    transactions=None,
+    runtime=None,
+    tables=None,
+    captured_grants=None,
+    migrations=None,
+):
     from branespace.data_layer.mysql.extensions.record_recovery import (
         manifest_objects,
         read_record_objects,
@@ -220,7 +228,8 @@ def read_catalog(connection, *, transactions=None, runtime=None, tables=None, ca
                 )
                 or (
                     item["table_name"] == "operational_failures"
-                    and item["column_name"] in {"scope_operation", "scope_scope_id", "scope_plugin_id"}
+                    and item["column_name"]
+                    in {"scope_operation", "scope_scope_id", "scope_plugin_id"}
                     and item["extra"] == "STORED GENERATED"
                 )
             )
@@ -260,19 +269,20 @@ def read_catalog(connection, *, transactions=None, runtime=None, tables=None, ca
             "WHERE ROUTINE_SCHEMA=DATABASE() ORDER BY ROUTINE_NAME"
         ),
     )
-    migration_names = COMMAND_PROCEDURES if migrations is None else {item.name for item in migrations}
+    migration_names = (
+        COMMAND_PROCEDURES if migrations is None else {item.name for item in migrations}
+    )
     procedure_names = {"core_acquire_writer", "core_trigger_inventory"}
-    procedure_names.update(name for migration, name in COMMAND_PROCEDURES.items() if migration in migration_names)
+    procedure_names.update(
+        name for migration, name in COMMAND_PROCEDURES.items() if migration in migration_names
+    )
     expected_routines = {(name, "PROCEDURE") for name in procedure_names}
     if "conversation_intake_heads" in admitted_tables:
         expected_routines.add(("intake_json_key_count", "FUNCTION"))
-    if (
-        {(item["name"], item["kind"]) for item in routines} != expected_routines
-        or row(
-            connection,
-            "SELECT COUNT(*) AS n FROM information_schema.EVENTS WHERE EVENT_SCHEMA=DATABASE()",
-        )["n"]
-    ):
+    if {(item["name"], item["kind"]) for item in routines} != expected_routines or row(
+        connection,
+        "SELECT COUNT(*) AS n FROM information_schema.EVENTS WHERE EVENT_SCHEMA=DATABASE()",
+    )["n"]:
         raise CoreStorageUnavailable("MySQL recovery contains an unexpected executable object.")
     routines = [
         item | {"definition": _definition(connection, item["kind"], item["name"])}

@@ -42,12 +42,14 @@ def _revoke_in_process(kind, coordinates, grant, results):
             from branespace.data_layer.sqlserver.transactions.ownership import (
                 SQLServerRuntimeConnections,
             )
+
             resources = SQLServerRuntimeConnections(coordinates["destination"])
             coordinates["connections"] = resources
         provider = kind(**coordinates)
         with provider.session() as session:
-            ScopedPermissionGrantService(grants=session.scoped_permissions, events=session.events,
-                transactions=session).revoke(**grant)
+            ScopedPermissionGrantService(
+                grants=session.scoped_permissions, events=session.events, transactions=session
+            ).revoke(**grant)
         results.put(None)
     except BaseException as error:
         results.put(type(error).__name__)
@@ -74,21 +76,31 @@ class PendingPromptProofContract(RemoteExecutionFixture):
         with patch.object(self, "prepare", lambda: ProfileFixture.prepare(self)):
             SelectedRemoteTurnContract.arrange_channel(self)
         self.addCleanup(self.sessions.close)
-        self.sessions._execution_storage = replace(self.sessions._execution,
-            expected_history=self.profile.agent.generation._publication_metadata.history)
+        self.sessions._execution_storage = replace(
+            self.sessions._execution,
+            expected_history=self.profile.agent.generation._publication_metadata.history,
+        )
 
     def test_remote_intake_with_history_pin_commits_route_and_turn_once(self):
-        SelectedRemoteTurnContract.test_selected_remote_turn_and_receipt_commit_and_deduplicate(self)
+        SelectedRemoteTurnContract.test_selected_remote_turn_and_receipt_commit_and_deduplicate(
+            self
+        )
 
     def test_remote_intake_with_history_pin_rolls_back_with_its_turn(self):
-        SelectedRemoteTurnContract.test_selected_remote_acceptance_failure_rolls_back_receipt_and_turn(self)
+        SelectedRemoteTurnContract.test_selected_remote_acceptance_failure_rolls_back_receipt_and_turn(
+            self
+        )
 
     def test_remote_cancellation_with_history_pin_commits_once(self):
         self.arrange_channel()
         _, claimed = self.submit()
-        arguments = dict(session_id=claimed.conversation_id, turn_id=claimed.turn_id,
-                         command_origin="local.cli", authority_scope="test:remote-cancel",
-                         idempotency_key="remote-cancel")
+        arguments = dict(
+            session_id=claimed.conversation_id,
+            turn_id=claimed.turn_id,
+            command_origin="local.cli",
+            authority_scope="test:remote-cancel",
+            idempotency_key="remote-cancel",
+        )
         cancelled = self.sessions.cancel_turn(**arguments)
         self.assertFalse(cancelled.duplicate)
         self.assertEqual(cancelled.turn.state, "cancellation_requested")
@@ -96,7 +108,9 @@ class PendingPromptProofContract(RemoteExecutionFixture):
         self.assertTrue(repeated.duplicate)
         self.assertEqual(repeated.turn.latest_event_sequence, cancelled.turn.latest_event_sequence)
         with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
-            self.assertEqual(storage.turns.get(claimed.turn_id).state.value, "cancellation_requested")
+            self.assertEqual(
+                storage.turns.get(claimed.turn_id).state.value, "cancellation_requested"
+            )
 
     def test_remote_recovery_with_history_pin_preserves_unknown_outcome(self):
         self.arrange_channel()
@@ -117,14 +131,16 @@ class PendingPromptProofContract(RemoteExecutionFixture):
         """
         self.arrange_profile()
         binding = self.profile.record.document.function_tool_bindings.bindings[0]
-        self.source.set_response({
-            "schema_version": 1,
-            "response_kind": "tool_proposal",
-            "proposal": {
-                "tool_alias": binding.definition.payload["tool_alias"],
-                "arguments_json": '{"message":"synthetic request"}',
-            },
-        })
+        self.source.set_response(
+            {
+                "schema_version": 1,
+                "response_kind": "tool_proposal",
+                "proposal": {
+                    "tool_alias": binding.definition.payload["tool_alias"],
+                    "arguments_json": '{"message":"synthetic request"}',
+                },
+            }
+        )
 
         def behavior(body, _headers):
             self.assertEqual(body["method"], "tools/call")
@@ -142,8 +158,11 @@ class PendingPromptProofContract(RemoteExecutionFixture):
             "text_blocks": ("Read the same MCP server again.",),
         }
         prepare = test_intake.prepare_function_tool_web_roles
-        with patch.object(test_intake, "prepare_function_tool_web_roles",
-                          lambda **values: prepare(**values, remote_catalog=self.discovery)):
+        with patch.object(
+            test_intake,
+            "prepare_function_tool_web_roles",
+            lambda **values: prepare(**values, remote_catalog=self.discovery),
+        ):
             roles, _ = test_intake.IntakeContract.web_roles(self)
         grants = FunctionToolProfileAuthority(profile=roles.profile, computer=roles.computer)
         self.addCleanup(grants.close)
@@ -171,6 +190,7 @@ class PendingPromptProofContract(RemoteExecutionFixture):
         from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import (
             _PendingReviewInputs,
         )
+
         code, scopes = _PendingReviewInputs.__init__.__code__, []
 
         def observe(frame, event, _):
@@ -184,38 +204,60 @@ class PendingPromptProofContract(RemoteExecutionFixture):
         finally:
             sys.setprofile(None)
         if self.engine in ("sqlite", "postgresql", "oracle"):
-            self.assertIn(None, scopes, "The independent read-only refresh used its bounded program.")
+            self.assertIn(
+                None, scopes, "The independent read-only refresh used its bounded program."
+            )
 
     def test_local_revocation_after_refresh_refuses_tool_dispatch(self):
-        self.observe_refresh(lambda: SelectedRemoteLaunchContract.
-            test_decision_observes_revocation_after_human_reentry_without_dispatch(self))
+        self.observe_refresh(
+            lambda: (
+                SelectedRemoteLaunchContract.test_decision_observes_revocation_after_human_reentry_without_dispatch(
+                    self
+                )
+            )
+        )
 
     def test_other_process_revocation_after_refresh_refuses_tool_dispatch(self):
         def revoke(_review):
             self.source.set_response(worker.FINAL)
             provider = self.reopen()
             authority = self.profile.remote_tools[0].authority_scope
-            coordinates = dict(expected_revision=provider.expected_revision,
-                expected_history=self.profile.agent.generation._publication_metadata.history)
+            coordinates = dict(
+                expected_revision=provider.expected_revision,
+                expected_history=self.profile.agent.generation._publication_metadata.history,
+            )
             if self.engine == "sqlite":
                 coordinates.update(path=provider.path, expected_identity=provider.expected_identity)
             else:
-                coordinates.update(destination=provider.destination,
-                                   expected_store_id=provider.expected_store_id)
-            grant = dict(caller_plugin_id=self.profile.agent.caller_activation.plugin_id,
-                capability_name="mcp.tool.invoke", risk_class="critical",
-                authority_scope_schema_id=authority.schema_id, authority_scope_digest=authority.digest,
-                actor_id="fixture.operator")
+                coordinates.update(
+                    destination=provider.destination, expected_store_id=provider.expected_store_id
+                )
+            grant = dict(
+                caller_plugin_id=self.profile.agent.caller_activation.plugin_id,
+                capability_name="mcp.tool.invoke",
+                risk_class="critical",
+                authority_scope_schema_id=authority.schema_id,
+                authority_scope_digest=authority.digest,
+                actor_id="fixture.operator",
+            )
             process = multiprocessing.get_context("spawn")
             results = process.Queue()
             if self.engine == "sqlite":
-                child = process.Process(target=_revoke_in_process,
-                                        args=(type(provider), coordinates, grant, results))
+                child = process.Process(
+                    target=_revoke_in_process, args=(type(provider), coordinates, grant, results)
+                )
                 child.start()
             else:
                 with process_destination(provider.destination) as destination:
-                    child = process.Process(target=_revoke_in_process,
-                        args=(type(provider), coordinates | {"destination": destination}, grant, results))
+                    child = process.Process(
+                        target=_revoke_in_process,
+                        args=(
+                            type(provider),
+                            coordinates | {"destination": destination},
+                            grant,
+                            results,
+                        ),
+                    )
                     child.start()
             child.join(45)
             if child.is_alive():
@@ -231,12 +273,15 @@ class PendingPromptProofContract(RemoteExecutionFixture):
             self.assertEqual(result.state, "succeeded", result.reason_code)
             self.assertEqual(seen, [])
             self.assertEqual(len(self.source.requests()), 2)
-            self.assertEqual(self.source.requests()[-1]["tool_exchange"][-1]["diagnostic_code"],
-                             "binding_drifted")
+            self.assertEqual(
+                self.source.requests()[-1]["tool_exchange"][-1]["diagnostic_code"],
+                "binding_drifted",
+            )
             with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
                 self.assertEqual(reader.tool_invocations.list_for_run(result.run_id), ())
                 (approval,) = reader.tool_approvals.list_for_run(result.run_id)
                 self.assertEqual(approval.payload["state"], "invalidated")
+
         self.observe_refresh(run)
 
 
@@ -248,7 +293,9 @@ class SQLitePendingPromptProofTests(PendingPromptProofContract, unittest.TestCas
         self.setup_launch(test_profile.SQLiteProfileTests.setUp)
 
 
-@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required")
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
 class PostgreSQLPendingPromptProofTests(PendingPromptProofContract, unittest.TestCase):
     engine = "postgresql"
     reopen = test_profile.PostgreSQLProfileTests.reopen
@@ -262,16 +309,22 @@ class _NativePendingFixture(_NativeFactsFixture):
         self.setup_launch(_NativeFactsFixture.setup_selected_fixture)
 
 
-class OraclePendingPromptProofTests(_NativePendingFixture, PendingPromptProofContract, OracleRestoreFixture):
+class OraclePendingPromptProofTests(
+    _NativePendingFixture, PendingPromptProofContract, OracleRestoreFixture
+):
     engine = "oracle"
     fixture_type = OracleRestoreFixture
 
 
-class MySQLPendingPromptProofTests(_NativePendingFixture, PendingPromptProofContract, MySQLRestoreFixture):
+class MySQLPendingPromptProofTests(
+    _NativePendingFixture, PendingPromptProofContract, MySQLRestoreFixture
+):
     engine = "mysql"
     fixture_type = MySQLRestoreFixture
 
 
-class SQLServerPendingPromptProofTests(_NativePendingFixture, PendingPromptProofContract, SQLServerRestoreFixture):
+class SQLServerPendingPromptProofTests(
+    _NativePendingFixture, PendingPromptProofContract, SQLServerRestoreFixture
+):
     engine = "sqlserver"
     fixture_type = SQLServerRestoreFixture

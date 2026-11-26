@@ -146,7 +146,11 @@ class OnboardingReader(Protocol):
     def list_native_tool_options(self) -> tuple[NativeToolOptionProjection, ...]: ...
 
     def query_native_tool_options(
-        self, *, cursor: str | None = None, include_evidence: bool = False, selections: tuple[dict, ...] = ()
+        self,
+        *,
+        cursor: str | None = None,
+        include_evidence: bool = False,
+        selections: tuple[dict, ...] = (),
     ) -> NativeToolCandidatePageProjection: ...
 
     def check_native_tool_compatibility(

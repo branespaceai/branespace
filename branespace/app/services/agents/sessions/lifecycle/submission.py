@@ -350,8 +350,11 @@ def _submit_turn(
         and _function_tool_profile is None
         and _function_tool_web_roles is None
         and _function_tool_generation_id is None
-        and (_routing_attempt_id is None or actor_id == AGENT_SESSION_ACTOR_ID
-             or not service._execution._legacy_allowed)
+        and (
+            _routing_attempt_id is None
+            or actor_id == AGENT_SESSION_ACTOR_ID
+            or not service._execution._legacy_allowed
+        )
     )
     if plain and (
         not linked_key
@@ -747,9 +750,15 @@ def _submit_turn(
                     )
 
                     scheduled = selected_schedule(
-                        context, home=service.app_home, session_id=session_id, key=idempotency_key,
-                        route=routing_attempt, selection=selection, content_id=input_object_id.value,
-                        family="routing", parent_key=_routing_parent_key,
+                        context,
+                        home=service.app_home,
+                        session_id=session_id,
+                        key=idempotency_key,
+                        route=routing_attempt,
+                        selection=selection,
+                        content_id=input_object_id.value,
+                        family="routing",
+                        parent_key=_routing_parent_key,
                     )
                     if scheduled is None:
                         queue_store, queue_record = bind_routing_queue_input(
@@ -771,8 +780,11 @@ def _submit_turn(
                     record_queued_turn,
                 )
 
-                joined_claim = ((queue_store, queue_record)
-                                if queue_store is not None and origin == "local.http" else None)
+                joined_claim = (
+                    (queue_store, queue_record)
+                    if queue_store is not None and origin == "local.http"
+                    else None
+                )
                 accepted = record_queued_turn(
                     content_store=storage.structured_content,
                     registry=registry,
@@ -827,7 +839,9 @@ def _submit_turn(
                         scope=transaction_scope,
                     )
                 if queue_store is not None and joined_claim is None:
-                    linked = queue_store.advance(queue_record, state="running", turn_id=record.turn_id)
+                    linked = queue_store.advance(
+                        queue_record, state="running", turn_id=record.turn_id
+                    )
                 if function_tools:
                     record = claim_turn_in_current_transaction(
                         transaction_scope=transaction_scope,
@@ -851,7 +865,9 @@ def _submit_turn(
     from branespace.app.services.agents.sessions.inputs.admission import accepted_submission
 
     result = AgentSessionTurnSubmissionResult(turn=service._turn_view(record), duplicate=False)
-    return accepted_submission(result, queue_record, linked, route=routing_attempt), record if function_tools else None
+    return accepted_submission(
+        result, queue_record, linked, route=routing_attempt
+    ), record if function_tools else None
 
 
 def claim_turn_in_current_transaction(
@@ -879,12 +895,21 @@ def claim_turn_in_current_transaction(
     )
     write = getattr(type(turns), "append_transition", None)
     if write is not None and transaction_scope is not None:
-        selected = write(turns, scope=transaction_scope, events=events, previous=record, fields=fields,
-                         timestamp=timestamp)
+        selected = write(
+            turns,
+            scope=transaction_scope,
+            events=events,
+            previous=record,
+            fields=fields,
+            timestamp=timestamp,
+        )
         if selected is not NotImplemented:
             return selected
-    event = (events.append(**fields) if transaction_scope is None
-             else events.append_in_current_transaction(scope=transaction_scope, **fields))
+    event = (
+        events.append(**fields)
+        if transaction_scope is None
+        else events.append_in_current_transaction(scope=transaction_scope, **fields)
+    )
     return turns.mark_running(
         turn_id=record.turn_id,
         expected_revision=record.revision,

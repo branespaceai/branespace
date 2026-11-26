@@ -186,14 +186,22 @@ def read_run_rows(storage, *, job_id, after_sequence, page_limit, validate_moves
 
     from .selected_facts import inspection_move_chunks
 
-    acquired = inspection_prefix(storage.runtime, job_id) if validate_moves is validate_sequential_inspection_move_chunk else None
+    acquired = (
+        inspection_prefix(storage.runtime, job_id)
+        if validate_moves is validate_sequential_inspection_move_chunk
+        else None
+    )
     job = storage.runtime.get_job(job_id) if acquired is None else acquired.job
     if job is None:
         return None
     if job.job_type != SEQUENTIAL_AGENT_RUN_JOB_TYPE:
         raise ValueError("sequential inspection Job type is invalid.")
     metadata = validate_recorded_sequential_agent_run_job_metadata(job.payload)
-    runs = storage.runtime.read_runs_for_job(job_id=job.id, limit=2) if acquired is None else (acquired.run,)
+    runs = (
+        storage.runtime.read_runs_for_job(job_id=job.id, limit=2)
+        if acquired is None
+        else (acquired.run,)
+    )
     if len(runs) != 1:
         raise ValueError("sequential inspection Run is not unique.")
     run = runs[0]
@@ -208,7 +216,11 @@ def read_run_rows(storage, *, job_id, after_sequence, page_limit, validate_moves
         or prefix.run_id != run.id
     ):
         raise ValueError("sequential inspection root is contradictory.")
-    total = storage.runtime.count_moves_for_run(run_id=run.id) if acquired is None else len(acquired.moves)
+    total = (
+        storage.runtime.count_moves_for_run(run_id=run.id)
+        if acquired is None
+        else len(acquired.moves)
+    )
     if type(total) is not int or not 0 <= total < 2**63 or total != prefix.move_count:
         raise ValueError("sequential Move count is contradictory.")
     page, count, completed, prior, states = [], 0, 0, None, Counter()
@@ -233,13 +245,19 @@ def read_run_rows(storage, *, job_id, after_sequence, page_limit, validate_moves
             states[(move.move_type, move.state)] += 1
             if move.move_type == SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE:
                 bundle = move_rows(
-                    storage, move, observed, prior_computer_count=computer_count, prior_recall=prior_recall
+                    storage,
+                    move,
+                    observed,
+                    prior_computer_count=computer_count,
+                    prior_recall=prior_recall,
                 )
             elif move.move_type == SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE:
                 if prior_recall is not None:
                     raise ValueError("sequential Recall is duplicated.")
                 bundle = move_rows(
-                    storage, move, observed,
+                    storage,
+                    move,
+                    observed,
                     prior_computer_count=computer_count,
                 )
                 memory_facts.update(event.id for event in bundle.events)

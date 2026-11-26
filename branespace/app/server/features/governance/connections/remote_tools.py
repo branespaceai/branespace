@@ -232,12 +232,19 @@ class AppRemoteToolEndpoint:
     def inspect_catalog(self, *, source_id, connection_id, operation_id):
         with _endpoint_errors():
             if type(self.catalog) is RemoteCatalogDiscovery:
-                view = self.catalog.inspect_catalog_view(
-                    operation_id=operation_id, source_id=source_id, connection_id=connection_id,
-                ) if operation_id is not None else NotImplemented
+                view = (
+                    self.catalog.inspect_catalog_view(
+                        operation_id=operation_id,
+                        source_id=source_id,
+                        connection_id=connection_id,
+                    )
+                    if operation_id is not None
+                    else NotImplemented
+                )
                 if view is not NotImplemented:
-                    return self._catalog_operation(view[0], source_id=source_id,
-                                                   connection_id=connection_id, available=view[1])
+                    return self._catalog_operation(
+                        view[0], source_id=source_id, connection_id=connection_id, available=view[1]
+                    )
             result = self.catalog.inspect_operation(
                 operation_id=operation_id, source_id=source_id, connection_id=connection_id
             )
@@ -245,10 +252,15 @@ class AppRemoteToolEndpoint:
 
     def latest_catalog(self, *, source_id, connection_id):
         with _endpoint_errors():
-            view = (self.catalog.inspect_catalog_view(source_id=source_id, connection_id=connection_id)
-                    if type(self.catalog) is RemoteCatalogDiscovery else NotImplemented)
+            view = (
+                self.catalog.inspect_catalog_view(source_id=source_id, connection_id=connection_id)
+                if type(self.catalog) is RemoteCatalogDiscovery
+                else NotImplemented
+            )
             if view is NotImplemented:
-                result = self.catalog.inspect_latest(source_id=source_id, connection_id=connection_id)
+                result = self.catalog.inspect_latest(
+                    source_id=source_id, connection_id=connection_id
+                )
                 available = None
             else:
                 result, available = view
@@ -258,7 +270,10 @@ class AppRemoteToolEndpoint:
                 None
                 if result is None
                 else self._catalog_operation(
-                    result, source_id=source_id, connection_id=connection_id, available=available,
+                    result,
+                    source_id=source_id,
+                    connection_id=connection_id,
+                    available=available,
                 ),
             )
 

@@ -233,7 +233,9 @@ def execute_function_tool_web_turn(
     )
 
 
-def _execute_turn(custody, launch, *, answer_snapshot_publisher=None, accepted_submission=None, **launch_options):
+def _execute_turn(
+    custody, launch, *, answer_snapshot_publisher=None, accepted_submission=None, **launch_options
+):
     if (
         type(custody) is not FunctionToolInitialLaunchCustody
         or current_thread() is not custody._thread
@@ -247,7 +249,9 @@ def _execute_turn(custody, launch, *, answer_snapshot_publisher=None, accepted_s
     provider = runtime_storage_provider(profile.home, profile.agent.generation)
     history = custody._prepared.computer._storage_history
     service = AgentSessionService(
-        app_home=profile.home, plugin_source_roots=profile.source_roots, storage_provider=provider,
+        app_home=profile.home,
+        plugin_source_roots=profile.source_roots,
+        storage_provider=provider,
         execution_storage=PersonalExecutionStorage(provider, expected_history=history),
     )
     service._accepted_submission = accepted_submission
@@ -357,7 +361,8 @@ def _execute_turn(custody, launch, *, answer_snapshot_publisher=None, accepted_s
     else:
         reason_code = "function_tool_run_outcome_unknown"
         reason = _unconfirmed_run_reason(
-            inspection, profile.record.document.function_tool_bindings,
+            inspection,
+            profile.record.document.function_tool_bindings,
             reported_tool_error_invocation_id=result.reported_tool_error_invocation_id,
         )
     terminal = service.fail_turn(

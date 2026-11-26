@@ -30,17 +30,28 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
 
     def test_invocation_owner_discards_facts_after_failed_phase_or_cleanup(self):
         history = self.generation._publication_metadata.history
-        observed = self.enterContext(PreparationObservations(provider=self.provider, history=history,
-            require_local=lambda: None))
+        observed = self.enterContext(
+            PreparationObservations(
+                provider=self.provider, history=history, require_local=lambda: None
+            )
+        )
         storage = RunStorage(self.provider, history)
         self.addCleanup(storage.close)
         with storage.observe_prompt(observed):
             for method in (storage.read, storage.write, storage._tool_revalidation_readback):
                 for cleanup in (False, True):
-                    with (self.subTest(method=method.__name__, cleanup=cleanup), self.assertRaises(RuntimeError),
-                          (method() if method == storage._tool_revalidation_readback
-                           else method("fixture_failed_observation")) as phase):
-                        observed.read_in_session(phase.session, ("fixture",), lambda: 1, dependency="catalog")
+                    with (
+                        self.subTest(method=method.__name__, cleanup=cleanup),
+                        self.assertRaises(RuntimeError),
+                        (
+                            method()
+                            if method == storage._tool_revalidation_readback
+                            else method("fixture_failed_observation")
+                        ) as phase,
+                    ):
+                        observed.read_in_session(
+                            phase.session, ("fixture",), lambda: 1, dependency="catalog"
+                        )
                         self.assertTrue(observed._prompt_answers)
                         if cleanup:
                             phase.session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
@@ -68,19 +79,31 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
         self.assertEqual(self.builds, 1)
 
     def read(self):
-        return self.prepared._binding_observation(maintenance=True, admitted_run=True,
-                                                  _prompt_observations=self.observed)
+        return self.prepared._binding_observation(
+            maintenance=True, admitted_run=True, _prompt_observations=self.observed
+        )
 
     def corrupt(self, *, external):
         self.warm()
-        sql = "UPDATE connections SET status='disabled', disabled_at=created_at WHERE connection_id=?"
+        sql = (
+            "UPDATE connections SET status='disabled', disabled_at=created_at WHERE connection_id=?"
+        )
         values = (self.connection.connection_id,)
         if external:
-            result = subprocess.run([sys.executable, "-c",
-                "import sqlite3,sys,json; c=sqlite3.connect(sys.argv[1]); "
-                "c.execute(sys.argv[2],json.loads(sys.argv[3])); c.commit(); c.close()",
-                str(database_path(self.home)), sql, json.dumps(values)],
-                capture_output=True, text=True, timeout=10)
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    "import sqlite3,sys,json; c=sqlite3.connect(sys.argv[1]); "
+                    "c.execute(sys.argv[2],json.loads(sys.argv[3])); c.commit(); c.close()",
+                    str(database_path(self.home)),
+                    sql,
+                    json.dumps(values),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
             self.assertEqual(result.returncode, 0, result.stderr)
         else:
             with self.provider.session() as storage, storage.transaction():
@@ -109,11 +132,20 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
         sql = "UPDATE relation_participants SET target_id=? WHERE relation_id=? AND role='grant'"
         values = ("missing-parent-event", original.record.payload["operation_id"])
         if external:
-            result = subprocess.run([sys.executable, "-c",
-                "import sqlite3,sys,json; c=sqlite3.connect(sys.argv[1]); "
-                "c.execute(sys.argv[2],json.loads(sys.argv[3])); c.commit(); c.close()",
-                str(database_path(self.home)), sql, json.dumps(values)],
-                capture_output=True, text=True, timeout=10)
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    "import sqlite3,sys,json; c=sqlite3.connect(sys.argv[1]); "
+                    "c.execute(sys.argv[2],json.loads(sys.argv[3])); c.commit(); c.close()",
+                    str(database_path(self.home)),
+                    sql,
+                    json.dumps(values),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
             self.assertEqual(result.returncode, 0, result.stderr)
         else:
             with self.provider.session() as storage, storage.transaction():
@@ -135,8 +167,10 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
             if generic:
                 value = self.prepared.binding.payload
                 result = self.discovery._saved_run_source_observation_at(
-                    value["observed_catalog_revision"], value["remote_client_options_snapshot_id"],
-                    readiness_revision=value["observed_catalog_revision"], maintenance=True,
+                    value["observed_catalog_revision"],
+                    value["remote_client_options_snapshot_id"],
+                    readiness_revision=value["observed_catalog_revision"],
+                    maintenance=True,
                     _prompt_observations=self.observed,
                 )
             else:
@@ -150,10 +184,14 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
         (self.prepared,) = self.profile.remote_tools
         first = self.count_catalog_reads(generic=generic)
         repeated = self.count_catalog_reads(generic=generic)
-        graph = ("branespace.data_layer.sqlite.governance.connections.remote_catalog:saved_observation_lineage"
-                 if generic else
-                 "branespace.data_layer.agent_custody.graph_sets.catalogs:read_public_saved_binding_facts")
-        guard = "branespace.data_layer.agent_custody.graph_sets.catalog_bindings:saved_binding_guard"
+        graph = (
+            "branespace.data_layer.sqlite.governance.connections.remote_catalog:saved_observation_lineage"
+            if generic
+            else "branespace.data_layer.agent_custody.graph_sets.catalogs:read_public_saved_binding_facts"
+        )
+        guard = (
+            "branespace.data_layer.agent_custody.graph_sets.catalog_bindings:saved_binding_guard"
+        )
         self.assertGreater(statement_executions(first, source_sites=(graph,)), 0)
         self.assertEqual(statement_executions(repeated, source_sites=(graph,)), 0)
         self.assertEqual(statement_executions(repeated, source_sites=(guard,)), 1)
@@ -174,9 +212,13 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
         with self.provider.session() as storage, storage.transaction() as scope:
             self.assertFalse(storage.catalog_operations.can_read_saved_binding_guard())
             result = self.discovery._saved_run_source_observation_at(
-                value["observed_catalog_revision"], value["remote_client_options_snapshot_id"],
-                readiness_revision=value["observed_catalog_revision"], maintenance=True,
-                _prompt_observations=self.observed, _storage_session=storage, _transaction_scope=scope,
+                value["observed_catalog_revision"],
+                value["remote_client_options_snapshot_id"],
+                readiness_revision=value["observed_catalog_revision"],
+                maintenance=True,
+                _prompt_observations=self.observed,
+                _storage_session=storage,
+                _transaction_scope=scope,
             )
         self.assertEqual(result.selection.connection_id, self.connection.connection_id)
         self.assertFalse(self.source.requests())
@@ -196,12 +238,25 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
             with self.subTest(generic=generic), run.read("fixture_guard_transition") as phase:
                 store = phase.session.catalog_operations
                 self.assertTrue(store.can_read_saved_binding_guard())
-                code = (saved_preparation if generic else saved_observations._materialize_public_saved).__code__
+                code = (
+                    saved_preparation if generic else saved_observations._materialize_public_saved
+                ).__code__
                 changed, full_reads = [], []
                 full = SQLiteCatalogOperationStore.saved_observation_with_readiness_and_authorization.__code__
                 previous = sys.getprofile()
-                def observe(frame, event, _, *, code=code, changed=changed, store=store, phase=phase,
-                            full=full, full_reads=full_reads):
+
+                def observe(
+                    frame,
+                    event,
+                    _,
+                    *,
+                    code=code,
+                    changed=changed,
+                    store=store,
+                    phase=phase,
+                    full=full,
+                    full_reads=full_reads,
+                ):
                     if event == "return" and frame.f_code is code and not changed:
                         changed.append(True)
                         # Same facts and native writer, but an unsupported optional
@@ -209,13 +264,17 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
                         store._events._transactions = phase.session.transactions
                     if changed and event == "call" and frame.f_code is full:
                         full_reads.append(True)
+
                 try:
                     sys.setprofile(observe)
                     result = self.discovery._saved_run_source_observation_at(
-                        value["observed_catalog_revision"], value["remote_client_options_snapshot_id"],
-                        readiness_revision=value["observed_catalog_revision"], maintenance=True,
+                        value["observed_catalog_revision"],
+                        value["remote_client_options_snapshot_id"],
+                        readiness_revision=value["observed_catalog_revision"],
+                        maintenance=True,
                         _source_id=None if generic else value["source_id"],
-                        _prompt_observations=self.observed, _storage_session=phase.session,
+                        _prompt_observations=self.observed,
+                        _storage_session=phase.session,
                     )
                 finally:
                     sys.setprofile(previous)
@@ -233,7 +292,9 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
         graph = "branespace.data_layer.sqlite.governance.connections.remote_catalog:saved_observation_lineage"
         self.assertEqual(statement_executions(repeated, source_sites=(graph,)), 0)
         with self.provider.session() as storage, storage.transaction() as scope:
-            accepted = storage.recipient_acceptance.get(static_mcp_recipient_acceptance_id(**self.query))
+            accepted = storage.recipient_acceptance.get(
+                static_mcp_recipient_acceptance_id(**self.query)
+            )
             storage.recipient_acceptance.invalidate(scope=scope, expected=accepted)
         with self.assertRaises(RuntimeError):
             self.read()
@@ -250,6 +311,8 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
 
         with patch.object(SQLiteCatalogOperationStore, "saved_binding_guard", unsupported):
             repeated = self.count_catalog_reads()
-        graph = ("branespace.data_layer.sqlite.governance.connections.remote_catalog:"
-                 "saved_observation_with_readiness_and_authorization")
+        graph = (
+            "branespace.data_layer.sqlite.governance.connections.remote_catalog:"
+            "saved_observation_with_readiness_and_authorization"
+        )
         self.assertGreater(statement_executions(repeated, source_sites=(graph,)), 0)

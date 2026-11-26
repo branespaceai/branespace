@@ -13,27 +13,42 @@ class ManagedNamespaceAcquisition:
 
     def __init__(self, components, handle, session, request):
         names = {
-            "sqlite": "SQLiteManagedService", "postgresql": "PostgreSQLManagedService",
-            "mysql": "MySQLManagedService", "oracle": "OracleManagedService",
+            "sqlite": "SQLiteManagedService",
+            "postgresql": "PostgreSQLManagedService",
+            "mysql": "MySQLManagedService",
+            "oracle": "OracleManagedService",
             "sqlserver": "SQLServerManagedService",
         }
         if type(handle) is not getattr(components.namespace, names[components.dialect]):
             raise NamespaceAdmissionError("Managed inspection requires its native service handle.")
         if handle.stamp != request.namespace:
             raise NamespaceAdmissionError("Managed inspection belongs to a different generation.")
-        self.components, self.handle, self.session, self.request = components, handle, session, request
+        self.components, self.handle, self.session, self.request = (
+            components,
+            handle,
+            session,
+            request,
+        )
         self.thread, self.closed, self.observation = get_ident(), False, None
 
     def require(self, handle, session):
-        if (type(self) is not ManagedNamespaceAcquisition or self.closed
-                or handle is not self.handle or session is not self.session
-                or self.thread != get_ident() or handle.stamp != self.request.namespace):
+        if (
+            type(self) is not ManagedNamespaceAcquisition
+            or self.closed
+            or handle is not self.handle
+            or session is not self.session
+            or self.thread != get_ident()
+            or handle.stamp != self.request.namespace
+        ):
             raise NamespaceAdmissionError("Managed fixed entry has lost its owner.")
         native, history = handle._namespace, self.request.expected_history
-        if (getattr(handle, "_closed", False) or getattr(native, "_custody_failed", False)
-                or native.expected_store_id != history.identity.store_id
-                or getattr(native, "expected_identity", None) not in (None, history.identity)
-                or getattr(native, "expected_history", None) not in (None, history)):
+        if (
+            getattr(handle, "_closed", False)
+            or getattr(native, "_custody_failed", False)
+            or native.expected_store_id != history.identity.store_id
+            or getattr(native, "expected_identity", None) not in (None, history.identity)
+            or getattr(native, "expected_history", None) not in (None, history)
+        ):
             raise NamespaceAdmissionError("Managed fixed entry differs from its service binding.")
 
     def require_live(self):
@@ -49,7 +64,8 @@ class ManagedNamespaceAcquisition:
         if self.components.dialect != "sqlite":
             raise NamespaceAdmissionError("Managed fixed entry has no native runtime guard.")
         self.components.namespace._require_runtime_guard(
-            session._connection, transactions=session.transactions,
+            session._connection,
+            transactions=session.transactions,
         )
 
     def observe(self, handle, session):
@@ -57,25 +73,43 @@ class ManagedNamespaceAcquisition:
         components, history = self.components, self.request.expected_history
         facts = components.facts
         part = self._parts()
-        records = admitted_records(facts, history=history, parts=(part,), maximum_rows=4096,
-            read=lambda sql, values: components.read(session._connection, sql, values))
+        records = admitted_records(
+            facts,
+            history=history,
+            parts=(part,),
+            maximum_rows=4096,
+            read=lambda sql, values: components.read(session._connection, sql, values),
+        )
         namespace = [row for row in records if row["record_role"] == "managed_namespace"]
         core = tuple(row for row in records if row["record_role"] != "managed_namespace")
-        observation = facts.storage_decode(core, expected_identity=history.identity,
-            expected_revision=session._expected_revision, expected_history=history, cursor=None)
+        observation = facts.storage_decode(
+            core,
+            expected_identity=history.identity,
+            expected_revision=session._expected_revision,
+            expected_history=history,
+            cursor=None,
+        )
         require_physical_schema(session._connection, observation)
-        require_observation(observation, identity=history.identity,
-            revision=session._expected_revision, history=history)
+        require_observation(
+            observation,
+            identity=history.identity,
+            revision=session._expected_revision,
+            history=history,
+        )
         if len(namespace) != 1:
             raise NamespaceAdmissionError("Managed namespace identity is unavailable.")
         row = namespace[0]
-        if (row["record_key"] != "1" or row["record_position"] != 1
-                or row["managed_schema_checksum"] != components.namespace.SCHEMA_CHECKSUM
-                or (row["managed_store_id"], row["managed_history_id"]) != (
-                    history.identity.store_id, history.history_id)):
+        if (
+            row["record_key"] != "1"
+            or row["record_position"] != 1
+            or row["managed_schema_checksum"] != components.namespace.SCHEMA_CHECKSUM
+            or (row["managed_store_id"], row["managed_history_id"])
+            != (history.identity.store_id, history.history_id)
+        ):
             raise NamespaceAdmissionError("Managed namespace identity is unavailable.")
-        stamp = NamespaceStamp(row["managed_store_id"], row["managed_history_id"],
-            row["managed_generation"])
+        stamp = NamespaceStamp(
+            row["managed_store_id"], row["managed_history_id"], row["managed_generation"]
+        )
         self.observation = observation
         return stamp, row["managed_phase"]
 
@@ -86,8 +120,10 @@ class ManagedNamespaceAcquisition:
         )
         return (
             ["managed_namespace_current AS (" + sql + ")"],
-            ["SELECT 'managed_namespace' AS record_role,'1' AS record_key,"
-             "1 AS record_position FROM managed_namespace_current"],
+            [
+                "SELECT 'managed_namespace' AS record_role,'1' AS record_key,"
+                "1 AS record_position FROM managed_namespace_current"
+            ],
             ["mn." + name + " AS managed_" + name for name in fields],
             ["LEFT JOIN managed_namespace_current mn ON k.record_role='managed_namespace'"],
             {},

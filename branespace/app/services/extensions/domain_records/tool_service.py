@@ -182,7 +182,9 @@ class PreparedDomainRecordService:
                     raise DomainRecordServiceUnavailable("domain_record_service_source_unavailable")
                 history = publication.history
         self._storage = CoreLocalRecordStorage(
-            self._home, provider=storage_provider, expected_history=history,
+            self._home,
+            provider=storage_provider,
+            expected_history=history,
             storage_session=storage_session,
         )
         self._scope = validate_domain_record_service_scope(scope)
@@ -214,8 +216,9 @@ class PreparedDomainRecordService:
         anchor = source.records[0]
         if not source.selected.is_core_local or anchor.authority is None:
             return False
-        with (self._storage.snapshot() if storage_session is None
-              else nullcontext(storage_session)) as session:
+        with (
+            self._storage.snapshot() if storage_session is None else nullcontext(storage_session)
+        ) as session:
             self._storage.require_current(session)
             for snapshot in session.settings.history(plugin_id=self._plugin):
                 if (
@@ -356,7 +359,8 @@ class PreparedDomainRecordService:
     def require_current(self, *, storage_session=None, transaction_scope=None) -> None:
         try:
             current = self._capture(
-                storage_session=storage_session, transaction_scope=transaction_scope,
+                storage_session=storage_session,
+                transaction_scope=transaction_scope,
             )
             if (
                 current is not self._source
@@ -741,13 +745,26 @@ def _digest(value):
 # Only these Core-owned readers may join a Profile's admitted phase. A replaced
 # method or source reader keeps its original independently owned call path.
 _PREPARATION_DISPATCH = tuple(
-    (kind, tuple((name, value) for name, value in vars(kind).items()
-                 if isinstance(value, (_FunctionType, staticmethod, classmethod, property))))
+    (
+        kind,
+        tuple(
+            (name, value)
+            for name, value in vars(kind).items()
+            if isinstance(value, (_FunctionType, staticmethod, classmethod, property))
+        ),
+    )
     for kind in (PreparedDomainRecordService, CoreLocalRecordStorage)
 )
-_PREPARATION_READERS = tuple((name, globals()[name]) for name in (
-    "prepare_domain_record_service", "resolve_domain_record_authority",
-    "_list_activated_domain_record_types_from_sources", "list_activated_domain_record_types",
-    "_borrow_published_runtime_sources", "local_domain_record_authority_coordinate_digest",
-    "_local_coordinate_digest", "validate_domain_record_service_scope",
-))
+_PREPARATION_READERS = tuple(
+    (name, globals()[name])
+    for name in (
+        "prepare_domain_record_service",
+        "resolve_domain_record_authority",
+        "_list_activated_domain_record_types_from_sources",
+        "list_activated_domain_record_types",
+        "_borrow_published_runtime_sources",
+        "local_domain_record_authority_coordinate_digest",
+        "_local_coordinate_digest",
+        "validate_domain_record_service_scope",
+    )
+)

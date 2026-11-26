@@ -138,9 +138,16 @@ class OAuthMetadataHttpTests(unittest.TestCase):
                     return public_dns(*args, **kwargs)
 
                 def guard(
-                    *_, connection=connection, dns_calls=dns_calls, revoked_after_dns=revoked_after_dns
+                    *_,
+                    connection=connection,
+                    dns_calls=dns_calls,
+                    revoked_after_dns=revoked_after_dns,
                 ):
-                    if connection.sent and not connection.wire and len(dns_calls) >= revoked_after_dns:
+                    if (
+                        connection.sent
+                        and not connection.wire
+                        and len(dns_calls) >= revoked_after_dns
+                    ):
                         raise RuntimeError("Synthetic revoked dispatch.")
 
                 transport = self.transport(guard=guard)

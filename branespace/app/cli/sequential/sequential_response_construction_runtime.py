@@ -132,7 +132,9 @@ def invoke_local_cli_sequential_response_construction(
             mounted_runtime=mounted_runtime,
             process_gates=process_gates,
         )
-        production_owner = _open_local_cli_sequential_response_construction_production_execution_owner()
+        production_owner = (
+            _open_local_cli_sequential_response_construction_production_execution_owner()
+        )
         result_destination = production_owner._preproduction_result_destination()
         production_owner._bind_local_cli_runtime_fence(binding=binding)
         destination_binding = production_owner._runtime_fence_destination_binding()

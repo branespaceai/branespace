@@ -183,8 +183,12 @@ class ScopedPermissionGrantService:
         return self._apply_grant(request, actor_id, existing)
 
     def grant_with_prior_status_in_current_transaction(
-        self, *, scope: TransactionScope, request: ScopedPermissionGrantRequest,
-        actor_id: str | None, verify_event_revision: bool,
+        self,
+        *,
+        scope: TransactionScope,
+        request: ScopedPermissionGrantRequest,
+        actor_id: str | None,
+        verify_event_revision: bool,
     ) -> tuple[ScopedPermissionGrantRecord, ScopedPermissionGrantStatus | None]:
         """Return the prior status from the same lookup that decides the grant."""
         _validated_grant_requests(requests=(request,), actor_id=actor_id)
@@ -201,7 +205,9 @@ class ScopedPermissionGrantService:
         return self._apply_grant(request, actor_id, existing), prior
 
     def _apply_grant(
-        self, request: ScopedPermissionGrantRequest, actor_id: str | None,
+        self,
+        request: ScopedPermissionGrantRequest,
+        actor_id: str | None,
         existing: ScopedPermissionGrantRecord | None,
     ) -> ScopedPermissionGrantRecord:
         grant = request.grant

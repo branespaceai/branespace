@@ -16,9 +16,14 @@ def connection_storage(
 
 
 def has_connection_history(provider, expected_history):
-    return expected_history is not None or any(getattr(provider, name, None) is not None for name in (
-        "expected_identity", "expected_revision", "expected_history",
-    ))
+    return expected_history is not None or any(
+        getattr(provider, name, None) is not None
+        for name in (
+            "expected_identity",
+            "expected_revision",
+            "expected_history",
+        )
+    )
 
 
 @contextmanager

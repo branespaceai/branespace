@@ -16,9 +16,7 @@ def bind_relevance_connection(mounted_runtime, home, *, expected_digest, require
     if provider is None or expected_digest is None:
         return provider, None
     with (
-        relevance_source_read(
-            provider=provider, expected_history=history
-        ) as source,
+        relevance_source_read(provider=provider, expected_history=history) as source,
         source.snapshot(),
     ):
         history, principal = source.history, source.principal
@@ -27,9 +25,7 @@ def bind_relevance_connection(mounted_runtime, home, *, expected_digest, require
         if require_authority() is not True or connection_binding_digest(record) != expected_digest:
             raise CoreStorageUnavailable("Relevance connection binding changed.")
         with (
-            relevance_source_read(
-                provider=provider, expected_history=history
-            ) as source,
+            relevance_source_read(provider=provider, expected_history=history) as source,
             source.snapshot(),
         ):
             current, _ = source.session.connections.get_active_with_event_revision(

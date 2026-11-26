@@ -139,9 +139,14 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
     def test_clean_worker_success_atomically_closes_the_aggregate(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
             arranged = _arrange_clean_worker(Path(temporary), resources=resources)
-            storage = resources.enter_context(closing(RunStorage(
-                arranged.claim._storage_provider, arranged.claim._history,
-            )))
+            storage = resources.enter_context(
+                closing(
+                    RunStorage(
+                        arranged.claim._storage_provider,
+                        arranged.claim._history,
+                    )
+                )
+            )
             with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
                 terminalizer = _terminalizer(storage, _NoopTerminalFence())
 
@@ -496,9 +501,14 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
                 )
 
             with closing(connect_existing_database(database_path(app_home))) as connection:
-                storage = resources.enter_context(closing(RunStorage(
-                    claim._storage_provider, claim._history,
-                )))
+                storage = resources.enter_context(
+                    closing(
+                        RunStorage(
+                            claim._storage_provider,
+                            claim._history,
+                        )
+                    )
+                )
                 result = _terminalizer(storage, _NoopTerminalFence()).terminalize_failure(
                     job_id=claim.job.id,
                     run_id=claim.run.id,
@@ -532,11 +542,17 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
                     callbacks=arranged.callbacks,
                     effects_known=False,
                 )
-                storage = resources.enter_context(closing(RunStorage(
-                    arranged.claim._storage_provider, arranged.claim._history,
-                )))
+                storage = resources.enter_context(
+                    closing(
+                        RunStorage(
+                            arranged.claim._storage_provider,
+                            arranged.claim._history,
+                        )
+                    )
+                )
                 coordinator = SequentialAgentRunCancellationCoordinator(
-                    storage=storage, fence_for_phase=lambda phase: fence,
+                    storage=storage,
+                    fence_for_phase=lambda phase: fence,
                     terminalizer=_terminalizer(storage, _NoopTerminalFence()),
                 )
 
@@ -655,7 +671,9 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
     def test_terminal_currentness_is_reason_and_launch_phase_exact(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
             _, _, claim = _arrange_initialized(Path(temporary), resources=resources)
-            storage = resources.enter_context(closing(RunStorage(claim._storage_provider, claim._history)))
+            storage = resources.enter_context(
+                closing(RunStorage(claim._storage_provider, claim._history))
+            )
             storage_phase = resources.enter_context(storage.write("fixture.terminal_currentness"))
             phase = SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION
             regular = object.__new__(SequentialAgentExecutionCurrentnessCustody)
@@ -667,7 +685,8 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
             ):
                 _require_currentness(
                     regular,
-                    scope=storage_phase.scope, storage_phase=storage_phase,
+                    scope=storage_phase.scope,
+                    storage_phase=storage_phase,
                     phase=phase,
                     job=claim.job,
                     run=claim.run,
@@ -677,7 +696,8 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
                 )
                 _require_currentness(
                     regular,
-                    scope=storage_phase.scope, storage_phase=storage_phase,
+                    scope=storage_phase.scope,
+                    storage_phase=storage_phase,
                     phase=phase,
                     job=claim.job,
                     run=claim.run,
@@ -688,7 +708,8 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
                 with self.assertRaises(SequentialTerminalIntegrityError):
                     _require_currentness(
                         regular,
-                        scope=storage_phase.scope, storage_phase=storage_phase,
+                        scope=storage_phase.scope,
+                        storage_phase=storage_phase,
                         phase=phase,
                         job=claim.job,
                         run=claim.run,
@@ -706,7 +727,8 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
             ):
                 _require_currentness(
                     regular,
-                    scope=storage_phase.scope, storage_phase=storage_phase,
+                    scope=storage_phase.scope,
+                    storage_phase=storage_phase,
                     phase=phase,
                     job=claim.job,
                     run=claim.run,
@@ -721,7 +743,8 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
             ):
                 _require_currentness(
                     prelaunch,
-                    scope=storage_phase.scope, storage_phase=storage_phase,
+                    scope=storage_phase.scope,
+                    storage_phase=storage_phase,
                     phase=phase,
                     job=claim.job,
                     run=claim.run,
@@ -732,7 +755,8 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
                 with self.assertRaises(SequentialTerminalIntegrityError):
                     _require_currentness(
                         prelaunch,
-                        scope=storage_phase.scope, storage_phase=storage_phase,
+                        scope=storage_phase.scope,
+                        storage_phase=storage_phase,
                         phase=phase,
                         job=claim.job,
                         run=claim.run,
@@ -937,7 +961,8 @@ def _computer_plan() -> dict[str, Any]:
 
 def _terminalizer(storage: RunStorage, fence: Any) -> SequentialAgentRunTerminalizer:
     return SequentialAgentRunTerminalizer(
-        storage=storage, fence_for_phase=lambda phase: fence,
+        storage=storage,
+        fence_for_phase=lambda phase: fence,
     )
 
 

@@ -70,12 +70,18 @@ def require_source(test, prepared, roles, blocks=None):
     source = prepared.conversation_source
     test.assertFalse(source.truncated)
     test.assertEqual([message.role for message in source.messages], roles)
-    test.assertEqual(prepared.prepare_result.plan.payload["request"]["metadata"][
-        "branespace.conversation_context.v2"], conversation_context(source))
+    test.assertEqual(
+        prepared.prepare_result.plan.payload["request"]["metadata"][
+            "branespace.conversation_context.v2"
+        ],
+        conversation_context(source),
+    )
     if blocks is not None:
         text = "\n\n".join(block["text"] for block in blocks)
         raw = text.encode()
-        test.assertEqual(source.messages[0].text_metadata, (len(text), len(raw), sha256(raw).hexdigest()))
+        test.assertEqual(
+            source.messages[0].text_metadata, (len(text), len(raw), sha256(raw).hexdigest())
+        )
 
 
 class FunctionToolTurnContextTests(unittest.TestCase):
@@ -192,14 +198,16 @@ class FunctionToolTurnContextTests(unittest.TestCase):
     def test_prefetched_grant_keys_cannot_authorize_a_revoked_context(self):
         prepared = self.build()
         selected = next(
-            item for item in self.f.owner.grants.inspect().requirements
+            item
+            for item in self.f.owner.grants.inspect().requirements
             if item.role == "conversation_context"
         )
         facts = prepared.execution_facts
         foreign = facts._replace(caller_plugin_id="ai.fixture.different")
         self.f.owner.kernel_revoke(selected)
         provider = sqlite_storage_provider(
-            prepared.profile.home, expected_history=prepared.computer._storage_history,
+            prepared.profile.home,
+            expected_history=prepared.computer._storage_history,
         )
         for hint in (facts, foreign):
             with (
@@ -212,13 +220,21 @@ class FunctionToolTurnContextTests(unittest.TestCase):
                     side_effect=AssertionError("Prefetch rebuilt the disclosure scope"),
                 ):
                     current = claimed_consent_facts(
-                        storage, self.f.turn.turn_id, self.f.turn, prepared.profile,
-                        prepared.binding, prepared.memory, execution_facts=hint,
+                        storage,
+                        self.f.turn.turn_id,
+                        self.f.turn,
+                        prepared.profile,
+                        prepared.binding,
+                        prepared.memory,
+                        execution_facts=hint,
                     )
                 self.assertEqual(current.private_turns, (self.f.turn,))
                 with self.assertRaises(FunctionToolTurnContextPermissionRequired):
                     require_function_tool_context_authority(
-                        None, storage=storage, profile=prepared.profile, binding=prepared.binding,
+                        None,
+                        storage=storage,
+                        profile=prepared.profile,
+                        binding=prepared.binding,
                         memory=prepared.memory,
                     )
         self.assertEqual(self.f.owner.harness.requests(), [])
@@ -343,8 +359,10 @@ class FunctionToolTurnHistoryTests(unittest.TestCase):
         from tests.integration.models.context.agent_fixture import setup_context_worker
 
         setup_context_worker(
-            run, lambda owner: owner.setUp(public_submission=True),
-            expand_tool_result=False, context_limit=65536,
+            run,
+            lambda owner: owner.setUp(public_submission=True),
+            expand_tool_result=False,
+            context_limit=65536,
         )
         completed, seen = run.execute(runner=execute_function_tool_cli_turn)
         self.assertEqual(completed.state, "completed")
@@ -378,8 +396,12 @@ class FunctionToolTurnHistoryTests(unittest.TestCase):
         )
         request = prepared.prepare_result.plan.payload["request"]
         self.assertEqual([block["text"] for block in request["goal"]], list(blocks))
-        require_source(self, prepared, ["user", "assistant"],
-                       run.f.prepared.prepare_result.plan.payload["request"]["goal"])
+        require_source(
+            self,
+            prepared,
+            ["user", "assistant"],
+            run.f.prepared.prepare_result.plan.payload["request"]["goal"],
+        )
         self.assertEqual(len(harness.events.list_events()), len(before) + 1)
         self.assertIsNotNone(capture_function_tool_initial_authority(prepared))
         event = harness.events.list_events()[-1]
@@ -392,7 +414,9 @@ class FunctionToolTurnHistoryTests(unittest.TestCase):
         digest = selected[0]["output_content_object_id"]
         with closing(connect_existing_database(database_path(profile.home))) as connection:
             connection.execute("PRAGMA foreign_keys=OFF")
-            connection.execute("DELETE FROM structured_content_objects WHERE object_id=?", (digest,))
+            connection.execute(
+                "DELETE FROM structured_content_objects WHERE object_id=?", (digest,)
+            )
             connection.commit()
         before = harness.events.list_events()
         with self.assertRaises(FunctionToolInitialConsentUnavailable):

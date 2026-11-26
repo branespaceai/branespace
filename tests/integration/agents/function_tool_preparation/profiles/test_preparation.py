@@ -118,8 +118,12 @@ class FunctionToolProfilePreparationTests(unittest.TestCase):
                 },
             )
         )
-        harness.setUp(profile=profile, artifacts=artifacts, model_policy=model_policy,
-                      session_initializer=initialize_session if initialize_model_session else None)
+        harness.setUp(
+            profile=profile,
+            artifacts=artifacts,
+            model_policy=model_policy,
+            session_initializer=initialize_session if initialize_model_session else None,
+        )
         shutil.copytree(
             REPOSITORY_ROOT / "plugins" / "core.computer_resources",
             harness.root / "core.computer_resources",
@@ -306,9 +310,13 @@ def register(context):
     def test_native_web_and_image_profile_reports_changed_selected_plugin_before_any_call(self):
         harness = self.harness(native=True)
         saved = harness.preset.document.function_tool_bindings
-        tool, = saved.bindings
-        old_release = replace(tool, payload=dict(tool.payload, runtime_artifact_revision="sha256:" + "f" * 64))
-        self.replace_profile(harness, function_tool_bindings=replace(saved, bindings=(old_release,)))
+        (tool,) = saved.bindings
+        old_release = replace(
+            tool, payload=dict(tool.payload, runtime_artifact_revision="sha256:" + "f" * 64)
+        )
+        self.replace_profile(
+            harness, function_tool_bindings=replace(saved, bindings=(old_release,))
+        )
         before = harness.events.list_events()
         with self.assertRaises(profile_module.FunctionToolProfileToolsChanged):
             prepare_function_tool_profile(**self.arguments(harness))

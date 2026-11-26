@@ -375,18 +375,26 @@ class HistoryAdmissionTests(unittest.TestCase):
         provider = HistoryBoundStorage(self.binding, Native())
         request = SimpleNamespace(history=self.binding.admission)
         self.assertIs(provider.context_currentness_facts(request), result)
-        self.assertIs(provider.projection_planning_currentness_facts(
-            request, expected_fixed=fixed,
-        ), result)
+        self.assertIs(
+            provider.projection_planning_currentness_facts(
+                request,
+                expected_fixed=fixed,
+            ),
+            result,
+        )
         self.assertEqual(calls, [("context", request), ("planning", request, fixed)])
         foreign = SimpleNamespace(history=object())
-        for operation in (provider.context_currentness_facts,
-                          provider.projection_planning_currentness_facts):
+        for operation in (
+            provider.context_currentness_facts,
+            provider.projection_planning_currentness_facts,
+        ):
             with self.assertRaises(CoreStorageUnavailable):
                 operation(foreign)
         self.close_anchor()
-        for operation in (provider.context_currentness_facts,
-                          provider.projection_planning_currentness_facts):
+        for operation in (
+            provider.context_currentness_facts,
+            provider.projection_planning_currentness_facts,
+        ):
             with self.assertRaises(CoreStorageUnavailable):
                 operation(request)
         self.assertEqual(len(calls), 2)
@@ -456,8 +464,11 @@ class HistoryAdmissionTests(unittest.TestCase):
             return original(value)
 
         native.read_current = read_current
-        with self.assertRaises(CoreStorageUnavailable), provider.oauth_resource_session(
-            expected_history=replace(self.binding.admission, history_id=str(uuid4()))
+        with (
+            self.assertRaises(CoreStorageUnavailable),
+            provider.oauth_resource_session(
+                expected_history=replace(self.binding.admission, history_id=str(uuid4()))
+            ),
         ):
             self.fail("Another history opened a logical resource owner.")
         self.assertEqual(native.calls, [])
@@ -471,8 +482,9 @@ class HistoryAdmissionTests(unittest.TestCase):
                 owner.read_current(request)
             self.assertEqual(tuple(native.calls), (*before, ("close",)))
         before = tuple(native.calls)
-        with self.assertRaises(CoreStorageUnavailable), provider.oauth_resource_session(
-            expected_history=self.binding.admission
+        with (
+            self.assertRaises(CoreStorageUnavailable),
+            provider.oauth_resource_session(expected_history=self.binding.admission),
         ):
             self.fail("Closed external history opened a logical resource owner.")
         self.assertEqual(tuple(native.calls), before)

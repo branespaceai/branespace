@@ -169,7 +169,10 @@ class SQLiteFunctionToolRunReader:
 
     def read_in_transaction(self, connection, *, job_id, after_sequence, page_limit, validate_move):
         """Read in a caller-owned snapshot; the caller translates failures."""
-        if not isinstance(native_sqlite_connection(connection), sqlite3.Connection) or not connection.in_transaction:
+        if (
+            not isinstance(native_sqlite_connection(connection), sqlite3.Connection)
+            or not connection.in_transaction
+        ):
             raise FunctionToolRunReadError("function_tool_inspection_snapshot_required")
         if (
             type(after_sequence) is not int

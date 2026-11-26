@@ -37,20 +37,29 @@ class WorkerPollingTests(TestCase):
         self.provider.agent_work_availability.return_value = current
         self.polling._observe(reconcile=True)
         self.assertIsNone(subscriber.incremental_pending_session(subscriber.read()))
-        self.provider.agent_work_availability.return_value = later = replace(current, pending_revision=4)
+        self.provider.agent_work_availability.return_value = later = replace(
+            current, pending_revision=4
+        )
         self.polling._observe()
         self.assertEqual(subscriber.incremental_pending_session(subscriber.read()), session)
         self.assertIsNone(subscriber.incremental_pending_session(current))
         self.polling._observe(reconcile=True)
         self.assertIsNone(subscriber.incremental_pending_session(later))
         self.assertIsNone(subscriber.incremental_pending_session(subscriber.read()))
-        self.provider.agent_work_availability.return_value = replace(later, pending_revision=5, pending_session=None)
+        self.provider.agent_work_availability.return_value = replace(
+            later, pending_revision=5, pending_session=None
+        )
         self.polling._observe()
         self.assertIsNone(subscriber.incremental_pending_session(subscriber.read()))
 
     def test_unrelated_commit_does_not_repeat_pending_or_relevance_work(self):
-        value = replace(facts(), pending_inputs=True, pending_revision=4,
-                        relevance_revision=(3, 2, 1), change_clock=(10,))
+        value = replace(
+            facts(),
+            pending_inputs=True,
+            pending_revision=4,
+            relevance_revision=(3, 2, 1),
+            change_clock=(10,),
+        )
         subscriber = self.polling.subscribe("pending")
         callback = Mock()
         self.polling.subscribe_relevance(callback)
@@ -66,7 +75,9 @@ class WorkerPollingTests(TestCase):
             self.provider.agent_work_availability.return_value = replace(value, pending_revision=5)
             self.polling._observe()
             self.assertEqual(waiting.result(timeout=1).pending_revision, 5)
-        self.provider.agent_work_availability.return_value = replace(value, relevance_revision=(3, 3, 1))
+        self.provider.agent_work_availability.return_value = replace(
+            value, relevance_revision=(3, 3, 1)
+        )
         self.polling._observe()
         callback.assert_called_with(True, reconcile=False)
         self.polling._observe(reconcile=True)
@@ -77,8 +88,9 @@ class WorkerPollingTests(TestCase):
         from uuid import uuid4
 
         subscriber = self.polling.subscribe("pending")
-        current = replace(facts(), pending_inputs=True, pending_revision=12,
-                          pending_session=str(uuid4()))
+        current = replace(
+            facts(), pending_inputs=True, pending_revision=12, pending_session=str(uuid4())
+        )
         self.provider.agent_work_availability.return_value = current
         self.polling._observe(reconcile=True)
         self.assertIs(subscriber.read(), current)
@@ -105,6 +117,7 @@ class WorkerPollingTests(TestCase):
         def observe(**_kwargs):
             self.polling._wake.set()
             return facts()
+
         self.provider.agent_work_availability.side_effect = observe
         self.polling._observe()
         self.assertTrue(self.polling._wake.is_set())
@@ -141,10 +154,15 @@ class WorkerPollingTests(TestCase):
 
         from unittest.mock import patch
 
-        with ThreadPoolExecutor(max_workers=2) as pool, patch.object(subscriber, "_consume", consume):
+        with (
+            ThreadPoolExecutor(max_workers=2) as pool,
+            patch.object(subscriber, "_consume", consume),
+        ):
             consuming = pool.submit(subscriber.read_nowait)
             self.assertTrue(entered.wait(2))
-            self.provider.agent_work_availability.return_value = replace(facts(), pending_revision=2)
+            self.provider.agent_work_availability.return_value = replace(
+                facts(), pending_revision=2
+            )
             publishing = pool.submit(self.polling._observe)
             release.set()
             self.assertEqual(consuming.result(timeout=2).pending_revision, 1)
@@ -223,11 +241,13 @@ class WorkerPollingTests(TestCase):
 
     def test_transient_read_failure_retries_consumed_wake_once(self):
         recovered = Event()
+
         def observe(**_kwargs):
             if self.provider.agent_work_availability.call_count == 1:
                 raise CoreStorageUnavailable("temporary contention")
             recovered.set()
             return facts(queued=True)
+
         self.provider.agent_work_availability.side_effect = observe
         self.polling.start()
         self.assertTrue(recovered.wait(1))
@@ -243,13 +263,16 @@ class WorkerPollingTests(TestCase):
         from branespace.kernel.domain.agents.scheduling.contract import timestamp
 
         changes, observed = LocalStorageChanges(), Event()
+
         class Provider:
             local_changes = changes
             calls = 0
+
             def agent_work_availability(self, **_kwargs):
                 self.calls += 1
                 observed.set()
                 return facts()
+
         provider = Provider()
         polling = AgentWorkPolling(provider)
         self.addCleanup(polling.stop)
@@ -262,9 +285,13 @@ class WorkerPollingTests(TestCase):
         self.assertTrue(observed.wait(1))
         self.assertEqual(provider.calls, 2)
         polling.stop()
-        with patch("branespace.app.server.features.agents.agent_sessions.polling.monotonic",
-                   return_value=100.0):
-            polling._value = SimpleNamespace(next_due_at=timestamp(datetime.now(UTC) + timedelta(seconds=2)))
+        with patch(
+            "branespace.app.server.features.agents.agent_sessions.polling.monotonic",
+            return_value=100.0,
+        ):
+            polling._value = SimpleNamespace(
+                next_due_at=timestamp(datetime.now(UTC) + timedelta(seconds=2))
+            )
             self.assertLessEqual(polling._delay(110.0), 2.0)
             self.assertGreater(polling._delay(110.0), 1.0)
 
@@ -388,7 +415,9 @@ class WorkerPollingTests(TestCase):
             worker._work_poll.read.side_effect = None
             worker._work_poll.read.return_value = facts(queued=False)
             self.assertIsNone(worker._poll_next_turn())
-        claimed.assert_called_once_with(generation_id="fixture", _return_backlog=True, _work_observed=True)
+        claimed.assert_called_once_with(
+            generation_id="fixture", _return_backlog=True, _work_observed=True
+        )
         worker._work_poll.wake.assert_called_once()
 
     def test_queued_subscription_preserves_new_work_and_reconciliation(self):
@@ -442,7 +471,7 @@ class WorkerPollingTests(TestCase):
         self.assertTrue(scheduler._missed_pending)
         scheduler._work_poll.read.assert_not_called()
         scheduler._missed_pending = False
-        scheduler._executions['owned'] = object()
+        scheduler._executions["owned"] = object()
         self.assertFalse(scheduler._idle_work_absent())
         scheduler._work_poll.read.assert_not_called()
         scheduler._executions.clear()
@@ -474,9 +503,13 @@ class WorkerPollingLifespanTests(IsolatedAsyncioTestCase):
         )
 
         self.events = []
-        return AppServerLifespan(mounted_runtime=_LifecycleRuntime(self.events),
-            memory_wake_worker=None, computer_executions=_LifecycleComputerExecution(self.events),
-            storage_close=lambda: self.events.append("storage.close"), **kwargs)
+        return AppServerLifespan(
+            mounted_runtime=_LifecycleRuntime(self.events),
+            memory_wake_worker=None,
+            computer_executions=_LifecycleComputerExecution(self.events),
+            storage_close=lambda: self.events.append("storage.close"),
+            **kwargs,
+        )
 
     async def test_failed_polling_stop_keeps_storage_open_until_retry_settles(self):
         polling = Mock()
@@ -503,4 +536,3 @@ class WorkerPollingLifespanTests(IsolatedAsyncioTestCase):
                 waiting.result(timeout=2)
         self.assertIn("storage.close", self.events)
         polling._provider.agent_work_availability.assert_not_called()
-

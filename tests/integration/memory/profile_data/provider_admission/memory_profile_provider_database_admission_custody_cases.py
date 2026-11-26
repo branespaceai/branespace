@@ -523,13 +523,19 @@ class MemoryProfileProviderDatabaseAdmissionCustodyCases:
                 )
                 revalidated_digests: list[str] = []
 
-                def fail_only_stale_participant(owner, *, custody, ordinal, runtime_observation) -> None:
+                def fail_only_stale_participant(
+                    owner, *, custody, ordinal, runtime_observation
+                ) -> None:
                     participant_digest = custody.participant.binding.digest
                     revalidated_digests.append(participant_digest)
                     if participant_digest == stale_digest:
                         raise RuntimeError("raw lane-specific currentness failure")
-                    original_revalidate(owner, custody=custody, ordinal=ordinal,
-                                        runtime_observation=runtime_observation)
+                    original_revalidate(
+                        owner,
+                        custody=custody,
+                        ordinal=ordinal,
+                        runtime_observation=runtime_observation,
+                    )
 
                 with patch.object(
                     validation_owner,

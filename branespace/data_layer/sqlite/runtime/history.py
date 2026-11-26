@@ -49,8 +49,10 @@ from branespace.kernel.ports.substrate.transactions import TransactionRollbackOu
 @contextmanager
 def history_snapshot(connection, *, transactions=None):
     """Reuse a caller's snapshot/writer or acquire a coherent read snapshot."""
-    with nullcontext() if connection.in_transaction else sqlite_read_snapshot(
-        connection, transactions=transactions
+    with (
+        nullcontext()
+        if connection.in_transaction
+        else sqlite_read_snapshot(connection, transactions=transactions)
     ):
         yield
 
@@ -185,15 +187,21 @@ class SQLiteHistoryStore:
             "AND (SELECT sequence FROM events WHERE id = r.source_event_id) <= ? "
             "ORDER BY (SELECT sequence FROM events WHERE id = r.source_event_id) DESC "
             "LIMIT 1) AS latest_projection) "
-            "SELECT h.*, p.*, " + _IDENTITY_OBSERVATION_COLUMNS
+            "SELECT h.*, p.*, "
+            + _IDENTITY_OBSERVATION_COLUMNS
             + " FROM projection p LEFT JOIN identity_headers ih ON 1=1 "
             "LEFT JOIN identity_initializations ii ON 1=1 "
             "LEFT JOIN branes ib ON ib.id=ih.store_id "
             "LEFT JOIN events ic ON ic.id=ib.source_event_id "
             "LEFT JOIN heads h ON 1=1 "
             "ORDER BY h.sequence DESC",
-            (CORE_STORE_INITIALIZED_EVENT, CORE_ANCHOR_ENROLLED_EVENT,
-             CORE_HISTORY_TRANSITION_EVENT, cutoff, cutoff),
+            (
+                CORE_STORE_INITIALIZED_EVENT,
+                CORE_ANCHOR_ENROLLED_EVENT,
+                CORE_HISTORY_TRANSITION_EVENT,
+                cutoff,
+                cutoff,
+            ),
         ).fetchall()
         identity = _identity_from_observation(rows[0])
         if expected_store_id is not None and identity.store_id != expected_store_id:
@@ -244,7 +252,9 @@ class SQLiteHistoryStore:
         return created.sequence
 
     def _inspect(self, expected_store_id=None, *, at_sequence=None):
-        anchors, transitions, projection = self._heads(at_sequence, expected_store_id=expected_store_id)
+        anchors, transitions, projection = self._heads(
+            at_sequence, expected_store_id=expected_store_id
+        )
         identity = projection["identity"]
         if not anchors:
             if transitions or projection["has_receipts"]:
@@ -633,7 +643,12 @@ _CURRENT_ADMISSION_READER = read_current_admission
 
 
 def _read_current_admission(
-    connection, *, expected_identity=None, expected_revision=None, expected_history=None, cursor=None,
+    connection,
+    *,
+    expected_identity=None,
+    expected_revision=None,
+    expected_history=None,
+    cursor=None,
     include_visit_heads=False,
 ):
     """Fixed host readers also use this complete statement under private custody."""
@@ -643,11 +658,11 @@ def _read_current_admission(
     )
 
     try:
-        parts = current_admission_query_parts(
-            expected_history=expected_history, cursor=cursor
-        )
+        parts = current_admission_query_parts(expected_history=expected_history, cursor=cursor)
         ctes, keys, columns, joins, parameters = (
-            include_visit_parts(parts, "sqlite", include_visit_heads) if include_visit_heads else parts
+            include_visit_parts(parts, "sqlite", include_visit_heads)
+            if include_visit_heads
+            else parts
         )
         ctes = (*ctes, "storage_keys AS (" + " UNION ALL ".join(keys) + ")")
         statement = (
@@ -667,7 +682,11 @@ def _read_current_admission(
             cursor=cursor,
         )
         require_physical_schema(connection, observation)
-        return with_visit_heads(observation, records, include_visit_heads) if include_visit_heads else observation
+        return (
+            with_visit_heads(observation, records, include_visit_heads)
+            if include_visit_heads
+            else observation
+        )
     except ValueError, TypeError, KeyError, AttributeError, sqlite3.Error:
         raise CoreStorageUnavailable(
             "Current storage admission is unavailable or changed."

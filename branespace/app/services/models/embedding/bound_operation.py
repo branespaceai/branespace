@@ -75,21 +75,29 @@ def parent_operation_inputs(*, home, roots, child, current, parent, mounted):
     from .bound_storage import _EmbeddingParentRead
 
     if (
-        mounted is None or type(parent) is not _EmbeddingParentRead
-        or parent.before_read is not None or not callable(parent.acquire_writer)
+        mounted is None
+        or type(parent) is not _EmbeddingParentRead
+        or parent.before_read is not None
+        or not callable(parent.acquire_writer)
         or type(current._binding_seal) is not _ProfileScopedModelEmbeddingBindingCurrentness
     ):
         return None
     if current._child is not child:
         return None
     return _sealed_parent_operation_inputs(
-        home=home, roots=roots, child=child, runtime=current.runtime,
-        binding_seal=current._binding_seal, parent=parent, mounted=mounted,
+        home=home,
+        roots=roots,
+        child=child,
+        runtime=current.runtime,
+        binding_seal=current._binding_seal,
+        parent=parent,
+        mounted=mounted,
     )
 
 
-def _sealed_parent_operation_inputs(*, home, roots, child, runtime, binding_seal,
-                                   parent, mounted, inspect_claim=None):
+def _sealed_parent_operation_inputs(
+    *, home, roots, child, runtime, binding_seal, parent, mounted, inspect_claim=None
+):
     """Adopt exact metadata already captured by this host parent, never its verdict."""
     from branespace.app.services.extensions.runtime.mounted.observations import (
         observe_runtime_publications,
@@ -99,10 +107,14 @@ def _sealed_parent_operation_inputs(*, home, roots, child, runtime, binding_seal
     from .bound_storage import _EmbeddingParentRead, _exact_grant_state
     from .bound_types import _CurrentEmbeddingChildState
 
-    if (mounted is None or type(parent) is not _EmbeddingParentRead
-            or parent.before_read is not None or not callable(parent.acquire_writer)
-            or type(binding_seal) is not _ProfileScopedModelEmbeddingBindingCurrentness
-            or binding_seal.binding != child.binding):
+    if (
+        mounted is None
+        or type(parent) is not _EmbeddingParentRead
+        or parent.before_read is not None
+        or not callable(parent.acquire_writer)
+        or type(binding_seal) is not _ProfileScopedModelEmbeddingBindingCurrentness
+        or binding_seal.binding != child.binding
+    ):
         return None
 
     @contextmanager
@@ -127,26 +139,42 @@ def _sealed_parent_operation_inputs(*, home, roots, child, runtime, binding_seal
                     raise ValueError("Embedding input owner changed.")
                 with observe_runtime_publications(
                     (binding_seal._route._publication,),
-                    storage_session=session, transaction_scope=scope,
+                    storage_session=session,
+                    transaction_scope=scope,
                 ) as observed:
                     _revalidate_profile_scoped_model_embedding_operation_binding(
-                        plugin_source_roots=roots, runtime_snapshot=runtime,
-                        seal=binding_seal, runtime_observation=observed,
+                        plugin_source_roots=roots,
+                        runtime_snapshot=runtime,
+                        seal=binding_seal,
+                        runtime_observation=observed,
                     )
                 state = inspect_parent()
                 if state is not None:
                     return state
                 grant = _exact_grant_state(
-                    app_home=home, child=child, runtime_snapshot=runtime, _session=session,
+                    app_home=home,
+                    child=child,
+                    runtime_snapshot=runtime,
+                    _session=session,
                 )
-                return (None if grant is _CurrentEmbeddingChildState.READY else
-                        "authority_denied" if grant is _CurrentEmbeddingChildState.DENIED
-                        else "unavailable")
+                return (
+                    None
+                    if grant is _CurrentEmbeddingChildState.READY
+                    else "authority_denied"
+                    if grant is _CurrentEmbeddingChildState.DENIED
+                    else "unavailable"
+                )
 
             yield session, scope, inspect
 
     return _EmbeddingOperationInputs(
-        home, roots, runtime, binding_seal, None, parent_phase=phase, inspect_claim=inspect_claim,
+        home,
+        roots,
+        runtime,
+        binding_seal,
+        None,
+        parent_phase=phase,
+        inspect_claim=inspect_claim,
     )
 
 
@@ -157,13 +185,17 @@ class _BoundEmbeddingOperation:
         self.provider, self.history = embedding_storage_binding(inputs.home, inputs.runtime)
         self.state, self.failure, self.report = "prepared", None, None
         self.source_refusal_clean = self.dispatch_acknowledged = False
-        self.entry = _ProviderEntryObservation(event_context.invocation_id, prepared.operation_binding_context)
+        self.entry = _ProviderEntryObservation(
+            event_context.invocation_id, prepared.operation_binding_context
+        )
 
     @contextmanager
     def _phase(self, *, readonly=False):
         if self.inputs.parent_phase is None:
             with (
-                self.provider.phase_session(readonly=readonly, expected_history=self.history) as owner,
+                self.provider.phase_session(
+                    readonly=readonly, expected_history=self.history
+                ) as owner,
                 owner.admitted_read() if readonly else owner.admitted_transaction() as result,
             ):
                 yield result[0], None if readonly else result[1], self.inputs
@@ -178,8 +210,14 @@ class _BoundEmbeddingOperation:
                 session.require_participants(scope)
             if not callable(inspect_parent):
                 raise ValueError("Embedding parent phase has no inspector.")
-            yield session, scope, replace(
-                self.inputs, inspect_parent=inspect_parent, parent_phase=None,
+            yield (
+                session,
+                scope,
+                replace(
+                    self.inputs,
+                    inspect_parent=inspect_parent,
+                    parent_phase=None,
+                ),
             )
 
     def claim(self):
@@ -205,13 +243,17 @@ class _BoundEmbeddingOperation:
                         self.state, self.failure = "rejected", state
                         return state
                     report = invocation_events.capture_operational_failure(
-                        self.prepared, self.purpose, storage_session=session,
+                        self.prepared,
+                        self.purpose,
+                        storage_session=session,
                     )
                     session.transactions.require_phase_unchanged(scope, checkpoint)
                     invocation_events.record_model_embedding_started_event(
-                        app_home=self.inputs.home, context=self.context,
+                        app_home=self.inputs.home,
+                        context=self.context,
                         runtime_snapshot=self.inputs.runtime,
-                        storage_session=session, transaction_scope=scope,
+                        storage_session=session,
+                        transaction_scope=scope,
                     )
             _require_clean(session)
             if preparation_required:
@@ -219,7 +261,7 @@ class _BoundEmbeddingOperation:
                 return "unavailable"
             self.report, self.state = report, "claimed"
             return None
-        except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
+        except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
             self.state, self.failure = "failed", "outcome_unknown"
         except Exception as error:
             from .bound_invocations import _report_preflight_failure
@@ -258,15 +300,19 @@ class _BoundEmbeddingOperation:
                 release_state = "unavailable"
             session.transactions.require_phase_unchanged(scope, checkpoint)
             invocation_events.record_model_embedding_terminal_event(
-                app_home=self.inputs.home, context=self.context,
+                app_home=self.inputs.home,
+                context=self.context,
                 runtime_snapshot=self.inputs.runtime,
-                storage_session=session, transaction_scope=scope,
+                storage_session=session,
+                transaction_scope=scope,
                 **_terminal_metadata(state),
             )
             _attempt_generic_trace(
-                prepared=self.prepared, state=trace_state,
+                prepared=self.prepared,
+                state=trace_state,
                 provider_failure_code=provider_failure_code,
-                storage_session=session, transaction_scope=scope,
+                storage_session=session,
+                transaction_scope=scope,
             )
         _require_clean(session)
         self.state = "settled"
@@ -297,8 +343,19 @@ def _require_clean(session):
         raise TransactionOutcomeUnknownError("Embedding storage cleanup is unconfirmed.")
 
 
-def invoke_owned_embedding(*, inputs, home, roots, child, text_inputs, material_inputs,
-                           command_origin, vault, before_provider_dispatch, mounted_runtime):
+def invoke_owned_embedding(
+    *,
+    inputs,
+    home,
+    roots,
+    child,
+    text_inputs,
+    material_inputs,
+    command_origin,
+    vault,
+    before_provider_dispatch,
+    mounted_runtime,
+):
     from branespace.app.services.governance.capabilities.invocations.queries import (
         _invoke_typed_model_embedding_provider,
     )
@@ -313,35 +370,48 @@ def invoke_owned_embedding(*, inputs, home, roots, child, text_inputs, material_
     )
 
     try:
-        if (type(inputs) is not _EmbeddingOperationInputs or inputs.home != home
-                or inputs.roots != roots
-                or type(inputs.binding_seal) is not _ProfileScopedModelEmbeddingBindingCurrentness
-                or inputs.binding_seal.binding != child.binding
-                or mounted_runtime is None
-                or mounted_runtime.loading_result_for_host(app_home=home, source_roots=roots)
-                is not inputs.runtime):
+        if (
+            type(inputs) is not _EmbeddingOperationInputs
+            or inputs.home != home
+            or inputs.roots != roots
+            or type(inputs.binding_seal) is not _ProfileScopedModelEmbeddingBindingCurrentness
+            or inputs.binding_seal.binding != child.binding
+            or mounted_runtime is None
+            or mounted_runtime.loading_result_for_host(app_home=home, source_roots=roots)
+            is not inputs.runtime
+        ):
             raise ValueError("Embedding parent inputs changed.")
     except Exception as error:
         _report_preflight_failure("owned_embedding_inputs", error=error)
         return _bound_result("unavailable")
     try:
         request = _host_authored_request(
-            child=child, text_inputs=text_inputs, material_inputs=material_inputs,
+            child=child,
+            text_inputs=text_inputs,
+            material_inputs=material_inputs,
         )
     except Exception:
         return _bound_result("request_invalid")
     try:
         prepared = _prepared_child_invocation(
-            app_home=home, plugin_source_roots=roots, runtime=inputs.runtime,
-            child=child, request=request, command_origin=command_origin, vault=vault,
+            app_home=home,
+            plugin_source_roots=roots,
+            runtime=inputs.runtime,
+            child=child,
+            request=request,
+            command_origin=command_origin,
+            vault=vault,
         )
         operation = _BoundEmbeddingOperation(
-            inputs=inputs, prepared=prepared, purpose=request.purpose,
+            inputs=inputs,
+            prepared=prepared,
+            purpose=request.purpose,
             event_context=_event_context(request_envelope=prepared.request_envelope, child=child),
         )
     except Exception as error:
         _report_preflight_failure("owned_embedding_preparation", error=error)
         return _bound_result("unavailable")
+
     def claim_dispatch():
         state = operation.claim()
         if state is not None or before_provider_dispatch is None:
@@ -354,7 +424,8 @@ def invoke_owned_embedding(*, inputs, home, roots, child, text_inputs, material_
 
     try:
         result = _invoke_typed_model_embedding_provider(
-            prepared, expected_command_origin=command_origin,
+            prepared,
+            expected_command_origin=command_origin,
             operation_authority_guard=operation.current_for_callback,
             claim_dispatch=claim_dispatch,
             _entry_observation=operation.entry,
@@ -364,10 +435,15 @@ def invoke_owned_embedding(*, inputs, home, roots, child, text_inputs, material_
         if operation.state != "claimed":
             return _bound_result(operation.failure or "unavailable")
         state, response, trace_state = _validated_provider_response(
-            result=result, request=request, child=child,
+            result=result,
+            request=request,
+            child=child,
         )
-        code = (provider_failure_code_or_default(result.provider_error_reason)
-                if state in {"provider_failed", "provider_outcome_unknown"} else None)
+        code = (
+            provider_failure_code_or_default(result.provider_error_reason)
+            if state in {"provider_failed", "provider_outcome_unknown"}
+            else None
+        )
     except Exception:
         if operation.state != "claimed":
             return _bound_result(operation.failure or "unavailable")
@@ -379,11 +455,22 @@ def invoke_owned_embedding(*, inputs, home, roots, child, text_inputs, material_
         operation.report("outcome_unknown", code)
         return _bound_result("outcome_unknown")
     operation.report(state, code)
-    if (state == "unavailable" and operation.dispatch_acknowledged and operation.source_refusal_clean
-            and operation.entry.confirmed_no_entry and operation.state == "settled"):
-        return _bound_result("unavailable", no_entry=_EmbeddingNoEntryProof(
-            operation.context.invocation_id, child.binding.digest, operation.history, _NO_ENTRY_SEAL,
-        ))
+    if (
+        state == "unavailable"
+        and operation.dispatch_acknowledged
+        and operation.source_refusal_clean
+        and operation.entry.confirmed_no_entry
+        and operation.state == "settled"
+    ):
+        return _bound_result(
+            "unavailable",
+            no_entry=_EmbeddingNoEntryProof(
+                operation.context.invocation_id,
+                child.binding.digest,
+                operation.history,
+                _NO_ENTRY_SEAL,
+            ),
+        )
     if release is not None and state != "outcome_unknown":
         return _bound_result(release if release == "authority_denied" else "unavailable")
     return _bound_result(state, response=response)

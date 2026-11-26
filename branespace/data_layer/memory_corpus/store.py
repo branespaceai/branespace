@@ -62,12 +62,16 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
     def snapshot(self, *, owner):
         self._require_readable()
         key = self._key(owner)
+
         def read():
             row = self._row(self._snapshot_query(), (key, key))
             return MemoryCorpusSnapshot(self._decode_generation(row), row["high_water"])
 
         return read_observed_record(
-            self, participant="memory_corpus", key=("snapshot", key), read=read,
+            self,
+            participant="memory_corpus",
+            key=("snapshot", key),
+            read=read,
             related=lambda value: {("generation", key): value.generation},
         )
 
@@ -76,13 +80,16 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
         return (
             "SELECT h.high_water, gen.* FROM (SELECT COALESCE(MAX(mutation_sequence),0) AS high_water "
             f"FROM memory_corpus_retentions WHERE scope_key={high}) h LEFT JOIN ("
-            + self._generation_query(active) + ") gen ON 1=1"
+            + self._generation_query(active)
+            + ") gen ON 1=1"
         )
 
     def snapshot_with_observation(self, *, owner, observation_id, expected_generation_pin):
         """Observe an exact receipt and its generation at the same visibility cut."""
-        if any(getattr(getattr(self, name), "__func__", None) is not original
-               for name, original in _OBSERVATION_READERS):
+        if any(
+            getattr(getattr(self, name), "__func__", None) is not original
+            for name, original in _OBSERVATION_READERS
+        ):
             return NotImplemented
         self._require_readable()
         require_identifier(observation_id)
@@ -96,10 +103,14 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
         snapshot = MemoryCorpusSnapshot(self._decode_generation(rows[0]), rows[0]["high_water"])
         pin = None if snapshot.generation is None else snapshot.generation.generation_pin
         # The controller rejects a changed pin before inspecting the receipt.
-        receipt = self._decode_receipt(rows, observation_id) if pin == expected_generation_pin else None
+        receipt = (
+            self._decode_receipt(rows, observation_id) if pin == expected_generation_pin else None
+        )
         return snapshot, receipt
 
-    def mutate_pinned_observation(self, action, *, owner, observation, expected_generation_pin, scope):
+    def mutate_pinned_observation(
+        self, action, *, owner, observation, expected_generation_pin, scope
+    ):
         """The locked reserve/decline reads and checks this generation before changing its receipt."""
         if action not in ("reserve", "decline"):
             return NotImplemented
@@ -108,8 +119,12 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
             if getattr(method, "__func__", method) is not original:
                 return NotImplemented
         self._require_readable()
-        return getattr(self, action)(owner=owner, observation=observation,
-                                    expected_generation_pin=expected_generation_pin, scope=scope)
+        return getattr(self, action)(
+            owner=owner,
+            observation=observation,
+            expected_generation_pin=expected_generation_pin,
+            scope=scope,
+        )
 
     @staticmethod
     def _generation_query(bind):
@@ -129,8 +144,12 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
 
     def _generation(self, key):
         return read_observed_record(
-            self, participant="memory_corpus", key=("generation", key),
-            read=lambda: self._decode_generation(self._row(self._generation_query(self._snapshot_binds[0]), (key,))),
+            self,
+            participant="memory_corpus",
+            key=("generation", key),
+            read=lambda: self._decode_generation(
+                self._row(self._generation_query(self._snapshot_binds[0]), (key,))
+            ),
         )
 
     def _expect(self, key, pin):
@@ -166,10 +185,14 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
                 "AND g.generation_pin=a.generation_pin JOIN relevance_vector_spaces s "
                 "ON s.space_digest=g.space_digest) gen ON gen.scope_key=owner_scope.scope_key "
             )
-            fields = "owner_scope.plugin_id,owner_scope.memory_scope_id,f.phase AS fence_phase,gen.*,"
+            fields = (
+                "owner_scope.plugin_id,owner_scope.memory_scope_id,f.phase AS fence_phase,gen.*,"
+            )
         else:
-            source = (f"(SELECT * FROM memory_corpus_observations WHERE scope_key={first} "
-                      f"AND observation_id={second}) o ")
+            source = (
+                f"(SELECT * FROM memory_corpus_observations WHERE scope_key={first} "
+                f"AND observation_id={second}) o "
+            )
             fields = ""
         return self._rows(self._receipt_query(source, fields), (key, observation_id))
 
@@ -197,8 +220,12 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
             raise MemoryCorpusStorageError("Stored Memory disposition is invalid.")
         items = []
         if disposition == "retained":
-            if (pin is None or not 1 <= len(rows) <= 8 or len(rows) != row["proposition_count"]
-                    or any(item["memory_id"] is None or item["vector_data"] is None for item in rows)):
+            if (
+                pin is None
+                or not 1 <= len(rows) <= 8
+                or len(rows) != row["proposition_count"]
+                or any(item["memory_id"] is None or item["vector_data"] is None for item in rows)
+            ):
                 raise MemoryCorpusStorageError("Stored Memory receipt is incomplete.")
             for ordinal, item in enumerate(rows):
                 if item["proposition_ordinal"] != ordinal:
@@ -242,7 +269,12 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
         generation = self._decode_generation(rows[0])
         if (None if generation is None else generation.generation_pin) != expected_pin:
             raise MemoryCorpusStorageError("Memory active generation changed.")
-        return key, generation, self._decode_receipt(rows, observation.observation_id), rows[0]["fence_phase"]
+        return (
+            key,
+            generation,
+            self._decode_receipt(rows, observation.observation_id),
+            rows[0]["fence_phase"],
+        )
 
     @staticmethod
     def _same_observation(receipt, observation):
@@ -255,7 +287,11 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
         guarded = self._reservation_witness(scope) is not None
         with self._atomic():
             key, _, receipt, _ = self._acquire_observation(
-                owner, observation, expected_generation_pin, scope, create=True,
+                owner,
+                observation,
+                expected_generation_pin,
+                scope,
+                create=True,
             )
             if receipt is None:
                 self._insert_observation(key, observation)
@@ -265,14 +301,21 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
                     rows = self._receipt_rows(key, observation.observation_id, writer=True)
                     generation = self._decode_generation(rows[0]) if rows else None
                     guarded = bool(rows) and (
-                        rows[0]["plugin_id"], rows[0]["memory_scope_id"],
+                        rows[0]["plugin_id"],
+                        rows[0]["memory_scope_id"],
                         None if generation is None else generation.generation_pin,
                     ) == (owner.plugin_id, owner.memory_scope_id, expected_generation_pin)
-                    receipt = self._decode_receipt(rows, observation.observation_id) if rows else None
+                    receipt = (
+                        self._decode_receipt(rows, observation.observation_id) if rows else None
+                    )
                 else:
                     receipt = self._receipt(key, observation.observation_id)
             self._same_observation(receipt, observation)
-            witness = self._reservation_witness(scope) if guarded and receipt.disposition == "reserved" else None
+            witness = (
+                self._reservation_witness(scope)
+                if guarded and receipt.disposition == "reserved"
+                else None
+            )
         if witness is not None:
             # The native witness includes the transaction incarnation and its
             # rollback epoch. Keep only detached identifiers and a reserved receipt.
@@ -286,13 +329,23 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         saved, self._last_reservation = self._last_reservation, None
         with self._atomic():
-            if (saved is not None and type(observation) is MemoryObservationIdentity
-                    and (expected_generation_pin is None or type(expected_generation_pin) is str)
-                    and saved[:4] == (self._key(owner), observation, expected_generation_pin,
-                                      self._reservation_witness(scope))):
+            if (
+                saved is not None
+                and type(observation) is MemoryObservationIdentity
+                and (expected_generation_pin is None or type(expected_generation_pin) is str)
+                and saved[:4]
+                == (
+                    self._key(owner),
+                    observation,
+                    expected_generation_pin,
+                    self._reservation_witness(scope),
+                )
+            ):
                 key, receipt = saved[0], saved[4]
             else:
-                key, _, receipt, _ = self._acquire_observation(owner, observation, expected_generation_pin, scope)
+                key, _, receipt, _ = self._acquire_observation(
+                    owner, observation, expected_generation_pin, scope
+                )
                 self._same_observation(receipt, observation)
             if receipt.disposition == "reserved":
                 self._finish_observation(key, observation.observation_id, "declined")
@@ -300,14 +353,43 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
             return receipt
 
     def retain(self, *, owner, observation, expected_generation_pin, generation, items, scope):
-        return self._retain(owner, observation, expected_generation_pin, generation, items, scope, None)
+        return self._retain(
+            owner, observation, expected_generation_pin, generation, items, scope, None
+        )
 
-    def retain_new(self, *, owner, observation, expected_generation_pin, generation, items, scope, equivalent_wordings):
+    def retain_new(
+        self,
+        *,
+        owner,
+        observation,
+        expected_generation_pin,
+        generation,
+        items,
+        scope,
+        equivalent_wordings,
+    ):
         if equivalent_wordings is None:
             raise MemoryCorpusStorageError("Memory wording batch is invalid.")
-        return self._retain(owner, observation, expected_generation_pin, generation, items, scope, equivalent_wordings)
+        return self._retain(
+            owner,
+            observation,
+            expected_generation_pin,
+            generation,
+            items,
+            scope,
+            equivalent_wordings,
+        )
 
-    def _retain(self, owner, observation, expected_generation_pin, generation, items, scope, equivalent_wordings):
+    def _retain(
+        self,
+        owner,
+        observation,
+        expected_generation_pin,
+        generation,
+        items,
+        scope,
+        equivalent_wordings,
+    ):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         if (
             type(generation) is not MemoryCorpusGeneration
@@ -323,7 +405,10 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
             validate_wordings(items, equivalent_wordings)
         with self._atomic():
             key, current, receipt, fence_phase = self._acquire_observation(
-                owner, observation, expected_generation_pin, scope,
+                owner,
+                observation,
+                expected_generation_pin,
+                scope,
             )
             self._same_observation(receipt, observation)
             if receipt.disposition == "declined":
@@ -428,9 +513,19 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
         return tuple(result)
 
 
-
-_OBSERVATION_READERS = tuple((name, getattr(SelectedMemoryCorpusStore, name))
-                             for name in ("snapshot", "read_receipt", "_receipt", "_receipt_rows"))
-_PINNED_MUTATION_READERS = tuple((name, getattr(SelectedMemoryCorpusStore, name))
-                                 for name in ("snapshot", "_acquire_observation", "_decode_generation",
-                                              "_snapshot_query", "reserve", "decline", "_receipt_rows"))
+_OBSERVATION_READERS = tuple(
+    (name, getattr(SelectedMemoryCorpusStore, name))
+    for name in ("snapshot", "read_receipt", "_receipt", "_receipt_rows")
+)
+_PINNED_MUTATION_READERS = tuple(
+    (name, getattr(SelectedMemoryCorpusStore, name))
+    for name in (
+        "snapshot",
+        "_acquire_observation",
+        "_decode_generation",
+        "_snapshot_query",
+        "reserve",
+        "decline",
+        "_receipt_rows",
+    )
+)

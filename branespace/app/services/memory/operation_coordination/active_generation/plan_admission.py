@@ -349,7 +349,9 @@ def _admit_memory_recall_profile_plan(
             host_observations=host_observations,
         )
         with fence.host_runtime() as observed:
-            lease._revalidate_exact_selections(selections=prebinding_plan.selections, runtime_observation=observed)
+            lease._revalidate_exact_selections(
+                selections=prebinding_plan.selections, runtime_observation=observed
+            )
         fence.revalidate_host()
         operation_nonces = _new_operation_nonces(len(prebinding_plan.selections))
         for selection, operation_nonce in zip(
@@ -358,7 +360,9 @@ def _admit_memory_recall_profile_plan(
             strict=True,
         ):
             with fence.host_runtime() as observed:
-                sealed_selection = lease._claim_selection_once(selection=selection, runtime_observation=observed)
+                sealed_selection = lease._claim_selection_once(
+                    selection=selection, runtime_observation=observed
+                )
             lane_admission = _admit_memory_recall_profile_participant(
                 fence=fence,
                 selection=sealed_selection,
@@ -442,7 +446,9 @@ def _admit_memory_observe_profile_plan(
             host_observations=host_observations,
         )
         with fence.host_runtime() as observed:
-            lease._revalidate_exact_selections(selections=prebinding_plan.selections, runtime_observation=observed)
+            lease._revalidate_exact_selections(
+                selections=prebinding_plan.selections, runtime_observation=observed
+            )
         fence.revalidate_host()
         operation_nonces = _new_operation_nonces(len(prebinding_plan.selections))
         for selection, operation_nonce in zip(
@@ -451,7 +457,9 @@ def _admit_memory_observe_profile_plan(
             strict=True,
         ):
             with fence.host_runtime() as observed:
-                sealed_selection = lease._claim_selection_once(selection=selection, runtime_observation=observed)
+                sealed_selection = lease._claim_selection_once(
+                    selection=selection, runtime_observation=observed
+                )
             lane_admission = _admit_memory_observe_profile_participant(
                 fence=fence,
                 selection=sealed_selection,
@@ -534,10 +542,15 @@ def _open_memory_profile_admission_fence(
     app_home = resolve_home(home)
     from contextlib import nullcontext
 
-    with (nullcontext(None) if host_observations is None else
-          host_observations.host_runtime(admission_lease._runtime_publications())) as observed:
+    with (
+        nullcontext(None)
+        if host_observations is None
+        else host_observations.host_runtime(admission_lease._runtime_publications())
+    ) as observed:
         caller_activation = admission_lease._bind_exact_mounted_runtime(
-            mounted_runtime=mounted_runtime, app_home=app_home, source_roots=roots,
+            mounted_runtime=mounted_runtime,
+            app_home=app_home,
+            source_roots=roots,
             runtime_observation=observed,
         )
     runtime = mounted_runtime.loading_result

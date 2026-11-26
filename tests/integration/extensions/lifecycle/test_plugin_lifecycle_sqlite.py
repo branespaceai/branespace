@@ -45,10 +45,14 @@ class PluginLifecycleSQLiteIntegrationTests(unittest.TestCase):
             with closing(connect_database(database_path(home))) as db:
                 events = SQLiteEventStore(db)
                 store = SQLitePluginLifecycleStore(db)
-                service = PluginLifecycleService(lifecycle=store, events=events, transactions=SQLiteUnitOfWork(db))
+                service = PluginLifecycleService(
+                    lifecycle=store, events=events, transactions=SQLiteUnitOfWork(db)
+                )
                 source = source_catalog_with(plugin_id="ai.branespace.fixture.provider")
                 plugin_id = source.records[0].manifest.id
-                service.install_from_source_catalog(plugin_id=plugin_id, source_catalog=source, actor_id=None)
+                service.install_from_source_catalog(
+                    plugin_id=plugin_id, source_catalog=source, actor_id=None
+                )
                 enabled = service.enable_plugin(plugin_id=plugin_id, actor_id=None)
                 history = events.list_events()
                 append = events.append
@@ -600,12 +604,17 @@ class PluginActivationCurrentProjectionTests(unittest.TestCase):
 
         self.append()
         service = PluginLifecycleService(
-            lifecycle=self.lifecycle, events=self.events, transactions=SQLiteUnitOfWork(self.connection),
+            lifecycle=self.lifecycle,
+            events=self.events,
+            transactions=SQLiteUnitOfWork(self.connection),
         )
         previous = service.uninstall_plugin(plugin_id=self.plugin_id, actor_id=None)
         self.lifecycle.install(
-            plugin_id=previous.plugin_id, name=previous.name, version=previous.version,
-            source_root=previous.source_root, manifest_path=previous.manifest_path,
+            plugin_id=previous.plugin_id,
+            name=previous.name,
+            version=previous.version,
+            source_root=previous.source_root,
+            manifest_path=previous.manifest_path,
         )
         self.connection.execute("UPDATE plugin_lifecycle SET activation_projection_complete=0")
         complete_activation_projection(self.connection)

@@ -52,9 +52,10 @@ _DUPLICATES = {
 }
 
 
-_RECEIPT_OPERATIONS = MappingProxyType({
-    "prune": "DELETE FROM command_idempotency WHERE expires_at <= %(now)s",
-    "reserve": """
+_RECEIPT_OPERATIONS = MappingProxyType(
+    {
+        "prune": "DELETE FROM command_idempotency WHERE expires_at <= %(now)s",
+        "reserve": """
         INSERT INTO command_idempotency (
             storage_key, command_name, command_origin, authority_scope,
             caller_plugin_id, capability_name, requested_provider_id, profile_namespace,
@@ -69,7 +70,7 @@ _RECEIPT_OPERATIONS = MappingProxyType({
             %(created_at)s, %(updated_at)s, %(expires_at)s
         )
         """,
-    "finish": """
+        "finish": """
         UPDATE command_idempotency SET state=%(state)s,
             selected_provider_id=%(selected_provider_id)s, invocation_id=%(invocation_id)s,
             trace_event_id=%(trace_event_id)s, trace_event_sequence=%(trace_event_sequence)s,
@@ -77,7 +78,8 @@ _RECEIPT_OPERATIONS = MappingProxyType({
             updated_at=%(updated_at)s
         WHERE storage_key=%(storage_key)s AND state='in_progress'
         """,
-})
+    }
+)
 
 
 class MySQLCommandIdempotencyRegistry:

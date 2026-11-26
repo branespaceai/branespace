@@ -133,7 +133,8 @@ class SequentialMemorySealValidationTests(unittest.TestCase):
                 recall._capture_profile_pair_currentness_seal(counterpart=observe)
                 self.assertEqual(len(reads), 4)
             disable_plugin(
-                home=proof._app_home, plugin_source_roots=proof._source_roots,
+                home=proof._app_home,
+                plugin_source_roots=proof._source_roots,
                 plugin_id=proof._recall_plan.participants[0].provider_activation.plugin_id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
@@ -152,13 +153,16 @@ class SequentialMemorySealValidationTests(unittest.TestCase):
                 original(owner, counterpart, **kwargs)
                 if len(calls) == 1:
                     disable_plugin(
-                        home=proof._app_home, plugin_source_roots=proof._source_roots,
+                        home=proof._app_home,
+                        plugin_source_roots=proof._source_roots,
                         plugin_id=proof._recall_plan.participants[0].provider_activation.plugin_id,
                         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     )
 
             with (
-                patch.object(_PreparedMemoryProfileCoordination, "_revalidate_agent_execution_pair", changed),
+                patch.object(
+                    _PreparedMemoryProfileCoordination, "_revalidate_agent_execution_pair", changed
+                ),
                 self.assertRaises(RuntimeError),
             ):
                 recall._capture_profile_pair_currentness_seal(counterpart=observe)
@@ -170,7 +174,9 @@ class SequentialMemorySealValidationTests(unittest.TestCase):
             recall, observe = proof._recall_owner, proof._observe_owner
             name = _OWNER + "__revalidate_snapshot"
             original = getattr(_PreparedMemoryProfileCoordination, name)
-            custody = lanes[0]["capsule"]._VolatileMemoryProfilePlanCoordinationCapsule__admission_custody[0]
+            custody = lanes[0][
+                "capsule"
+            ]._VolatileMemoryProfilePlanCoordinationCapsule__admission_custody[0]
             handler = custody.admission.provider_currentness._evidence.handler
             # The final plan is an inert, detached custody token. Currentness
             # consumes the live provider evidence, so mutate that exact input.
@@ -578,15 +584,23 @@ class SequentialMemoryDispatchSnapshotTests(unittest.TestCase):
                             }
                             # The sequential wrapper must match terminal facts using the
                             # same captured semantics, while the original token stays corrupt.
-                            with provider.session(readonly=True) as session, session.read_snapshot():
+                            with (
+                                provider.session(readonly=True) as session,
+                                session.read_snapshot(),
+                            ):
                                 matched = _operation_fact_pair(
-                                    session.events, participant=snapshot._materialize(), **fact_arguments
+                                    session.events,
+                                    participant=snapshot._materialize(),
+                                    **fact_arguments,
                                 )
                                 self.assertEqual(
-                                    tuple(fact.id for fact in matched), tuple(fact.id for fact in facts)
+                                    tuple(fact.id for fact in matched),
+                                    tuple(fact.id for fact in facts),
                                 )
                                 with self.assertRaises((KeyError, ValueError)):
-                                    _operation_fact_pair(session.events, participant=token, **fact_arguments)
+                                    _operation_fact_pair(
+                                        session.events, participant=token, **fact_arguments
+                                    )
                         self.assertEqual(
                             result.fanout_state,
                             "succeeded" if operation == "recall" else "completed",

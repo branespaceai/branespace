@@ -29,22 +29,35 @@ def install_router(harness):
     )
 
     shutil.copytree(ROUTER_SOURCE, harness.root / "profile.router")
-    generated = SimpleNamespace(root=harness.root, control=harness.home / "router-control.json",
-                                calls=harness.home / "router-calls.jsonl")
+    generated = SimpleNamespace(
+        root=harness.root,
+        control=harness.home / "router-control.json",
+        calls=harness.home / "router-calls.jsonl",
+    )
     RuntimeFixture.configure(generated, alias="agent")
     RuntimeFixture._write_model(generated, True)
     for plugin in (MODEL_PLUGIN, ROUTER_PLUGIN):
         install_enable_activate_plugin(harness.home, plugin, harness.root)
-    replace_plugin_settings(home=harness.home, plugin_source_roots=(harness.root,),
+    replace_plugin_settings(
+        home=harness.home,
+        plugin_source_roots=(harness.root,),
         plugin_id=ROUTER_PLUGIN,
-        settings={"classifier_model": {"provider_id": MODEL_PROVIDER, "model_id": MODEL_ID},
-                  "routing_guidance": "Select the sole complete-task candidate."},
-        expected_revision=None, command_origin="local.cli",
-        storage_provider=harness.mounted.loading_result._publication_metadata.storage_provider)
+        settings={
+            "classifier_model": {"provider_id": MODEL_PROVIDER, "model_id": MODEL_ID},
+            "routing_guidance": "Select the sole complete-task candidate.",
+        },
+        expected_revision=None,
+        command_origin="local.cli",
+        storage_provider=harness.mounted.loading_result._publication_metadata.storage_provider,
+    )
     asyncio.run(harness.mounted.stop())
-    harness.mounted = mount_plugin_runtime(home=harness.home, source_roots=(harness.root,),
-        loading_result=load_plugin_runtime_providers(home=harness.home,
-                                                     plugin_source_roots=(harness.root,)))
+    harness.mounted = mount_plugin_runtime(
+        home=harness.home,
+        source_roots=(harness.root,),
+        loading_result=load_plugin_runtime_providers(
+            home=harness.home, plugin_source_roots=(harness.root,)
+        ),
+    )
 
 
 def routing_submitter(fixture):
@@ -69,42 +82,78 @@ def routing_submitter(fixture):
     services = fixture.client.app.state.services
     tools = services.function_tool_web_endpoint
     mounted = fixture.f.roles.profile.mounted_runtime
-    profiles = RoutingProfiles(home=fixture.h.home,
+    profiles = RoutingProfiles(
+        home=fixture.h.home,
         storage_provider=mounted.loading_result._publication_metadata.storage_provider,
         plugin_source_roots=fixture.f.roles.profile.source_roots,
-        mounted_runtime=mounted)
+        mounted_runtime=mounted,
+    )
     target = fixture.f.roles.profile.record
-    profile, _ = profiles.mutate(operation="create", command_origin="local.cli",
-        idempotency_key=str(uuid4()), display_name="Disposable visit router",
+    profile, _ = profiles.mutate(
+        operation="create",
+        command_origin="local.cli",
+        idempotency_key=str(uuid4()),
+        display_name="Disposable visit router",
         router_provider_id=ROUTER_PROVIDER,
-        candidates=(RoutingProfileCandidate("agent", sequential_preset_family(target.document),
-                    target.preset_id, target.revision, "Complete the supplied task."),),
-        fallback_alias="agent", context_strategy="compact", recent_context_tokens=20000,
-        compaction_provider_id=COMPACTOR + ".default", compaction_provider_plugin_id=COMPACTOR)
-    reviews = RoutingProfileReviews(profiles,
-        require_presenter=lambda mutation, **surface: tools.require_surface(**surface))
+        candidates=(
+            RoutingProfileCandidate(
+                "agent",
+                sequential_preset_family(target.document),
+                target.preset_id,
+                target.revision,
+                "Complete the supplied task.",
+            ),
+        ),
+        fallback_alias="agent",
+        context_strategy="compact",
+        recent_context_tokens=20000,
+        compaction_provider_id=COMPACTOR + ".default",
+        compaction_provider_plugin_id=COMPACTOR,
+    )
+    reviews = RoutingProfileReviews(
+        profiles, require_presenter=lambda mutation, **surface: tools.require_surface(**surface)
+    )
     fixture.addCleanup(reviews.close)
-    review = reviews.inspect(profile_id=profile.profile_id, expected_revision=profile.revision,
-                             **fixture.surface)
-    reviews.authorize(profile_id=profile.profile_id, expected_revision=profile.revision,
-                      review_id=review.review_id, idempotency_key=str(uuid4()), **fixture.surface)
+    review = reviews.inspect(
+        profile_id=profile.profile_id, expected_revision=profile.revision, **fixture.surface
+    )
+    reviews.authorize(
+        profile_id=profile.profile_id,
+        expected_revision=profile.revision,
+        review_id=review.review_id,
+        idempotency_key=str(uuid4()),
+        **fixture.surface,
+    )
     execution = select_personal_execution_storage(fixture.h.home, profiles.storage_provider)
     fixture.addCleanup(execution.close)
-    routing = AppRoutingSessionEndpoint(app_home=fixture.h.home,
-        plugin_source_roots=fixture.f.roles.profile.source_roots, mounted_runtime=mounted,
-        session_endpoint=services.agent_session_endpoint, function_tool_endpoint=tools,
-        remote_catalog=fixture.f.f.f.catalog, execution=execution)
+    routing = AppRoutingSessionEndpoint(
+        app_home=fixture.h.home,
+        plugin_source_roots=fixture.f.roles.profile.source_roots,
+        mounted_runtime=mounted,
+        session_endpoint=services.agent_session_endpoint,
+        function_tool_endpoint=tools,
+        remote_catalog=fixture.f.f.f.catalog,
+        execution=execution,
+    )
     fixture.addCleanup(routing.close)
     fixture.client.app.state.services = replace(services, routing_submission_endpoint=routing)
 
     def submit(*, text_blocks, idempotency_key):
-        headers = fixture.endpoint.headers(dict(fixture.surface,
-                                                idempotency_key=idempotency_key), mutation=True)
+        headers = fixture.endpoint.headers(
+            dict(fixture.surface, idempotency_key=idempotency_key), mutation=True
+        )
         path = f"/api/v1/agent-sessions/{fixture.f.f.session_id}/routing-turns"
-        accepted = fixture.client.post(path, headers=headers, json=dict(
-            router_profile_id=profile.profile_id, expected_revision=profile.revision,
-            goal=[{"type": "text", "text": value} for value in text_blocks],
-            computer_allowance=1, delegation_lifetime_seconds=600))
+        accepted = fixture.client.post(
+            path,
+            headers=headers,
+            json=dict(
+                router_profile_id=profile.profile_id,
+                expected_revision=profile.revision,
+                goal=[{"type": "text", "text": value} for value in text_blocks],
+                computer_allowance=1,
+                delegation_lifetime_seconds=600,
+            ),
+        )
         fixture.assertEqual(accepted.status_code, 202, accepted.text)
         # Wait for the owner instead of adding a synthetic high-frequency poller.
         with routing._lock:

@@ -47,26 +47,46 @@ _TURN_NOTICES = {
 
 
 def publish_agent_turn_completion(
-    turn_id: str, *, storage_provider: ConversationStorageProvider, expected_history=None,
-    conversation_id=None, observed_state: str | None = None,
+    turn_id: str,
+    *,
+    storage_provider: ConversationStorageProvider,
+    expected_history=None,
+    conversation_id=None,
+    observed_state: str | None = None,
 ) -> None:
     """Skip quiet states before opening the inbox and verify each notice against durable evidence."""
     if observed_state is not None and observed_state not in _TURN_NOTICES:
         return
     try:
         with notification_storage(
-            storage_provider, expected_history=expected_history, publishing=True,
-            private_read=PersonalConversationRead(conversation_id, turn_id) if conversation_id is not None else None,
+            storage_provider,
+            expected_history=expected_history,
+            publishing=True,
+            private_read=PersonalConversationRead(conversation_id, turn_id)
+            if conversation_id is not None
+            else None,
         ) as (storage, scope, principal):
             acquire = getattr(type(storage.conversations), "get_private_terminal_notice", None)
-            current = (acquire(storage.conversations, conversation_id, principal, turn_id,
-                               turns=storage.turns, events=storage.events)
-                       if conversation_id is not None and callable(acquire) else NotImplemented)
+            current = (
+                acquire(
+                    storage.conversations,
+                    conversation_id,
+                    principal,
+                    turn_id,
+                    turns=storage.turns,
+                    events=storage.events,
+                )
+                if conversation_id is not None and callable(acquire)
+                else NotImplemented
+            )
             if current is NotImplemented:
                 turn = storage.turns.get(turn_id)
                 if turn is None or turn.state not in _TURN_NOTICES:
                     return
-                if storage.conversations.get_private_session(turn.conversation_id, principal) is None:
+                if (
+                    storage.conversations.get_private_session(turn.conversation_id, principal)
+                    is None
+                ):
                     return
                 event = storage.events.get_event(turn.latest_event_id)
             else:
@@ -85,7 +105,8 @@ def publish_agent_turn_completion(
             ):
                 return
             _publish_completion(
-                storage, scope,
+                storage,
+                scope,
                 source_id="agent.conversation.turn",
                 source_key=f"{turn.turn_id}:{event.id}",
                 title=title,
@@ -106,5 +127,6 @@ def publish_agent_turn_completion(
 def _publish_completion(storage, scope, **notice):
     with atomic_write_command(storage.transactions, scope):
         return notification_service(storage).publish(
-            NotificationDraft(source_kind="kernel", **notice), scope=scope,
+            NotificationDraft(source_kind="kernel", **notice),
+            scope=scope,
         )

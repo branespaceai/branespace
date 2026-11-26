@@ -17,7 +17,15 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol
     identity,
 )
 
-_EVENT_COLUMNS = ("id", "sequence", "event_type", "actor_id", "source", "payload_json", "created_at")
+_EVENT_COLUMNS = (
+    "id",
+    "sequence",
+    "event_type",
+    "actor_id",
+    "source",
+    "payload_json",
+    "created_at",
+)
 _MAX_SELECTIONS = 20  # At most two approvals for each of ten selected operations.
 
 
@@ -26,9 +34,16 @@ def query_parts(*, dialect):
     if dialect not in {"sqlite", "postgresql", "mysql", "oracle", "sqlserver"}:
         raise AuthorizationCeremonyUnavailable
     probe = (
-        "SELECT " + ("TOP (2) " if dialect == "sqlserver" else "")
+        "SELECT "
+        + ("TOP (2) " if dialect == "sqlserver" else "")
         + "id FROM events WHERE oauth_selection_id=seed_root.selection_id ORDER BY sequence"
-        + (" FETCH FIRST 2 ROWS ONLY" if dialect == "oracle" else "" if dialect == "sqlserver" else " LIMIT 2")
+        + (
+            " FETCH FIRST 2 ROWS ONLY"
+            if dialect == "oracle"
+            else ""
+            if dialect == "sqlserver"
+            else " LIMIT 2"
+        )
     )
     if dialect == "oracle":
         # A correlated IN/FETCH against literal approval roots crashes the
@@ -84,8 +99,16 @@ def decode_records(records, *, event):
                 raise AuthorizationCeremonyUnavailable
             fact = event({name: row["seed_" + name] for name in _EVENT_COLUMNS})
             if type(fact) is not Event or (
-                fact.sequence, fact.event_type, fact.source, fact.actor_id
-            ) != (position, SELECTION_PUBLISHED_EVENT, SELECTION_EVENT_SOURCE, "local.node.operator"):
+                fact.sequence,
+                fact.event_type,
+                fact.source,
+                fact.actor_id,
+            ) != (
+                position,
+                SELECTION_PUBLISHED_EVENT,
+                SELECTION_EVENT_SOURCE,
+                "local.node.operator",
+            ):
                 raise AuthorizationCeremonyUnavailable
             _, selection = selection_head(fact.event_type, fact.payload)
             if selection.payload["selection_id"] != key:

@@ -133,7 +133,11 @@ class _MemoryParticipantRead:
                     )
                 )
                 state = inspect_session_participant_facts(
-                    self, session, tuple(publications), discovery, validate=validate,
+                    self,
+                    session,
+                    tuple(publications),
+                    discovery,
+                    validate=validate,
                     after_cleanup=completed,
                 )
                 if state is FULL_READ_REQUIRED:
@@ -203,7 +207,12 @@ class _MemoryParticipantRead:
                 for publication in publications:
                     locks.enter_context(publication._currentness_read_scope())
                 result = inspect_session_participant_facts(
-                    self, session, publications, discovery, validate=validate, scope=scope,
+                    self,
+                    session,
+                    publications,
+                    discovery,
+                    validate=validate,
+                    scope=scope,
                 )
                 if result is FULL_READ_REQUIRED:
                     raise _plan_unavailable()

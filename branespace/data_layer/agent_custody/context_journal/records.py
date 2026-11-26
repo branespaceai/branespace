@@ -17,29 +17,53 @@ from branespace.kernel.domain.model_context.record_deltas import (
 from branespace.kernel.domain.substrate.events import require_non_empty
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
-_EVENT_COLUMNS = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
+_EVENT_COLUMNS = (
+    "sequence",
+    "id",
+    "event_type",
+    "actor_id",
+    "source",
+    "payload_json",
+    "created_at",
+)
 
 
 def selection_window_part(dialect, namespace):
     native = _Native(dialect)
-    query = window_select(native, native.bind("selection_kind"), native.bind("selection_namespace"), None)
+    query = window_select(
+        native, native.bind("selection_kind"), native.bind("selection_namespace"), None
+    )
     return (
         ("visit_selection_history AS (" + query + ")",),
-        ("SELECT 'visit_selection_history' AS record_role,id AS record_key,sequence AS record_position "
-         "FROM visit_selection_history",),
+        (
+            "SELECT 'visit_selection_history' AS record_role,id AS record_key,sequence AS record_position "
+            "FROM visit_selection_history",
+        ),
         tuple(f"sh.{field} AS selected_history_{field}" for field in _EVENT_COLUMNS),
-        ("LEFT JOIN visit_selection_history sh ON k.record_role='visit_selection_history' AND sh.id=k.record_key",),
-        dict(selection_kind=AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE, selection_namespace=namespace),
+        (
+            "LEFT JOIN visit_selection_history sh ON k.record_role='visit_selection_history' AND sh.id=k.record_key",
+        ),
+        dict(
+            selection_kind=AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
+            selection_namespace=namespace,
+        ),
     )
 
 
 def selected_window_rows(records):
     rows = [row for row in records if row["record_role"] == "visit_selection_history"]
-    if (len(rows) > CHECKPOINT_INTERVAL + 1 or any(row["record_position"] != row["selected_history_sequence"]
-            or row["record_key"] != row["selected_history_id"] for row in rows)):
-        raise TransactionScopeError("Conversation selection history has conflicting event identities.")
-    return tuple({field: row["selected_history_" + field] for field in _EVENT_COLUMNS}
-                 for row in sorted(rows, key=lambda row: row["record_position"], reverse=True))
+    if len(rows) > CHECKPOINT_INTERVAL + 1 or any(
+        row["record_position"] != row["selected_history_sequence"]
+        or row["record_key"] != row["selected_history_id"]
+        for row in rows
+    ):
+        raise TransactionScopeError(
+            "Conversation selection history has conflicting event identities."
+        )
+    return tuple(
+        {field: row["selected_history_" + field] for field in _EVENT_COLUMNS}
+        for row in sorted(rows, key=lambda row: row["record_position"], reverse=True)
+    )
 
 
 def _selection_at_entry(store, namespace):
@@ -47,16 +71,22 @@ def _selection_at_entry(store, namespace):
     from branespace.data_layer.transactions.phase import StorageObservationPhase
 
     phase = getattr(getattr(store, "_transactions", None), "_storage_phase", None)
-    if (type(phase) is not StorageObservationPhase or phase.session.events is not store
-            or phase._entry_visit is not phase.observation
-            or phase.scope is not None and initial_writer_admission(phase) is None):
+    if (
+        type(phase) is not StorageObservationPhase
+        or phase.session.events is not store
+        or phase._entry_visit is not phase.observation
+        or phase.scope is not None
+        and initial_writer_admission(phase) is None
+    ):
         return None
     phase.require_scope(phase.scope)
     history = phase.observation.selection_history
     return history[1] if history is not None and history[0] == namespace else None
 
 
-def read_record_window(connection, *, namespace, event_type, before_sequence, dialect, decode, store=None):
+def read_record_window(
+    connection, *, namespace, event_type, before_sequence, dialect, decode, store=None
+):
     if event_type not in (
         CONTEXT_GENERATION_PUBLISHED,
         AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
@@ -81,12 +111,22 @@ def read_record_window(connection, *, namespace, event_type, before_sequence, di
     query = window_select(native, bind("record_type"), bind("record_namespace"), before)
     limit = CHECKPOINT_INTERVAL + 1
     if event_type != CONTEXT_GENERATION_PUBLISHED:
-        return tuple(decode(row) for row in _read(connection, query, parameters, dialect=dialect, bound=limit))
+        return tuple(
+            decode(row)
+            for row in _read(connection, query, parameters, dialect=dialect, bound=limit)
+        )
     parameters["record_start"] = CONTEXT_OPERATION_STARTED
     ctes, packed = generation_window_parts(native, query, bind("record_start"), bind("record_type"))
-    sql = ("WITH " + ",".join(ctes) + " SELECT p.*," + packed
-           + " AS operation_facts FROM record_window p ORDER BY p.sequence DESC")
-    return generation_window(_read(connection, sql, parameters, dialect=dialect, bound=limit), decode)
+    sql = (
+        "WITH "
+        + ",".join(ctes)
+        + " SELECT p.*,"
+        + packed
+        + " AS operation_facts FROM record_window p ORDER BY p.sequence DESC"
+    )
+    return generation_window(
+        _read(connection, sql, parameters, dialect=dialect, bound=limit), decode
+    )
 
 
 def window_select(native, kind, namespace, before):
@@ -158,10 +198,17 @@ def publication_window_part(dialect, namespace):
     query = window_select(native, kind, native.bind("record_namespace"), None)
     ctes, packed = generation_window_parts(native, query, native.bind("record_start"), kind)
     fields = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
-    return (ctes,
-            ["SELECT 'publication_window' AS record_role,id AS record_key,"
-             "sequence AS record_position FROM record_window"],
-            [*(f"p.{name} AS window_{name}" for name in fields), packed + " AS window_operation_facts"],
-            ["LEFT JOIN record_window p ON k.record_role='publication_window' AND p.id=k.record_key"],
-            dict(record_namespace=namespace, record_start=CONTEXT_OPERATION_STARTED,
-                 record_type=CONTEXT_GENERATION_PUBLISHED))
+    return (
+        ctes,
+        [
+            "SELECT 'publication_window' AS record_role,id AS record_key,"
+            "sequence AS record_position FROM record_window"
+        ],
+        [*(f"p.{name} AS window_{name}" for name in fields), packed + " AS window_operation_facts"],
+        ["LEFT JOIN record_window p ON k.record_role='publication_window' AND p.id=k.record_key"],
+        dict(
+            record_namespace=namespace,
+            record_start=CONTEXT_OPERATION_STARTED,
+            record_type=CONTEXT_GENERATION_PUBLISHED,
+        ),
+    )

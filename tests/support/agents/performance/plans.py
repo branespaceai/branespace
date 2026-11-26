@@ -10,23 +10,147 @@ from hashlib import sha256
 
 # SQLite's plan labels omit SQL scopes. Bytecode is used only to corroborate
 # ambiguous aliases, never to excuse a physical scan or a LIMIT predicate.
-_CURSOR_NEUTRAL = frozenset({
-    "Init", "Goto", "Gosub", "Return", "InitCoroutine", "EndCoroutine", "Yield", "Halt", "HaltIfNull", "Once",
-    "If", "IfNot", "IfNullRow", "IfPos", "IfNotZero", "IfSmaller", "DecrJumpZero", "Jump", "Integer", "Int64",
-    "Real", "String", "String8", "Blob", "Null", "SoftNull", "Variable", "Move", "Copy", "SCopy", "IntCopy",
-    "Column", "ColumnsUsed", "Rowid", "IdxRowid", "RowData", "Sequence", "NewRowid", "MakeRecord", "ResultRow",
-    "Insert", "IdxInsert", "Delete", "IdxDelete", "ResetSorter", "SorterInsert", "SorterData", "NullRow",
-    "SeekGE", "SeekGT", "SeekLE", "SeekLT", "SeekRowid", "NotExists", "Found", "NotFound", "NoConflict",
-    "IdxGE", "IdxGT", "IdxLE", "IdxLT", "DeferredSeek", "FinishSeek", "SeekEnd", "Next", "Prev", "Sort",
-    "SorterNext", "SorterSort", "SorterCompare", "Close", "SeekHit", "IfNotOpen", "SequenceTest", "Add",
-    "Subtract", "Multiply", "Divide", "Remainder", "Concat", "BitAnd", "BitOr", "ShiftLeft", "ShiftRight",
-    "AddImm", "MustBeInt", "RealAffinity", "Cast", "Affinity", "ApplyType", "TypeCheck", "Eq", "Ne", "Lt", "Le",
-    "Gt", "Ge", "ElseEq", "IsNull", "NotNull", "And", "Or", "Not", "BitNot", "ZeroOrNull", "Compare", "IsTrue",
-    "Function", "Function0", "PureFunc", "CollSeq", "AggStep", "AggStep1", "AggInverse", "AggValue", "AggFinal",
-    "Transaction", "TableLock", "ReadCookie", "VerifyCookie", "Expire", "Noop", "Explain", "OffsetLimit",
-    "Offset", "IfNoHope", "FilterAdd", "Filter", "BloomFilter", "RowSetAdd", "RowSetRead", "RowSetTest",
-    "BeginSubrtn", "ReleaseReg", "ClrSubtype", "GetSubtype", "SetSubtype",
-})
+_CURSOR_NEUTRAL = frozenset(
+    {
+        "Init",
+        "Goto",
+        "Gosub",
+        "Return",
+        "InitCoroutine",
+        "EndCoroutine",
+        "Yield",
+        "Halt",
+        "HaltIfNull",
+        "Once",
+        "If",
+        "IfNot",
+        "IfNullRow",
+        "IfPos",
+        "IfNotZero",
+        "IfSmaller",
+        "DecrJumpZero",
+        "Jump",
+        "Integer",
+        "Int64",
+        "Real",
+        "String",
+        "String8",
+        "Blob",
+        "Null",
+        "SoftNull",
+        "Variable",
+        "Move",
+        "Copy",
+        "SCopy",
+        "IntCopy",
+        "Column",
+        "ColumnsUsed",
+        "Rowid",
+        "IdxRowid",
+        "RowData",
+        "Sequence",
+        "NewRowid",
+        "MakeRecord",
+        "ResultRow",
+        "Insert",
+        "IdxInsert",
+        "Delete",
+        "IdxDelete",
+        "ResetSorter",
+        "SorterInsert",
+        "SorterData",
+        "NullRow",
+        "SeekGE",
+        "SeekGT",
+        "SeekLE",
+        "SeekLT",
+        "SeekRowid",
+        "NotExists",
+        "Found",
+        "NotFound",
+        "NoConflict",
+        "IdxGE",
+        "IdxGT",
+        "IdxLE",
+        "IdxLT",
+        "DeferredSeek",
+        "FinishSeek",
+        "SeekEnd",
+        "Next",
+        "Prev",
+        "Sort",
+        "SorterNext",
+        "SorterSort",
+        "SorterCompare",
+        "Close",
+        "SeekHit",
+        "IfNotOpen",
+        "SequenceTest",
+        "Add",
+        "Subtract",
+        "Multiply",
+        "Divide",
+        "Remainder",
+        "Concat",
+        "BitAnd",
+        "BitOr",
+        "ShiftLeft",
+        "ShiftRight",
+        "AddImm",
+        "MustBeInt",
+        "RealAffinity",
+        "Cast",
+        "Affinity",
+        "ApplyType",
+        "TypeCheck",
+        "Eq",
+        "Ne",
+        "Lt",
+        "Le",
+        "Gt",
+        "Ge",
+        "ElseEq",
+        "IsNull",
+        "NotNull",
+        "And",
+        "Or",
+        "Not",
+        "BitNot",
+        "ZeroOrNull",
+        "Compare",
+        "IsTrue",
+        "Function",
+        "Function0",
+        "PureFunc",
+        "CollSeq",
+        "AggStep",
+        "AggStep1",
+        "AggInverse",
+        "AggValue",
+        "AggFinal",
+        "Transaction",
+        "TableLock",
+        "ReadCookie",
+        "VerifyCookie",
+        "Expire",
+        "Noop",
+        "Explain",
+        "OffsetLimit",
+        "Offset",
+        "IfNoHope",
+        "FilterAdd",
+        "Filter",
+        "BloomFilter",
+        "RowSetAdd",
+        "RowSetRead",
+        "RowSetTest",
+        "BeginSubrtn",
+        "ReleaseReg",
+        "ClrSubtype",
+        "GetSubtype",
+        "SetSubtype",
+    }
+)
 
 
 def _physical_scan_tables(program, roots):
@@ -55,8 +179,12 @@ def _physical_scan_tables(program, roots):
         errors.append("ambiguous reused cursor")
     if scans - owners.keys():
         errors.append("unresolved scan cursor")
-    return {table for cursor in scans for table in owners.get(cursor, ())
-            if table is not None and table != "?"}, sorted(set(errors))
+    return {
+        table
+        for cursor in scans
+        for table in owners.get(cursor, ())
+        if table is not None and table != "?"
+    }, sorted(set(errors))
 
 
 def _source_bindings(sql, physical):
@@ -67,12 +195,27 @@ def _source_bindings(sql, physical):
     bindings = {name: {name} for name in physical}
     for match in re.finditer(
         r"\b(?:FROM|JOIN)\s+([a-z_][a-z_0-9]*)\s+(?:AS\s+)?([a-z_][a-z_0-9]*)",
-        clean, re.I,
+        clean,
+        re.I,
     ):
         name, alias = (value.lower() for value in match.groups())
         if alias.upper() not in {
-            "WHERE", "ON", "JOIN", "LEFT", "RIGHT", "CROSS", "INNER", "ORDER",
-            "GROUP", "LIMIT", "UNION", "INDEXED", "NOT", "HAVING", "EXCEPT", "INTERSECT",
+            "WHERE",
+            "ON",
+            "JOIN",
+            "LEFT",
+            "RIGHT",
+            "CROSS",
+            "INNER",
+            "ORDER",
+            "GROUP",
+            "LIMIT",
+            "UNION",
+            "INDEXED",
+            "NOT",
+            "HAVING",
+            "EXCEPT",
+            "INTERSECT",
         }:
             bindings.setdefault(alias, set()).add(name)
     return bindings
@@ -105,9 +248,11 @@ class ReadPlans:
 
     def explain(self, connection):
         rows = []
-        schema = tuple(connection.execute(
-            "SELECT type,name,tbl_name,rootpage FROM sqlite_master WHERE type IN ('table','index')"
-        ))
+        schema = tuple(
+            connection.execute(
+                "SELECT type,name,tbl_name,rootpage FROM sqlite_master WHERE type IN ('table','index')"
+            )
+        )
         physical = {row[1].lower() for row in schema if row[0] == "table"}
         roots = {row[3]: row[2].lower() for row in schema if row[3] > 0}
         bounded = {
@@ -150,7 +295,8 @@ class ReadPlans:
                             if bytecode is None:
                                 try:
                                     bytecode = _physical_scan_tables(
-                                        connection.execute("EXPLAIN " + sql, bindings), roots,
+                                        connection.execute("EXPLAIN " + sql, bindings),
+                                        roots,
                                     )
                                 except Exception as error:
                                     bytecode = set(), [type(error).__name__]
@@ -158,7 +304,9 @@ class ReadPlans:
                             if not errors and not candidates & actual:
                                 cte_scans.append(detail)
                                 continue
-                            uncertain.append(dict(scan=detail, reasons=errors or ["ambiguous SQL alias"]))
+                            uncertain.append(
+                                dict(scan=detail, reasons=errors or ["ambiguous SQL alias"])
+                            )
                         scans.append(detail)
                     result = dict(statement_sha256=digest, plan=plan, growing_table_scans=scans)
                     if cte_scans:
@@ -177,9 +325,15 @@ class ReadPlans:
         with connection.cursor() as cursor:
             cursor.execute("SELECT table_name FROM user_tables")
             growing = {row[0] for row in cursor} - {
-                "CORE_BOOTSTRAP_RECEIPT", "ORACLE_STORAGE_CHANGES", "CORE_STORAGE_COMMIT_STATE",
-                "LOCAL_IDENTITY_BINDINGS", "LOCAL_IDENTITY_FACT_STATE", "WORKER_WAKE_STATE",
-                "KERNEL_MIGRATIONS", "CORE_SCHEMA_MIGRATIONS", "PLUGIN_DOMAIN_RECORD_CORPUS_REVISION",
+                "CORE_BOOTSTRAP_RECEIPT",
+                "ORACLE_STORAGE_CHANGES",
+                "CORE_STORAGE_COMMIT_STATE",
+                "LOCAL_IDENTITY_BINDINGS",
+                "LOCAL_IDENTITY_FACT_STATE",
+                "WORKER_WAKE_STATE",
+                "KERNEL_MIGRATIONS",
+                "CORE_SCHEMA_MIGRATIONS",
+                "PLUGIN_DOMAIN_RECORD_CORPUS_REVISION",
                 "PLAN_TABLE",
             }
         try:

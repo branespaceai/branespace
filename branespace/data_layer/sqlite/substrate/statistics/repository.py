@@ -54,8 +54,12 @@ class SQLiteNativeStatsRepository:
 
     def _require_selection(self, connection) -> None:
         if self._connection_owner is not None and self._revision is not None:
-            read_current_admission(connection, expected_identity=self._identity,
-                                   expected_revision=self._revision, expected_history=self._history)
+            read_current_admission(
+                connection,
+                expected_identity=self._identity,
+                expected_revision=self._revision,
+                expected_history=self._history,
+            )
             return
         if self._identity is not None:
             require_core_store_identity(connection, self._identity)
@@ -75,8 +79,11 @@ class SQLiteNativeStatsRepository:
     def _reader(self):
         with (
             ordinary_connection(
-                self._path, owner=self._connection_owner, readonly=True,
-                expected_identity=self._identity, expected_revision=self._revision,
+                self._path,
+                owner=self._connection_owner,
+                readonly=True,
+                expected_identity=self._identity,
+                expected_revision=self._revision,
                 expected_history=self._history,
             ) as connection,
             sqlite_read_snapshot(connection),
@@ -88,9 +95,13 @@ class SQLiteNativeStatsRepository:
     def _writer(self, *, busy_timeout_ms=None):
         retirement = []
         with ordinary_connection(
-            self._path, owner=self._connection_owner, busy_timeout_ms=busy_timeout_ms,
-            retirement=retirement, wait_for_locks=busy_timeout_ms is None,
-            expected_identity=self._identity, expected_revision=self._revision,
+            self._path,
+            owner=self._connection_owner,
+            busy_timeout_ms=busy_timeout_ms,
+            retirement=retirement,
+            wait_for_locks=busy_timeout_ms is None,
+            expected_identity=self._identity,
+            expected_revision=self._revision,
             expected_history=self._history,
         ) as connection:
             transactions = SQLiteUnitOfWork(connection)
@@ -112,9 +123,14 @@ class SQLiteNativeStatsRepository:
         # CASE expression bounds started-event lookups; no ledger-wide scan or
         # per-turn query is needed. DISTINCT prevents repeated facts multiplying
         # consumption, and metric rows are collapsed before counting calls.
-        requested = ",".join(f"(:usage_root{i},:usage_job{i},:usage_run{i})" for i in range(len(scopes)))
-        parameters = {f"usage_{name}{i}": getattr(scope, field) for i, scope in enumerate(scopes)
-                      for name, field in (("root", "invocation_id"), ("job", "job_id"), ("run", "run_id"))}
+        requested = ",".join(
+            f"(:usage_root{i},:usage_job{i},:usage_run{i})" for i in range(len(scopes))
+        )
+        parameters = {
+            f"usage_{name}{i}": getattr(scope, field)
+            for i, scope in enumerate(scopes)
+            for name, field in (("root", "invocation_id"), ("job", "job_id"), ("run", "run_id"))
+        }
         parameters.update(input_metric=INPUT_TOKENS, output_metric=OUTPUT_TOKENS)
         ctes = f"""requested(root_id, job_id, run_id) AS (VALUES {requested}),
             calls AS (
@@ -163,8 +179,9 @@ class SQLiteNativeStatsRepository:
             FROM per_call GROUP BY root_id
         """
         if self._stats_reader is not None:
-            return admitted_run_usage(self, scopes, dialect="sqlite", ctes=ctes,
-                                      totals=totals, parameters=parameters)
+            return admitted_run_usage(
+                self, scopes, dialect="sqlite", ctes=ctes, totals=totals, parameters=parameters
+            )
         with self._reader() as connection:
             records = connection.execute("WITH " + ctes + totals, parameters)
             return aggregate_usage(scopes, records, indexed=False)

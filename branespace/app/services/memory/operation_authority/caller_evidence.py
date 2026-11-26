@@ -162,7 +162,9 @@ def _build_sequential_caller_evidence(
             profile="sequential",
             construction_pair_custody=construction_pair_custody,
         )
-        construction_pair_custody._register_caller_evidence(evidence, runtime_observation=runtime_observation)
+        construction_pair_custody._register_caller_evidence(
+            evidence, runtime_observation=runtime_observation
+        )
         _revalidate_stored_caller_evidence(evidence, runtime_observation=runtime_observation)
         return evidence
     except _MemoryProfileScopedCallerUnavailable:
@@ -200,14 +202,19 @@ def _revalidate_caller_evidence(
         raise _unavailable() from None
 
 
-def _revalidate_stored_caller_evidence(evidence: _ProfileScopedCallerEvidence, *, runtime_observation=None) -> None:
+def _revalidate_stored_caller_evidence(
+    evidence: _ProfileScopedCallerEvidence, *, runtime_observation=None
+) -> None:
     try:
         outer = _require_evidence_outer(evidence)
         publications = outer._runtime_publications() if evidence.profile == "sequential" else ()
         # Reuse is explicit and limited to host preparation. Boundary callers
         # hand nothing and acquire a new observation here.
-        with (observe_runtime_publications(publications) if runtime_observation is None
-              else nullcontext(runtime_observation)) as observed:
+        with (
+            observe_runtime_publications(publications)
+            if runtime_observation is None
+            else nullcontext(runtime_observation)
+        ) as observed:
             if evidence.profile == "memory_aware":
                 _revalidate_evidence_outer(evidence)
             # The sequential pair checks its exact outer and generation fence
@@ -217,8 +224,10 @@ def _revalidate_stored_caller_evidence(evidence: _ProfileScopedCallerEvidence, *
                 selections=evidence.selections,
                 capability_name=evidence.capability_name,
             )
-            if (current_snapshots != evidence.selection_snapshots
-                    or _require_evidence_outer(evidence) is not outer):
+            if (
+                current_snapshots != evidence.selection_snapshots
+                or _require_evidence_outer(evidence) is not outer
+            ):
                 raise ValueError
     except _MemoryProfileScopedCallerUnavailable:
         raise
@@ -314,7 +323,9 @@ def _outer_type_matches_profile(evidence: _ProfileScopedCallerEvidence) -> bool:
 
 
 def _revalidate_construction_pair_for_evidence(
-    evidence: _ProfileScopedCallerEvidence, *, runtime_observation=None,
+    evidence: _ProfileScopedCallerEvidence,
+    *,
+    runtime_observation=None,
 ) -> None:
     if evidence.profile == "memory_aware":
         if evidence.construction_pair_custody is not None:
@@ -397,7 +408,9 @@ def _revalidate_plan_caller_activation(
     if runtime_observation is None:
         outer._revalidate_memory_plan_caller_activation(caller_activation)
     else:
-        outer._revalidate_memory_plan_caller_activation(caller_activation, runtime_observation=runtime_observation)
+        outer._revalidate_memory_plan_caller_activation(
+            caller_activation, runtime_observation=runtime_observation
+        )
     if _require_evidence_outer(evidence) is not outer:
         raise _unavailable()
 

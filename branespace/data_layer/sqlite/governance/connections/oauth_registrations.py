@@ -91,8 +91,11 @@ class SQLiteAuthorizationRegistrationStore:
     def _validated_record(self, registration_id):
         identity(registration_id)
         return read_provenance(
-            self, ("registration", registration_id), lambda: self._read_registration(registration_id),
-            implementations=_GRAPH_READERS, dependencies=_PROVENANCE_READERS,
+            self,
+            ("registration", registration_id),
+            lambda: self._read_registration(registration_id),
+            implementations=_GRAPH_READERS,
+            dependencies=_PROVENANCE_READERS,
         )
 
     def _read_registration(self, registration_id):
@@ -172,8 +175,11 @@ class SQLiteAuthorizationRegistrationStore:
         if not provenance_readers_match(_PROVENANCE_READERS):
             return self._read_checked_slot(slot_digest)
         return read_graph_observation(
-            self, ("slot", slot_digest), lambda: self._read_phase_slot(slot_digest),
-            participant=None, implementations=_GRAPH_READERS,
+            self,
+            ("slot", slot_digest),
+            lambda: self._read_phase_slot(slot_digest),
+            participant=None,
+            implementations=_GRAPH_READERS,
         )
 
     def _read_phase_slot(self, slot_digest):
@@ -222,8 +228,16 @@ class SQLiteAuthorizationRegistrationStore:
         return tuple(event_from_row(row) for row in rows)
 
     def _read_checked_slot(self, slot_digest, *, _current=None):
-        heads, row = _current if _current is not None else read_current_slot(
-            self, slot_digest, kind="registration", dialect="sqlite", event=event_from_row,
+        heads, row = (
+            _current
+            if _current is not None
+            else read_current_slot(
+                self,
+                slot_digest,
+                kind="registration",
+                dialect="sqlite",
+                event=event_from_row,
+            )
         )
         if not heads:
             if row is not None:
@@ -328,7 +342,9 @@ class SQLiteAuthorizationRegistrationStore:
     def _publications(self, identities):
         if type(self)._publication is not _PUBLICATION_READER or "_publication" in vars(self):
             return {identity: self._publication(identity) for identity in identities}
-        return publications(self, identities, kind="registration", dialect="sqlite", event=event_from_row)
+        return publications(
+            self, identities, kind="registration", dialect="sqlite", event=event_from_row
+        )
 
     def _historical_records(self, identities):
         """Audit each distinct parent slot once; publication identity is a set read."""
@@ -522,9 +538,13 @@ class SQLiteAuthorizationRegistrationStore:
 
     @contextmanager
     def _snapshot(self):
-        with self._boundary(), (
-            nullcontext() if self._connection.in_transaction else
-            sqlite_read_snapshot(self._connection, transactions=self._transactions)
+        with (
+            self._boundary(),
+            (
+                nullcontext()
+                if self._connection.in_transaction
+                else sqlite_read_snapshot(self._connection, transactions=self._transactions)
+            ),
         ):
             yield
 
@@ -549,7 +569,9 @@ class SQLiteAuthorizationRegistrationStore:
                         discard_after_unconfirmed_rollback,
                     )
 
-                    discard_after_unconfirmed_rollback(self._connection, transactions=self._transactions)
+                    discard_after_unconfirmed_rollback(
+                        self._connection, transactions=self._transactions
+                    )
                     raise TransactionRollbackOutcomeUnknownError(
                         "registration_rollback_unknown"
                     ) from None
@@ -560,7 +582,10 @@ _PUBLICATION_READER = SQLiteAuthorizationRegistrationStore._publication
 
 
 _GRAPH_READERS = graph_reader_implementations(
-    SQLiteAuthorizationRegistrationStore, SQLiteEventStore, SQLiteBraneStore, SQLiteRelationStore,
+    SQLiteAuthorizationRegistrationStore,
+    SQLiteEventStore,
+    SQLiteBraneStore,
+    SQLiteRelationStore,
 )
 
 _PROVENANCE_READERS = provenance_dependencies(_GRAPH_READERS, read_registration_graph)

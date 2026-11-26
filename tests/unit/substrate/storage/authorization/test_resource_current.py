@@ -242,12 +242,15 @@ class ResourceCurrentTests(unittest.TestCase):
                     append()
                 finally:
                     self.db.set_trace_callback(None)
-                reads = [sql for sql in statements
-                         if sql.lstrip().upper().startswith(("SELECT", "WITH"))]
+                reads = [
+                    sql for sql in statements if sql.lstrip().upper().startswith(("SELECT", "WITH"))
+                ]
                 self.assertEqual(len(reads), 3)
                 self.assertTrue(all(sql.startswith("WITH append_lineage AS") for sql in reads))
-                rows = self.db.execute("SELECT held_refresh_count,held_replacement_count "
-                                       "FROM oauth_resource_use_bindings").fetchall()
+                rows = self.db.execute(
+                    "SELECT held_refresh_count,held_replacement_count "
+                    "FROM oauth_resource_use_bindings"
+                ).fetchall()
                 self.assertTrue(rows)
                 self.assertTrue(all(tuple(row) == (0, 0) for row in rows))
 
@@ -259,7 +262,8 @@ class ResourceCurrentTests(unittest.TestCase):
         def append(marker):
             return self.events.append(
                 event_type="kernel.capability.invocation.traced",
-                source="kernel.capabilities.invocation", actor_id=base["caller_plugin_id"],
+                source="kernel.capabilities.invocation",
+                actor_id=base["caller_plugin_id"],
                 payload=direct_resource_trace(base, reservation=reserved, dispatch=marker),
             )
 
@@ -282,7 +286,9 @@ class ResourceCurrentTests(unittest.TestCase):
                     before = self.db.execute("SELECT count(*) FROM events").fetchone()[0]
                     with self.assertRaises(OAuthResourceUseUnavailable):
                         append(dispatch)
-                    self.assertEqual(self.db.execute("SELECT count(*) FROM events").fetchone()[0], before)
+                    self.assertEqual(
+                        self.db.execute("SELECT count(*) FROM events").fetchone()[0], before
+                    )
                 finally:
                     self.db.execute("ROLLBACK TO corrupted_direct")
                     self.db.execute("RELEASE corrupted_direct")

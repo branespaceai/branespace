@@ -14,9 +14,14 @@ class _Selectors:
 
 
 def read_command_facts(session, command, *, dialect):
-    reader = _CurrentFactsReader(session, _Selectors(
-        command.record, None if command.authority_scope is None else command.authority_scope.grant,
-    ), dialect)
+    reader = _CurrentFactsReader(
+        session,
+        _Selectors(
+            command.record,
+            None if command.authority_scope is None else command.authority_scope.grant,
+        ),
+        dialect,
+    )
     # Every writer acquires all current raw facts under its original exclusion.
     # Read-phase retention does not become a writer authority cache.
     reader.retention = None

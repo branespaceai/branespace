@@ -141,8 +141,10 @@ class McpBearerResponseCustodyTests(unittest.TestCase):
                 local = Mock(return_value=None)
                 custody, _, current, invalidate = self.make(require_scan_lifetime=local)
                 custody.release_static_bearer("bearer_token")
+
                 def revoke(current=current):
                     current.side_effect = ValueError("revoked")
+
                 local.side_effect = revoke
                 with self.assertRaises(CredentialResponseUnavailable):
                     custody.admit_raw(response)

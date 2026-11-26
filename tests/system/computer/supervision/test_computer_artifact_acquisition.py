@@ -134,8 +134,12 @@ class ComputerArtifactSupervisorTests(unittest.TestCase):
             {"kind": acquisition_protocol.ACQUISITION_REQUEST_KIND, "body": body}
         )
         reader, writer = socket.socketpair()
-        with reader, writer, patch.object(
-            acquisition_protocol, "_COMPUTER_SUPERVISOR_FRAME_MAX_WAIT_NS", 100_000_000
+        with (
+            reader,
+            writer,
+            patch.object(
+                acquisition_protocol, "_COMPUTER_SUPERVISOR_FRAME_MAX_WAIT_NS", 100_000_000
+            ),
         ):
             delivery = threading.Timer(
                 0.3, writer.sendall, (len(encoded).to_bytes(4, "big") + encoded,)
@@ -159,8 +163,13 @@ class ComputerArtifactSupervisorTests(unittest.TestCase):
     def test_incomplete_operation_frame_and_closed_parent_channel_are_rejected(self):
         for close_writer in (False, True):
             reader, writer = socket.socketpair()
-            with self.subTest(close_writer=close_writer), reader, writer, patch.object(
-                acquisition_protocol, "_COMPUTER_SUPERVISOR_FRAME_MAX_WAIT_NS", 20_000_000
+            with (
+                self.subTest(close_writer=close_writer),
+                reader,
+                writer,
+                patch.object(
+                    acquisition_protocol, "_COMPUTER_SUPERVISOR_FRAME_MAX_WAIT_NS", 20_000_000
+                ),
             ):
                 if close_writer:
                     writer.close()

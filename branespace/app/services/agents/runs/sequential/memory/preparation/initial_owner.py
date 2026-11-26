@@ -212,15 +212,24 @@ def _capture_sequential_memory_prebinding_admission_for_initial_challenge(
         with ExitStack() as lifetime:
             session, observed = None, None
             if publication is not None:
-                owner = lifetime.enter_context(publication.storage_provider.phase_session(
-                    readonly=True, expected_history=publication.history))
+                owner = lifetime.enter_context(
+                    publication.storage_provider.phase_session(
+                        readonly=True, expected_history=publication.history
+                    )
+                )
                 session, _ = lifetime.enter_context(owner.admitted_read())
-                observed = lifetime.enter_context(observe_runtime_publications(
-                    outer_prebinding._runtime_publications(), storage_session=session))
+                observed = lifetime.enter_context(
+                    observe_runtime_publications(
+                        outer_prebinding._runtime_publications(), storage_session=session
+                    )
+                )
             return SequentialMemoryPrebindingAdmissionCustody(
-                _guard=_PREBINDING_GUARD, outer_prebinding=outer_prebinding,
-                recall_admitted=recall_admitted, observe_admitted=observe_admitted,
-                storage_session=session, runtime_observation=observed,
+                _guard=_PREBINDING_GUARD,
+                outer_prebinding=outer_prebinding,
+                recall_admitted=recall_admitted,
+                observe_admitted=observe_admitted,
+                storage_session=session,
+                runtime_observation=observed,
             )
     except Exception:
         raise RuntimeError(_MEMORY_OWNER_UNAVAILABLE) from None
@@ -310,7 +319,8 @@ class SequentialBoundMemoryRunCustody:
                 or self._claimed
                 or self._revoked
                 or type(session) is not InitializedSequentialAgentSessionClaim
-                or storage is not None and type(storage) is not RunStorage
+                or storage is not None
+                and type(storage) is not RunStorage
             ):
                 raise RuntimeError(_MEMORY_OWNER_UNAVAILABLE)
             challenge = self._consumed_claim.challenge
@@ -344,7 +354,8 @@ class SequentialBoundMemoryRunCustody:
 
             def revalidate_memory(*, storage_session=None, transaction_scope=None) -> str | None:
                 result = currentness.inspect_bound_memory_pair_currentness(
-                    storage_session=storage_session, transaction_scope=transaction_scope,
+                    storage_session=storage_session,
+                    transaction_scope=transaction_scope,
                     binding=self._binding,
                     authority_scope=self._authority_scope,
                     run_id=session.run.id,
@@ -530,7 +541,8 @@ class SequentialBoundMemoryInitialOwner:
         prepare_result: SequentialRunPrepareResult,
         binding: SequentialAgentRunBinding,
         authority_scope: SequentialAgentRunAuthorityScope,
-        storage_session=None, transaction_scope=None,
+        storage_session=None,
+        transaction_scope=None,
     ) -> str:
         """Return current, generation_changed, or memory_owner_unavailable."""
 
@@ -572,7 +584,8 @@ class SequentialBoundMemoryInitialOwner:
                     mounted_runtime=self._mounted_runtime,
                     recall_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
                     observe_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
-                    storage_session=storage_session, transaction_scope=transaction_scope,
+                    storage_session=storage_session,
+                    transaction_scope=transaction_scope,
                 )
             return (
                 "current"
@@ -589,7 +602,8 @@ class SequentialBoundMemoryInitialOwner:
         prepare_result: SequentialRunPrepareResult,
         binding: SequentialAgentRunBinding,
         authority_scope: SequentialAgentRunAuthorityScope,
-        storage_session=None, transaction_scope=None,
+        storage_session=None,
+        transaction_scope=None,
     ) -> None:
         """Claim at the lifecycle boundary, without claiming a Memory lane."""
 
@@ -600,7 +614,8 @@ class SequentialBoundMemoryInitialOwner:
                     prepare_result=prepare_result,
                     binding=binding,
                     authority_scope=authority_scope,
-                    storage_session=storage_session, transaction_scope=transaction_scope,
+                    storage_session=storage_session,
+                    transaction_scope=transaction_scope,
                 )
                 != "current"
                 or self._state != "ready"
@@ -823,8 +838,12 @@ def _mint_sequential_bound_memory_initial_owner(
         raise RuntimeError(_MEMORY_OWNER_UNAVAILABLE) from None
 
 
-_CONSUMPTION_DISPATCH = tuple((name, vars(SequentialBoundMemoryInitialOwner)[name]) for name in (
-    "_exact_plans_for_consumption_fence", "_require_thread",
-))
+_CONSUMPTION_DISPATCH = tuple(
+    (name, vars(SequentialBoundMemoryInitialOwner)[name])
+    for name in (
+        "_exact_plans_for_consumption_fence",
+        "_require_thread",
+    )
+)
 
 __all__: tuple[str, ...] = ()

@@ -60,16 +60,21 @@ def verify_selected_operational_read_phase(case, provider, home):
     initial_status = endpoint.status()
     case.assertEqual(initial_status["failures"], [])
     case.assertEqual(endpoint.status()["projection"], initial_status["projection"])
-    with operational_storage(
-        provider=provider, readonly=True, expected_history=history
-    ) as owner, owner.snapshot():
+    with (
+        operational_storage(provider=provider, readonly=True, expected_history=history) as owner,
+        owner.snapshot(),
+    ):
         source = owner.relevance_storage().source
         case.assertEqual(source.history, history)
         case.assertEqual(source.principal.principal_id, identity.principal_id)
         case.assertEqual(source.principal.private_space_id, identity.private_space_id)
     observation = FailureObservation(
-        "read-phase-problem", "fixture.plugin", "plugin.runtime.load", "fixture-scope",
-        "plugin_unavailable", (FailureEvidence("object", "fixture-fact"),),
+        "read-phase-problem",
+        "fixture.plugin",
+        "plugin.runtime.load",
+        "fixture-scope",
+        "plugin_unavailable",
+        (FailureEvidence("object", "fixture-fact"),),
     )
     with provider.session() as session:
         service, transactions, _ = service_for_session(session, expected_history=history)
@@ -77,8 +82,12 @@ def verify_selected_operational_read_phase(case, provider, home):
             failure = service.observe_failure(observation, scope=scope)
     for _ in range(2):
         result = endpoint.status()
-        case.assertEqual(result["projection"]["history_id"], initial_status["projection"]["history_id"])
-        case.assertGreater(result["projection"]["revision"], initial_status["projection"]["revision"])
+        case.assertEqual(
+            result["projection"]["history_id"], initial_status["projection"]["history_id"]
+        )
+        case.assertGreater(
+            result["projection"]["revision"], initial_status["projection"]["revision"]
+        )
         case.assertEqual(result["unresolved_count"], 1)
         case.assertEqual(result["failures"][0]["id"], failure.failure_id)
         case.assertEqual(len(endpoint.history(failure_id=failure.failure_id)["items"]), 1)
@@ -86,24 +95,40 @@ def verify_selected_operational_read_phase(case, provider, home):
         service, transactions, _ = service_for_session(session, expected_history=history)
         with transactions.transaction() as scope:
             service.resolve_failure(
-                failure_id=failure.failure_id, expected_revision=failure.revision,
-                evidence=(FailureEvidence("event", "fixture-proof"),), scope=scope,
+                failure_id=failure.failure_id,
+                expected_revision=failure.revision,
+                evidence=(FailureEvidence("event", "fixture-proof"),),
+                scope=scope,
             )
     case.assertEqual(endpoint.status()["unresolved_count"], 0)
     case.assertEqual(len(endpoint.history(failure_id=failure.failure_id)["items"]), 2)
     # Scope selection remains exact on every engine, including binary case.
-    observations = tuple(replace(observation, problem_key=f"scope-problem-{index}", **changed)
-        for index, changed in enumerate(({}, {"plugin_id": "FIXTURE.plugin"},
-            {"operation": "plugin.runtime.other"}, {"scope_id": "other-scope"})))
+    observations = tuple(
+        replace(observation, problem_key=f"scope-problem-{index}", **changed)
+        for index, changed in enumerate(
+            (
+                {},
+                {"plugin_id": "FIXTURE.plugin"},
+                {"operation": "plugin.runtime.other"},
+                {"scope_id": "other-scope"},
+            )
+        )
+    )
     with provider.session() as session:
         service, transactions, _ = service_for_session(session, expected_history=history)
         with transactions.transaction() as scope:
             failures = tuple(service.observe_failure(item, scope=scope) for item in observations)
     with provider.session(readonly=True) as session, session.read_snapshot():
         for item, failure in zip(observations, failures, strict=True):
-            case.assertEqual(session.operational_failures.list_active_for_scope(
-                operation=item.operation, scope_id=item.scope_id, plugin_id=item.plugin_id, limit=1,
-            ), (failure,))
+            case.assertEqual(
+                session.operational_failures.list_active_for_scope(
+                    operation=item.operation,
+                    scope_id=item.scope_id,
+                    plugin_id=item.plugin_id,
+                    limit=1,
+                ),
+                (failure,),
+            )
 
 
 def verify_operational_readiness_rows(case, provider):
@@ -148,8 +173,11 @@ def verify_operational_readiness_rows(case, provider):
     # readiness from the earlier phase, or turn a cached raw row into approval.
     with provider.session() as session, session.transaction() as scope:
         session.events.append_in_current_transaction(
-            scope=scope, event_type="fixture.readiness_corruption",
-            source="kernel.operational_failures", actor_id=None, payload={},
+            scope=scope,
+            event_type="fixture.readiness_corruption",
+            source="kernel.operational_failures",
+            actor_id=None,
+            payload={},
         )
     with (
         provider.phase_session(readonly=True, expected_history=history) as owner,
@@ -234,8 +262,11 @@ class OperationalStatusTests(unittest.TestCase):
             steps = []
             native.set_progress_handler(lambda: steps.append(1) or 0, 100)
             try:
-                found = self.store.list_active_for_scope(operation=self.observation.operation,
-                    scope_id=self.observation.scope_id, plugin_id=self.observation.plugin_id)
+                found = self.store.list_active_for_scope(
+                    operation=self.observation.operation,
+                    scope_id=self.observation.scope_id,
+                    plugin_id=self.observation.plugin_id,
+                )
             finally:
                 native.set_progress_handler(None, 0)
             self.assertEqual(found, (failure,))
@@ -244,9 +275,14 @@ class OperationalStatusTests(unittest.TestCase):
         before = observed()
         with self.transactions.transaction() as scope:
             for index in range(1000):
-                self.service.observe_failure(replace(self.observation,
-                    problem_key=f"unrelated-problem-{index}", scope_id=f"unrelated-scope-{index}"),
-                    scope=scope)
+                self.service.observe_failure(
+                    replace(
+                        self.observation,
+                        problem_key=f"unrelated-problem-{index}",
+                        scope_id=f"unrelated-scope-{index}",
+                    ),
+                    scope=scope,
+                )
         self.assertLessEqual(observed(), before + 1000)
 
     def test_new_recovery_options_preserve_the_old_unknown_fact_and_replay(self):
@@ -305,7 +341,9 @@ class OperationalStatusTests(unittest.TestCase):
                     scope=scope,
                 )
         self.assertEqual(endpoint.status()["mode"], "normal")
-        self.assertGreater(endpoint.status()["projection"]["revision"], first["projection"]["revision"])
+        self.assertGreater(
+            endpoint.status()["projection"]["revision"], first["projection"]["revision"]
+        )
         self.assertEqual(self.endpoint().status()["unresolved_count"], 0)
 
     def test_reporting_revision_change_withholds_the_read_status(self):
@@ -322,20 +360,29 @@ class OperationalStatusTests(unittest.TestCase):
         lifecycle = SQLitePluginLifecycleStore(self.connection)
         for plugin_id in ("example.plugin", "other.plugin"):
             lifecycle.install(
-                plugin_id=plugin_id, name=plugin_id, version="1.0.0",
-                source_root="/fixture", manifest_path="/fixture/plugin.json",
+                plugin_id=plugin_id,
+                name=plugin_id,
+                version="1.0.0",
+                source_root="/fixture",
+                manifest_path="/fixture/plugin.json",
             )
             lifecycle.update_state(plugin_id=plugin_id, state=PluginLifecycleState.ENABLED)
         for index, plugin_id in enumerate(("example.plugin", "example.plugin", "other.plugin")):
-            self.observe(replace(
-                self.observation, plugin_id=plugin_id, problem_key=f"problem-{index}",
-                actions=(replace(self.action, plugin_id=plugin_id),),
-            ))
+            self.observe(
+                replace(
+                    self.observation,
+                    plugin_id=plugin_id,
+                    problem_key=f"problem-{index}",
+                    actions=(replace(self.action, plugin_id=plugin_id),),
+                )
+            )
         endpoint = self.endpoint()
-        endpoint.mounted = SimpleNamespace(loading_result=SimpleNamespace(
-            active_capabilities=SimpleNamespace(has_plugin=lambda _: True),
-            _publication_metadata=SimpleNamespace(history=endpoint._history),
-        ))
+        endpoint.mounted = SimpleNamespace(
+            loading_result=SimpleNamespace(
+                active_capabilities=SimpleNamespace(has_plugin=lambda _: True),
+                _publication_metadata=SimpleNamespace(history=endpoint._history),
+            )
+        )
         get, current = SQLitePluginLifecycleStore.get, OperationalStorage.require_runtime_history
         records, current_calls = [], []
 
@@ -371,9 +418,12 @@ class OperationalStatusTests(unittest.TestCase):
         from branespace.app.services.operational_failures.storage import operational_storage
 
         endpoint = self.endpoint()
-        with operational_storage(
-            provider=self.provider, readonly=True, expected_history=endpoint._history
-        ) as owner, owner.snapshot():
+        with (
+            operational_storage(
+                provider=self.provider, readonly=True, expected_history=endpoint._history
+            ) as owner,
+            owner.snapshot(),
+        ):
             identity = owner.session.local_identity.read()
             changed = replace(identity, principal_id=str(uuid4()))
             with (
@@ -433,16 +483,23 @@ class OperationalStatusTests(unittest.TestCase):
         command = next(action for action in row["actions"] if action["kind"] == "command")
         self.assertFalse(command["available"])
         self.assertIn("current runtime", command["unavailable_reason"])
-        self.assertEqual([action["id"] for action in row["actions"]], ["retry_indexing", "view_plugin"])
+        self.assertEqual(
+            [action["id"] for action in row["actions"]], ["retry_indexing", "view_plugin"]
+        )
 
     def test_unconfirmed_embedding_is_explained_in_status_and_history(self):
-        failure = self.observe(replace(
-            self.observation, operation="model.embed", diagnostic_code="operation_failed",
-            outcome="outcome_unknown", actions=(),
-        ))
+        failure = self.observe(
+            replace(
+                self.observation,
+                operation="model.embed",
+                diagnostic_code="operation_failed",
+                outcome="outcome_unknown",
+                actions=(),
+            )
+        )
         endpoint = self.endpoint()
-        row, = endpoint.status()["failures"]
-        event, = endpoint.history(failure_id=failure.failure_id)["items"]
+        (row,) = endpoint.status()["failures"]
+        (event,) = endpoint.history(failure_id=failure.failure_id)["items"]
         self.assertEqual(row["status"], "outcome_unknown")
         self.assertEqual(row["title"], "Embedding request unconfirmed")
         self.assertIn("confirm whether the model produced an embedding", event["detail"])
@@ -452,23 +509,38 @@ class OperationalStatusTests(unittest.TestCase):
         endpoint = self.endpoint()
         for outcome, expected in (
             ("failed", "This operation could not be completed."),
-            ("outcome_unknown", "Core could not confirm whether the provider completed this request."),
+            (
+                "outcome_unknown",
+                "Core could not confirm whether the provider completed this request.",
+            ),
         ):
             with self.subTest(outcome=outcome):
-                failure = self.observe(replace(
-                    self.observation, problem_key=outcome, operation="example.lookup",
-                    diagnostic_code="operation_failed", outcome=outcome, actions=(),
-                ))
-                row = next(row for row in endpoint.status()["failures"] if row["id"] == failure.failure_id)
-                event, = endpoint.history(failure_id=failure.failure_id)["items"]
+                failure = self.observe(
+                    replace(
+                        self.observation,
+                        problem_key=outcome,
+                        operation="example.lookup",
+                        diagnostic_code="operation_failed",
+                        outcome=outcome,
+                        actions=(),
+                    )
+                )
+                row = next(
+                    row for row in endpoint.status()["failures"] if row["id"] == failure.failure_id
+                )
+                (event,) = endpoint.history(failure_id=failure.failure_id)["items"]
                 self.assertEqual(event["detail"], expected)
                 self.assertIn(expected, row["detail"])
 
     def test_navigation_follows_current_plugin_state_without_changing_the_image_failure(self):
-        failure = self.observe(replace(
-            self.observation, operation="image.generate", diagnostic_code="resource_unavailable",
-            actions=(),
-        ))
+        failure = self.observe(
+            replace(
+                self.observation,
+                operation="image.generate",
+                diagnostic_code="resource_unavailable",
+                actions=(),
+            )
+        )
         endpoint = self.endpoint()
         client = self.enterContext(_client(endpoint))
         plugin_id = self.observation.plugin_id
@@ -491,16 +563,23 @@ class OperationalStatusTests(unittest.TestCase):
         view_plugin = [("View plugin", "plugin")]
         check([], "no longer installed")
         lifecycle.install(
-            plugin_id=plugin_id, name="Example", version="1.0.0",
-            source_root="/fixture", manifest_path="/fixture/plugin.json",
+            plugin_id=plugin_id,
+            name="Example",
+            version="1.0.0",
+            source_root="/fixture",
+            manifest_path="/fixture/plugin.json",
         )
         check(view_plugin, "has not been enabled")
         lifecycle.update_state(plugin_id=plugin_id, state=PluginLifecycleState.ENABLED)
         check(view_plugin, "current runtime")
-        endpoint.mounted = SimpleNamespace(loading_result=SimpleNamespace(
-            active_capabilities=SimpleNamespace(has_plugin=lambda candidate: candidate == plugin_id),
-            _publication_metadata=SimpleNamespace(history=endpoint._history),
-        ))
+        endpoint.mounted = SimpleNamespace(
+            loading_result=SimpleNamespace(
+                active_capabilities=SimpleNamespace(
+                    has_plugin=lambda candidate: candidate == plugin_id
+                ),
+                _publication_metadata=SimpleNamespace(history=endpoint._history),
+            )
+        )
         check([("Open settings", "settings"), ("Disable plugin…", "plugin")])
         endpoint.mounted.loading_result._publication_metadata.history = None
         check(view_plugin, "current runtime")
@@ -705,7 +784,9 @@ class OperationalStatusTests(unittest.TestCase):
         for _ in range(2):
             current = client.get(STATUS, headers=AUTHORIZATION).json()
             self.assertEqual(current["mode"], "incomplete")
-            self.assertEqual(current["reporting_coverage"], unavailable.json()["reporting_coverage"])
+            self.assertEqual(
+                current["reporting_coverage"], unavailable.json()["reporting_coverage"]
+            )
         self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual(marker.stat(), before_marker)
         history = client.get(
@@ -722,8 +803,10 @@ class OperationalStatusTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json(), {"detail": "operational_startup_check_failed"})
         endpoint._projection_audit_failed = False
+
         def incomplete():
             raise OperationalStatusUnavailable("private-sentinel")
+
         endpoint._reporting_complete = incomplete
         response = _client(endpoint).get(STATUS, headers=AUTHORIZATION)
         self.assertEqual(response.status_code, 503)

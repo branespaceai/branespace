@@ -96,9 +96,9 @@ class OrdinaryAdmissionTests(unittest.TestCase):
                     self.assertEqual(call.kwargs["expected_revision"], self.revision)
                     self.assertEqual(
                         call.kwargs["expected_history"],
-                        None if index == 0 else CoreHistoryAdmission(
-                            self.identity, self.identity.history_id
-                        ),
+                        None
+                        if index == 0
+                        else CoreHistoryAdmission(self.identity, self.identity.history_id),
                     )
 
     def test_factory_and_exit_failure_never_expose_a_successful_result(self):
@@ -261,7 +261,10 @@ class OracleStagedAdmissionTests(unittest.TestCase):
 
         return {
             **{column.rpartition(" AS ")[2]: None for column in _CURRENT_ADMISSION_COLUMNS},
-            "record_role": role, "record_key": key, "record_position": position, **values,
+            "record_role": role,
+            "record_key": key,
+            "record_position": position,
+            **values,
         }
 
     def audit(self, count, **values):
@@ -280,7 +283,12 @@ class OracleStagedAdmissionTests(unittest.TestCase):
         for claim in (False, True):
             with self.subTest(claim=claim):
                 ctes, selection, _, inputs, _ = input_query(
-                    native, principal, (), session_id, joined_links=True, include_claim_command=claim,
+                    native,
+                    principal,
+                    (),
+                    session_id,
+                    joined_links=True,
+                    include_claim_command=claim,
                 )
                 self.assertTrue(heads.keys().isdisjoint(inputs), heads.keys() & inputs.keys())
                 for sql, bindings in ((heads_sql, heads), (ctes + selection, inputs)):
@@ -356,8 +364,11 @@ class OracleStagedAdmissionTests(unittest.TestCase):
 
     def test_missing_or_extra_payload_row_never_returns_partial_evidence(self):
         payload = self.record(key=str(uuid4()))
-        for values in ((self.audit(1),), (payload, self.audit(2)),
-                       (payload, dict(payload), self.audit(1))):
+        for values in (
+            (self.audit(1),),
+            (payload, self.audit(2)),
+            (payload, dict(payload), self.audit(1)),
+        ):
             calls = []
 
             def read(sql, parameters, calls=calls, values=values):
@@ -400,11 +411,17 @@ class NativeOwnershipReadProgramTests(unittest.TestCase):
             private_session_readers_current,
         )
 
-        for dialect, driver in (("oracle", "oracledb"), ("mysql", "pymysql"), ("sqlserver", "pyodbc")):
+        for dialect, driver in (
+            ("oracle", "oracledb"),
+            ("mysql", "pymysql"),
+            ("sqlserver", "pyodbc"),
+        ):
             with self.subTest(dialect=dialect):
                 if importlib.util.find_spec(driver) is None:
                     continue
-                native = import_module(f"branespace.data_layer.{dialect}.agents.conversations.metadata")
+                native = import_module(
+                    f"branespace.data_layer.{dialect}.agents.conversations.metadata"
+                )
                 statements = import_module(f"branespace.data_layer.{dialect}.database.statements")
                 configuration = native._PRIVATE_SESSION_READERS
                 metadata_class, ownership_class = (item[0] for item in configuration[0][:2])

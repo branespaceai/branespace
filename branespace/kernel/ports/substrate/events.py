@@ -59,10 +59,19 @@ class EventReadWindow:
                 raise ValueError("Event window type is invalid.")
             require_non_empty("event_type", value)
         for field in (
-            "move_id", "invocation_id", "job_id", "run_id", "operation_id",
-            "parent_operation_id", "capability_name",
-            "agent_run_invocation_id", "child_model_invocation_id", "relation_type", "turn_id",
-            "source_id", "plugin_id",
+            "move_id",
+            "invocation_id",
+            "job_id",
+            "run_id",
+            "operation_id",
+            "parent_operation_id",
+            "capability_name",
+            "agent_run_invocation_id",
+            "child_model_invocation_id",
+            "relation_type",
+            "turn_id",
+            "source_id",
+            "plugin_id",
         ):
             value = getattr(self, field)
             if value is not None:

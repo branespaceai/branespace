@@ -98,11 +98,16 @@ class SelectedWorkerReportingContract:
             if callback.__name__ == "_dispatch":
                 with (
                     meter.fixture("checkpoint_assertion"),
-                    self.storage.session(readonly=True) as session, session.read_snapshot(),
+                    self.storage.session(readonly=True) as session,
+                    session.read_snapshot(),
                 ):
-                    checkpoints.append(tuple(session.events.list_events_by_type(
-                        event_types=("kernel.model.embedding.started",),
-                    )))
+                    checkpoints.append(
+                        tuple(
+                            session.events.list_events_by_type(
+                                event_types=("kernel.model.embedding.started",),
+                            )
+                        )
+                    )
                 milestones.append(("bookkeeping", sum(owner.state().active for owner in owners)))
             return transaction(controller, callback)
 
@@ -118,7 +123,8 @@ class SelectedWorkerReportingContract:
             patch.object(_BoundEmbeddingOperation, "claim", claimed),
             patch.object(_BoundEmbeddingOperation, "settle", settled),
             patch.object(SelectedProjectionStateController, "with_transaction", dispatched),
-            meter.enabled(), meter.measure("embedding.apply"),
+            meter.enabled(),
+            meter.measure("embedding.apply"),
         ):
             attempt = service.run_once()
         self.embedding_probe = meter.report()
@@ -128,9 +134,16 @@ class SelectedWorkerReportingContract:
         unused = int(bool(claims) and claims[0][1] == "unprepared")
         self.assertEqual(claims, [("unavailable", "unprepared")] * unused + [(None, "claimed")])
         self.assertEqual(settlements, [("succeeded", None, "settled")])
-        self.assertEqual(milestones, [("claim", 0)] * unused + [
-            ("claim", 0), ("bookkeeping", 0), ("handler", 0), ("settlement", 0),
-        ])
+        self.assertEqual(
+            milestones,
+            [("claim", 0)] * unused
+            + [
+                ("claim", 0),
+                ("bookkeeping", 0),
+                ("handler", 0),
+                ("settlement", 0),
+            ],
+        )
         self.assertEqual(tuple(map(len, checkpoints)), (1,))
         self.assertEqual(metadata_order, [] if claim_planning[-1] else ["read", "resolver", "read"])
         self.assertTrue(all(owner.state().active == 0 for owner in owners))
@@ -139,10 +152,13 @@ class SelectedWorkerReportingContract:
                 event_types=("kernel.model.embedding.completed",),
             )
             traces = session.events.list_events_by_type(
-                event_types=("kernel.capability.invocation.traced",), capability_name="model.embed",
+                event_types=("kernel.capability.invocation.traced",),
+                capability_name="model.embed",
             )
             self.assertEqual(len(terminal), 1)
-            self.assertEqual(terminal[0].payload["invocation_id"], checkpoints[0][0].payload["invocation_id"])
+            self.assertEqual(
+                terminal[0].payload["invocation_id"], checkpoints[0][0].payload["invocation_id"]
+            )
             self.assertEqual(len(traces), 1)
             record = session.relevance_projections.get_build_for_route(
                 authorization.source_coordinate.maintenance_route_digest(authorization.sealed_route)
@@ -244,16 +260,24 @@ class SelectedWorkerReportingContract:
 
     def _embedding_facts(self, job_id):
         with self.storage.session(readonly=True) as session, session.read_snapshot():
-            counts = tuple(len(session.events.list_events_by_type(event_types=(kind,))) for kind in (
-                "kernel.model.embedding.started", "kernel.model.embedding.completed",
-                "kernel.model.embedding.failed",
-            ))
+            counts = tuple(
+                len(session.events.list_events_by_type(event_types=(kind,)))
+                for kind in (
+                    "kernel.model.embedding.started",
+                    "kernel.model.embedding.completed",
+                    "kernel.model.embedding.failed",
+                )
+            )
             traces = session.events.list_events_by_type(
-                event_types=("kernel.capability.invocation.traced",), capability_name="model.embed",
+                event_types=("kernel.capability.invocation.traced",),
+                capability_name="model.embed",
             )
             journal = session.relevance_journal.list_page(job_id=job_id)
-            return counts, len(traces), tuple(str(row.state) for row in journal), (
-                session.message_vectors.count(job_id=job_id)
+            return (
+                counts,
+                len(traces),
+                tuple(str(row.state) for row in journal),
+                (session.message_vectors.count(job_id=job_id)),
             )
 
     def _no_embedding_replay(self, service):
@@ -270,13 +294,17 @@ class SelectedWorkerReportingContract:
         authority = _scope_from_binding(binding)
         with self.storage.session() as session, session.transaction() as scope:
             worker.ScopedPermissionGrantService(
-                grants=session.scoped_permissions, events=session.events, transactions=session,
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session,
             ).revoke_in_current_transaction(
-                scope=scope, caller_plugin_id=binding.caller_plugin_id,
+                scope=scope,
+                caller_plugin_id=binding.caller_plugin_id,
                 capability_name=worker.MODEL_EMBED_CAPABILITY_NAME,
                 risk_class=worker.MODEL_EMBED_REQUIRED_RISK_CLASS,
                 authority_scope_schema_id=authority.schema_id,
-                authority_scope_digest=authority.digest, actor_id=None,
+                authority_scope_digest=authority.digest,
+                actor_id=None,
             )
 
     def test_embedding_claim_ack_loss_never_marks_dispatch_or_enters_handler(self):
@@ -343,8 +371,9 @@ class SelectedWorkerReportingContract:
         self.assertEqual(str(attempt.state), "retry", attempt)
         self.assertEqual(revoked, [True])
         self.assertFalse(self.call_log.exists())
-        self.assertEqual(self._embedding_facts(attempt.job_id),
-                         ((1, 0, 1), 1, ("embedding_dispatched",), 0))
+        self.assertEqual(
+            self._embedding_facts(attempt.job_id), ((1, 0, 1), 1, ("embedding_dispatched",), 0)
+        )
         self._no_embedding_replay(service)
 
     def test_embedding_effect_then_parent_revocation_retains_outcome_and_withholds_vectors(self):
@@ -366,8 +395,9 @@ class SelectedWorkerReportingContract:
         self.assertEqual(str(attempt.state), "retry", attempt)
         self.assertEqual(revoked, [True])
         self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
-        self.assertEqual(self._embedding_facts(attempt.job_id),
-                         ((1, 1, 0), 1, ("embedding_dispatched",), 0))
+        self.assertEqual(
+            self._embedding_facts(attempt.job_id), ((1, 1, 0), 1, ("embedding_dispatched",), 0)
+        )
         self._no_embedding_replay(service)
 
     def _embedding_runtime_reference_change(self, kind, *, checkpoint=False):
@@ -384,12 +414,17 @@ class SelectedWorkerReportingContract:
         def change_reference():
             name = "provider_handlers" if kind == "handler" else "model_provider_option_resolvers"
             references = getattr(runtime, name)
-            selected = next(value for value in references
-                if kind != "handler" or value.capability_name == "model.embed")
+            selected = next(
+                value
+                for value in references
+                if kind != "handler" or value.capability_name == "model.embed"
+            )
             replacement = replace(selected)
-            object.__setattr__(runtime, name, tuple(
-                replacement if value is selected else value for value in references
-            ))
+            object.__setattr__(
+                runtime,
+                name,
+                tuple(replacement if value is selected else value for value in references),
+            )
             self.addCleanup(lambda: object.__setattr__(runtime, name, references))
             changed.append(kind)
 
@@ -445,7 +480,9 @@ class SelectedWorkerReportingContract:
             clean(session)
             if settling:
                 lost.append(True)
-                raise TransactionOutcomeUnknownError("Synthetic settlement cleanup acknowledgement loss")
+                raise TransactionOutcomeUnknownError(
+                    "Synthetic settlement cleanup acknowledgement loss"
+                )
 
         with (
             patch.object(bound_operation._BoundEmbeddingOperation, "settle", settling_outcome),
@@ -455,12 +492,19 @@ class SelectedWorkerReportingContract:
         self.assertEqual(str(attempt.state), "retry", attempt)
         self.assertEqual(lost, [True])
         self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
-        self.assertEqual(self._embedding_facts(attempt.job_id),
-                         ((1, 1, 0), 1, ("embedding_dispatched",), 0))
+        self.assertEqual(
+            self._embedding_facts(attempt.job_id), ((1, 1, 0), 1, ("embedding_dispatched",), 0)
+        )
         self._no_embedding_replay(service)
 
     def _embedding_settlement_admission(
-        self, *, repeated=False, entered=False, revoke=False, after_commit=False, foreign=False,
+        self,
+        *,
+        repeated=False,
+        entered=False,
+        revoke=False,
+        after_commit=False,
+        foreign=False,
     ):
         from branespace.app.services.models.embedding.bound_operation import (
             _BoundEmbeddingOperation,
@@ -499,47 +543,51 @@ class SelectedWorkerReportingContract:
         _, attempt, count = self._embedding_settlement_admission()
         self.assertEqual(str(attempt.state), "applied", attempt)
         self.assertEqual(count, 2)
-        self.assertEqual(self._embedding_facts(attempt.job_id),
-                         ((1, 1, 0), 1, ("completed",), 1))
+        self.assertEqual(self._embedding_facts(attempt.job_id), ((1, 1, 0), 1, ("completed",), 1))
 
     def test_embedding_settlement_busy_retry_is_bounded_without_model_replay(self):
         service, attempt, count = self._embedding_settlement_admission(repeated=True)
         self.assertEqual(str(attempt.state), "retry", attempt)
         self.assertEqual(count, 2)
-        self.assertEqual(self._embedding_facts(attempt.job_id),
-                         ((1, 0, 0), 0, ("embedding_dispatched",), 0))
+        self.assertEqual(
+            self._embedding_facts(attempt.job_id), ((1, 0, 0), 0, ("embedding_dispatched",), 0)
+        )
         self._no_embedding_replay(service)
 
     def test_embedding_settlement_body_busy_marker_never_retries(self):
         service, attempt, count = self._embedding_settlement_admission(entered=True)
         self.assertEqual(str(attempt.state), "retry", attempt)
         self.assertEqual(count, 1)
-        self.assertEqual(self._embedding_facts(attempt.job_id),
-                         ((1, 0, 0), 0, ("embedding_dispatched",), 0))
+        self.assertEqual(
+            self._embedding_facts(attempt.job_id), ((1, 0, 0), 0, ("embedding_dispatched",), 0)
+        )
         self._no_embedding_replay(service)
 
     def test_embedding_settlement_retry_rereads_release_permission(self):
         service, attempt, count = self._embedding_settlement_admission(revoke=True)
         self.assertEqual(str(attempt.state), "retry", attempt)
         self.assertEqual(count, 2)
-        self.assertEqual(self._embedding_facts(attempt.job_id),
-                         ((1, 1, 0), 1, ("embedding_dispatched",), 0))
+        self.assertEqual(
+            self._embedding_facts(attempt.job_id), ((1, 1, 0), 1, ("embedding_dispatched",), 0)
+        )
         self._no_embedding_replay(service)
 
     def test_embedding_settlement_post_commit_marker_never_retries(self):
         service, attempt, count = self._embedding_settlement_admission(after_commit=True)
         self.assertEqual(str(attempt.state), "retry", attempt)
         self.assertEqual(count, 1)
-        self.assertEqual(self._embedding_facts(attempt.job_id),
-                         ((1, 1, 0), 1, ("embedding_dispatched",), 0))
+        self.assertEqual(
+            self._embedding_facts(attempt.job_id), ((1, 1, 0), 1, ("embedding_dispatched",), 0)
+        )
         self._no_embedding_replay(service)
 
     def test_embedding_settlement_foreign_busy_marker_never_retries(self):
         service, attempt, count = self._embedding_settlement_admission(foreign=True)
         self.assertEqual(str(attempt.state), "retry", attempt)
         self.assertEqual(count, 1)
-        self.assertEqual(self._embedding_facts(attempt.job_id),
-                         ((1, 0, 0), 0, ("embedding_dispatched",), 0))
+        self.assertEqual(
+            self._embedding_facts(attempt.job_id), ((1, 0, 0), 0, ("embedding_dispatched",), 0)
+        )
         self._no_embedding_replay(service)
 
     def test_embedding_custom_parent_reader_keeps_separate_admission(self):
@@ -558,8 +606,12 @@ class SelectedWorkerReportingContract:
 
         with (
             patch.object(service._storage, "read_operation", custom),
-            patch.object(service._storage, "write_operation", side_effect=AssertionError("custom writer")),
-            patch.object(_BoundEmbeddingOperation, "claim", side_effect=AssertionError("owned claim")) as claim,
+            patch.object(
+                service._storage, "write_operation", side_effect=AssertionError("custom writer")
+            ),
+            patch.object(
+                _BoundEmbeddingOperation, "claim", side_effect=AssertionError("owned claim")
+            ) as claim,
         ):
             attempt = service.run_once()
         self.assertEqual(str(attempt.state), "applied", attempt)
@@ -580,11 +632,15 @@ class SelectedWorkerReportingContract:
         service, _ = self._embedding_apply()
         storage = service._storage
         other = RelevanceProjectionStorage(
-            self.home, storage_provider=self.storage, expected_history=self.history,
+            self.home,
+            storage_provider=self.storage,
+            expected_history=self.history,
         )
         with (
             patch.object(storage, method, getattr(other, method)),
-            patch.object(_BoundEmbeddingOperation, "claim", side_effect=AssertionError("rebound owner")) as claim,
+            patch.object(
+                _BoundEmbeddingOperation, "claim", side_effect=AssertionError("rebound owner")
+            ) as claim,
         ):
             self.assertFalse(uses_original_projection_operation(storage))
             attempt = service.run_once()
@@ -749,14 +805,18 @@ class SelectedWorkerReportingContract:
                 busy = TransactionAdmissionBusy("receipt check waiting for storage")
                 with (
                     patch.object(type(self.storage), "phase_session") as general_read,
-                    patch.object(type(self.storage), "projection_operation_session") as operation_read,
+                    patch.object(
+                        type(self.storage), "projection_operation_session"
+                    ) as operation_read,
                 ):
                     general_read.return_value.__enter__.side_effect = busy
                     operation_read.return_value.__enter__.side_effect = busy
                     return check(**values)
             return check(**values)
 
-        with patch.object(service._worker_invoker, "_require_operation_current", busy_after_receipt):
+        with patch.object(
+            service._worker_invoker, "_require_operation_current", busy_after_receipt
+        ):
             for _ in range(2):
                 waiting = service.run_once()
                 self.assertEqual(waiting.reason_code, "relevance.maintenance.database_busy")
@@ -795,7 +855,9 @@ class SelectedWorkerReportingContract:
                     return check(**values)
             return check(**values)
 
-        with patch.object(service._worker_invoker, "_require_operation_current", recheck_after_receipt):
+        with patch.object(
+            service._worker_invoker, "_require_operation_current", recheck_after_receipt
+        ):
             waiting = service.run_once()
         self.assertEqual(waiting.reason_code, "relevance.maintenance.database_busy")
         self.assertIsNone(self.failure(service.read_recovery_record(waiting.job_id)))
@@ -834,7 +896,8 @@ class SelectedWorkerReportingContract:
     def test_promoted_job_stays_quiet_and_preserves_its_owner_evidence(self):
         service, authorization = self.start()
         with patch.object(
-            completions, "notification_storage",
+            completions,
+            "notification_storage",
             side_effect=AssertionError("routine indexing must not open the inbox"),
         ) as inbox:
             self.finish(service, authorization)
@@ -961,7 +1024,12 @@ class SQLiteSelectedWorkerReportingTests(SelectedWorkerReportingContract, unitte
         )
 
         service, _ = self._embedding_apply()
-        current, active, outcomes, deleted = _BoundEmbeddingOperation.current_for_callback, [], [], []
+        current, active, outcomes, deleted = (
+            _BoundEmbeddingOperation.current_for_callback,
+            [],
+            [],
+            [],
+        )
         confirm = SQLiteProfilePreparationChangeReader.observe_phase
 
         def callback_authority(operation):
@@ -980,24 +1048,32 @@ class SQLiteSelectedWorkerReportingTests(SelectedWorkerReportingContract, unitte
                 worker.SelectedSourcesContract.mutate(self, self.focus, "archive")
                 with self.storage.session() as session, session.transaction() as scope:
                     worker.delete_owned_conversation_in_transaction(
-                        session=session, transaction_scope=scope, principal_scope=self.principal,
-                        clock=worker.clock, conversation_id=self.focus, authority_scope="owner-probe",
-                        idempotency_key="delete-source", actor_id=self.principal.principal_id,
+                        session=session,
+                        transaction_scope=scope,
+                        principal_scope=self.principal,
+                        clock=worker.clock,
+                        conversation_id=self.focus,
+                        authority_scope="owner-probe",
+                        idempotency_key="delete-source",
+                        actor_id=self.principal.principal_id,
                         origin="managed.http",
                     )
             return confirm(reader, acquire, cursor=cursor)
 
         with (
             patch.object(_BoundEmbeddingOperation, "current_for_callback", callback_authority),
-            patch.object(SQLiteProfilePreparationChangeReader, "observe_phase", delete_before_confirmation),
+            patch.object(
+                SQLiteProfilePreparationChangeReader, "observe_phase", delete_before_confirmation
+            ),
         ):
             attempt = service.run_once()
         self.assertEqual(str(attempt.state), "retry", attempt)
         self.assertEqual(deleted, [True])
         self.assertEqual(outcomes, [False])
         self.assertFalse(self.call_log.exists())
-        self.assertEqual(self._embedding_facts(attempt.job_id),
-                         ((1, 0, 1), 1, ("embedding_dispatched",), 0))
+        self.assertEqual(
+            self._embedding_facts(attempt.job_id), ((1, 0, 1), 1, ("embedding_dispatched",), 0)
+        )
 
 
 class PostgreSQLSelectedWorkerReportingTests(

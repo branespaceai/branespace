@@ -93,7 +93,9 @@ class SQLServerNotificationRepository:
 
     def _ready(self, notification_id=None):
         try:
-            return projection_readiness(self._connection, dialect="sqlserver", notification_id=notification_id)
+            return projection_readiness(
+                self._connection, dialect="sqlserver", notification_id=notification_id
+            )
         except Error as exc:
             raise NotificationsUnavailable("notification projection is unavailable") from exc
 
@@ -182,8 +184,17 @@ class SQLServerNotificationRepository:
             for name, original in _PUBLICATION_METHODS
         ):
             return NotImplemented
-        return publish_new(self, draft, scope=scope, events=events, branes=branes, relations=relations,
-                           transactions=transactions, commands=commands, dialect="sqlserver")
+        return publish_new(
+            self,
+            draft,
+            scope=scope,
+            events=events,
+            branes=branes,
+            relations=relations,
+            transactions=transactions,
+            commands=commands,
+            dialect="sqlserver",
+        )
 
     def put(self, notification: Notification, *, event: Event) -> None:
         self._transactions.require_writable(self._connection)
@@ -219,7 +230,12 @@ class SQLServerNotificationRepository:
                         "ision,last_event_sequence,published_event_sequence) "
                         "VALUES(%(1)s,%(2)s,1,%(3)s,%(4)s)"
                     ),
-                    (notification.notification_id, NOTIFICATION_SCOPE, event.sequence, event.sequence),
+                    (
+                        notification.notification_id,
+                        NOTIFICATION_SCOPE,
+                        event.sequence,
+                        event.sequence,
+                    ),
                 )
             else:
                 native_execute(
@@ -351,10 +367,12 @@ def _event(row, prefix) -> Event:
 
 
 _PUBLICATION_METHODS = tuple(
-    (name, getattr(SQLServerNotificationRepository, name)) for name in ("require_ready", "get", "put")
+    (name, getattr(SQLServerNotificationRepository, name))
+    for name in ("require_ready", "get", "put")
 )
 
 
 SQLServerNotificationRepository._publication_readers = tuple(
-    (name, getattr(SQLServerNotificationRepository, name)) for name in ("_ready", "require_ready", "get", "_read_snapshot")
+    (name, getattr(SQLServerNotificationRepository, name))
+    for name in ("_ready", "require_ready", "get", "_read_snapshot")
 )

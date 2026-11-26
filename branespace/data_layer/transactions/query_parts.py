@@ -48,21 +48,34 @@ def owned_resource_queries(*, dialect, ownership_fields, fact_columns):
     def bounded(sql, limit):
         if dialect == "sqlserver":
             return sql.replace("SELECT ", f"SELECT TOP ({limit}) ", 1)
-        return sql + (f" FETCH FIRST {limit} ROWS ONLY" if dialect == "oracle" else f" LIMIT {limit}")
+        return sql + (
+            f" FETCH FIRST {limit} ROWS ONLY" if dialect == "oracle" else f" LIMIT {limit}"
+        )
 
     join = "CROSS JOIN" if dialect == "sqlite" else "JOIN"
-    candidate_hint = ("/*+ LEADING(p r) USE_NL(r) INDEX(p relation_participants_target_idx) INDEX(r) */ "
-                      if dialect == "oracle" else "")
-    graph_hint = ("/*+ LEADING(o n c r e p) USE_NL(n c r e p) "
-                  "INDEX(o) INDEX(n) INDEX(c) INDEX(r) INDEX(e) INDEX(p) */ "
-                  if dialect == "oracle" else "")
+    candidate_hint = (
+        "/*+ LEADING(p r) USE_NL(r) INDEX(p relation_participants_target_idx) INDEX(r) */ "
+        if dialect == "oracle"
+        else ""
+    )
+    graph_hint = (
+        "/*+ LEADING(o n c r e p) USE_NL(n c r e p) "
+        "INDEX(o) INDEX(n) INDEX(c) INDEX(r) INDEX(e) INDEX(p) */ "
+        if dialect == "oracle"
+        else ""
+    )
     candidates = bounded(
         f"SELECT {candidate_hint}r.id FROM {table('relation_participants')} p {join} {table('relations')} r "
         "ON r.id=p.relation_id WHERE p.target_type='brane' AND p.role='resource' "
-        f"AND p.target_id={bind('resource_id')} AND r.relation_type={bind('kind')}", 2,
+        f"AND p.target_id={bind('resource_id')} AND r.relation_type={bind('kind')}",
+        2,
     )
     fields = [f"o.{name} AS owned_{name}" for name in ownership_fields]
-    fields += [f"{alias}.{name} AS {alias}_{name}" for alias, names in fact_columns.items() for name in names]
+    fields += [
+        f"{alias}.{name} AS {alias}_{name}"
+        for alias, names in fact_columns.items()
+        for name in names
+    ]
     query = bounded(
         "SELECT " + graph_hint + ",".join(fields) + ","
         "(SELECT COUNT(*) FROM ownership_candidates) AS candidate_count,"
@@ -74,14 +87,17 @@ def owned_resource_queries(*, dialect, ownership_fields, fact_columns):
         f"LEFT JOIN {table('events')} e ON e.id=o.source_event_id "
         f"LEFT JOIN {table('relation_participants')} p ON p.relation_id=r.id "
         f"WHERE o.resource_id={bind('resource_id')} AND o.principal_id={bind('principal_id')} "
-        f"AND o.private_space_id={bind('private_space_id')} ORDER BY p.position", 4,
+        f"AND o.private_space_id={bind('private_space_id')} ORDER BY p.position",
+        4,
     )
     return candidates, query
 
 
 def owned_resource_statement(*, dialect, ownership_fields, fact_columns):
     candidates, evidence = owned_resource_queries(
-        dialect=dialect, ownership_fields=ownership_fields, fact_columns=fact_columns,
+        dialect=dialect,
+        ownership_fields=ownership_fields,
+        fact_columns=fact_columns,
     )
     return f"WITH ownership_candidates AS ({candidates}) {evidence}"
 
@@ -93,13 +109,16 @@ def oracle_keyed_hint(expressions):
     and subqueries keep their own plans; all fragments come from closed adapters.
     """
     aliases = dict.fromkeys(
-        match[1] for expression in expressions
+        match[1]
+        for expression in expressions
         if (match := re.fullmatch(r"([A-Za-z][A-Za-z0-9_]*)\.[A-Za-z][A-Za-z0-9_]*", expression))
         and match[1] != "k"
     )
-    return "/*+ LEADING(k) " + " ".join(
-        f"USE_NL({alias}) INDEX({alias})" for alias in aliases
-    ) + " */ "
+    return (
+        "/*+ LEADING(k) "
+        + " ".join(f"USE_NL({alias}) INDEX({alias})" for alias in aliases)
+        + " */ "
+    )
 
 
 def owner_branches(ctes, owners, *, dialect):
@@ -128,10 +147,7 @@ def owner_branches(ctes, owners, *, dialect):
         columns.extend(selection)
         name = f"closed_owner_keys_{index}"
         ctes.append(
-            name
-            + "(record_role,record_key,record_position) AS ("
-            + " UNION ".join(keys)
-            + ")"
+            name + "(record_role,record_key,record_position) AS (" + " UNION ".join(keys) + ")"
         )
         selections.append((name, selection, joins))
     branches = []
@@ -157,13 +173,16 @@ def _owner_statement(ctes, owners, *, dialect, maximum_rows):
         + ", ".join(ctes)
         + (
             f" SELECT TOP ({maximum_rows + 1}) * FROM ("
-            if dialect == "sqlserver" else " SELECT * FROM ("
+            if dialect == "sqlserver"
+            else " SELECT * FROM ("
         )
         + " UNION ALL ".join(branches)
         + (
-            ") AS phase_owners" if dialect == "sqlserver" else
-            f") AS phase_owners LIMIT {maximum_rows + 1}" if dialect in ("sqlite", "mysql") else
-            ") FETCH FIRST :closed_maximum_rows ROWS ONLY"
+            ") AS phase_owners"
+            if dialect == "sqlserver"
+            else f") AS phase_owners LIMIT {maximum_rows + 1}"
+            if dialect in ("sqlite", "mysql")
+            else ") FETCH FIRST :closed_maximum_rows ROWS ONLY"
         )
     )
 
@@ -174,23 +193,46 @@ def conditional_clock_parts(clock_part, parts, known_clock, *, dialect):
         return (*parts, clock_part)
     ctes, keys, columns, joins, parameters = clock_part
     selectors = "record_role,record_key,record_position"
-    evidence = ("SELECT k.record_role,k.record_key,k.record_position," + ",".join(columns)
-                + " FROM (" + " UNION ".join(keys) + ") k " + " ".join(joins))
+    evidence = (
+        "SELECT k.record_role,k.record_key,k.record_position,"
+        + ",".join(columns)
+        + " FROM ("
+        + " UNION ".join(keys)
+        + ") k "
+        + " ".join(joins)
+    )
     values = (known_clock,) if type(known_clock) is int else known_clock
-    names = ("revision",) if len(values) == 1 else ("namespace", "revision", "commit_scn")[:len(values)]
+    names = (
+        ("revision",)
+        if len(values) == 1
+        else ("namespace", "revision", "commit_scn")[: len(values)]
+    )
     if not 1 <= len(values) == len(names) <= 3:
         raise ValueError("Invalid committed clock coordinates.")
-    bind = (lambda name: ":" + name) if dialect in ("oracle", "sqlite") else (lambda name: "%(" + name + ")s")
+    bind = (
+        (lambda name: ":" + name)
+        if dialect in ("oracle", "sqlite")
+        else (lambda name: "%(" + name + ")s")
+    )
     conditions = [f"committed_change_{name}={bind('known_clock_' + name)}" for name in names]
-    params = {**parameters, **{"known_clock_" + name: value for name, value in zip(names, values, strict=True)}}
+    params = {
+        **parameters,
+        **{"known_clock_" + name: value for name, value in zip(names, values, strict=True)},
+    }
     coordinates = tuple(column.rsplit(" AS ", 1)[1] for column in columns)
     clock = (
-        [*ctes, "retained_payload_clock AS (" + evidence + ")",
-         "retained_payload_hit AS (SELECT 1 AS matched FROM retained_payload_clock WHERE "
-         + " AND ".join(conditions) + ")"],
+        [
+            *ctes,
+            "retained_payload_clock AS (" + evidence + ")",
+            "retained_payload_hit AS (SELECT 1 AS matched FROM retained_payload_clock WHERE "
+            + " AND ".join(conditions)
+            + ")",
+        ],
         ["SELECT " + selectors + " FROM retained_payload_clock"],
         [f"rc.{name} AS {name}" for name in coordinates],
-        ["LEFT JOIN retained_payload_clock rc ON k.record_role=rc.record_role AND k.record_key=rc.record_key"],
+        [
+            "LEFT JOIN retained_payload_clock rc ON k.record_role=rc.record_role AND k.record_key=rc.record_key"
+        ],
         params,
     )
     # Keep every owner's original joins and selectors. An absent or damaged clock
@@ -202,10 +244,22 @@ def conditional_clock_parts(clock_part, parts, known_clock, *, dialect):
             gated.append(part)
             continue
         source = f"retained_candidates_{index}"
-        candidates = source + "(record_role,record_key,record_position) AS (" + " UNION ".join(selectors) + ")"
+        candidates = (
+            source
+            + "(record_role,record_key,record_position) AS ("
+            + " UNION ".join(selectors)
+            + ")"
+        )
         query = f"SELECT record_role,record_key,record_position FROM {source} "
-        gated.append(([*definitions, candidates], [query + "WHERE NOT EXISTS (SELECT 1 FROM retained_payload_hit)"],
-                      fields, links, bindings))
+        gated.append(
+            (
+                [*definitions, candidates],
+                [query + "WHERE NOT EXISTS (SELECT 1 FROM retained_payload_hit)"],
+                fields,
+                links,
+                bindings,
+            )
+        )
     return tuple(gated)
 
 
@@ -243,7 +297,8 @@ def _compiled_statement(parts, dialect, maximum_rows, independent_owners):
         ctes.extend(part_ctes)
         keys.extend(part_keys)
         selected = tuple(
-            column for column in part_columns
+            column
+            for column in part_columns
             if column not in ("k.record_role", "k.record_key", "k.record_position")
         )
         columns.extend(selected)
@@ -254,25 +309,44 @@ def _compiled_statement(parts, dialect, maximum_rows, independent_owners):
     if dialect in ("oracle", "sqlserver") or dialect in ("sqlite", "mysql") and independent_owners:
         return _owner_statement(ctes, owners, dialect=dialect, maximum_rows=maximum_rows)
     ctes.append("closed_keys AS (" + " UNION ".join(keys) + ")")
-    return ("WITH " + ", ".join(ctes) + " SELECT "
-            "k.record_role,k.record_key,k.record_position," + ",".join(columns)
-            + " FROM closed_keys k " + " ".join(joins) + f" LIMIT {maximum_rows + 1}")
+    return (
+        "WITH " + ", ".join(ctes) + " SELECT "
+        "k.record_role,k.record_key,k.record_position,"
+        + ",".join(columns)
+        + " FROM closed_keys k "
+        + " ".join(joins)
+        + f" LIMIT {maximum_rows + 1}"
+    )
 
 
-
-def admitted_records(components, *, read, history, cursor=None, parts=(), maximum_rows, independent_owners=False):
+def admitted_records(
+    components, *, read, history, cursor=None, parts=(), maximum_rows, independent_owners=False
+):
     """Acquire the admission and disjoint payload owners at one visibility cut."""
     if components.storage_acquire is not None:
-        return components.storage_acquire(read=read, expected_history=history, cursor=cursor,
-            parts=parts, maximum_rows=maximum_rows)
-    sql, values = statement((components.storage_parts(expected_history=history, cursor=cursor), *parts),
-        dialect=components.dialect, maximum_rows=maximum_rows, independent_owners=independent_owners)
+        return components.storage_acquire(
+            read=read,
+            expected_history=history,
+            cursor=cursor,
+            parts=parts,
+            maximum_rows=maximum_rows,
+        )
+    sql, values = statement(
+        (components.storage_parts(expected_history=history, cursor=cursor), *parts),
+        dialect=components.dialect,
+        maximum_rows=maximum_rows,
+        independent_owners=independent_owners,
+    )
     return read(sql, values)
 
 
 def _frontier_prefix(namespace, index):
-    if (type(namespace) is not str or re.fullmatch(r"[a-z][a-z0-9_]{0,47}", namespace) is None
-            or type(index) is not int or not 0 <= index < 16):
+    if (
+        type(namespace) is not str
+        or re.fullmatch(r"[a-z][a-z0-9_]{0,47}", namespace) is None
+        or type(index) is not int
+        or not 0 <= index < 16
+    ):
         raise ValueError("Preparation frontier identifier is invalid.")
     return f"{namespace}_{index}_"
 
@@ -280,18 +354,26 @@ def _frontier_prefix(namespace, index):
 def preparation_frontier_part(cursor, index, *, runtime_only, dialect, namespace, full_event=False):
     """Bind the current cursor to the fixed adapter's bounded suffix query."""
     prefix = _frontier_prefix(namespace, index)
-    if (type(runtime_only) is not bool or type(full_event) is not bool
-            or dialect not in ("sqlite", "postgresql", "mysql", "oracle", "sqlserver")):
+    if (
+        type(runtime_only) is not bool
+        or type(full_event) is not bool
+        or dialect not in ("sqlite", "postgresql", "mysql", "oracle", "sqlserver")
+    ):
         raise ValueError("Preparation frontier selector is invalid.")
     filters = preparation_event_filter(runtime_only)
     shape, constants = _preparation_frontier_shape(prefix, dialect, full_event, *filters)
-    return (*shape, dict(constants) | {prefix + "sequence": 0 if cursor is None else cursor.sequence})
+    return (
+        *shape,
+        dict(constants) | {prefix + "sequence": 0 if cursor is None else cursor.sequence},
+    )
 
 
 @lru_cache(maxsize=128)
 def _preparation_frontier_shape(prefix, dialect, full_event, event_types, sources):
-    bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else (
-        lambda name: "%(" + name + ")s"
+    bind = (
+        (lambda name: ":" + name)
+        if dialect in ("sqlite", "oracle")
+        else (lambda name: "%(" + name + ")s")
     )
     parameters = {}
     filters = []
@@ -307,12 +389,25 @@ def _preparation_frontier_shape(prefix, dialect, full_event, event_types, source
         fields += ("actor_id", "payload_json", "created_at")
     alias = prefix + "e"
     shape = (
-        (prefix + "cursor AS (SELECT " + ",".join(fields) + " FROM events WHERE sequence="
-         + bind(prefix + "sequence") + ")",),
+        (
+            prefix
+            + "cursor AS (SELECT "
+            + ",".join(fields)
+            + " FROM events WHERE sequence="
+            + bind(prefix + "sequence")
+            + ")",
+        ),
         (key,),
         tuple(f"{alias}.{name} AS {prefix}{name}" for name in fields)
-        + ("CASE WHEN EXISTS (SELECT 1 FROM events WHERE sequence>" + bind(prefix + "sequence")
-           + " AND (" + " OR ".join(filters) + ")) THEN 1 ELSE 0 END AS " + prefix + "changed",),
+        + (
+            "CASE WHEN EXISTS (SELECT 1 FROM events WHERE sequence>"
+            + bind(prefix + "sequence")
+            + " AND ("
+            + " OR ".join(filters)
+            + ")) THEN 1 ELSE 0 END AS "
+            + prefix
+            + "changed",
+        ),
         (f"LEFT JOIN {prefix}cursor {alias} ON k.record_role='{prefix}row'",),
     )
     return shape, tuple(parameters.items())
@@ -332,7 +427,7 @@ def unchanged_preparation_frontiers(expected, rows, observation, *, namespace):
     groups = {}
     for row in rows:
         role = row["record_role"]
-        if (role in groups or row["record_key"] != "1" or row["record_position"] is not None):
+        if role in groups or row["record_key"] != "1" or row["record_position"] is not None:
             raise ValueError("Preparation frontier evidence is malformed.")
         groups[role] = row
     ready = True
@@ -342,11 +437,16 @@ def unchanged_preparation_frontiers(expected, rows, observation, *, namespace):
             raise ValueError("Preparation frontier selector is invalid.")
         prefix = _frontier_prefix(namespace, index)
         row = groups.pop(prefix + "row", None)
-        if row is None or type(row[prefix + "changed"]) is not int or row[prefix + "changed"] not in (0, 1):
+        if (
+            row is None
+            or type(row[prefix + "changed"]) is not int
+            or row[prefix + "changed"] not in (0, 1)
+        ):
             raise ValueError("Preparation frontier evidence is malformed.")
         stored = tuple(row[prefix + name] for name in ("sequence", "id", "event_type", "source"))
         if stored[0] is not None and (
-            type(stored[0]) is not int or not 1 <= stored[0] < 2**63
+            type(stored[0]) is not int
+            or not 1 <= stored[0] < 2**63
             or any(type(value) is not str or not value for value in stored[1:])
         ):
             raise ValueError("Preparation cursor evidence is malformed.")
@@ -357,12 +457,16 @@ def unchanged_preparation_frontiers(expected, rows, observation, *, namespace):
             continue
         previous = (cursor.sequence, cursor.event_id, cursor.event_type, cursor.event_source)
         valid = (
-            previous == (0, None, None, None) and stored == (None, None, None, None)
+            previous == (0, None, None, None)
+            and stored == (None, None, None, None)
             or previous == stored
         )
-        if ((cursor.store_id, cursor.history_id) != (current.store_id, current.history_id)
-                or cursor.sequence > current.sequence
-                or cursor.sequence == current.sequence and cursor != current):
+        if (
+            (cursor.store_id, cursor.history_id) != (current.store_id, current.history_id)
+            or cursor.sequence > current.sequence
+            or cursor.sequence == current.sequence
+            and cursor != current
+        ):
             valid = False
         ready &= valid and row[prefix + "changed"] == 0
     if groups:
@@ -385,8 +489,10 @@ def _authority_settings_parts(plugin_id, index, *, dialect):
 
     prefix = f"authority_settings_{index}_"
     role, alias = prefix + "row", prefix + "value"
-    bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else (
-        lambda name: "%(" + name + ")s"
+    bind = (
+        (lambda name: ":" + name)
+        if dialect in ("sqlite", "oracle")
+        else (lambda name: "%(" + name + ")s")
     )
     coordinate = PLUGIN_SETTINGS_SCOPE_TYPE, plugin_id, PLUGIN_SETTINGS_DOCUMENT_KEY
     position = "CAST(NULL AS bigint)" if dialect == "postgresql" else "NULL"
@@ -395,8 +501,10 @@ def _authority_settings_parts(plugin_id, index, *, dialect):
         names = ("scope_type", "scope_id", "key")
         values = {prefix + name: value for name, value in zip(names, coordinate, strict=True)}
         selected = " AND ".join(alias + "." + name + "=" + bind(prefix + name) for name in names)
-        head = " AND ".join("h." + ("setting_key" if name == "key" else name)
-            + "=" + bind(prefix + name) for name in names)
+        head = " AND ".join(
+            "h." + ("setting_key" if name == "key" else name) + "=" + bind(prefix + name)
+            for name in names
+        )
     else:
         native = import_module(f"branespace.data_layer.{dialect}.substrate.settings")
         columns += ("scope_type", "setting_key", "coordinate_key", "scope_key", "document_key")
@@ -405,10 +513,18 @@ def _authority_settings_parts(plugin_id, index, *, dialect):
         head = "h.coordinate_key=" + bind(prefix + "coordinate")
     return (
         [prefix + "records AS (SELECT * FROM settings " + alias + " WHERE " + selected + ")"],
-        [f"SELECT '{role}' AS record_role,'1' AS record_key,{position} AS record_position"
-         + (" FROM dual" if dialect == "oracle" else "")],
+        [
+            f"SELECT '{role}' AS record_role,'1' AS record_key,{position} AS record_position"
+            + (" FROM dual" if dialect == "oracle" else "")
+        ],
         [alias + "." + name + " AS " + prefix + name for name in columns]
-        + ["(SELECT revision FROM settings_fact_state h WHERE " + head + ") AS " + prefix + "fact_revision"],
+        + [
+            "(SELECT revision FROM settings_fact_state h WHERE "
+            + head
+            + ") AS "
+            + prefix
+            + "fact_revision"
+        ],
         ["LEFT JOIN " + prefix + "records " + alias + " ON k.record_role='" + role + "'"],
         values,
     )
@@ -422,13 +538,21 @@ def _authority_settings_decode(rows, plugin_id, index, *, dialect):
 
     prefix = f"authority_settings_{index}_"
     if len(rows) != 1 or (
-        rows[0]["record_role"], rows[0]["record_key"], rows[0]["record_position"]
+        rows[0]["record_role"],
+        rows[0]["record_key"],
+        rows[0]["record_position"],
     ) != (prefix + "row", "1", None):
         raise ValueError("Runtime settings evidence is missing or ambiguous.")
-    value = {key.removeprefix(prefix): item for key, item in rows[0].items() if key.startswith(prefix)}
+    value = {
+        key.removeprefix(prefix): item for key, item in rows[0].items() if key.startswith(prefix)
+    }
     revision = value.pop("fact_revision")
-    if (revision is not None and (type(revision) is not int or not 0 <= revision < 2**63)
-            or revision is None and value["scope_id"] is not None):
+    if (
+        revision is not None
+        and (type(revision) is not int or not 0 <= revision < 2**63)
+        or revision is None
+        and value["scope_id"] is not None
+    ):
         raise ValueError("Runtime settings have no protected revision head.")
     if value["scope_id"] is None:
         if any(item is not None for item in value.values()):
@@ -443,5 +567,7 @@ def _authority_settings_decode(rows, plugin_id, index, *, dialect):
     module = import_module(f"branespace.data_layer.{dialect}.extensions.settings")
     if dialect != "postgresql":
         native = import_module(f"branespace.data_layer.{dialect}.substrate.settings")
-        native._require_coordinate(value, (PLUGIN_SETTINGS_SCOPE_TYPE, plugin_id, PLUGIN_SETTINGS_DOCUMENT_KEY))
+        native._require_coordinate(
+            value, (PLUGIN_SETTINGS_SCOPE_TYPE, plugin_id, PLUGIN_SETTINGS_DOCUMENT_KEY)
+        )
     return module._snapshot(value)

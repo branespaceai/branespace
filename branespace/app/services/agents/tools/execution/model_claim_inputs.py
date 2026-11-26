@@ -40,30 +40,46 @@ def capture_claim_inputs(bound):
 
     from .model import _MODEL_CLAIM_DISPATCH, _BoundFunctionToolModel
 
-    if (not _original_dispatch(bound, _BoundFunctionToolModel, _MODEL_CLAIM_DISPATCH)
-            or not _plain_fields(bound, ("session", "admission", "_configured_profile", "_storage"))):
+    if not _original_dispatch(
+        bound, _BoundFunctionToolModel, _MODEL_CLAIM_DISPATCH
+    ) or not _plain_fields(bound, ("session", "admission", "_configured_profile", "_storage")):
         return None
     live, admission = bound.session, bound.admission
-    if (not _original_dispatch(live, FunctionToolRunCurrentness, live_dispatch)
-            or not _original_dispatch(admission, FunctionToolRunAdmission, admission_dispatch)
-            or not _plain_fields(live, ("_turn", "_computer", "_selected", "_profile", "_storage"))
-            or not _plain_fields(admission, ("_read_current_boundary", "_read_result_release_boundary",
-                                             "_remote_presenter", "_storage"))
-            or not _original_dispatch(live._selected, SelectedFunctionToolCurrentness,
-                                      _PUBLIC_CONTEXT_DISPATCH)
-            or not _plain_fields(live._computer, ())
-            or not original_profile_configuration(bound._configured_profile)
-            or not uses_original_invocation_currentness(live)
-            or live._turn is None or live._turn.attachments
-            or live._storage is not bound._storage or admission._storage is not bound._storage
-            or admission._remote_presenter is not None
-            or bound.identity.command_origin not in {"local.cli", "local.http"}):
+    if (
+        not _original_dispatch(live, FunctionToolRunCurrentness, live_dispatch)
+        or not _original_dispatch(admission, FunctionToolRunAdmission, admission_dispatch)
+        or not _plain_fields(live, ("_turn", "_computer", "_selected", "_profile", "_storage"))
+        or not _plain_fields(
+            admission,
+            (
+                "_read_current_boundary",
+                "_read_result_release_boundary",
+                "_remote_presenter",
+                "_storage",
+            ),
+        )
+        or not _original_dispatch(
+            live._selected, SelectedFunctionToolCurrentness, _PUBLIC_CONTEXT_DISPATCH
+        )
+        or not _plain_fields(live._computer, ())
+        or not original_profile_configuration(bound._configured_profile)
+        or not uses_original_invocation_currentness(live)
+        or live._turn is None
+        or live._turn.attachments
+        or live._storage is not bound._storage
+        or admission._storage is not bound._storage
+        or admission._remote_presenter is not None
+        or bound.identity.command_origin not in {"local.cli", "local.http"}
+    ):
         return None
     implementations = dict(live_dispatch)
     for name in ("read_current_boundary", "read_result_release_boundary"):
         callback = vars(admission)["_" + name]
-        if (type(callback) is not MethodType or callback.__self__ is not live
-                or callback.__func__ is not implementations[name]):
+        if (
+            type(callback) is not MethodType
+            or callback.__self__ is not live
+            or callback.__func__ is not implementations[name]
+        ):
             return None
     return bound, live, admission, bound._configured_profile, live._turn
 
@@ -77,7 +93,9 @@ def owned_claim_inputs(captured, phase):
         yield None
         return
     current = capture_claim_inputs(captured[0])
-    if current is None or any(left is not right for left, right in zip(current, captured, strict=True)):
+    if current is None or any(
+        left is not right for left, right in zip(current, captured, strict=True)
+    ):
         yield None
         return
     bound, live, admission, _, _ = captured
@@ -108,12 +126,16 @@ class _ClaimInputs:
         if self.closed:
             raise TransactionScopeError("Model claim inputs have retired.")
         current = capture_claim_inputs(self.captured[0])
-        if current is None or any(left is not right for left, right in zip(current, self.captured, strict=True)):
+        if current is None or any(
+            left is not right for left, right in zip(current, self.captured, strict=True)
+        ):
             raise TransactionScopeError("Model claim dispatch changed after acquisition.")
-        fixed = (_original_dispatch(self, _ClaimInputs, _CLAIM_INPUT_DISPATCH)
-                 and _original_dispatch(self.rows, _InvocationParentRows, _PARENT_ROW_DISPATCH)
-                 and _original_dispatch(self.rows.storage, RunStorage, _PUBLIC_CURRENTNESS_DISPATCH)
-                 and _original_dispatch(self.phase, RunStoragePhase, _STORAGE_PHASE_DISPATCH))
+        fixed = (
+            _original_dispatch(self, _ClaimInputs, _CLAIM_INPUT_DISPATCH)
+            and _original_dispatch(self.rows, _InvocationParentRows, _PARENT_ROW_DISPATCH)
+            and _original_dispatch(self.rows.storage, RunStorage, _PUBLIC_CURRENTNESS_DISPATCH)
+            and _original_dispatch(self.phase, RunStoragePhase, _STORAGE_PHASE_DISPATCH)
+        )
         self.rows.require_current()
         self.native.require()
         if not fixed:
@@ -160,9 +182,16 @@ def current_claim_inputs(phase):
     return value
 
 
-_CLAIM_INPUT_DISPATCH = tuple((name, value) for name, value in vars(_ClaimInputs).items()
-                            if type(value) is FunctionType)
-_PARENT_ROW_DISPATCH = tuple((name, value) for name, value in vars(_InvocationParentRows).items()
-                           if type(value) is FunctionType)
-_STORAGE_PHASE_DISPATCH = tuple((name, value) for name, value in vars(RunStoragePhase).items()
-                               if type(value) in (FunctionType, staticmethod, classmethod, property))
+_CLAIM_INPUT_DISPATCH = tuple(
+    (name, value) for name, value in vars(_ClaimInputs).items() if type(value) is FunctionType
+)
+_PARENT_ROW_DISPATCH = tuple(
+    (name, value)
+    for name, value in vars(_InvocationParentRows).items()
+    if type(value) is FunctionType
+)
+_STORAGE_PHASE_DISPATCH = tuple(
+    (name, value)
+    for name, value in vars(RunStoragePhase).items()
+    if type(value) in (FunctionType, staticmethod, classmethod, property)
+)

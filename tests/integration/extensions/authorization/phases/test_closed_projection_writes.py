@@ -69,8 +69,13 @@ class ClosedProjectionWriteTests(scenario.OAuthDiscoveryScenario, unittest.TestC
         with (
             patch.object(CurrentCeremonyProjection, "_persist", observe),
             self.network(
-                ({"access_token": "disposable.coalescing.fixture", "token_type": "Bearer",
-                  "expires_in": 110},)
+                (
+                    {
+                        "access_token": "disposable.coalescing.fixture",
+                        "token_type": "Bearer",
+                        "expires_in": 110,
+                    },
+                )
             ),
         ):
             current = self.refresh(previous, vault)
@@ -87,7 +92,9 @@ class ClosedProjectionWriteTests(scenario.OAuthDiscoveryScenario, unittest.TestC
         # Publication retires the prior custody and publishes the successor.
         self.assertEqual(changed[schema.CUSTODY], 4)
         self.assertEqual(changed[schema.VALIDATION], 1)
-        self.assertEqual(current.pointer["bundle_revision"], previous.pointer["bundle_revision"] + 1)
+        self.assertEqual(
+            current.pointer["bundle_revision"], previous.pointer["bundle_revision"] + 1
+        )
 
     def test_final_flush_failure_rolls_back_events_graph_and_private_state(self):
         previous, vault = self.initial()
@@ -131,8 +138,11 @@ class ClosedProjectionWriteTests(scenario.OAuthDiscoveryScenario, unittest.TestC
             patch.object(CurrentCeremonyProjection, "_persist", change_predecessor),
             patch.object(OAuthCredentialVault, "read_candidate") as vault_read,
             self.assertRaises(
-                (AuthorizationCeremonyConflict, AuthorizationCeremonyUnavailable,
-                 OAuthRefreshUnavailable)
+                (
+                    AuthorizationCeremonyConflict,
+                    AuthorizationCeremonyUnavailable,
+                    OAuthRefreshUnavailable,
+                )
             ),
         ):
             self.refresh(previous, vault)
@@ -157,8 +167,15 @@ class ClosedProjectionWriteTests(scenario.OAuthDiscoveryScenario, unittest.TestC
 
         with (
             patch.object(ProjectionAccess, "read", reverse_returned_events),
-            self.network((dict(access_token="disposable.reordered.fixture",
-                               token_type="Bearer", expires_in=110),)),
+            self.network(
+                (
+                    dict(
+                        access_token="disposable.reordered.fixture",
+                        token_type="Bearer",
+                        expires_in=110,
+                    ),
+                )
+            ),
         ):
             current = self.refresh(previous, vault)
         self.assertEqual([len(rows) for rows in returned], [5, 2, 5])
@@ -237,10 +254,14 @@ class ClosedProjectionWriteTests(scenario.OAuthDiscoveryScenario, unittest.TestC
                 caught.append(participants.phase._command_failed)
                 return closed.RefreshTransitionResult(None, participants.before)
 
-        with (patch.object(refresh._RefreshAttempt, "_transition", refresh_receipts.execute_transition),
-              patch.object(fixed_writes, "_insert_rows", interrupt),
-              patch.object(closed, "_execute", swallow),
-              self.assertRaises((TransactionScopeError, OAuthRefreshUnavailable))):
+        with (
+            patch.object(
+                refresh._RefreshAttempt, "_transition", refresh_receipts.execute_transition
+            ),
+            patch.object(fixed_writes, "_insert_rows", interrupt),
+            patch.object(closed, "_execute", swallow),
+            self.assertRaises((TransactionScopeError, OAuthRefreshUnavailable)),
+        ):
             self.refresh(previous, vault)
         self.assertEqual(caught, [True])
         self.assertEqual(self.durable_counts(), before)
@@ -262,8 +283,15 @@ class ClosedProjectionWriteTests(scenario.OAuthDiscoveryScenario, unittest.TestC
 
         with (
             patch.object(fixed_writes, "_append_events", interrupt_candidate),
-            self.network((dict(access_token="disposable.candidate.rollback",
-                               token_type="Bearer", expires_in=3600),)),
+            self.network(
+                (
+                    dict(
+                        access_token="disposable.candidate.rollback",
+                        token_type="Bearer",
+                        expires_in=3600,
+                    ),
+                )
+            ),
             self.assertRaises(_InterruptedCommand),
         ):
             self.refresh(previous, vault)
@@ -286,7 +314,8 @@ class ClosedProjectionWriteTests(scenario.OAuthDiscoveryScenario, unittest.TestC
             old = next(old for old, _ in changes if old["status"] == "current")
             owner._write(
                 "UPDATE oauth_ceremony_custody SET state_revision=state_revision+1 "
-                "WHERE custody_id=:id", {"id": old["custody_id"]},
+                "WHERE custody_id=:id",
+                {"id": old["custody_id"]},
             )
             try:
                 update(owner, changes)
@@ -299,8 +328,15 @@ class ClosedProjectionWriteTests(scenario.OAuthDiscoveryScenario, unittest.TestC
 
         with (
             patch.object(completion_write, "update_publication_custody", change_one_predecessor),
-            self.network((dict(access_token="disposable.publication.rollback",
-                               token_type="Bearer", expires_in=3600),)),
+            self.network(
+                (
+                    dict(
+                        access_token="disposable.publication.rollback",
+                        token_type="Bearer",
+                        expires_in=3600,
+                    ),
+                )
+            ),
             self.assertRaises(_InterruptedCommand),
         ):
             self.refresh(previous, vault)

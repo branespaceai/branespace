@@ -15,7 +15,7 @@ def event_text(dialect, field, *, value="payload_json"):
         )
     if dialect == "oracle":
         return (
-            f'CASE WHEN JSON_EXISTS({value}, \'$?(@.{field}.type() == "string")\') THEN '
+            f"CASE WHEN JSON_EXISTS({value}, '$?(@.{field}.type() == \"string\")') THEN "
             f"JSON_VALUE({value},'$.{field}' RETURNING VARCHAR2(4000) NULL ON ERROR) END"
         )
     if dialect == "sqlserver":

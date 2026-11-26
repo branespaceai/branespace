@@ -68,14 +68,20 @@ def reserve_command(storage, command, record):
 
 
 def finish_reservation(storage, entry, operation):
-    if (entry.invocation_id != operation.record.payload["operation_id"]
-            or entry.state is not CommandIdempotencyRecordState.IN_PROGRESS
-            or operation.state not in ("observed", "rejected")):
+    if (
+        entry.invocation_id != operation.record.payload["operation_id"]
+        or entry.state is not CommandIdempotencyRecordState.IN_PROGRESS
+        or operation.state not in ("observed", "rejected")
+    ):
         raise ValueError("Catalog reservation changed.")
     return storage.idempotency.complete(
-        expected_reservation=entry, scope=entry.scope, idempotency_key=entry.idempotency_key,
-        selected_provider_id=entry.selected_provider_id, invocation_id=entry.invocation_id,
-        trace_event_id=None, trace_event_sequence=None,
+        expected_reservation=entry,
+        scope=entry.scope,
+        idempotency_key=entry.idempotency_key,
+        selected_provider_id=entry.selected_provider_id,
+        invocation_id=entry.invocation_id,
+        trace_event_id=None,
+        trace_event_sequence=None,
         now=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
 
@@ -83,9 +89,13 @@ def finish_reservation(storage, entry, operation):
 def acknowledge_terminal(owner, operation, receipt):
     try:
         with _catalog_read_session(owner) as storage:
-            if (storage.catalog_operations.get(receipt.invocation_id) != operation
-                    or storage.idempotency.get(scope=receipt.scope,
-                        idempotency_key=receipt.idempotency_key) != receipt):
+            if (
+                storage.catalog_operations.get(receipt.invocation_id) != operation
+                or storage.idempotency.get(
+                    scope=receipt.scope, idempotency_key=receipt.idempotency_key
+                )
+                != receipt
+            ):
                 raise ValueError
     except Exception:
         raise RemoteCatalogDiscoveryOutcomeUnknown(
@@ -97,8 +107,12 @@ def report_catalog_review_failure(error, *, phase, diagnostic_code=None):
     """Observe a failed local review without disclosing payloads or granting retries."""
     with suppress(Exception):
         if phase not in {
-            "before_credentials", "after_credentials", "catalog_result",
-            "dispatch", "credential_release", "response_admission",
+            "before_credentials",
+            "after_credentials",
+            "catalog_result",
+            "dispatch",
+            "credential_release",
+            "response_admission",
         }:
             return
         families, sites, database_errors = failure_evidence(error)
@@ -133,7 +147,10 @@ def _catalog_read_session(owner, *, runtime_cursor=None):
         return
     with (
         provider.phase_session(readonly=True, expected_history=history) as visit,
-        preparation_admission(provider, visit, writer=False, runtime_hint=runtime_cursor) as (session, _),
+        preparation_admission(provider, visit, writer=False, runtime_hint=runtime_cursor) as (
+            session,
+            _,
+        ),
     ):
         yield session
 
@@ -154,16 +171,25 @@ def _catalog_writer(owner, observations=None, *, check_receipt_expiry=False):
             yield session, scope
         return
     runtime_cursor, profile_cursor = getattr(publication, "cursor", None), None
-    if (type(observations) is PreparationObservations and observations.provider is owner._provider
-            and observations.history == history):
+    if (
+        type(observations) is PreparationObservations
+        and observations.provider is owner._provider
+        and observations.history == history
+    ):
         runtime_cursor, profile_cursor = observations.preparation_cursors
     # The actual reservation still uses its current clock after lock acquisition.
     # Across a clock tick the registry evaluates its ordinary expiry predicate.
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if check_receipt_expiry else None
     with (
         owner._provider.phase_session(expected_history=history) as visit,
-        preparation_admission(owner._provider, visit, writer=True, runtime_hint=runtime_cursor,
-                              profile_hint=profile_cursor, reservation_time=now) as (session, scope, _),
+        preparation_admission(
+            owner._provider,
+            visit,
+            writer=True,
+            runtime_hint=runtime_cursor,
+            profile_hint=profile_cursor,
+            reservation_time=now,
+        ) as (session, scope, _),
         nullcontext() if observations is None else observations.bind_session(session),
     ):
         yield session, scope
@@ -179,9 +205,15 @@ def _catalog_prompt_namespace(owner, generation, storage, scope):
         _borrow_observed_runtime_sources,
     )
 
-    with _borrow_observed_runtime_sources(home=owner._home, plugin_source_roots=owner._roots,
-            mounted_runtime=owner._mounted, runtime=generation) as runtime:
-        changes = storage.preparation_changes.read(cursor=runtime.cursor, runtime_only=True, scope=scope)
+    with _borrow_observed_runtime_sources(
+        home=owner._home,
+        plugin_source_roots=owner._roots,
+        mounted_runtime=owner._mounted,
+        runtime=generation,
+    ) as runtime:
+        changes = storage.preparation_changes.read(
+            cursor=runtime.cursor, runtime_only=True, scope=scope
+        )
         with runtime.namespace_observation(changes) as namespace:
             yield runtime.source_inputs, namespace
 

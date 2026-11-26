@@ -367,7 +367,11 @@ class ModelProviderOptionsBindingTests(unittest.TestCase):
             ),
         }
         for name, return_source in cases.items():
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            with (
+                self.subTest(name=name),
+                tempfile.TemporaryDirectory() as tmpdir,
+                ExitStack() as resources,
+            ):
                 fixture = _build_fixture(
                     Path(tmpdir),
                     resolver_body=_resolver_body(return_source=return_source),

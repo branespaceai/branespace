@@ -92,11 +92,15 @@ class FunctionToolSubmissionCurrentnessTests(unittest.TestCase):
             patch.object(profile_module, "prepare_function_tool_profile", prepare),
         ):
             roles, _ = self.f.web_roles()
-            with patch.object(roles_module.PreparedFunctionToolRunRoles, "require_current", validate):
+            with patch.object(
+                roles_module.PreparedFunctionToolRunRoles, "require_current", validate
+            ):
                 result, claimed = self.f.submit_web(roles)
         self.assertEqual(prepare.call_count, 1)
         self.assertEqual(len(boundaries), 2)
-        self.assertTrue(all(session is not None and scope is not None for session, scope in boundaries))
+        self.assertTrue(
+            all(session is not None and scope is not None for session, scope in boundaries)
+        )
         self.assertIs(boundaries[0][0], boundaries[1][0])
         self.assertIs(boundaries[0][1], boundaries[1][1])
         self.assertFalse(result.duplicate)
@@ -183,7 +187,9 @@ class FunctionToolSubmissionCurrentnessTests(unittest.TestCase):
                 yield session
 
         with (
-            patch.object(selected_submission, "personal_turn_session", side_effect=changed) as store,
+            patch.object(
+                selected_submission, "personal_turn_session", side_effect=changed
+            ) as store,
             self.assertRaises(AgentSessionConflict),
         ):
             self.f.submit_web(roles)
@@ -199,8 +205,16 @@ class FunctionToolSubmissionCurrentnessTests(unittest.TestCase):
 
         def changed(store, **values):
             claimed = original(store, **values)
-            object.__setattr__(roles.profile, "record", replace(original_record,
-                document=replace(original_record.document, display_name="Changed before final check")))
+            object.__setattr__(
+                roles.profile,
+                "record",
+                replace(
+                    original_record,
+                    document=replace(
+                        original_record.document, display_name="Changed before final check"
+                    ),
+                ),
+            )
             return claimed
 
         with (

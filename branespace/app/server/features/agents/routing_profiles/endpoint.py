@@ -48,7 +48,13 @@ class AppRoutingProfilesEndpoint:
         )
 
     def require_surface(
-        self, *, authority_scope, shell_origin, presenter_session_id, mutation=False, _storage_session=None
+        self,
+        *,
+        authority_scope,
+        shell_origin,
+        presenter_session_id,
+        mutation=False,
+        _storage_session=None,
     ):
         with _boundary():
             if authority_scope != f"app_home:{self._profiles.home}" or (

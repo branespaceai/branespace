@@ -430,8 +430,11 @@ class FunctionToolDurableLineageTests(unittest.TestCase):
         self.assertIsNotNone(initialized.custody)
         self.claim = initialized.custody.claim_for_worker_launch()
         self.lineage = currentness_durable.SequentialRunLineage(
-            self.claim.job, self.claim.run, self.claim.delegation,
-            self.binding, self.claim.authority_scope,
+            self.claim.job,
+            self.claim.run,
+            self.claim.delegation,
+            self.binding,
+            self.claim.authority_scope,
         )
 
     def matches(self, **overrides):
@@ -462,13 +465,19 @@ class FunctionToolDurableLineageTests(unittest.TestCase):
         payload["binding_digest"] = "sha256:" + "0" * 64
         with self.assertRaises(ValueError):
             currentness_durable.SequentialRunLineage(
-                replace(self.claim.job, payload=payload), self.claim.run,
-                self.claim.delegation, self.binding, self.claim.authority_scope,
+                replace(self.claim.job, payload=payload),
+                self.claim.run,
+                self.claim.delegation,
+                self.binding,
+                self.claim.authority_scope,
             )
         with self.assertRaises(ValueError):
             currentness_durable.SequentialRunLineage(
-                self.claim.job, replace(self.claim.run, job_id=str(uuid4())),
-                self.claim.delegation, self.binding, self.claim.authority_scope,
+                self.claim.job,
+                replace(self.claim.run, job_id=str(uuid4())),
+                self.claim.delegation,
+                self.binding,
+                self.claim.authority_scope,
             )
 
     def test_captured_and_current_metadata_cannot_rebase_the_fixed_lineage(self):
@@ -482,10 +491,12 @@ class FunctionToolDurableLineageTests(unittest.TestCase):
     def test_lineage_does_not_cache_lifecycle_state_or_permission(self):
         # State is deliberately outside the fixed coordinates. The currentness
         # owner must independently reject a stopped Run or a revoked grant.
-        self.assertTrue(self.matches(
-            job=replace(self.claim.job, state=JobState.CANCELLED),
-            run=replace(self.claim.run, state=RunState.CANCELLED),
-        ))
+        self.assertTrue(
+            self.matches(
+                job=replace(self.claim.job, state=JobState.CANCELLED),
+                run=replace(self.claim.run, state=RunState.CANCELLED),
+            )
+        )
 
     def test_later_checks_reject_changed_binding_and_each_durable_digest(self):
         self.assertTrue(self.matches())

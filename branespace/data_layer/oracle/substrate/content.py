@@ -64,12 +64,15 @@ def _publication_evidence(connection, brane_id, stored):
             "FROM branes b LEFT JOIN structured_content_objects o ON o.object_id=:object_id "
             "LEFT JOIN structured_content_references r ON r.brane_id=b.id AND r.object_id=:object_id "
             "WHERE b.id=:brane_id",
-            {"brane_id": brane_id, "object_id": stored.object_id.value}, fetch_lobs=True,
+            {"brane_id": brane_id, "object_id": stored.object_id.value},
+            fetch_lobs=True,
         )
         record = cursor.fetchone()
         if record is None:
             raise ObjectNotFoundError("Structured content parent is unavailable.")
-        return record[1], None if record[0] is None else _bounded_body(record[2:], stored.size_bytes)
+        return record[1], None if record[0] is None else _bounded_body(
+            record[2:], stored.size_bytes
+        )
 
 
 class OracleStructuredContentStore:

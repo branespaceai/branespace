@@ -227,11 +227,15 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
             _arranged_live_bound(Path(temporary) / "selected") as arranged,
         ):
             challenge = arranged.prepared.challenge
+
             # Another live owner can arm or rearm a timer while this fixture
             # is being prepared. Select this owner's timer, not its list position.
             def owned_timers():
-                return tuple(timer for timer in timers.timers
-                             if timer.args[0][0] == arranged.base.app_home.resolve())
+                return tuple(
+                    timer
+                    for timer in timers.timers
+                    if timer.args[0][0] == arranged.base.app_home.resolve()
+                )
 
             (timer,) = owned_timers()
             self.assertEqual(timer.interval, 30.0)
@@ -627,9 +631,13 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
             _arranged_live_bound(Path(temporary) / "unrelated") as unrelated,
             _arranged_live_bound(Path(temporary) / "selected") as arranged,
         ):
+
             def owned_timers():
-                return tuple(timer for timer in timers.timers
-                             if timer.args[0][0] == arranged.base.app_home.resolve())
+                return tuple(
+                    timer
+                    for timer in timers.timers
+                    if timer.args[0][0] == arranged.base.app_home.resolve()
+                )
 
             self.assertNotEqual(unrelated.base.app_home, arranged.base.app_home)
             original = arranged.prepared.challenge
@@ -754,7 +762,9 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as temporary,
             _arranged_live_bound(Path(temporary)) as arranged,
         ):
-            storage = runtime_storage_provider(arranged.base.app_home, arranged.base.mounted_runtime.loading_result)
+            storage = runtime_storage_provider(
+                arranged.base.app_home, arranged.base.mounted_runtime.loading_result
+            )
             service = DirectSupervisedComputerExecutionService(
                 app_home=arranged.base.app_home,
                 storage_provider=storage,
@@ -769,7 +779,8 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
             challenge_id = result.prepare_result.plan.challenge_id
             challenge = read_durable_challenge(
                 app_home=arranged.base.app_home,
-                storage_provider=storage, challenge_id=challenge_id,
+                storage_provider=storage,
+                challenge_id=challenge_id,
             )
             assert challenge is not None
             self.assertIs(challenge.state, ComputerSupervisedChallengeState.PREPARED)
@@ -786,13 +797,15 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
             self.assertEqual(object.__getattribute__(ready[0], "_state"), "invalidated")
             durable = read_durable_challenge(
                 app_home=arranged.base.app_home,
-                storage_provider=storage, challenge_id=challenge_id,
+                storage_provider=storage,
+                challenge_id=challenge_id,
             )
             assert durable is not None
             self.assertIs(durable.state, ComputerSupervisedChallengeState.PREPARED)
             accessed = access_durable_challenge(
                 app_home=arranged.base.app_home,
-                storage_provider=storage, challenge_id=challenge_id,
+                storage_provider=storage,
+                challenge_id=challenge_id,
                 now=challenge.expires_at,
             )
             assert accessed is not None

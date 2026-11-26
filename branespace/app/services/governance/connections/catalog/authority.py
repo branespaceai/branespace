@@ -290,11 +290,15 @@ class RemoteCatalogAuthority:
         from .client_options import _TRANSFER_DISPATCH as options_methods
         from .saved_observations import public_materializers_original
 
-        return (_original_dispatch(self, RemoteCatalogAuthority, _TRANSFER_DISPATCH)
-                and _original_dispatch(self._options, RemoteToolClientOptionsCatalog, options_methods)
-                and self._provider is self._options._provider and self._mounted is self._options._mounted
-                and self._clock is time.monotonic and self._options._clock is time.monotonic
-                and public_materializers_original())
+        return (
+            _original_dispatch(self, RemoteCatalogAuthority, _TRANSFER_DISPATCH)
+            and _original_dispatch(self._options, RemoteToolClientOptionsCatalog, options_methods)
+            and self._provider is self._options._provider
+            and self._mounted is self._options._mounted
+            and self._clock is time.monotonic
+            and self._options._clock is time.monotonic
+            and public_materializers_original()
+        )
 
     def _read_saved_review(self, storage, source_id, connection_id):
         query = dict(source_id=source_id, connection_id=connection_id, _storage_session=storage)
@@ -303,18 +307,25 @@ class RemoteCatalogAuthority:
             raise RemoteCatalogClientSelectionRequired("remote_client_selection_required")
         self._expire()
         options = self._options.issue(**query)
-        matches = [item for item in options.options
-                   if item.client_id == saved.payload["client_binding"]["client_id"]]
+        matches = [
+            item
+            for item in options.options
+            if item.client_id == saved.payload["client_binding"]["client_id"]
+        ]
         if len(matches) != 1:
             raise RemoteCatalogClientSelectionRequired("remote_client_selection_required")
         self._expire()
         if len(self._requirements) >= MAX_SNAPSHOTS:
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_capacity")
-        requirement = self._derive(maintenance=True, **query,
+        requirement = self._derive(
+            maintenance=True,
+            **query,
             remote_client_options_snapshot_id=options.remote_client_options_snapshot_id,
-            option_id=matches[0].option_id)
+            option_id=matches[0].option_id,
+        )
         record, revision = storage.scoped_permissions.get_current_with_event_revision(
-            **asdict(requirement.grant))
+            **asdict(requirement.grant)
+        )
         self._require_record(requirement, record)
         return requirement, record, revision
 
@@ -325,6 +336,7 @@ class RemoteCatalogAuthority:
 
     def _inspect_saved_in_snapshot(self, source_id, connection_id):
         with self._mounted.open_operation_scope() as operation:
+
             def read():
                 with _catalog_read_session(self) as storage:
                     return self._read_saved_review(storage, source_id, connection_id)
@@ -336,9 +348,13 @@ class RemoteCatalogAuthority:
     def _routed_saved_review(self, storage, provider, source_id, connection_id):
         """Prepare a grant selector during the host's coherent routing read."""
         publication = self._mounted.loading_result._publication_metadata
-        if (provider is not self._provider or publication is None
-                or storage.admitted_history != publication.history or not self._uses_saved_snapshot()
-                or not self._lock.acquire(blocking=False)):
+        if (
+            provider is not self._provider
+            or publication is None
+            or storage.admitted_history != publication.history
+            or not self._uses_saved_snapshot()
+            or not self._lock.acquire(blocking=False)
+        ):
             yield None
             return
         try:
@@ -346,7 +362,8 @@ class RemoteCatalogAuthority:
             # here. On contention the caller closes storage and uses inspect_saved.
             with _boundary(), self._mounted.open_operation_scope() as operation:
                 inputs = operation._run_while_active(
-                    lambda: self._read_saved_review(storage, source_id, connection_id))
+                    lambda: self._read_saved_review(storage, source_id, connection_id)
+                )
             # Publication is requested only after the routing read closes cleanly.
             yield lambda: self._publish_saved_review(inputs)
         finally:
@@ -554,8 +571,12 @@ class RemoteCatalogAuthority:
                 if revision != payload["expected_grant_revision"]:
                     raise RemoteCatalogAuthorityConflict("remote_catalog_grant_revision_conflict")
                 if action == "authorize":
-                    self._require_current(requirement, maintenance=True,
-                        _storage_session=storage, _transaction_scope=scope)
+                    self._require_current(
+                        requirement,
+                        maintenance=True,
+                        _storage_session=storage,
+                        _transaction_scope=scope,
+                    )
                     result = service.grant_in_current_transaction(
                         scope=scope,
                         **asdict(requirement.grant),
@@ -570,8 +591,12 @@ class RemoteCatalogAuthority:
                             proof_digest=proof_digest,
                             presenter_origin=presenter_origin,
                         )
-                    self._require_current(requirement, maintenance=True,
-                        _storage_session=storage, _transaction_scope=scope)
+                    self._require_current(
+                        requirement,
+                        maintenance=True,
+                        _storage_session=storage,
+                        _transaction_scope=scope,
+                    )
                 else:
                     result = service.revoke_in_current_transaction(
                         scope=scope,
@@ -625,13 +650,23 @@ class RemoteCatalogAuthority:
         )
 
     def _derive(
-        self, *, maintenance=False, _runtime_observation=None, _storage_session=None,
-        _transaction_scope=None, _with_authorization=False, **query
+        self,
+        *,
+        maintenance=False,
+        _runtime_observation=None,
+        _storage_session=None,
+        _transaction_scope=None,
+        _with_authorization=False,
+        **query,
     ):
         if _storage_session is None and _runtime_observation is None:
             with _catalog_read_session(self) as storage:
-                return self._derive(maintenance=maintenance, _storage_session=storage,
-                                    **({"_with_authorization": True} if _with_authorization else {}), **query)
+                return self._derive(
+                    maintenance=maintenance,
+                    _storage_session=storage,
+                    **({"_with_authorization": True} if _with_authorization else {}),
+                    **query,
+                )
         generation = self._mounted.loading_result_for_host(
             app_home=self._home, source_roots=self._roots
         )
@@ -642,10 +677,14 @@ class RemoteCatalogAuthority:
         from .client_options import _TRANSFER_DISPATCH
 
         with_saved = _storage_session is not None and _original_dispatch(
-            self._options, RemoteToolClientOptionsCatalog, _TRANSFER_DISPATCH,
+            self._options,
+            RemoteToolClientOptionsCatalog,
+            _TRANSFER_DISPATCH,
         )
         selection = self._options.resolve(
-            **query, _runtime_observation=_runtime_observation, _storage_session=_storage_session,
+            **query,
+            _runtime_observation=_runtime_observation,
+            _storage_session=_storage_session,
             _transaction_scope=_transaction_scope,
             **({"_include_saved": True} if with_saved else {}),
         )
@@ -711,23 +750,45 @@ class RemoteCatalogAuthority:
         ):
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_recipient_acceptance_required")
         oauth = (
-            self._oauth(selection, admission=admission, maintenance=maintenance,
-                        storage_session=_storage_session, transaction_scope=_transaction_scope)
+            self._oauth(
+                selection,
+                admission=admission,
+                maintenance=maintenance,
+                storage_session=_storage_session,
+                transaction_scope=_transaction_scope,
+            )
             if authentication == "oauth_bearer"
             else None
         )
         from .prompt_observation import catalog_participants
 
-        participants = catalog_participants(self, selection, generation, storage=_storage_session,
-            scope=_transaction_scope, observations=_prompt_observations)
+        participants = catalog_participants(
+            self,
+            selection,
+            generation,
+            storage=_storage_session,
+            scope=_transaction_scope,
+            observations=_prompt_observations,
+        )
         if participants is None:
             participants = self._prepare_catalog_participants(
-                selection, generation, _runtime_observation=_runtime_observation,
+                selection,
+                generation,
+                _runtime_observation=_runtime_observation,
                 _source_inputs=_source_inputs,
-                **({} if _namespace_observation is None else {"_namespace_observation": _namespace_observation}),
-                **({} if _storage_session is None or _runtime_observation is not None else {
-                    "_storage_session": _storage_session, "_transaction_scope": _transaction_scope,
-                }),
+                **(
+                    {}
+                    if _namespace_observation is None
+                    else {"_namespace_observation": _namespace_observation}
+                ),
+                **(
+                    {}
+                    if _storage_session is None or _runtime_observation is not None
+                    else {
+                        "_storage_session": _storage_session,
+                        "_transaction_scope": _transaction_scope,
+                    }
+                ),
             )
         recipient = (
             None
@@ -756,18 +817,34 @@ class RemoteCatalogAuthority:
         return (result, oauth) if _with_authorization else result
 
     def _prepare_catalog_participants(
-        self, selection, generation, *, _runtime_observation=None, _source_inputs=None,
-        _namespace_observation=None, _storage_session=None, _transaction_scope=None,
+        self,
+        selection,
+        generation,
+        *,
+        _runtime_observation=None,
+        _source_inputs=None,
+        _namespace_observation=None,
+        _storage_session=None,
+        _transaction_scope=None,
     ):
         """Materialize current caller and client facts before a credential read."""
         from .participants import prepare_catalog_participants
 
         return prepare_catalog_participants(
-            self, selection, generation, runtime_observation=_runtime_observation,
-            source_inputs=_source_inputs, namespace_observation=_namespace_observation,
-            **({} if _storage_session is None else {
-                "storage_session": _storage_session, "transaction_scope": _transaction_scope,
-            }),
+            self,
+            selection,
+            generation,
+            runtime_observation=_runtime_observation,
+            source_inputs=_source_inputs,
+            namespace_observation=_namespace_observation,
+            **(
+                {}
+                if _storage_session is None
+                else {
+                    "storage_session": _storage_session,
+                    "transaction_scope": _transaction_scope,
+                }
+            ),
         )
 
     def _catalog_scope_from_participants(
@@ -826,8 +903,15 @@ class RemoteCatalogAuthority:
             raise ValueError
         return authority, grant, recipient
 
-    def _oauth(self, selection, *, admission=True, maintenance=False,
-               storage_session=None, transaction_scope=None):
+    def _oauth(
+        self,
+        selection,
+        *,
+        admission=True,
+        maintenance=False,
+        storage_session=None,
+        transaction_scope=None,
+    ):
         from branespace.app.services.governance.authorizations.lifecycle.readiness import (
             OAuthResourceReauthorizationRequired,
             resolve_oauth_mcp_authorization,
@@ -842,7 +926,8 @@ class RemoteCatalogAuthority:
                 admission=admission,
                 maintenance=maintenance,
                 storage_provider=self._provider,
-                storage_session=storage_session, transaction_scope=transaction_scope,
+                storage_session=storage_session,
+                transaction_scope=transaction_scope,
             )
         except OAuthResourceReauthorizationRequired:
             raise RemoteCatalogOAuthReauthorizationRequired(
@@ -850,8 +935,14 @@ class RemoteCatalogAuthority:
             ) from None
 
     def _require_current(
-        self, requirement, *, maintenance=False, _runtime_observation=None, _storage_session=None,
-        _transaction_scope=None, _with_authorization=False,
+        self,
+        requirement,
+        *,
+        maintenance=False,
+        _runtime_observation=None,
+        _storage_session=None,
+        _transaction_scope=None,
+        _with_authorization=False,
     ):
         selected = requirement.selection
         current = self._derive(
@@ -880,8 +971,15 @@ class RemoteCatalogAuthority:
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
         return (current, authorization) if _with_authorization else current
 
-    def _require_operation_current(self, requirement, *, maintenance=False, _storage_session=None,
-                                   _transaction_scope=None, _prompt_observations=None):
+    def _require_operation_current(
+        self,
+        requirement,
+        *,
+        maintenance=False,
+        _storage_session=None,
+        _transaction_scope=None,
+        _prompt_observations=None,
+    ):
         """Read-only currentness for a separately sealed live discovery operation."""
         from branespace.app.services.agents.tools.authority.binding_observation import (
             _original_dispatch,
@@ -889,21 +987,37 @@ class RemoteCatalogAuthority:
 
         from .client_options import _TRANSFER_DISPATCH as option_dispatch
 
-        if (_storage_session is None
-                and _original_dispatch(self._options, RemoteToolClientOptionsCatalog, option_dispatch)):
-            with (nullcontext() if _prompt_observations is None else _prompt_observations.decode_events(),
-                  _catalog_read_session(self) as storage):
-                return self._require_operation_current(requirement, maintenance=maintenance,
-                    _storage_session=storage, _prompt_observations=_prompt_observations)
+        if _storage_session is None and _original_dispatch(
+            self._options, RemoteToolClientOptionsCatalog, option_dispatch
+        ):
+            with (
+                nullcontext()
+                if _prompt_observations is None
+                else _prompt_observations.decode_events(),
+                _catalog_read_session(self) as storage,
+            ):
+                return self._require_operation_current(
+                    requirement,
+                    maintenance=maintenance,
+                    _storage_session=storage,
+                    _prompt_observations=_prompt_observations,
+                )
         if self._closed:
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_authority_closed")
         # The whole callback shares this operation's proven canonical facts.
         # OAuth readers still acquire their direct consent/binding guard fresh.
-        with (nullcontext() if _prompt_observations is None or _storage_session is None
-              else _prompt_observations.bind_session(_storage_session)):
-            self._options._revalidate_selection(requirement.selection, requirement.generation,
-                _storage_session=_storage_session, _transaction_scope=_transaction_scope,
-                _prompt_observations=_prompt_observations)
+        with (
+            nullcontext()
+            if _prompt_observations is None or _storage_session is None
+            else _prompt_observations.bind_session(_storage_session)
+        ):
+            self._options._revalidate_selection(
+                requirement.selection,
+                requirement.generation,
+                _storage_session=_storage_session,
+                _transaction_scope=_transaction_scope,
+                _prompt_observations=_prompt_observations,
+            )
             if (
                 self._options._require_saved_selection(
                     requirement.selection, _storage_session=_storage_session
@@ -918,7 +1032,11 @@ class RemoteCatalogAuthority:
                 maintenance=maintenance,
                 _storage_session=_storage_session,
                 _transaction_scope=_transaction_scope,
-                **({} if _prompt_observations is None else {"_prompt_observations": _prompt_observations}),
+                **(
+                    {}
+                    if _prompt_observations is None
+                    else {"_prompt_observations": _prompt_observations}
+                ),
             )
             if authority != requirement.authority or grant != requirement.grant:
                 raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
@@ -1075,5 +1193,8 @@ def _grant_writer(provider):
         raise
 
 
-_TRANSFER_DISPATCH = tuple((name, descriptor) for name, descriptor in RemoteCatalogAuthority.__dict__.items()
-    if isinstance(descriptor, (_FunctionType, staticmethod, classmethod, property)))
+_TRANSFER_DISPATCH = tuple(
+    (name, descriptor)
+    for name, descriptor in RemoteCatalogAuthority.__dict__.items()
+    if isinstance(descriptor, (_FunctionType, staticmethod, classmethod, property))
+)

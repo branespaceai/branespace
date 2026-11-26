@@ -723,9 +723,14 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             )
 
     def _assert_first_use_unavailable(self, prepared):
-        with _open_memory_provider_database(prepared, corpus_binding=selected_corpus_binding(prepared)) as operation:
-            self._assert_provider_unavailable(lambda: operation.provider_context.with_transaction(
-                lambda _: self.fail("Unavailable provider reached its first corpus callback")))
+        with _open_memory_provider_database(
+            prepared, corpus_binding=selected_corpus_binding(prepared)
+        ) as operation:
+            self._assert_provider_unavailable(
+                lambda: operation.provider_context.with_transaction(
+                    lambda _: self.fail("Unavailable provider reached its first corpus callback")
+                )
+            )
 
     def _assert_provider_unavailable(self, work: Any) -> None:
         with self.assertRaises(MemoryCorpusUnavailable) as raised:
@@ -819,18 +824,26 @@ class SelectedMemoryCallbackContract:
             owner._session._fact_cleanup_receipt.confirmed = False
 
         with _open_memory_provider_database(prepared, corpus_binding=binding) as operation:
-            with (patch.object(type(self.provider), "phase_session", unconfirmed_cleanup),
-                  self.assertRaises(MemoryCorpusUnavailable)):
+            with (
+                patch.object(type(self.provider), "phase_session", unconfirmed_cleanup),
+                self.assertRaises(MemoryCorpusUnavailable),
+            ):
                 operation.provider_context.with_transaction(lambda view: view.reserve())
             with self.assertRaises(MemoryCorpusUnavailable):
                 operation.provider_context.with_transaction(lambda view: view.observation())
-        self.assertIs(operation.snapshot.sessions[0].outcome,
-                      MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED)
+        self.assertIs(
+            operation.snapshot.sessions[0].outcome,
+            MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
+        )
         self.assertFalse(operation.snapshot.sessions[0].cleanup_confirmed)
         with self.provider.session(readonly=True) as reader, reader.read_snapshot():
-            self.assertEqual(reader.memory_corpus.read_receipt(
-                owner=binding.owner, observation_id=binding.observation.observation_id,
-            ).disposition, "reserved")
+            self.assertEqual(
+                reader.memory_corpus.read_receipt(
+                    owner=binding.owner,
+                    observation_id=binding.observation.observation_id,
+                ).disposition,
+                "reserved",
+            )
 
     def test_disable_fences_warm_callbacks_and_preserves_durable_receipt(self):
         fixture, provider, _, prepared, binding = self.callback_fixture()

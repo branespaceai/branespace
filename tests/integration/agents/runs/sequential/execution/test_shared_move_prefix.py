@@ -195,14 +195,21 @@ class LogicalMoveStorageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, logical_owner(Path(tmp)) as values:
             _, owner, storage, _, predicate = values
             with storage.read("test.owner_contract") as phase:
-                for participant in (phase.session, phase.session.transactions, phase.session.runtime):
+                for participant in (
+                    phase.session,
+                    phase.session.transactions,
+                    phase.session.runtime,
+                ):
                     with (
                         self.subTest(participant=type(participant).__name__),
                         self.assertRaises(SequentialMoveLifecycleUnavailable),
                     ):
                         SequentialAgentMoveLifecycleOwner(
-                            job=owner._job, run=owner._run, actor_id=owner._actor_id,
-                            storage=participant, session=predicate,
+                            job=owner._job,
+                            run=owner._run,
+                            actor_id=owner._actor_id,
+                            storage=participant,
+                            session=predicate,
                         )
 
     def assert_released(self, storage, provider):
@@ -283,18 +290,30 @@ class LogicalMoveStorageTests(unittest.TestCase):
                     effects.append(True)
                     return _completed_effect("synthetic result")
 
-                error = SequentialMoveOutcomeUnknown if effect_count else SequentialMoveLifecycleUnavailable
+                error = (
+                    SequentialMoveOutcomeUnknown
+                    if effect_count
+                    else SequentialMoveLifecycleUnavailable
+                )
                 with self.assertRaises(error):
                     invoke(owner, _PhaseFacts(storage, failure=failure), effect)
                 self.assertEqual(len(effects), effect_count)
-                self.assertEqual(len(harness.runtime_store.list_moves_for_run(harness.run_id)), effect_count)
+                self.assertEqual(
+                    len(harness.runtime_store.list_moves_for_run(harness.run_id)), effect_count
+                )
                 self.assertEqual(owner.freeze().outcome_unknown, bool(effect_count))
                 self.assert_released(storage, provider)
 
     def test_receipt_reader_cannot_hide_a_write_behind_savepoint_rollback(self):
-        for method, after_effect in (("require_model_inference_intent_readback", False),
-                                     ("require_model_inference_terminal_readback", True)):
-            with self.subTest(method=method), tempfile.TemporaryDirectory() as tmp, logical_owner(Path(tmp)) as values:
+        for method, after_effect in (
+            ("require_model_inference_intent_readback", False),
+            ("require_model_inference_terminal_readback", True),
+        ):
+            with (
+                self.subTest(method=method),
+                tempfile.TemporaryDirectory() as tmp,
+                logical_owner(Path(tmp)) as values,
+            ):
                 harness, owner, storage, provider, _ = values
                 facts, effects = _PhaseFacts(storage), []
                 original = getattr(facts, method)
@@ -303,8 +322,12 @@ class LogicalMoveStorageTests(unittest.TestCase):
                     original(storage_phase=storage_phase, **values)
                     session = storage_phase.session
                     session._connection.execute("SAVEPOINT receipt_probe")
-                    session.events.append(event_type="tests.receipt.write", actor_id=None,
-                                          source="tests.receipt", payload={})
+                    session.events.append(
+                        event_type="tests.receipt.write",
+                        actor_id=None,
+                        source="tests.receipt",
+                        payload={},
+                    )
                     session._connection.execute("ROLLBACK TO SAVEPOINT receipt_probe")
                     session._connection.execute("RELEASE SAVEPOINT receipt_probe")
 
@@ -312,11 +335,17 @@ class LogicalMoveStorageTests(unittest.TestCase):
                     effects.append(True)
                     return _completed_effect("synthetic result")
 
-                error = SequentialMoveOutcomeUnknown if after_effect else SequentialMoveLifecycleUnavailable
+                error = (
+                    SequentialMoveOutcomeUnknown
+                    if after_effect
+                    else SequentialMoveLifecycleUnavailable
+                )
                 with patch.object(facts, method, mutate), self.assertRaises(error):
                     invoke(owner, facts, effect)
                 self.assertEqual(len(effects), int(after_effect))
-                self.assertEqual(len(harness.runtime_store.list_moves_for_run(harness.run_id)), int(after_effect))
+                self.assertEqual(
+                    len(harness.runtime_store.list_moves_for_run(harness.run_id)), int(after_effect)
+                )
                 self.assertEqual(owner.freeze().outcome_unknown, after_effect)
                 self.assert_released(storage, provider)
 
@@ -332,7 +361,9 @@ class LogicalMoveStorageTests(unittest.TestCase):
                 original = provider.phase_session
 
                 @contextmanager
-                def fail_cleanup(original=original, closed=closed, fail_close=fail_close, **options):
+                def fail_cleanup(
+                    original=original, closed=closed, fail_close=fail_close, **options
+                ):
                     with original(**options) as phase:
                         yield phase
                     closed.append(True)

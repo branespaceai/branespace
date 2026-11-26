@@ -16,12 +16,18 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
 
 class _LinkedSubmission(AgentSessionTurnSubmissionResult):
     """Host-only queue receipt; the wire result still contains just turn and duplicate."""
+
     __slots__ = ("_claim", "_route")
 
     def __init__(self, result, claim, route):
         super().__init__(turn=result.turn, duplicate=result.duplicate)
-        object.__setattr__(self, "_claim", None if claim is None else
-                           (claim.session_id, claim.input_id, claim.revision, result.turn.turn_id))
+        object.__setattr__(
+            self,
+            "_claim",
+            None
+            if claim is None
+            else (claim.session_id, claim.input_id, claim.revision, result.turn.turn_id),
+        )
         object.__setattr__(self, "_route", route)
 
     def running_input_for(self, turn):
@@ -34,12 +40,22 @@ class _LinkedSubmission(AgentSessionTurnSubmissionResult):
 
 
 def accepted_submission(result, claim, linked, *, route=None):
-    if not (type(route) is RoutingAttempt and route.state == "submitted" and route.turn_id == result.turn.turn_id
-            and route.session_id == result.turn.session_id):
+    if not (
+        type(route) is RoutingAttempt
+        and route.state == "submitted"
+        and route.turn_id == result.turn.turn_id
+        and route.session_id == result.turn.session_id
+    ):
         route = None
-    if (claim is None or linked is None or linked.state != "running"
-            or linked.session_id != claim.session_id or linked.input_id != claim.input_id
-            or linked.turn_id != result.turn.turn_id or linked.revision != claim.revision + 1):
+    if (
+        claim is None
+        or linked is None
+        or linked.state != "running"
+        or linked.session_id != claim.session_id
+        or linked.input_id != claim.input_id
+        or linked.turn_id != result.turn.turn_id
+        or linked.revision != claim.revision + 1
+    ):
         claim = None
     return result if claim is None and route is None else _LinkedSubmission(result, claim, route)
 
@@ -69,8 +85,11 @@ class PersonalPendingInputAdmission:
 
     def require_routing(self, execution, context, *, request, idempotency_key):
         """Bind the queued command before reserving a router's disclosure."""
-        if (self.execution is not execution or self.record.session_id != request["session_id"]
-                or idempotency_key != "pending-input-" + self.record.input_id):
+        if (
+            self.execution is not execution
+            or self.record.session_id != request["session_id"]
+            or idempotency_key != "pending-input-" + self.record.input_id
+        ):
             raise PendingInputConflict("Pending routing input differs from its owner.")
         verified = self.require_presenter(context.session)
         store = context.session.personal_inputs.bound(context.principal_scope, context.scope)
@@ -79,14 +98,26 @@ class PersonalPendingInputAdmission:
             raise PendingInputConflict("Pending routing input has another command family.")
         body = dict(command["submission"])
         blocks = tuple(item["text"] for item in body.pop("goal"))
-        if (routing_request(session_id=record.session_id, text_blocks=blocks, **body) != request
-                or any(command["surface"].get(key) != verified.get(key)
-                       for key in ("authority_scope", "shell_origin"))):
+        if routing_request(
+            session_id=record.session_id, text_blocks=blocks, **body
+        ) != request or any(
+            command["surface"].get(key) != verified.get(key)
+            for key in ("authority_scope", "shell_origin")
+        ):
             raise PendingInputConflict("Pending routing input differs from captured intent.")
         return store, record
 
-    def require_submission_presenter(self, service, context, *, session_id, idempotency_key,
-                                     origin, attachments, attachment_egress_confirmed):
+    def require_submission_presenter(
+        self,
+        service,
+        context,
+        *,
+        session_id,
+        idempotency_key,
+        origin,
+        attachments,
+        attachment_egress_confirmed,
+    ):
         if (
             self.execution is not service._execution
             or self.record.session_id != session_id
@@ -100,8 +131,17 @@ class PersonalPendingInputAdmission:
         # as presenter liveness. A preliminary route observation cannot admit it.
         return self.require_presenter(context.session)
 
-    def require_submission_claim(self, context, verified, *, preset_id, preset_revision, model_id,
-                                 text_blocks, authority_scope):
+    def require_submission_claim(
+        self,
+        context,
+        verified,
+        *,
+        preset_id,
+        preset_revision,
+        model_id,
+        text_blocks,
+        authority_scope,
+    ):
         store = context.session.personal_inputs.bound(context.principal_scope, context.scope)
         record, command = _claim_command(store, self.record)
         captured = command["submission"]
@@ -122,8 +162,15 @@ class PersonalPendingInputAdmission:
 
 
 def require_function_tool_input(
-    context, *, request, roles, session_id, text_blocks, attachments,
-    attachment_egress_confirmed, idempotency_key,
+    context,
+    *,
+    request,
+    roles,
+    session_id,
+    text_blocks,
+    attachments,
+    attachment_egress_confirmed,
+    idempotency_key,
 ):
     """Bind a hosted worker's complete request to its canonical claimed input.
 
@@ -158,9 +205,13 @@ def require_function_tool_input(
         # The endpoint supplies defaults for omitted optional fields. Presenter
         # rotation changes live proof, never the captured request or recipients.
         return replace(
-            command, attachments_present=True, attachment_egress_confirmed_present=True,
-            read_requests_present=True, response_construction_present=True,
-            surface_present=True, presenter_session_id=None,
+            command,
+            attachments_present=True,
+            attachment_egress_confirmed_present=True,
+            read_requests_present=True,
+            response_construction_present=True,
+            surface_present=True,
+            presenter_session_id=None,
         )
 
     if intent(captured) != intent(request):

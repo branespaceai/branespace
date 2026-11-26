@@ -234,8 +234,9 @@ def encode_state(state, *, complete=True):
 def decode_state(rows, events, *, authorization_id):
     """Decode one bounded current fact closure; never acquire missing witnesses."""
     try:
-        return _decodes.read((authorization_id, rows, events),
-                             lambda: _decode_state(rows, events, authorization_id))
+        return _decodes.read(
+            (authorization_id, rows, events), lambda: _decode_state(rows, events, authorization_id)
+        )
     except AuthorizationCeremonyUnavailable:
         raise
     except KeyError, TypeError, ValueError, AttributeError, StopIteration:

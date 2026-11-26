@@ -270,12 +270,16 @@ class SequentialRunResponseConstructionInitialCurrentnessCustody:
         """Resolve the resource; the consumption writer owns metadata admission."""
         try:
             with plugin_runtime_callback_gate(), self._lock:
-                if (get_ident() != self._owner_thread_id or self._state != "ready"
-                        or type(challenge) is not SequentialRunResponseConstructionSupervisedChallenge
-                        or challenge.state is not SequentialRunSupervisedChallengeState.APPROVED):
+                if (
+                    get_ident() != self._owner_thread_id
+                    or self._state != "ready"
+                    or type(challenge) is not SequentialRunResponseConstructionSupervisedChallenge
+                    or challenge.state is not SequentialRunSupervisedChallengeState.APPROVED
+                ):
                     return UNAVAILABLE_RESPONSE_CONSTRUCTION_INITIAL_RUN
                 validate_sequential_run_response_construction_challenge_prepare_result(
-                    challenge, prepare_result=self._composition.prepare_result,
+                    challenge,
+                    prepare_result=self._composition.prepare_result,
                 )
                 generation = _inspect_generation(self._composition, self._mounted_loading_result)
                 if generation is not CURRENT_RESPONSE_CONSTRUCTION_INITIAL_RUN:
@@ -523,13 +527,16 @@ def _inspect_attempt(
                     return UNAVAILABLE_RESPONSE_CONSTRUCTION_INITIAL_RUN
                 storage_phase.require()
                 inputs = custody._storage_inputs(custody._composition.app_home)
-                if (storage_phase.owner.provider is not inputs["storage_provider"]
-                        or storage_phase.owner.history != inputs["expected_history"]):
+                if (
+                    storage_phase.owner.provider is not inputs["storage_provider"]
+                    or storage_phase.owner.history != inputs["expected_history"]
+                ):
                     return UNAVAILABLE_RESPONSE_CONSTRUCTION_INITIAL_RUN
                 if resolver_cursor is None:
                     return UNAVAILABLE_RESPONSE_CONSTRUCTION_INITIAL_RUN
                 changes = storage_phase.session.preparation_changes.read(
-                    cursor=resolver_cursor, scope=storage_phase.scope,
+                    cursor=resolver_cursor,
+                    scope=storage_phase.scope,
                 )
                 # Full namespace resolution happened outside this writer. A
                 # publication during that callback must not escape its fence.
@@ -539,7 +546,9 @@ def _inspect_attempt(
                     return _drift(
                         SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.GENERATION_CHANGED
                     )
-                computer_plugin = custody._composition.binding.computer_binding["provider_plugin_id"]
+                computer_plugin = custody._composition.binding.computer_binding[
+                    "provider_plugin_id"
+                ]
                 if changes.affects((("plugin", computer_plugin),)):
                     return _drift(
                         SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.COMPUTER_BINDING_CHANGED
@@ -578,7 +587,8 @@ def _inspect_composition(
 
     def inspect_live(storage_phase) -> SequentialRunResponseConstructionInitialCurrentnessResult:
         storage_inputs = {
-            "storage_session": storage_phase.session, "transaction_scope": storage_phase.scope,
+            "storage_session": storage_phase.session,
+            "transaction_scope": storage_phase.scope,
         }
         generation = _inspect_generation(composition, custody._mounted_loading_result)
         if generation is not CURRENT_RESPONSE_CONSTRUCTION_INITIAL_RUN:
@@ -644,11 +654,18 @@ def _inspect_composition(
                 if classified is not CURRENT_RESPONSE_CONSTRUCTION_INITIAL_RUN:
                     return classified
                 inputs = custody._storage_inputs(composition.app_home)
-                owner = owned.enter_context(closing(RunStorage(
-                    inputs["storage_provider"], inputs["expected_history"],
-                )))
+                owner = owned.enter_context(
+                    closing(
+                        RunStorage(
+                            inputs["storage_provider"],
+                            inputs["expected_history"],
+                        )
+                    )
+                )
                 storage_phase = owned.enter_context(owner.read("response_construction.preparation"))
-            result = composition.runtime_scope._run_while_active(lambda: inspect_live(storage_phase))
+            result = composition.runtime_scope._run_while_active(
+                lambda: inspect_live(storage_phase)
+            )
     except PluginRuntimeOperationScopeUnavailable:
         return _drift(
             SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.GENERATION_CHANGED
@@ -664,8 +681,10 @@ def _inspect_composition(
 
 def _inspect_resource_preparation(composition):
     resource = composition.computer_currentness.inspect_initial_computer_currentness(
-        binding=composition.binding, authority_scope=composition.authority_scope,
-        run_policy=composition.computer_policy, run_limits=composition.computer_limits,
+        binding=composition.binding,
+        authority_scope=composition.authority_scope,
+        run_policy=composition.computer_policy,
+        run_limits=composition.computer_limits,
         host_generation_id=composition.binding.payload["host_generation_id"],
     )
     return _classify_external(

@@ -88,10 +88,7 @@ class ProjectionOperationRecord:
             terminal != (self.response_utf8 is not None)
             or recovery != (self.recovery_request_digest is not None)
             or (not recovery and self.execute_request_digest is None)
-            or (
-                self.state is ProjectionOperationState.RESERVED
-                and self.embedding_was_dispatched
-            )
+            or (self.state is ProjectionOperationState.RESERVED and self.embedding_was_dispatched)
             or (
                 self.state is ProjectionOperationState.EMBEDDING_DISPATCHED
                 and not self.embedding_was_dispatched

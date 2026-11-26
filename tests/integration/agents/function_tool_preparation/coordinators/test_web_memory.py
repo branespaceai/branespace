@@ -99,10 +99,14 @@ class FunctionToolWebMemoryHttpTests(unittest.TestCase):
         sessions = self.http.f.f.sessions
         overlapped = []
         with ThreadPoolExecutor(max_workers=1) as peer:
+
             def create_conversation():
-                created = peer.submit(sessions.create_session, command_origin="local.http",
-                                      authority_scope=self.http.surface["authority_scope"],
-                                      idempotency_key=str(uuid4())).result(timeout=10)
+                created = peer.submit(
+                    sessions.create_session,
+                    command_origin="local.http",
+                    authority_scope=self.http.surface["authority_scope"],
+                    idempotency_key=str(uuid4()),
+                ).result(timeout=10)
                 return created.session.session_id
 
             def prepare_with_commits(**options):
@@ -120,12 +124,16 @@ class FunctionToolWebMemoryHttpTests(unittest.TestCase):
                 with patch.object(observations, "admission", overlap):
                     return prepare(**options)
 
-            with patch.object(function_tool_preparation, "_prepare_sequential_bound_memory", prepare_with_commits):
+            with patch.object(
+                function_tool_preparation, "_prepare_sequential_bound_memory", prepare_with_commits
+            ):
                 self.http.exercise_hosted_tool_worker(retire=False)
 
         self.assertEqual(len(set(overlapped)), 2)
-        self.assertEqual(self.http.f.f.f.memory_log.read_text().splitlines(),
-                         ["recall provider call sentinel", "observe provider call sentinel"])
+        self.assertEqual(
+            self.http.f.f.f.memory_log.read_text().splitlines(),
+            ["recall provider call sentinel", "observe provider call sentinel"],
+        )
 
     def test_closed_approval_channels_remain_readable_during_post_response_memory(self):
         entered, release = Event(), Event()

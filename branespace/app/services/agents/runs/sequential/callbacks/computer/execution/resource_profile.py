@@ -716,11 +716,25 @@ def sequential_run_computer_resource_matches_profile(
 # Exact host methods used by closed preparation reads, including inherited
 # custody validators. These pins describe code, never retained authority.
 _PREPARATION_DISPATCH = tuple(
-    (kind, tuple((name, value) for name, value in vars(kind).items()
-                 if isinstance(value, (FunctionType, staticmethod, classmethod, property)))
-     + (tuple((name, getattr_static(kind, name)) for name in (
-         "_require_live_preparation_locked", "_require_current_challenge_runtime_identity_locked",
-     )) if kind is MountedComputerResourceCatalog else ()))
+    (
+        kind,
+        tuple(
+            (name, value)
+            for name, value in vars(kind).items()
+            if isinstance(value, (FunctionType, staticmethod, classmethod, property))
+        )
+        + (
+            tuple(
+                (name, getattr_static(kind, name))
+                for name in (
+                    "_require_live_preparation_locked",
+                    "_require_current_challenge_runtime_identity_locked",
+                )
+            )
+            if kind is MountedComputerResourceCatalog
+            else ()
+        ),
+    )
     for kind in (SequentialRunComputerResourcePreparation, MountedComputerResourceCatalog)
 )
 

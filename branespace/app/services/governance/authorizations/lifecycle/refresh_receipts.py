@@ -27,9 +27,12 @@ def _adopt(attempt, request, result):
             attempt._operation, attempt._invocation = value.operation, value.invocation
             attempt._metadata, attempt._approval = value.metadata, value.approval
             attempt._ceremony_operation, attempt._ceremony_effect = (
-                value.ceremony_operation, value.ceremony_effect,
+                value.ceremony_operation,
+                value.ceremony_effect,
             )
-            attempt._effect = next(e for e in result.value.effects if e.record == attempt._invocation)
+            attempt._effect = next(
+                e for e in result.value.effects if e.record == attempt._invocation
+            )
     elif type(request) in (DispatchRefresh, TraceRefresh):
         attempt._effect = result.value
     elif type(request) is PublishRefreshCandidate:
@@ -73,7 +76,8 @@ def execute_transition(attempt, request):
         with attempt._closed_sources() if live else nullcontext():
             attempt._owner.require_current()
             result = attempt._closed_owner(readonly=False).execute_oauth_refresh_transition(
-                request, environment=attempt._environment,
+                request,
+                environment=attempt._environment,
             )
             _acknowledge(attempt, request, result)
             _adopt(attempt, request, result)

@@ -224,12 +224,19 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
         )
 
         inspection = Mock(
-            started=True, lifecycle_error=None, activation_error=None,
-            source_error_count=0, source_conflict_count=0,
-            activated_plugin_count=0, activated_plugin_omitted_count=0,
-            activated_plugins=(), plugin_results=(),
+            started=True,
+            lifecycle_error=None,
+            activation_error=None,
+            source_error_count=0,
+            source_conflict_count=0,
+            activated_plugin_count=0,
+            activated_plugin_omitted_count=0,
+            activated_plugins=(),
+            plugin_results=(),
         )
-        services = lifecycle_http_services(command=RecordingLifecycleCommand(), requester=lambda: True)
+        services = lifecycle_http_services(
+            command=RecordingLifecycleCommand(), requester=lambda: True
+        )
         reader = Mock()
         reader.inspect_runtime.return_value = inspection
         services = replace(services, plugin_runtime_inspection_reader=reader)
@@ -237,7 +244,10 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
         for field, value in (
             ("activated_plugin_omitted_count", 1),
             ("activated_plugin_count", 1),
-            ("activated_plugins", (ActivatedPluginRuntimeIdentityProjection(PLUGIN_ID, "digest", None),)),
+            (
+                "activated_plugins",
+                (ActivatedPluginRuntimeIdentityProjection(PLUGIN_ID, "digest", None),),
+            ),
             ("plugin_results", (Mock(plugin_id=PLUGIN_ID, state="loaded"),)),
             ("source_error_count", 1),
             ("started", False),
@@ -262,12 +272,23 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
             peer.parent.mkdir()
             peer.write_bytes(manifest.read_bytes().replace(PLUGIN_ID.encode(), peer_id.encode()))
             with TestClient(real_route_app(app_home=home, source_root=sources)) as client:
-                peer_entry = next(entry for entry in client.get("/api/v1/plugins").json()["entries"]
-                                  if entry["plugin_id"] == peer_id)
-                self.assertEqual(client.post(f"/api/v1/plugins/{peer_id}/install",
-                    headers=AUTHORIZATION, json=identity_body(peer_entry)).status_code, 200)
+                peer_entry = next(
+                    entry
+                    for entry in client.get("/api/v1/plugins").json()["entries"]
+                    if entry["plugin_id"] == peer_id
+                )
+                self.assertEqual(
+                    client.post(
+                        f"/api/v1/plugins/{peer_id}/install",
+                        headers=AUTHORIZATION,
+                        json=identity_body(peer_entry),
+                    ).status_code,
+                    200,
+                )
                 for phase in ("install", "enable", "activate"):
-                    self.assertEqual(post_transition(client, phase, current(client)).status_code, 200)
+                    self.assertEqual(
+                        post_transition(client, phase, current(client)).status_code, 200
+                    )
                 target = current(client)
                 url = f"/api/v1/plugins/{PLUGIN_ID}/uninstall"
                 self.assertEqual(client.post(url, json=identity_body(target)).status_code, 401)
@@ -277,21 +298,32 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
                 self.assertEqual(post_transition(client, "uninstall", target).status_code, 409)
             with TestClient(real_route_app(app_home=home, source_root=sources)) as client:
                 entries = client.get("/api/v1/plugins").json()["entries"]
-                self.assertTrue(next(row for row in entries if row["plugin_id"] == peer_id)["installed"])
+                self.assertTrue(
+                    next(row for row in entries if row["plugin_id"] == peer_id)["installed"]
+                )
                 self.assertFalse(current(client)["installed"])
                 self.assertTrue(current(client)["source_discovered"])
                 for phase in ("install", "enable"):
-                    self.assertEqual(post_transition(client, phase, current(client)).status_code, 200)
+                    self.assertEqual(
+                        post_transition(client, phase, current(client)).status_code, 200
+                    )
                 self.assertFalse(current(client)["activated"])
                 self.assertFalse(current(client)["installed_release_activated"])
-                self.assertTrue(post_transition(client, "activate", current(client)).json()["activated"])
+                self.assertTrue(
+                    post_transition(client, "activate", current(client)).json()["activated"]
+                )
                 manifest.unlink()  # Removing a source does not remove its installed row.
-                self.assertEqual(post_transition(client, "uninstall", current(client)).status_code, 200)
+                self.assertEqual(
+                    post_transition(client, "uninstall", current(client)).status_code, 200
+                )
                 after = client.get("/api/v1/plugins").json()["entries"]
                 self.assertNotIn(PLUGIN_ID, [row["plugin_id"] for row in after])
             with closing(connect_database(database_path(home))) as db:
-                history = [event.event_type for event in SQLiteEventStore(db).list_events()
-                           if event.payload.get("plugin_id") == PLUGIN_ID]
+                history = [
+                    event.event_type
+                    for event in SQLiteEventStore(db).list_events()
+                    if event.payload.get("plugin_id") == PLUGIN_ID
+                ]
             self.assertEqual(history.count("kernel.plugin.uninstalled"), 2)
             self.assertEqual(history.count("kernel.plugin.activation.succeeded"), 2)
             self.assertEqual(history[-2:], ["kernel.plugin.disabled", "kernel.plugin.uninstalled"])

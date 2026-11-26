@@ -169,7 +169,8 @@ class PostgreSQLDirectIntakeGuard:
             lambda sql, params: self._connection.execute(sql, params).fetchall(),
             conversation_id,
             dialect="postgresql",
-            claims=claims, command=command,
+            claims=claims,
+            command=command,
         )
         events = [_event(row) for row in raw_events]
         for row in rows[0]:

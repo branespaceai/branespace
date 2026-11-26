@@ -87,8 +87,10 @@ class UnifiedImageProposalTests(unittest.TestCase):
             patch.object(worker, "WORKER_SOURCE", WORKER),
         ):
             setup_context_worker(
-                fixture, lambda case: case.setUp(public_submission=True),
-                expand_tool_result=False, context_limit=65_536,
+                fixture,
+                lambda case: case.setUp(public_submission=True),
+                expand_tool_result=False,
+                context_limit=65_536,
             )
         responses = [
             {

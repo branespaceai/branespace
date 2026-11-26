@@ -131,7 +131,8 @@ def record_model_embedding_started_event(
     app_home: Path,
     context: ModelEmbeddingInvocationEventContext,
     runtime_snapshot: PluginRuntimeLoadingResult,
-    storage_session=None, transaction_scope=None,
+    storage_session=None,
+    transaction_scope=None,
 ) -> Event:
     multimodal = context.contract_id == "model.embed.multimodal.v1"
     payload = _multimodal_payload(context) if multimodal else _started_payload(context)
@@ -146,7 +147,8 @@ def record_model_embedding_started_event(
         payload=payload,
         readback_error="model-embedding started fact readback is uncertain.",
         runtime_snapshot=runtime_snapshot,
-        storage_session=storage_session, transaction_scope=transaction_scope,
+        storage_session=storage_session,
+        transaction_scope=transaction_scope,
     )
 
 
@@ -160,7 +162,8 @@ def record_model_embedding_terminal_event(
     provider_error_reason: str | None,
     response_error: str | None,
     runtime_snapshot: PluginRuntimeLoadingResult,
-    storage_session=None, transaction_scope=None,
+    storage_session=None,
+    transaction_scope=None,
 ) -> Event:
     multimodal = context.contract_id == "model.embed.multimodal.v1"
     payload_factory = _multimodal_payload if multimodal else _terminal_payload
@@ -183,7 +186,8 @@ def record_model_embedding_terminal_event(
         payload=payload,
         readback_error="model-embedding terminal fact readback is uncertain.",
         runtime_snapshot=runtime_snapshot,
-        storage_session=storage_session, transaction_scope=transaction_scope,
+        storage_session=storage_session,
+        transaction_scope=transaction_scope,
     )
 
 
@@ -195,10 +199,13 @@ def _append_and_confirm_event(
     payload,
     readback_error: str,
     runtime_snapshot: PluginRuntimeLoadingResult,
-    storage_session=None, transaction_scope=None,
+    storage_session=None,
+    transaction_scope=None,
 ) -> Event:
     provider, history = embedding_storage_binding(app_home, runtime_snapshot)
-    command = CanonicalEventAppend(history, event_type, actor_id, MODEL_EMBEDDING_EVENT_SOURCE, payload)
+    command = CanonicalEventAppend(
+        history, event_type, actor_id, MODEL_EMBEDDING_EVENT_SOURCE, payload
+    )
     try:
         if storage_session is None:
             if transaction_scope is not None:
@@ -208,13 +215,21 @@ def _append_and_confirm_event(
             storage_session.require_observed_history(history)
             storage_session.require_participants(transaction_scope)
             event = storage_session.events.append_in_current_transaction(
-                scope=transaction_scope, event_type=command.event_type,
-                actor_id=command.actor_id, source=command.source, payload=command.payload,
+                scope=transaction_scope,
+                event_type=command.event_type,
+                actor_id=command.actor_id,
+                source=command.source,
+                payload=command.payload,
             )
         if type(event) is not Event or (
-            event.event_type, event.actor_id, event.source, event.payload
+            event.event_type,
+            event.actor_id,
+            event.source,
+            event.payload,
         ) != (command.event_type, command.actor_id, command.source, command.payload):
-            raise TransactionOutcomeUnknownError("Embedding event command returned no exact result.")
+            raise TransactionOutcomeUnknownError(
+                "Embedding event command returned no exact result."
+            )
         return event
     except TransactionOutcomeUnknownError as error:
         raise TransactionOutcomeUnknownError(readback_error) from error

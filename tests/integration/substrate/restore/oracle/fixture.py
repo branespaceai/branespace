@@ -54,7 +54,9 @@ class OracleRestoreFixture(unittest.TestCase):
             self.runtime, expected_revision=selected.expected_revision, expected_history=history
         )
         self.addCleanup(owner.close)
-        return replace(selected, destination=self.runtime, expected_history=history, connection_owner=owner)
+        return replace(
+            selected, destination=self.runtime, expected_history=history, connection_owner=owner
+        )
 
     def configuration_provider(self, history=None):
         from branespace.data_layer.oracle.extensions.composition import (

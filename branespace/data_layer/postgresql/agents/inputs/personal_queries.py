@@ -38,7 +38,8 @@ def _candidate_inputs(connection, *, session_id=None, active=True, work_only=Fal
             arguments.append(session_id)
     else:
         query = "WITH candidates AS (" + " UNION ALL ".join(
-            "SELECT %s AS input_id" for _ in input_ids)
+            "SELECT %s AS input_id" for _ in input_ids
+        )
         arguments = list(input_ids)
     query += (
         ") SELECT c.input_id AS candidate_id, p.latest_event_id AS projected_event_id, "
@@ -55,8 +56,11 @@ def _candidate_inputs(connection, *, session_id=None, active=True, work_only=Fal
             first = next(grouped)
             if (
                 active
-                and (first["projected_state"] in {"completed", "removed"}
-                     or work_only and first["projected_state"] == "held")
+                and (
+                    first["projected_state"] in {"completed", "removed"}
+                    or work_only
+                    and first["projected_state"] == "held"
+                )
                 and first["source"] == INPUT_SOURCE
                 and first["actor_id"] == "local.node.operator"
             ):

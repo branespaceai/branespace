@@ -32,11 +32,14 @@ class CurrentMetadataReadTests(unittest.TestCase):
             self.fail("A failed selected read must not reopen without its pin.")
 
         for coordinate in ("expected_identity", "expected_revision", "expected_history"):
-            provider = SimpleNamespace(**{coordinate: object()}, phase_session=failed_phase,
-                                       session=forbidden_session)
-            with self.subTest(coordinate=coordinate), self.assertRaisesRegex(
-                RuntimeError, "selection_changed"
-            ), connection_read_session(provider):
+            provider = SimpleNamespace(
+                **{coordinate: object()}, phase_session=failed_phase, session=forbidden_session
+            )
+            with (
+                self.subTest(coordinate=coordinate),
+                self.assertRaisesRegex(RuntimeError, "selection_changed"),
+                connection_read_session(provider),
+            ):
                 self.fail("Changed selection released metadata.")
         self.assertEqual(len(calls), 3)
         self.assertTrue(all(call["readonly"] for call in calls))
@@ -62,8 +65,9 @@ class CurrentMetadataReadTests(unittest.TestCase):
             self.assertTrue(options["readonly"])
             yield SimpleNamespace(admitted_read=admitted_read)
 
-        with connection_read_session(SimpleNamespace(phase_session=phase),
-                                     expected_history=history) as actual:
+        with connection_read_session(
+            SimpleNamespace(phase_session=phase), expected_history=history
+        ) as actual:
             self.assertIs(actual, storage)
             self.assertEqual(calls, ["admitted"])
         self.assertEqual(calls, ["admitted", "confirmed"])
@@ -522,7 +526,9 @@ class ProfileMetadataSnapshotTests(unittest.TestCase):
     def test_scalar_fast_path_preserves_retention_and_all_capture_budgets(self):
         def bounded_encoder():
             # Retained capture supplies limits; uncached witnesses use the same encoder.
-            return subject._Encoder(limits=(subject._MAX_NODES, subject._MAX_BYTES, subject._MAX_DEPTH))
+            return subject._Encoder(
+                limits=(subject._MAX_NODES, subject._MAX_BYTES, subject._MAX_DEPTH)
+            )
 
         self.assertEqual(bounded_encoder().encode(None, retain=True), ("scalar", type(None), None))
         for value in (0, True, 1.25, "value", b"value"):
@@ -596,6 +602,7 @@ class ProfileMetadataSnapshotTests(unittest.TestCase):
         original = (shared, shared)
         encoder = subject._Encoder()
         tree = encoder.encode(original)
+
         def equal_copy():
             return {"unicode": ["é😀", False, 7]}
 
@@ -632,9 +639,12 @@ class ProfileMetadataSnapshotTests(unittest.TestCase):
                     self.assertEqual(matched, expected)
         distinct = subject._Encoder()
         distinct_tree = distinct.encode((equal_copy(), equal_copy()))
-        self.assertTrue(subject._Matcher((), distinct.table, limits=(1000, 1000, 64)).matches(
-            distinct_tree, original,
-        ))
+        self.assertTrue(
+            subject._Matcher((), distinct.table, limits=(1000, 1000, 64)).matches(
+                distinct_tree,
+                original,
+            )
+        )
 
     def test_direct_comparison_rejects_foreign_backing_without_callbacks(self):
         class ForeignDict(dict):

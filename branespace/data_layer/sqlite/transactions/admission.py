@@ -28,8 +28,14 @@ class SQLiteWriteAdmissionBusy(RuntimeError):
 def unchanged_contention(connection, error, initial_changes):
     code = getattr(error, "sqlite_errorcode", None)
     return (
-        (type(error) is SQLiteWriterAdmissionTimeout
-         or (type(error) is sqlite3.OperationalError and type(code) is int and code in _CONTENTION_CODES))
+        (
+            type(error) is SQLiteWriterAdmissionTimeout
+            or (
+                type(error) is sqlite3.OperationalError
+                and type(code) is int
+                and code in _CONTENTION_CODES
+            )
+        )
         and not connection.in_transaction
         and connection.total_changes == initial_changes
     )

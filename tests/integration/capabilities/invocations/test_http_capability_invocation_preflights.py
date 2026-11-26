@@ -81,7 +81,9 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
             result = AppCapabilityInvocationPreflightReader(
                 app_home=app_home,
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                storage_provider=self.enterContext(select_core_storage(app_home)).conversation_storage(),
+                storage_provider=self.enterContext(
+                    select_core_storage(app_home)
+                ).conversation_storage(),
             ).inspect_preflight(
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,

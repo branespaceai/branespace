@@ -55,19 +55,23 @@ class PromptStageTimerTests(unittest.TestCase):
         timer.watch(Cursor.execute, kind="native_statement", label="execute")
         timer.watch(witness, kind="storage_check", label="native_witness")
         timer.watch(visit.__wrapped__, kind="storage_visit", label="native_read_visit")
-        timer.storage_check_reasons(((visit.__wrapped__, "entry"),
-                                     (write, "write"), (callback, "callback")))
+        timer.storage_check_reasons(
+            ((visit.__wrapped__, "entry"), (write, "write"), (callback, "callback"))
+        )
         with timer, visit():
             callback()
             write()
         result = timer.snapshot(include_timeline=True)
-        visit_row, = result["timeline"]["storage_visits_ns"]
-        self.assertEqual((visit_row[0], visit_row[1], visit_row[3], visit_row[4]),
-                         (0, 4_000_000, "native_read_visit", False))
+        (visit_row,) = result["timeline"]["storage_visits_ns"]
+        self.assertEqual(
+            (visit_row[0], visit_row[1], visit_row[3], visit_row[4]),
+            (0, 4_000_000, "native_read_visit", False),
+        )
         checks = result["timeline"]["storage_check_executions_ns"]
         self.assertEqual(len(checks), len(result["timeline"]["executions_ns"]))
-        self.assertEqual([row[4] for row in checks],
-                         [("entry",), ("callback",), ("write",), ("end",)])
+        self.assertEqual(
+            [row[4] for row in checks], [("entry",), ("callback",), ("write",), ("end",)]
+        )
         self.assertNotIn("private", json.dumps(result))
 
     def test_failed_visit_is_not_counted_as_success_and_partial_visit_is_rejected(self):
@@ -79,7 +83,7 @@ class PromptStageTimerTests(unittest.TestCase):
         timer.watch(visit.__wrapped__, kind="storage_visit", label="native_read_visit")
         with timer, self.assertRaises(ValueError), visit():
             raise ValueError("private failure")
-        row, = timer.snapshot(include_timeline=True)["timeline"]["storage_visits_ns"]
+        (row,) = timer.snapshot(include_timeline=True)["timeline"]["storage_visits_ns"]
         self.assertTrue(row[4])
         pending = visit()
         timer = StageTimer()
@@ -102,9 +106,14 @@ class PromptStageTimerTests(unittest.TestCase):
         def physical_audit():
             Cursor().execute("BEGIN SELECT complete INTO :private FROM core_schema_current; END;")
 
-        timer = StageTimer(statement_check_classifier=_statement_checks,
-                           statement_check_labels=("native_structure", "native_session_custody",
-                                                   "native_schema_currentness"))
+        timer = StageTimer(
+            statement_check_classifier=_statement_checks,
+            statement_check_labels=(
+                "native_structure",
+                "native_session_custody",
+                "native_schema_currentness",
+            ),
+        )
         timer.watch(Cursor.execute, kind="native_statement", label="execute")
         timer.watch(eligibility, kind="storage_check", label="native_structure")
         timer.watch(physical_audit, kind="storage_check", label="native_structure")
@@ -140,7 +149,9 @@ class PromptStageTimerTests(unittest.TestCase):
         timer.watch(Cursor.execute, kind="native_statement", label="execute")
         timer.watch(send, kind="send", label="model_request")
         timer.model_ports((12345,))
-        connection = SimpleNamespace(host="localhost", port=12345, _buffer=[b"POST /tools HTTP/1.1"])
+        connection = SimpleNamespace(
+            host="localhost", port=12345, _buffer=[b"POST /tools HTTP/1.1"]
+        )
         with timer:
             send(connection)
             timer.mark("approval_requested")
@@ -152,7 +163,7 @@ class PromptStageTimerTests(unittest.TestCase):
             timer.mark("approval_submitted")
             send(connection)
             timer.mark("final_answer")
-        wait, = timer.approval_waits()
+        (wait,) = timer.approval_waits()
         self.assertEqual(wait["waiting_thread_executions"], 1)
         self.assertEqual(sum(wait["executions_by_thread"].values()), 2)
         events = timer.tool_cycles([])
@@ -172,30 +183,38 @@ class PromptStageTimerTests(unittest.TestCase):
             now[0] = 15_000_000
             timer.mark("provider_request_sent")
         windows = timer.windows([])
-        self.assertEqual(windows[0]["stage"], "send_preparation_started_to_send_preparation_completed")
+        self.assertEqual(
+            windows[0]["stage"], "send_preparation_started_to_send_preparation_completed"
+        )
         self.assertEqual(windows[0]["wall_ms"], 10)
         self.assertEqual(sum(row["wall_ms"] for row in windows), 15)
 
     def test_parallel_cpu_cannot_erase_another_threads_wait(self):
         from tests.support.agents.performance.timer import _cpu_duration
 
-        rows = [(1, 0, 8, "stage", "stage", ("stage",), 0, 10),
-                (2, 0, 5, "stage", "stage", ("stage",), 0, 10)]
+        rows = [
+            (1, 0, 8, "stage", "stage", ("stage",), 0, 10),
+            (2, 0, 5, "stage", "stage", ("stage",), 0, 10),
+        ]
         self.assertEqual(_cpu_duration(rows), 13)
         self.assertEqual(_cpu_duration(rows, wall=True), 20)
         self.assertEqual(_cpu_duration(rows, wall=True) - _cpu_duration(rows), 7)
 
     def test_waiting_is_not_reported_as_python_computing(self):
         wall, cpu = [0], [0]
+
         def decode():
             wall[0] += 2_000_000
             cpu[0] += 2_000_000
+
         def stage():
             wall[0] += 21_000_000
             cpu[0] += 1_000_000
             decode()
-        timer = StageTimer(clock=lambda: wall[0], thread_clock=lambda: cpu[0],
-                           process_clock=lambda: cpu[0])
+
+        timer = StageTimer(
+            clock=lambda: wall[0], thread_clock=lambda: cpu[0], process_clock=lambda: cpu[0]
+        )
         timer.watch(stage, kind="stage", label="preparation")
         timer.watch(decode, kind="decode", label="json_decode")
         with timer:
@@ -439,19 +458,33 @@ class SendPreparationTests(unittest.TestCase):
 
         from tests.support.agents.performance.preparation import prepare_send
 
-        profile = dict(preset_id="fixture", revision="revision", status="active",
-                       function_tool_binding_set_digest="digest", function_tool_bindings=[
-                           dict(source_id="source", connection_id="connection", source_class="remote_mcp"),
-                       ])
+        profile = dict(
+            preset_id="fixture",
+            revision="revision",
+            status="active",
+            function_tool_binding_set_digest="digest",
+            function_tool_bindings=[
+                dict(source_id="source", connection_id="connection", source_class="remote_mcp"),
+            ],
+        )
         calls = []
 
         def get(path, **kwargs):
             self.assertNotIn("idempotency-key", {key.lower() for key in kwargs["headers"]})
             calls.append(("get", path))
-            body = (dict(operation=latest) if path.endswith("catalog-operations") else
-                    dict(authority_requirement_id="review", selection_revision=1,
-                         grant_revision=2, grant_status="active", expires_in_seconds=60)
-                    if path.endswith("catalog-authority") else profile)
+            body = (
+                dict(operation=latest)
+                if path.endswith("catalog-operations")
+                else dict(
+                    authority_requirement_id="review",
+                    selection_revision=1,
+                    grant_revision=2,
+                    grant_status="active",
+                    expires_in_seconds=60,
+                )
+                if path.endswith("catalog-authority")
+                else profile
+            )
             return SimpleNamespace(status_code=200, json=lambda: body)
 
         def post(path, **kwargs):
@@ -462,40 +495,70 @@ class SendPreparationTests(unittest.TestCase):
 
         client = Mock(get=get, post=post)
         metadata = dict(scenarios=dict(tool_preset_id="fixture", tool_revision="revision"))
-        return lambda: prepare_send(SimpleNamespace(client=client), metadata,
-                                    scenario="fixed_tools",
-                                    headers={"Idempotency-Key": "queued-turn-key"}), calls
+        return lambda: prepare_send(
+            SimpleNamespace(client=client),
+            metadata,
+            scenario="fixed_tools",
+            headers={"Idempotency-Key": "queued-turn-key"},
+        ), calls
 
     def test_fresh_catalog_uses_the_shell_profile_latest_profile_sequence(self):
         from time import time_ns
 
-        run, calls = self.run_preparation(latest=dict(
-            status="observed", dispatch_status="started", catalog_available=False,
-            expires_at_epoch_ms=time_ns() // 1_000_000 + 120_000,
-        ))
+        run, calls = self.run_preparation(
+            latest=dict(
+                status="observed",
+                dispatch_status="started",
+                catalog_available=False,
+                expires_at_epoch_ms=time_ns() // 1_000_000 + 120_000,
+            )
+        )
         run()
-        self.assertEqual([(method, path.rsplit("/", 1)[-1]) for method, path in calls],
-                         [("get", "fixture"), ("get", "catalog-operations"), ("get", "fixture")])
+        self.assertEqual(
+            [(method, path.rsplit("/", 1)[-1]) for method, path in calls],
+            [("get", "fixture"), ("get", "catalog-operations"), ("get", "fixture")],
+        )
 
     def test_expired_catalog_refreshes_existing_authority_once_before_submission(self):
         from time import time_ns
 
-        run, calls = self.run_preparation(latest=dict(
-            status="observed", dispatch_status="started", catalog_available=True,
-            diagnostic_code=None, expires_at_epoch_ms=1,
-        ), response=dict(status="observed", dispatch_status="started", catalog_available=True,
-                         expires_at_epoch_ms=time_ns() // 1_000_000 + 120_000))
+        run, calls = self.run_preparation(
+            latest=dict(
+                status="observed",
+                dispatch_status="started",
+                catalog_available=True,
+                diagnostic_code=None,
+                expires_at_epoch_ms=1,
+            ),
+            response=dict(
+                status="observed",
+                dispatch_status="started",
+                catalog_available=True,
+                expires_at_epoch_ms=time_ns() // 1_000_000 + 120_000,
+            ),
+        )
         run()
-        self.assertEqual([(method, path.rsplit("/", 1)[-1]) for method, path in calls],
-                         [("get", "fixture"), ("get", "catalog-operations"),
-                          ("get", "catalog-authority"), ("get", "fixture"),
-                          ("post", "catalog-operations"), ("get", "fixture")])
+        self.assertEqual(
+            [(method, path.rsplit("/", 1)[-1]) for method, path in calls],
+            [
+                ("get", "fixture"),
+                ("get", "catalog-operations"),
+                ("get", "catalog-authority"),
+                ("get", "fixture"),
+                ("post", "catalog-operations"),
+                ("get", "fixture"),
+            ],
+        )
 
     def test_uncertain_catalog_preparation_cannot_issue_or_retry_a_refresh(self):
-        run, calls = self.run_preparation(latest=dict(
-            status="dispatch_started", dispatch_status="unknown", catalog_available=False,
-            expires_at_epoch_ms=None,
-        ))
+        run, calls = self.run_preparation(
+            latest=dict(
+                status="dispatch_started",
+                dispatch_status="unknown",
+                catalog_available=False,
+                expires_at_epoch_ms=None,
+            )
+        )
         with self.assertRaises(RuntimeError):
             run()
         self.assertEqual(len(calls), 2)
@@ -516,8 +579,12 @@ class PromptBudgetTests(unittest.TestCase):
     def test_engine_ratio_uses_warm_pair_and_reports_cold_ratio(self):
         from tests.support.agents.performance.oracle_homes import compare_pair
 
-        sqlite = [self.sample(send_ms=2) | {"second_prompt": self.sample(send_ms=1)} for _ in range(3)]
-        oracle = [self.sample(send_ms=20) | {"second_prompt": self.sample(send_ms=1.5)} for _ in range(3)]
+        sqlite = [
+            self.sample(send_ms=2) | {"second_prompt": self.sample(send_ms=1)} for _ in range(3)
+        ]
+        oracle = [
+            self.sample(send_ms=20) | {"second_prompt": self.sample(send_ms=1.5)} for _ in range(3)
+        ]
         result = compare_pair(oracle, sqlite)
         self.assertEqual(result["cold_ratio"], 10)
         self.assertEqual(result["warm_ratio"], 1.5)
@@ -687,10 +754,14 @@ class CompleteMatrixBudgetTests(unittest.TestCase):
             ):
                 self.assertLessEqual(SCENARIOS[scenario][name] / previous, ratio)
         # The later staged instruction explicitly replaces time limits only.
-        self.assertEqual({key: row["local_send_ms"] for key, row in SCENARIOS.items()},
-            dict(fixed_basic=1000, routed_plain=1500, fixed_tools=2000, routed_mcp=2500))
-        self.assertEqual(SHORT_SEND_MS,
-            dict(fixed_basic=600, routed_plain=900, fixed_tools=1500, routed_mcp=2000))
+        self.assertEqual(
+            {key: row["local_send_ms"] for key, row in SCENARIOS.items()},
+            dict(fixed_basic=1000, routed_plain=1500, fixed_tools=2000, routed_mcp=2500),
+        )
+        self.assertEqual(
+            SHORT_SEND_MS,
+            dict(fixed_basic=600, routed_plain=900, fixed_tools=1500, routed_mcp=2000),
+        )
 
 
 def _boundary_visit():
@@ -704,8 +775,8 @@ def _boundary_operation():
 class PromptStageTimerBoundaryTests(unittest.TestCase):
     def start(self, module=current):
         timer = module.StageTimer()
-        timer.watch(_boundary_visit, kind='storage_visit', label='native_read_visit')
-        timer.watch(_boundary_operation, kind='decode', label='decode')
+        timer.watch(_boundary_visit, kind="storage_visit", label="native_read_visit")
+        timer.watch(_boundary_operation, kind="decode", label="decode")
         timer.__enter__()
         self.addCleanup(self.cleanup, timer)
         return timer
@@ -716,73 +787,81 @@ class PromptStageTimerBoundaryTests(unittest.TestCase):
             with suppress(RuntimeError):
                 timer.__exit__(None, None, None)
 
-
     def test_finish_waits_for_storage_only_visit_and_counts_it_once(self):
         timer = self.start()
         pending = _boundary_visit()
         next(pending)
         self.assertFalse(timer._active)
+
         def finish(_delay):
             with self.assertRaises(StopIteration):
                 next(pending)
-        with patch.object(current, 'sleep', side_effect=finish) as sleeping:
+
+        with patch.object(current, "sleep", side_effect=finish) as sleeping:
             timer.finish_when_idle()
         timer.__exit__(None, None, None)
         self.assertEqual(sleeping.call_args.args, (0.005,))
         self.assertEqual(sleeping.call_count, 1)
         self.assertEqual(len(timer._storage_visit_receipts), 1)
         self.assertFalse(timer._storage_visits)
-        self.assertTrue(timer.snapshot()['timer_scope_complete'])
+        self.assertTrue(timer.snapshot()["timer_scope_complete"])
 
     def test_post_cut_operation_before_monitor_release_is_not_half_recorded(self):
         timer = self.start()
         _boundary_operation()
         original_free = sys.monitoring.free_tool_id
         called, failures = [], []
+
         def free(slot):
             def execute():
                 try:
                     called.append(_boundary_operation())
                 except BaseException as error:
                     failures.append(error)
+
             thread = threading.Thread(target=execute)
             thread.start()
             thread.join(2)
             self.assertFalse(thread.is_alive())
             original_free(slot)
-        with patch.object(sys.monitoring, 'free_tool_id', free):
+
+        with patch.object(sys.monitoring, "free_tool_id", free):
             timer.finish_when_idle()
         self.assertEqual(called, [7])
         self.assertFalse(failures)
         self.assertEqual(sum(timer._calls.values()), 1)
         self.assertEqual(len(timer._intervals), 1)
         self.assertFalse(timer._active)
-        with self.assertRaisesRegex(RuntimeError, 'closed timer'):
-            timer.mark('final_answer')
+        with self.assertRaisesRegex(RuntimeError, "closed timer"):
+            timer.mark("final_answer")
 
     def test_admitted_callback_finishes_transition_before_close_cut(self):
         timer = self.start()
         admitted, release, closed = threading.Event(), threading.Event(), threading.Event()
         failures = []
         original_enter = timer._enter_locked
+
         def enter(code, frame):
             if code is _boundary_operation.__code__:
                 admitted.set()
                 if not release.wait(2):
-                    raise AssertionError('missing callback release')
+                    raise AssertionError("missing callback release")
             original_enter(code, frame)
+
         def invoke():
             try:
                 _boundary_operation()
             except BaseException as error:
                 failures.append(error)
+
         def close():
             try:
                 timer.finish_when_idle()
                 closed.set()
             except BaseException as error:
                 failures.append(error)
-        with patch.object(timer, '_enter_locked', enter):
+
+        with patch.object(timer, "_enter_locked", enter):
             worker = threading.Thread(target=invoke)
             closer = threading.Thread(target=close)
             worker.start()
@@ -804,18 +883,20 @@ class PromptStageTimerBoundaryTests(unittest.TestCase):
         timer = self.start()
         pending = _boundary_visit()
         next(pending)
-        with (patch.object(current, 'monotonic', side_effect=(0, 5)),
-              patch.object(current, 'sleep') as sleep,
-              self.assertRaisesRegex(RuntimeError, 'outlived the timing scope')):
+        with (
+            patch.object(current, "monotonic", side_effect=(0, 5)),
+            patch.object(current, "sleep") as sleep,
+            self.assertRaisesRegex(RuntimeError, "outlived the timing scope"),
+        ):
             timer.finish_when_idle()
         sleep.assert_not_called()
-        with self.assertRaisesRegex(RuntimeError, 'outlived the timing scope'):
+        with self.assertRaisesRegex(RuntimeError, "outlived the timing scope"):
             timer.__exit__(None, None, None)
         snapshot = timer.snapshot()
-        self.assertFalse(snapshot['timer_scope_complete'])
-        self.assertEqual(snapshot['unfinished']['storage_visit_count'], 1)
-        self.assertEqual(snapshot['unfinished']['storage_visits'][0]['label'], 'native_read_visit')
-        self.assertTrue(snapshot['unfinished']['storage_visits'][0]['yielded'])
+        self.assertFalse(snapshot["timer_scope_complete"])
+        self.assertEqual(snapshot["unfinished"]["storage_visit_count"], 1)
+        self.assertEqual(snapshot["unfinished"]["storage_visits"][0]["label"], "native_read_visit")
+        self.assertTrue(snapshot["unfinished"]["storage_visits"][0]["yielded"])
         self.assertFalse(timer._storage_visit_receipts)
         self.assertEqual(len(timer._storage_visits), 1)
         pending.close()
@@ -824,30 +905,34 @@ class PromptStageTimerBoundaryTests(unittest.TestCase):
 
     def test_existing_monitor_is_untouched_and_local_flags_are_cleared(self):
         slot = next(n for n in (2, 3, 4) if sys.monitoring.get_tool(n) is None)
-        sys.monitoring.use_tool_id(slot, 'unrelated-boundary-test')
+        sys.monitoring.use_tool_id(slot, "unrelated-boundary-test")
         self.addCleanup(sys.monitoring.free_tool_id, slot)
         timer = self.start()
         owned = timer._tool
         timer.finish_when_idle()
-        self.assertEqual(sys.monitoring.get_tool(slot), 'unrelated-boundary-test')
+        self.assertEqual(sys.monitoring.get_tool(slot), "unrelated-boundary-test")
         self.assertIsNone(sys.monitoring.get_tool(owned))
         self.assertEqual(sys.monitoring.get_local_events(owned, _boundary_operation.__code__), 0)
         self.assertEqual(sys.monitoring.get_local_events(owned, _boundary_visit.__code__), 0)
 
     def test_failed_registration_clears_previously_installed_local_flags(self):
         timer = current.StageTimer()
-        timer.watch(_boundary_operation, kind='decode', label='decode')
-        timer.watch(_boundary_visit, kind='storage_visit', label='native_read_visit')
+        timer.watch(_boundary_operation, kind="decode", label="decode")
+        timer.watch(_boundary_visit, kind="storage_visit", label="native_read_visit")
         original_local = sys.monitoring.set_local_events
         enabled = []
+
         def install(slot, code, events):
             if events:
                 enabled.append((slot, code))
                 if len(enabled) == 2:
-                    raise RuntimeError('injected registration failure')
+                    raise RuntimeError("injected registration failure")
             return original_local(slot, code, events)
-        with (patch.object(sys.monitoring, 'set_local_events', install),
-              self.assertRaisesRegex(RuntimeError, 'injected registration failure')):
+
+        with (
+            patch.object(sys.monitoring, "set_local_events", install),
+            self.assertRaisesRegex(RuntimeError, "injected registration failure"),
+        ):
             timer.__enter__()
         self.assertEqual(len(enabled), 2)
         self.assertIsNone(timer._tool)
@@ -859,17 +944,21 @@ class PromptStageTimerBoundaryTests(unittest.TestCase):
         timer = self.start()
         slot, original_local = timer._tool, sys.monitoring.set_local_events
         refused = []
+
         def clear(owned, code, events):
             if events == 0 and not refused:
                 refused.append(code)
-                raise RuntimeError('inert cleanup failure')
+                raise RuntimeError("inert cleanup failure")
             return original_local(owned, code, events)
-        with (patch.object(sys.monitoring, 'set_local_events', clear),
-              self.assertRaisesRegex(RuntimeError, 'inert cleanup failure')):
+
+        with (
+            patch.object(sys.monitoring, "set_local_events", clear),
+            self.assertRaisesRegex(RuntimeError, "inert cleanup failure"),
+        ):
             timer.finish_when_idle()
         self.assertEqual(timer._tool, slot)
         self.assertFalse(timer._accepting_events)
-        self.assertEqual(sys.monitoring.get_tool(slot), 'branespace-fixed-home-stage-timer')
+        self.assertEqual(sys.monitoring.get_tool(slot), "branespace-fixed-home-stage-timer")
         _boundary_operation()
         self.assertFalse(timer._calls)
         timer.__exit__(None, None, None)

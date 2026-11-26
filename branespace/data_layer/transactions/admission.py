@@ -58,9 +58,19 @@ def read_history_pin(configured, requested):
 
 
 def _participant_pin(session):
-    return (session.transactions, session._connection, *(getattr(session, name, None) for name in (
-        "_expected_revision", "_expected_history", "_expected_identity", "_expected_store_id",
-    )))
+    return (
+        session.transactions,
+        session._connection,
+        *(
+            getattr(session, name, None)
+            for name in (
+                "_expected_revision",
+                "_expected_history",
+                "_expected_identity",
+                "_expected_store_id",
+            )
+        ),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +82,8 @@ class _ParticipantAdmission:
 
     def require_binding(self, session, scope):
         if (
-            session is not self.session or scope is not self.scope
+            session is not self.session
+            or scope is not self.scope
             or self.thread != get_ident()
             or getattr(session, "_participant_admission", None) is not self
         ):
@@ -446,7 +457,12 @@ def _current_revision(event, expected, identity):
 
 
 def validate_current_admission(
-    facts, *, expected_identity=None, expected_revision=None, expected_history=None, cursor=None,
+    facts,
+    *,
+    expected_identity=None,
+    expected_revision=None,
+    expected_history=None,
+    cursor=None,
     schema_revision=None,
 ):
     """Check supplied current facts only; neither SQL nor mutable authority is retained."""
@@ -454,7 +470,8 @@ def validate_current_admission(
         if (
             type(facts) is not CurrentAdmissionEvidence
             or type(facts.identity) is not CoreStoreIdentity
-            or schema_revision is not None and (type(schema_revision) is not int or not 1 <= schema_revision < 2**63)
+            or schema_revision is not None
+            and (type(schema_revision) is not int or not 1 <= schema_revision < 2**63)
         ):
             raise ValueError
         identity = facts.identity
@@ -527,10 +544,29 @@ def validate_current_admission(
 class _CurrentPhaseReads:
     """The deferred owner's admission reader, distinct from caller callbacks."""
 
-    __slots__ = ("owner", "writer", "acquired", "confirmed", "interval", "cursor", "runtime_hint", "profile_hint",
-                 "receipt", "reservation_time")
+    __slots__ = (
+        "owner",
+        "writer",
+        "acquired",
+        "confirmed",
+        "interval",
+        "cursor",
+        "runtime_hint",
+        "profile_hint",
+        "receipt",
+        "reservation_time",
+    )
 
-    def __init__(self, owner, writer, *, cursor=None, runtime_hint=None, profile_hint=None, reservation_time=None):
+    def __init__(
+        self,
+        owner,
+        writer,
+        *,
+        cursor=None,
+        runtime_hint=None,
+        profile_hint=None,
+        reservation_time=None,
+    ):
         self.owner, self.writer = owner, writer
         self.acquired = self.confirmed = self.interval = None
         self.cursor = cursor
@@ -547,8 +583,12 @@ class _CurrentPhaseReads:
 
             session = self.owner._session
             clock = visit_clock_program(session)
-            work = (self.writer and getattr(session.transactions, "_observe_work_signal", False)
-                    and getattr(getattr(session, "_fact_components", None), "dialect", None) in ("sqlite", "oracle"))
+            work = (
+                self.writer
+                and getattr(session.transactions, "_observe_work_signal", False)
+                and getattr(getattr(session, "_fact_components", None), "dialect", None)
+                in ("sqlite", "oracle")
+            )
             runtime, profile = self.runtime_hint, self.profile_hint
             private = None
             selection = self.owner._selection_namespace
@@ -571,34 +611,60 @@ class _CurrentPhaseReads:
                 )
 
                 tool_readback = selected_readback(session, *self.owner._tool_readback_id)
-            if self.owner._worker_read or (private is not None
-                                           and private.request.queue in ("submission", "inventory", "claim")):
+            if self.owner._worker_read or (
+                private is not None
+                and private.request.queue in ("submission", "inventory", "claim")
+            ):
                 from branespace.data_layer.agent_custody.turns.worker_visit import worker_visit
 
                 worker = worker_visit(session)
             retention = getattr(session, "_fact_retention_scope", None)
             if retention is not None and (runtime is None or profile is None):
-                previous_runtime, previous_profile = retention.owner.frontier_selectors(retention.namespace)
+                previous_runtime, previous_profile = retention.owner.frontier_selectors(
+                    retention.namespace
+                )
                 runtime = runtime or previous_runtime
                 profile = profile or previous_profile
             # Repeated tool stages request the same model, context and leaf grants.
             # Borrow only their small protected revision rows, in the entry statement.
             grant_heads = ()
-            if (retention is not None and tool_readback is None
-                    and (self.runtime_hint is not None or self.profile_hint is not None)):
+            if (
+                retention is not None
+                and tool_readback is None
+                and (self.runtime_hint is not None or self.profile_hint is not None)
+            ):
                 from .fact_readers import fixed_fact_program
                 from .observations import fixed_writer_reads_excluded
 
-                if ((not self.writer or fixed_writer_reads_excluded(session))
-                        and fixed_fact_program(getattr(session, "_fact_components", None))):
+                if (not self.writer or fixed_writer_reads_excluded(session)) and fixed_fact_program(
+                    getattr(session, "_fact_components", None)
+                ):
                     grant_heads = retention.owner.recent_grant_selectors(retention.namespace)
             options["include_visit_heads"] = (
-                VisitInputs(clock, runtime, profile_cursor=profile, optional_runtime=self.runtime_hint is None,
-                            optional_profile=self.profile_hint is None, work_signal=work,
-                            reservation_time=self.reservation_time, private=private, worker=worker,
-                            selection_namespace=selection, tool_readback=tool_readback, grant_heads=grant_heads)
-                if (work or runtime is not None or profile is not None or self.reservation_time is not None
-                    or private or worker or selection is not None or tool_readback is not None)
+                VisitInputs(
+                    clock,
+                    runtime,
+                    profile_cursor=profile,
+                    optional_runtime=self.runtime_hint is None,
+                    optional_profile=self.profile_hint is None,
+                    work_signal=work,
+                    reservation_time=self.reservation_time,
+                    private=private,
+                    worker=worker,
+                    selection_namespace=selection,
+                    tool_readback=tool_readback,
+                    grant_heads=grant_heads,
+                )
+                if (
+                    work
+                    or runtime is not None
+                    or profile is not None
+                    or self.reservation_time is not None
+                    or private
+                    or worker
+                    or selection is not None
+                    or tool_readback is not None
+                )
                 else clock or True
             )
         self.acquired = self.owner._acquire_current(**options)
@@ -611,13 +677,22 @@ class _CurrentPhaseReads:
         interval = getattr(session.transactions, "_prompt_write_interval", None)
         work = self.acquired is not None and self.acquired.work_signal is not None
         clock = None
-        if (interval is not None and interval is self.interval and interval.safe
-                and (not interval.depth or finishing_command)
-                and (interval._counter_value is None or finishing_command) and runtime_cursor_reader(self.owner)):
+        if (
+            interval is not None
+            and interval is self.interval
+            and interval.safe
+            and (not interval.depth or finishing_command)
+            and (interval._counter_value is None or finishing_command)
+            and runtime_cursor_reader(self.owner)
+        ):
             available = visit_clock_program(session)
             if available is not None and available == interval.components.clock:
                 clock = available
-        return VisitInputs(clock, None, heads=False, work_signal=work) if work or clock is not None else None
+        return (
+            VisitInputs(clock, None, heads=False, work_signal=work)
+            if work or clock is not None
+            else None
+        )
 
     def confirm(self, cursor):
         if not self.writer:
@@ -628,23 +703,39 @@ class _CurrentPhaseReads:
         interval = getattr(session.transactions, "_prompt_write_interval", None)
         program = self._exit_program()
         receipt, self.receipt = self.receipt, None
-        if (receipt is not None and receipt[0] is phase and receipt[1] == program
-                and runtime_cursor_reader(self.owner) and phase.read_checkpoint(phase.scope) == receipt[2]):
+        if (
+            receipt is not None
+            and receipt[0] is phase
+            and receipt[1] == program
+            and runtime_cursor_reader(self.owner)
+            and phase.read_checkpoint(phase.scope) == receipt[2]
+        ):
             self.confirmed = receipt[3]
         else:
-            self.confirmed = self.owner._acquire_current(**({"include_visit_heads": program} if program else {}))
+            self.confirmed = self.owner._acquire_current(
+                **({"include_visit_heads": program} if program else {})
+            )
         if interval is not None and self.confirmed.visit_clock is not None:
             interval.accept_admission_clock(self.confirmed.visit_clock)
-        if (self.confirmed.work_signal is not None and phase is not None
-                and phase.session is session and phase.scope is session.transactions._scope):
+        if (
+            self.confirmed.work_signal is not None
+            and phase is not None
+            and phase.session is session
+            and phase.scope is session.transactions._scope
+        ):
             # The native exit compares this exact checkpoint. A further write,
             # rollback or lost commit acknowledgement must wake the worker.
             _, witness = phase.read_checkpoint(phase.scope)
             session.transactions._observed_work_exit = (
-                phase.scope, session._fact_components.dialect, witness,
+                phase.scope,
+                session._fact_components.dialect,
+                witness,
                 self.confirmed.work_signal == self.acquired.work_signal,
-                (getattr(session, "_agent_work_selection", None), self.confirmed.work_signal,
-                 getattr(session, "_fact_cleanup_receipt", None)),
+                (
+                    getattr(session, "_agent_work_selection", None),
+                    self.confirmed.work_signal,
+                    getattr(session, "_fact_cleanup_receipt", None),
+                ),
             )
         return self.confirmed
 
@@ -659,20 +750,32 @@ def retained_writer_confirmation(phase, confirm):
     from .observations import fixed_writer_reads_excluded
 
     current = getattr(confirm, "__self__", None)
-    if (type(current) is not _CurrentPhaseReads or getattr(confirm, "__func__", None) is not _CURRENT_CONFIRM
-            or current.owner._session is not phase.session or not current.writer
-            or phase._entry_visit is not phase.observation or not runtime_cursor_reader(current.owner)):
+    if (
+        type(current) is not _CurrentPhaseReads
+        or getattr(confirm, "__func__", None) is not _CURRENT_CONFIRM
+        or current.owner._session is not phase.session
+        or not current.writer
+        or phase._entry_visit is not phase.observation
+        or not runtime_cursor_reader(current.owner)
+    ):
         return False
     interval = getattr(phase.session.transactions, "_prompt_write_interval", None)
-    if (current.interval is not interval
-            or current.acquired is not phase.observation or phase._write_epoch or phase._accepted is not phase._initial
-            or not fixed_writer_reads_excluded(phase.session)):
+    if (
+        current.interval is not interval
+        or current.acquired is not phase.observation
+        or phase._write_epoch
+        or phase._accepted is not phase._initial
+        or not fixed_writer_reads_excluded(phase.session)
+    ):
         return False
     from .fact_readers import fixed_fact_program
 
     if not fixed_fact_program(getattr(phase.session, "_fact_components", None)):
         return False
-    if type(phase.session.transactions).__module__ == "branespace.data_layer.oracle.transactions.unit_of_work":
+    if (
+        type(phase.session.transactions).__module__
+        == "branespace.data_layer.oracle.transactions.unit_of_work"
+    ):
         from branespace.data_layer.oracle.transactions.fixed_reads import fixed_current_reader
 
         if not fixed_current_reader(phase.session, current.owner._acquire_current):
@@ -689,8 +792,12 @@ _CURRENT_CONFIRM = _CurrentPhaseReads.confirm
 
 def native_visit_reader(acquire, session):
     current = getattr(acquire, "__self__", None)
-    return (type(current) is _CurrentPhaseReads and getattr(acquire, "__func__", None) is _CURRENT_ACQUIRE
-            and current.owner._session is session and runtime_cursor_reader(current.owner))
+    return (
+        type(current) is _CurrentPhaseReads
+        and getattr(acquire, "__func__", None) is _CURRENT_ACQUIRE
+        and current.owner._session is session
+        and runtime_cursor_reader(current.owner)
+    )
 
 
 def native_visit_observation(acquire, session, observation):
@@ -707,20 +814,32 @@ def writer_entry_records(owner, components, parts, bound):
 
     session = owner._session
     history = session._expected_history
-    if (history is None or not runtime_cursor_reader(owner) or not fixed_fact_program(components)
-            or session.transactions._scope is None or session.transactions._storage_phase is not None):
+    if (
+        history is None
+        or not runtime_cursor_reader(owner)
+        or not fixed_fact_program(components)
+        or session.transactions._scope is None
+        or session.transactions._storage_phase is not None
+    ):
         return NotImplemented
     session.transactions.require_active(session.transactions._scope)
-    records = admitted_records(components, history=history, parts=parts, maximum_rows=bound + 256,
-                               independent_owners=True,
-                               read=lambda sql, args: components.read(session._connection, sql, args))
+    records = admitted_records(
+        components,
+        history=history,
+        parts=parts,
+        maximum_rows=bound + 256,
+        independent_owners=True,
+        read=lambda sql, args: components.read(session._connection, sql, args),
+    )
     header, payload = [], []
     for row in records:
         (header if row["record_role"].startswith("storage_") else payload).append(row)
     pins = owner._acquire_current.keywords
     observed = components.storage_decode(tuple(header), **pins, cursor=None)
     require_physical_schema(session._connection, observed)
-    require_observation(observed, identity=history.identity, revision=session._expected_revision, history=history)
+    require_observation(
+        observed, identity=history.identity, revision=session._expected_revision, history=history
+    )
     if len(payload) > bound:
         raise CoreStorageUnavailable("Fixed command inputs exceed their bounded row set.")
     return observed, tuple(payload)
@@ -739,14 +858,22 @@ def writer_receipt_records(phase, components, parts, maximum_rows):
         fixed.require_scope(fixed.scope)
         phase = fixed.parent
     reader = getattr(phase, "_receipt_reader", None)
-    if (type(reader) is not _CurrentPhaseReads or phase.scope is None or not reader.writer
-            or phase._entry_visit is not reader.acquired or not runtime_cursor_reader(reader.owner)
-            or not fixed_fact_program(components) or not fixed_writer_reads_excluded(phase.session)):
+    if (
+        type(reader) is not _CurrentPhaseReads
+        or phase.scope is None
+        or not reader.writer
+        or phase._entry_visit is not reader.acquired
+        or not runtime_cursor_reader(reader.owner)
+        or not fixed_fact_program(components)
+        or not fixed_writer_reads_excluded(phase.session)
+    ):
         return NotImplemented
     session = phase.session
     if fixed is not None and (
-        phase.session is not fixed.session or phase.scope is not fixed.scope
-        or reader.acquired is not fixed.observation or session.transactions._storage_phase is not fixed
+        phase.session is not fixed.session
+        or phase.scope is not fixed.scope
+        or reader.acquired is not fixed.observation
+        or session.transactions._storage_phase is not fixed
     ):
         raise TransactionScopeError("The nested command lost its enclosing writer.")
     program = reader._exit_program(finishing_command=fixed is not None)
@@ -759,20 +886,35 @@ def writer_receipt_records(phase, components, parts, maximum_rows):
     # An unpinned session successfully admitted only an unanchored history at
     # entry. Bind its actual identity through this receipt and the writer exit.
     history = session._expected_history or reader.acquired.history
-    pins = dict(expected_identity=history.identity, expected_revision=revision, expected_history=history, cursor=None)
+    pins = dict(
+        expected_identity=history.identity,
+        expected_revision=revision,
+        expected_history=history,
+        cursor=None,
+    )
     if components.dialect != "sqlite":
         pins["expected_store_id"] = session._expected_store_id
     cut = phase.read_checkpoint(phase.scope) if fixed is None else (phase, fixed.witness())
-    records = admitted_records(components, history=history, parts=parts, maximum_rows=maximum_rows + 256,
-                               read=lambda sql, args: components.read(session._connection, sql, args),
-                               independent_owners=True)
-    observed = components.storage_decode(tuple(row for row in records if row["record_role"].startswith("storage_")),
-                                         **pins)
+    records = admitted_records(
+        components,
+        history=history,
+        parts=parts,
+        maximum_rows=maximum_rows + 256,
+        read=lambda sql, args: components.read(session._connection, sql, args),
+        independent_owners=True,
+    )
+    observed = components.storage_decode(
+        tuple(row for row in records if row["record_role"].startswith("storage_")), **pins
+    )
     require_physical_schema(session._connection, observed)
     if program:
         observed = with_visit_heads(observed, records, program)
-    payload = tuple(row for row in records if not row["record_role"].startswith(("storage_", "visit_"))
-                    and row["record_role"] not in ("committed_change", "work_signal"))
+    payload = tuple(
+        row
+        for row in records
+        if not row["record_role"].startswith(("storage_", "visit_"))
+        and row["record_role"] not in ("committed_change", "work_signal")
+    )
     if len(payload) > maximum_rows:
         raise CoreStorageUnavailable("Command receipt exceeds its bounded row set.")
     if fixed is None:
@@ -786,11 +928,15 @@ def writer_receipt_records(phase, components, parts, maximum_rows):
 def command_receipt_part(ctes, query, names, key, position, parameters):
     return (
         (*ctes, "command_receipts AS (" + query + ")"),
-        (f"SELECT 'command_receipt' AS record_role,{key} AS record_key,"
-         f"{position} AS record_position FROM command_receipts",),
+        (
+            f"SELECT 'command_receipt' AS record_role,{key} AS record_key,"
+            f"{position} AS record_position FROM command_receipts",
+        ),
         tuple(f"cr.{name} AS command_{name}" for name in names),
-        (f"LEFT JOIN command_receipts cr ON k.record_role='command_receipt' AND "
-         f"cr.{key}=k.record_key AND cr.{position}=k.record_position",),
+        (
+            f"LEFT JOIN command_receipts cr ON k.record_role='command_receipt' AND "
+            f"cr.{key}=k.record_key AND cr.{position}=k.record_position",
+        ),
         parameters,
     )
 
@@ -806,11 +952,15 @@ def final_command_rows(writer, *, ctes, query, names, key, position, parameters,
     if getattr(receipt_phase, "_receipt_reader", None) is None:
         return NotImplemented
     part = command_receipt_part(ctes, query, names, key, position, parameters)
-    records = writer_receipt_records(phase, installed_fact_components(writer.dialect), (part,), bound)
+    records = writer_receipt_records(
+        phase, installed_fact_components(writer.dialect), (part,), bound
+    )
     if records is NotImplemented:
         return NotImplemented
-    return [{name: row["command_" + name] for name in names}
-            for row in sorted(records, key=lambda value: value["record_position"])]
+    return [
+        {name: row["command_" + name] for name in names}
+        for row in sorted(records, key=lambda value: value["record_position"])
+    ]
 
 
 def runtime_cursor_reader(owner):
@@ -827,23 +977,39 @@ def runtime_cursor_reader(owner):
     if type(read) is not partial:
         return False
     dialect = type(session).__module__.split(".")
-    if (len(dialect) < 4 or dialect[:2] != ["branespace", "data_layer"]
-            or dialect[2] not in {"sqlite", "postgresql", "mysql", "oracle", "sqlserver"}):
+    if (
+        len(dialect) < 4
+        or dialect[:2] != ["branespace", "data_layer"]
+        or dialect[2] not in {"sqlite", "postgresql", "mysql", "oracle", "sqlserver"}
+    ):
         return False
     native = import_module(f"branespace.data_layer.{dialect[2]}.runtime.history")
-    args = ((session._connection,) if dialect[2] in {"sqlite", "postgresql"} else
-            (session._connection, session.transactions))
+    args = (
+        (session._connection,)
+        if dialect[2] in {"sqlite", "postgresql"}
+        else (session._connection, session.transactions)
+    )
     revision, history = session._expected_revision, session._expected_history
     identity = getattr(session, "_expected_identity", None)
     if dialect[2] != "sqlite":
-        identity = revision.identity if revision is not None else history.identity if history is not None else None
+        identity = (
+            revision.identity
+            if revision is not None
+            else history.identity
+            if history is not None
+            else None
+        )
     pins = dict(expected_identity=identity, expected_revision=revision, expected_history=history)
     if dialect[2] != "sqlite":
         pins["expected_store_id"] = session._expected_store_id
-    return (read.func is native._CURRENT_ADMISSION_READER and read.func is native.read_current_admission
-            and len(read.args) == len(args) and all(a is b for a, b in zip(read.args, args, strict=True))
-            and read.keywords.keys() == pins.keys()
-            and all(read.keywords[key] is value for key, value in pins.items()))
+    return (
+        read.func is native._CURRENT_ADMISSION_READER
+        and read.func is native.read_current_admission
+        and len(read.args) == len(args)
+        and all(a is b for a, b in zip(read.args, args, strict=True))
+        and read.keywords.keys() == pins.keys()
+        and all(read.keywords[key] is value for key, value in pins.items())
+    )
 
 
 def fixed_current_read(session, callback, *, writer, confirmation=False):
@@ -857,10 +1023,17 @@ def fixed_current_read(session, callback, *, writer, confirmation=False):
     if type(callback) is not MethodType or callback.__func__ is not implementation:
         return False
     current = callback.__self__
-    if (type(current) is not _CurrentPhaseReads or type(current.owner) is not DeferredStorageSession
-            or current.owner._session is not session or current.writer is not writer):
+    if (
+        type(current) is not _CurrentPhaseReads
+        or type(current.owner) is not DeferredStorageSession
+        or current.owner._session is not session
+        or current.writer is not writer
+    ):
         return False
-    if type(session.transactions).__module__ != "branespace.data_layer.oracle.transactions.unit_of_work":
+    if (
+        type(session.transactions).__module__
+        != "branespace.data_layer.oracle.transactions.unit_of_work"
+    ):
         return False
     from branespace.data_layer.oracle.transactions.fixed_reads import fixed_current_reader
 
@@ -885,9 +1058,18 @@ def require_observation(observation, *, identity, revision, history):
 
 
 def _storage_admission_pin(session):
-    return (session, *(getattr(session, name, None) for name in (
-        "_expected_revision", "_expected_history", "_expected_identity", "_expected_store_id",
-    )))
+    return (
+        session,
+        *(
+            getattr(session, name, None)
+            for name in (
+                "_expected_revision",
+                "_expected_history",
+                "_expected_identity",
+                "_expected_store_id",
+            )
+        ),
+    )
 
 
 def fixed_read_boundary(session, dialect):
@@ -902,7 +1084,9 @@ def fixed_read_boundary(session, dialect):
         )
 
         return postgresql_read_snapshot(session._connection, transactions=session.transactions)
-    return getattr(session.transactions, "fixed_read_snapshot", session.transactions.read_snapshot)()
+    return getattr(
+        session.transactions, "fixed_read_snapshot", session.transactions.read_snapshot
+    )()
 
 
 def prompt_read_cut(session, observer, changes):
@@ -919,13 +1103,19 @@ def prompt_read_cut(session, observer, changes):
     phase = getattr(transactions, "_storage_phase", None)
     module = modules.get(type(session).__module__)
     original = getattr(module, "_PROMPT_READ_OBSERVER", None)
-    if (type(phase) is not StorageObservationPhase or phase.session is not session
-            or phase.scope is not transactions._scope or transactions._connection is not session._connection
-            or observations.observe_prompt_reads is not observations._PROMPT_READ_IMPLEMENTATION
-            or original is None or getattr(observer, "__self__", None) is not session
-            or getattr(observer, "__func__", None) is not original
-            or getattr(observer, "__module__", None) != type(session).__module__
-            or phase.scope is not None and not observations.fixed_writer_reads_excluded(session)):
+    if (
+        type(phase) is not StorageObservationPhase
+        or phase.session is not session
+        or phase.scope is not transactions._scope
+        or transactions._connection is not session._connection
+        or observations.observe_prompt_reads is not observations._PROMPT_READ_IMPLEMENTATION
+        or original is None
+        or getattr(observer, "__self__", None) is not session
+        or getattr(observer, "__func__", None) is not original
+        or getattr(observer, "__module__", None) != type(session).__module__
+        or phase.scope is not None
+        and not observations.fixed_writer_reads_excluded(session)
+    ):
         return None
     return phase, changes.prompt_generation
 
@@ -937,9 +1127,14 @@ def confirm_prompt_read_cut(session, observer, changes, before, cut, checkpoint)
     must stay in the original immutable snapshot or the same excluded writer
     with no DML. Local begin, rollback, commit or owner changes discard the cut.
     """
-    if (cut is None or before.local_owner is not changes or type(checkpoint) is not tuple
-            or len(checkpoint) != 2 or checkpoint[0] is not cut[0]
-            or prompt_read_cut(session, observer, changes) != cut):
+    if (
+        cut is None
+        or before.local_owner is not changes
+        or type(checkpoint) is not tuple
+        or len(checkpoint) != 2
+        or checkpoint[0] is not cut[0]
+        or prompt_read_cut(session, observer, changes) != cut
+    ):
         return False
     phase = cut[0]
     if phase.scope is None:
@@ -959,9 +1154,14 @@ def closed_fact_session(provider, history, components):
     dialect = components.dialect
     with closed_read_phase(provider, expected_history=history) as owner:
         if (
-            type(owner) is not DeferredStorageSession or owner._closed
-            or owner._entered or owner._used or owner._refresh_only or owner._source_only
-            or owner._resource_only or owner._thread != get_ident()
+            type(owner) is not DeferredStorageSession
+            or owner._closed
+            or owner._entered
+            or owner._used
+            or owner._refresh_only
+            or owner._source_only
+            or owner._resource_only
+            or owner._thread != get_ident()
         ):
             raise TransactionScopeError("Fixed read requires a fresh native owner.")
         session, proof = owner._session, owner._session._idle_proof

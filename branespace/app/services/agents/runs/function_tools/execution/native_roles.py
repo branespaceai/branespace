@@ -239,9 +239,14 @@ class FunctionToolNativeRoles:
                 and self._artifact_acquisition._approvals.folder_presenter is not None
             ):
                 request = guarded_listing_request(request)
-            return self._computer.callback.invoke(request, callback_ordinal=len(self._read_prefix()) + 1)
+            return self._computer.callback.invoke(
+                request, callback_ordinal=len(self._read_prefix()) + 1
+            )
         except SequentialComputerCallbackUnavailable as exc:
-            if exc.failure_code in {"computer_operation_approval_denied", "computer_operation_approval_expired"}:
+            if exc.failure_code in {
+                "computer_operation_approval_denied",
+                "computer_operation_approval_expired",
+            }:
                 self._callbacks._failure_kind = exc.failure_code
                 raise _HostCallbackStopped from exc
             raise
@@ -277,7 +282,9 @@ class FunctionToolNativeRoles:
         )
         if storage_phase is None:
             return acknowledged_function_tool_lifecycle_records(**values)
-        return read_function_tool_lifecycle_records(**values, storage_phase=storage_phase, parents=parents)
+        return read_function_tool_lifecycle_records(
+            **values, storage_phase=storage_phase, parents=parents
+        )
 
     def invoke(self, *, role, operation_ordinal, payload):
         if self._closed or role not in self._roles:

@@ -168,7 +168,10 @@ def _record_model_input_lineage(
         supports = getattr(registry, "supports_preceding_relations", None)
         if callable(supports) and supports(scope) is True:
             return PreparedModelInputLineage(
-                message_ids, terminal_event_id, CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE, actor_id
+                message_ids,
+                terminal_event_id,
+                CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
+                actor_id,
             )
     try:
         return record_message_model_invocation_relations_in_current_transaction(
@@ -243,41 +246,69 @@ def _require_exact_model_input_lineage_facts(
     from branespace.kernel.ports.models.context_journal import TurnAnswerInputs
     from branespace.kernel.services.agent_runs.facts import AgentRunFactValidationResult
 
-    locator = AgentRunLifecycleIdentity(exact_agent_run_invocation_id, exact_job_id, exact_run_id, exact_move_id)
-    history_profile = agent_run_execution_profile_uses_conversation_history(current.execution_profile)
+    locator = AgentRunLifecycleIdentity(
+        exact_agent_run_invocation_id, exact_job_id, exact_run_id, exact_move_id
+    )
+    history_profile = agent_run_execution_profile_uses_conversation_history(
+        current.execution_profile
+    )
     dispatch_key = f"agent-session-turn-{current.turn_id}"
     acquired = None
-    if (history_profile and participants.read_answer_publication is not None
-            and validate_agent_run_facts is _VALIDATE_AGENT_RUN_FACTS):
-        arguments = (current.conversation_id, current.turn_id, terminal_event_id, locator,
-                     participants.idempotency, dispatch_scope, dispatch_key)
+    if (
+        history_profile
+        and participants.read_answer_publication is not None
+        and validate_agent_run_facts is _VALIDATE_AGENT_RUN_FACTS
+    ):
+        arguments = (
+            current.conversation_id,
+            current.turn_id,
+            terminal_event_id,
+            locator,
+            participants.idempotency,
+            dispatch_scope,
+            dispatch_key,
+        )
         combined = NotImplemented
         candidates = participants.selected_history
-        if (participants.read_answer_history is not None and type(candidates) is tuple
-                and 0 < len(candidates) <= 512
-                and all(type(item) is ConversationHistoryTurnCandidate for item in candidates)):
+        if (
+            participants.read_answer_history is not None
+            and type(candidates) is tuple
+            and 0 < len(candidates) <= 512
+            and all(type(item) is ConversationHistoryTurnCandidate for item in candidates)
+        ):
             from branespace.app.services.agents.sessions.context.history import (
                 history_graph_request,
             )
 
             try:
                 turn_ids = tuple(validate_uuid("turn_id", item.turn_id) for item in candidates)
-                required, selectors, expected = history_graph_request(current.conversation_id, candidates)
-            except (AgentSessionUnavailable, ValueError, TypeError):
+                required, selectors, expected = history_graph_request(
+                    current.conversation_id, candidates
+                )
+            except AgentSessionUnavailable, ValueError, TypeError:
                 pass  # The writer can recover every selector from the durable selection below.
             else:
                 combined = participants.read_answer_history(
-                    *arguments, turn_ids=turn_ids, graph=(tuple(dict.fromkeys(required)), selectors, expected)
+                    *arguments,
+                    turn_ids=turn_ids,
+                    graph=(tuple(dict.fromkeys(required)), selectors, expected),
                 )
         if combined is NotImplemented:
             combined = participants.read_answer_publication(*arguments)
-        if (type(combined) is tuple and len(combined) == 3 and type(combined[0]) is AgentRunFactValidationResult
-                and type(combined[1]) is TurnAnswerInputs):
+        if (
+            type(combined) is tuple
+            and len(combined) == 3
+            and type(combined[0]) is AgentRunFactValidationResult
+            and type(combined[1]) is TurnAnswerInputs
+        ):
             facts, acquired, dispatch_record = combined
     if acquired is None:
         facts = validate_agent_run_facts(
-            runtime=participants.runtime, events=events, relations=participants.relations,
-            job_id=exact_job_id, locator=locator,
+            runtime=participants.runtime,
+            events=events,
+            relations=participants.relations,
+            job_id=exact_job_id,
+            locator=locator,
         )
     terminal_event = facts.terminal_event
     if terminal_event is None or terminal_event.id != terminal_event_id:
@@ -306,32 +337,67 @@ def _require_exact_model_input_lineage_facts(
         raise AgentSessionConflict("model invocation terminal binding is invalid.")
 
     try:
-        if acquired is None and history_profile and participants.read_answer_with_dispatch is not None:
+        if (
+            acquired is None
+            and history_profile
+            and participants.read_answer_with_dispatch is not None
+        ):
             combined = participants.read_answer_with_dispatch(
-                current.conversation_id, current.turn_id, terminal_event.id, terminal_payload["invocation_id"],
-                participants.idempotency, dispatch_scope, dispatch_key,
+                current.conversation_id,
+                current.turn_id,
+                terminal_event.id,
+                terminal_payload["invocation_id"],
+                participants.idempotency,
+                dispatch_scope,
+                dispatch_key,
             )
-            if type(combined) is tuple and len(combined) == 2 and type(combined[0]) is TurnAnswerInputs:
+            if (
+                type(combined) is tuple
+                and len(combined) == 2
+                and type(combined[0]) is TurnAnswerInputs
+            ):
                 acquired, dispatch_record = combined
         if acquired is None:
-            dispatch_record = participants.idempotency.get(scope=dispatch_scope, idempotency_key=dispatch_key)
+            dispatch_record = participants.idempotency.get(
+                scope=dispatch_scope, idempotency_key=dispatch_key
+            )
     except CommandIdempotencyValidationError as exc:
         raise AgentSessionConflict("Agent Run dispatch identity is invalid.") from exc
-    if (dispatch_record is None or dispatch_record.invocation_id != exact_agent_run_invocation_id
-            or dispatch_record.selected_provider_id != current.selection.agent_provider_id):
+    if (
+        dispatch_record is None
+        or dispatch_record.invocation_id != exact_agent_run_invocation_id
+        or dispatch_record.selected_provider_id != current.selection.agent_provider_id
+    ):
         raise AgentSessionConflict("Agent Run dispatch identity is invalid.")
     if acquired is None and history_profile and participants.read_answer_inputs is not None:
         combined = participants.read_answer_inputs(
-            current.conversation_id, current.turn_id, terminal_event.id, terminal_payload["invocation_id"]
+            current.conversation_id,
+            current.turn_id,
+            terminal_event.id,
+            terminal_payload["invocation_id"],
         )
         if type(combined) is TurnAnswerInputs:
             acquired = combined
-    turn_events = acquired.turn_events if acquired is not None else read_windows(events.read_event_windows, (
-        EventReadWindow((AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,
-                         AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE), 256, turn_id=current.turn_id),
-    ))
+    turn_events = (
+        acquired.turn_events
+        if acquired is not None
+        else read_windows(
+            events.read_event_windows,
+            (
+                EventReadWindow(
+                    (
+                        AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,
+                        AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
+                    ),
+                    256,
+                    turn_id=current.turn_id,
+                ),
+            ),
+        )
+    )
     dispatch_events = tuple(
-        event for event in turn_events
+        event
+        for event in turn_events
         if event.event_type == AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE
         and event.payload.get("turn_id") == current.turn_id
         and event.payload.get("generation_id") == claimed.claimed_generation_id
@@ -425,7 +491,8 @@ def _require_exact_model_input_lineage_facts(
         raise AgentSessionConflict("Agent Run binding ancestry is invalid.")
 
     context_events = tuple(
-        event for event in turn_events
+        event
+        for event in turn_events
         if event.event_type == AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE
         and event.payload.get("turn_id") == current.turn_id
     )
@@ -457,7 +524,9 @@ def _require_exact_model_input_lineage_facts(
 
     selected_message_ids: list[str] = []
     pairs = context_payload.get("selected_turns", context_payload.get("selected_pairs", []))
-    selected = turns.get_many(tuple(pair["turn_id"] for pair in pairs), conversation_id=current.conversation_id)
+    selected = turns.get_many(
+        tuple(pair["turn_id"] for pair in pairs), conversation_id=current.conversation_id
+    )
     candidates = []
     for pair, prior in zip(pairs, selected, strict=True):
         if (
@@ -471,21 +540,27 @@ def _require_exact_model_input_lineage_facts(
             or prior.output_content_object_id != pair["output_content_object_id"]
         ):
             raise AgentSessionConflict("selected conversation history turn is invalid.")
-        candidates.append(ConversationHistoryTurnCandidate(
-            turn_id=prior.turn_id,
-            state=prior.state,
-            accepted_event_sequence=prior.accepted_event_sequence,
-            submitted_message_id=prior.submitted_message_id,
-            submitted_content_object_id=prior.submitted_content_object_id,
-            output_message_id=prior.output_message_id,
-            output_content_object_id=prior.output_content_object_id,
-        ))
+        candidates.append(
+            ConversationHistoryTurnCandidate(
+                turn_id=prior.turn_id,
+                state=prior.state,
+                accepted_event_sequence=prior.accepted_event_sequence,
+                submitted_message_id=prior.submitted_message_id,
+                submitted_content_object_id=prior.submitted_content_object_id,
+                output_message_id=prior.output_message_id,
+                output_content_object_id=prior.output_content_object_id,
+            )
+        )
         selected_message_ids.append(prior.submitted_message_id)
         if prior.output_message_id is not None:
             selected_message_ids.append(prior.output_message_id)
-    _require_history_candidate_graphs(branes=participants.branes, relations=participants.relations,
-                                     conversation_id=current.conversation_id, candidates=tuple(candidates),
-                                     read_graph_counts=participants.read_graph_counts)
+    _require_history_candidate_graphs(
+        branes=participants.branes,
+        relations=participants.relations,
+        conversation_id=current.conversation_id,
+        candidates=tuple(candidates),
+        read_graph_counts=participants.read_graph_counts,
+    )
     from branespace.app.services.models.context.readback import require_recorded_generation_use
 
     if require_recorded_generation_use(

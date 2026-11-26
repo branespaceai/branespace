@@ -19,8 +19,11 @@ def selected_runtime_facts(provider, *, expected_history=None):
         return (
             facts.cursor,
             tuple(item.lifecycle for item in facts.activations),
-            activation_statuses_from_events(item.activation_event for item in facts.activations
-                if item.activation_event is not None),
+            activation_statuses_from_events(
+                item.activation_event
+                for item in facts.activations
+                if item.activation_event is not None
+            ),
             facts.history,
         )
     except (

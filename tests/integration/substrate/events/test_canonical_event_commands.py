@@ -29,15 +29,20 @@ from tests.support.substrate.home import initialized_home, sqlite_storage_provid
 class CanonicalEventCommandContract:
     def test_stored_event_decode_reuse_ends_with_the_selected_native_phase(self):
         provider, history = self.selected()
-        event = provider.append_canonical_event(CanonicalEventAppend(
-            history, "fixture.canonical.append", None, "fixture.canonical", {"items": ["safe"]}
-        ))
+        event = provider.append_canonical_event(
+            CanonicalEventAppend(
+                history, "fixture.canonical.append", None, "fixture.canonical", {"items": ["safe"]}
+            )
+        )
         decode = event_commands._decode_stored_event.__code__
         previous, seen = sys.getprofile(), []
 
         def counted(frame, kind, argument):
-            if (kind == "call" and frame.f_code is decode
-                    and frame.f_locals["columns"][1] == event.id):
+            if (
+                kind == "call"
+                and frame.f_code is decode
+                and frame.f_locals["columns"][1] == event.id
+            ):
                 seen.append(True)
             if previous is not None:
                 previous(frame, kind, argument)
@@ -47,8 +52,10 @@ class CanonicalEventCommandContract:
         sys.setprofile(counted)
         try:
             for _ in range(2):
-                with (provider.phase_session(readonly=True, expected_history=history) as owner,
-                        owner.admitted_read() as (session, _)):
+                with (
+                    provider.phase_session(readonly=True, expected_history=history) as owner,
+                    owner.admitted_read() as (session, _),
+                ):
                     phase_decode = event_commands._event_decoding.get()
                     self.assertIsNotNone(phase_decode)
                     acquired = len(seen)  # Admission itself has a separate, fresh decode lifetime.
@@ -67,14 +74,20 @@ class CanonicalEventCommandContract:
 
     def test_every_append_and_caller_event_still_rejects_raw_secret_payloads(self):
         provider, history = self.selected()
-        fields = dict(event_type="fixture.canonical.append", actor_id=None,
-                      source="fixture.canonical", payload={"access_token": "fixture-raw-value"})
+        fields = dict(
+            event_type="fixture.canonical.append",
+            actor_id=None,
+            source="fixture.canonical",
+            payload={"access_token": "fixture-raw-value"},
+        )
         with self.assertRaises(EventValidationError):
             Event(sequence=1, id=str(uuid4()), created_at="2026-11-15T00:00:00Z", **fields)
         with self.assertRaises(EventValidationError):
             CanonicalEventAppend(history, **fields)
-        with (provider.phase_session(expected_history=history) as owner,
-                owner.admitted_transaction() as (session, scope, _)):
+        with (
+            provider.phase_session(expected_history=history) as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
             with self.assertRaises(EventValidationError):
                 session.events.append(**fields)
             with self.assertRaises(EventValidationError):
@@ -127,8 +140,10 @@ class CanonicalEventCommandContract:
         def changed_acquisition(owner, **options):
             observation = acquire(owner, **options)
             owner._session.events.append(
-                event_type=command.event_type, actor_id=command.actor_id,
-                source=command.source, payload={"unowned": True},
+                event_type=command.event_type,
+                actor_id=command.actor_id,
+                source=command.source,
+                payload={"unowned": True},
             )
             return observation
 
@@ -145,8 +160,10 @@ class CanonicalEventCommandContract:
             append(*args, **options)
             raise TransactionOutcomeUnknownError("commit acknowledgement lost")
 
-        with (patch.object(event_commands, "_append", lost_acknowledgement),
-                self.assertRaises(TransactionOutcomeUnknownError)):
+        with (
+            patch.object(event_commands, "_append", lost_acknowledgement),
+            self.assertRaises(TransactionOutcomeUnknownError),
+        ):
             provider.append_canonical_event(command)
         self.assertEqual(len(self.events(provider)), 2)
 
@@ -179,8 +196,10 @@ class CanonicalEventCommandContract:
         command = CanonicalEventAppend(
             history, "fixture.canonical.append", None, "fixture.canonical", {}
         )
-        with (patch.object(event_commands, "_writer", failed_cleanup),
-                self.assertRaises(TransactionCommittedCleanupError)):
+        with (
+            patch.object(event_commands, "_writer", failed_cleanup),
+            self.assertRaises(TransactionCommittedCleanupError),
+        ):
             provider.append_canonical_event(command)
         self.assertEqual(len(self.events(provider)), 1)
 
@@ -192,7 +211,10 @@ class CanonicalEventCommandContract:
                 modes = []
                 before = self.events(provider)
                 command = CanonicalEventAppend(
-                    history, "fixture.canonical.append", None, "fixture.canonical",
+                    history,
+                    "fixture.canonical.append",
+                    None,
+                    "fixture.canonical",
                     {"missing_cleanup_receipt": missing},
                 )
 
@@ -236,13 +258,14 @@ class CanonicalEventCommandContract:
         self.assertEqual(acquisitions, [False])
         self.assertEqual(self.events(provider), (written,))
 
-
     def test_admitted_readback_keeps_original_writer_and_rejects_mutation(self):
         from importlib import import_module
 
         provider, history = self.selected()
-        with (provider.phase_session(expected_history=history) as owner,
-                owner.admitted_readback_transaction() as (session, scope, observed)):
+        with (
+            provider.phase_session(expected_history=history) as owner,
+            owner.admitted_readback_transaction() as (session, scope, observed),
+        ):
             self.assertIsNotNone(scope)
             self.assertEqual(observed, history)
             session.require_participants(scope)
@@ -253,9 +276,11 @@ class CanonicalEventCommandContract:
         for mutation in ("raw", "acknowledged", "savepoint_rollback"):
             with self.subTest(mutation=mutation):
                 reached = []
-                with (self.assertRaises(TransactionScopeError),
-                        provider.phase_session(expected_history=history) as owner,
-                        owner.admitted_readback_transaction() as (session, scope, _)):
+                with (
+                    self.assertRaises(TransactionScopeError),
+                    provider.phase_session(expected_history=history) as owner,
+                    owner.admitted_readback_transaction() as (session, scope, _),
+                ):
                     adapter = type(session).__module__.split(".")[2]
 
                     def execute(statement, *, adapter=adapter, connection=session._connection):
@@ -267,27 +292,38 @@ class CanonicalEventCommandContract:
                             ).execute(connection, statement)
 
                     if mutation == "savepoint_rollback":
-                        execute("SAVE TRANSACTION readback_probe" if adapter == "sqlserver"
-                                else "SAVEPOINT readback_probe")
-                    session.events.append(event_type="fixture.readback.mutation",
-                        actor_id=None, source="fixture", payload={})
+                        execute(
+                            "SAVE TRANSACTION readback_probe"
+                            if adapter == "sqlserver"
+                            else "SAVEPOINT readback_probe"
+                        )
+                    session.events.append(
+                        event_type="fixture.readback.mutation",
+                        actor_id=None,
+                        source="fixture",
+                        payload={},
+                    )
                     reached.append(True)
                     if mutation == "acknowledged":
                         session.transactions.accept_phase_owned_writes(scope)
                     if mutation == "savepoint_rollback":
-                        execute("ROLLBACK TRANSACTION readback_probe" if adapter == "sqlserver"
-                                else "ROLLBACK TO readback_probe")
+                        execute(
+                            "ROLLBACK TRANSACTION readback_probe"
+                            if adapter == "sqlserver"
+                            else "ROLLBACK TO readback_probe"
+                        )
                         if adapter not in {"oracle", "sqlserver"}:
                             execute("RELEASE SAVEPOINT readback_probe")
                 self.assertEqual(reached, [True])
                 with provider.session(readonly=True) as session, session.read_snapshot():
                     self.assertEqual(session.events.list_events(), original_events)
         # A rejected readback does not poison unrelated future writer owners.
-        with (provider.phase_session(expected_history=history) as owner,
-                owner.admitted_readback_transaction() as (session, _, observed)):
+        with (
+            provider.phase_session(expected_history=history) as owner,
+            owner.admitted_readback_transaction() as (session, _, observed),
+        ):
             self.assertEqual(observed, history)
             self.assertEqual(session.events.list_events(), original_events)
-
 
 
 class SQLiteCanonicalEventCommandTests(CanonicalEventCommandContract, unittest.TestCase):
@@ -339,8 +375,10 @@ class SQLiteCanonicalEventCommandTests(CanonicalEventCommandContract, unittest.T
         command = CanonicalEventAppend(
             history, "fixture.canonical.append", None, "fixture.canonical", {"lost_ack": True}
         )
-        with (patch.object(SQLiteUnitOfWork, "_execute_owned_transaction", lose_commit_ack),
-                self.assertRaises(TransactionCommitOutcomeUnknownError)):
+        with (
+            patch.object(SQLiteUnitOfWork, "_execute_owned_transaction", lose_commit_ack),
+            self.assertRaises(TransactionCommitOutcomeUnknownError),
+        ):
             provider.append_canonical_event(command)
         self.assertEqual(commits, ["COMMIT"])
         self.assertEqual(len(self.events(provider)), 1)

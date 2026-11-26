@@ -159,7 +159,10 @@ def submit_turn(
     # of the later claim and needlessly repeats its admission.
     service._require_source_contract()
     owner = prepare_submission_owner(
-        execution=service._execution, profile=profile, preparation=preparation, remote=remote,
+        execution=service._execution,
+        profile=profile,
+        preparation=preparation,
+        remote=remote,
     )
     if owner is None and web_roles is None:
         preparation.require_current()
@@ -201,22 +204,47 @@ def submit_turn(
     timestamp = _timestamp_milliseconds(now)
     receipt_now, expires = _idempotency_timestamps(now)
     with personal_operation("function-tool turn could not be accepted."):
-        if _submission_command.eligible(owner, profile, caller=globals(), originals=_SUBMISSION_ORIGINALS,
-                remote=remote, web_roles=web_roles, attachments=attachments,
-                attachment_egress_confirmed=attachment_egress_confirmed,
-                routing_attempt_id=routing_attempt_id, idempotency_key=idempotency_key):
-            owned = _submission_command.try_submission(owner, profile, caller=globals(),
-                originals=_SUBMISSION_ORIGINALS, session_id=session_id, selection=selection,
-                execution_profile=execution_profile, actor=actor, timestamp=timestamp,
-                generation_id=generation_id, receipt_scope=receipt_scope, idempotency_key=idempotency_key,
-                digest=digest, receipt_now=receipt_now, expires=expires, text_blocks=text_blocks,
-                content_id=content_id)
+        if _submission_command.eligible(
+            owner,
+            profile,
+            caller=globals(),
+            originals=_SUBMISSION_ORIGINALS,
+            remote=remote,
+            web_roles=web_roles,
+            attachments=attachments,
+            attachment_egress_confirmed=attachment_egress_confirmed,
+            routing_attempt_id=routing_attempt_id,
+            idempotency_key=idempotency_key,
+        ):
+            owned = _submission_command.try_submission(
+                owner,
+                profile,
+                caller=globals(),
+                originals=_SUBMISSION_ORIGINALS,
+                session_id=session_id,
+                selection=selection,
+                execution_profile=execution_profile,
+                actor=actor,
+                timestamp=timestamp,
+                generation_id=generation_id,
+                receipt_scope=receipt_scope,
+                idempotency_key=idempotency_key,
+                digest=digest,
+                receipt_now=receipt_now,
+                expires=expires,
+                text_blocks=text_blocks,
+                content_id=content_id,
+            )
             if owned is not None:
                 return owned
             # The prospective owner proved zero writes and completed cleanup.
             # Reacquire ordinary inputs; no fact or scope crosses this fallback.
-            owner = prepare_submission_owner(execution=service._execution, profile=profile,
-                preparation=preparation, remote=remote)
+            owner = prepare_submission_owner(
+                execution=service._execution,
+                profile=profile,
+                preparation=preparation,
+                remote=remote,
+            )
         if owner is None:
             publication = profile.agent.generation._publication_metadata
             if publication is None:
@@ -233,11 +261,16 @@ def submit_turn(
             # Remote route projection writes are outside the admitted personal
             # command program; they retain their original ordinary writer.
             (
-                personal_turn_session(service._execution, profiles=(execution_profile,),
-                                      admitted_writer=not remote, atomic=not remote,
-                                      reservation_time=receipt_now,
-                                      observations=None if web_roles is None else web_roles._observations)
-                if owner is None else owner.transaction(execution_profile=execution_profile)
+                personal_turn_session(
+                    service._execution,
+                    profiles=(execution_profile,),
+                    admitted_writer=not remote,
+                    atomic=not remote,
+                    reservation_time=receipt_now,
+                    observations=None if web_roles is None else web_roles._observations,
+                )
+                if owner is None
+                else owner.transaction(execution_profile=execution_profile)
             ) as context,
             ExitStack() as before_commit,
         ):
@@ -247,8 +280,11 @@ def submit_turn(
             turns = session.turns if remote else context.turns
             session.require_participants(scope)
             session.history.require_current(expected_history, scope=scope)
-            conversation = (require_session(context, session_id, queued_submission=True)
-                            if pending_input_request is not None else require_session(context, session_id))
+            conversation = (
+                require_session(context, session_id, queued_submission=True)
+                if pending_input_request is not None
+                else require_session(context, session_id)
+            )
             if remote:
                 from branespace.kernel.domain.agents.sessions.session_turns import (
                     AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
@@ -312,8 +348,12 @@ def submit_turn(
                 if route is not None or scheduled is not None:
                     raise AgentSessionConflict("Pending Agent input cannot borrow another intake.")
                 queue_store, queue_record = require_function_tool_input(
-                    context, request=pending_input_request, roles=web_roles,
-                    session_id=session_id, text_blocks=text_blocks, attachments=attachments,
+                    context,
+                    request=pending_input_request,
+                    roles=web_roles,
+                    session_id=session_id,
+                    text_blocks=text_blocks,
+                    attachments=attachments,
                     attachment_egress_confirmed=attachment_egress_confirmed,
                     idempotency_key=idempotency_key,
                 )
@@ -322,10 +362,16 @@ def submit_turn(
                     session_id, idempotency_key, scope=scope
                 )
             final_web_check = (
-                owner is None and web_roles is not None and not remote and not attachments
-                and web_roles._surface.remote is None and web_roles._observations is not None
+                owner is None
+                and web_roles is not None
+                and not remote
+                and not attachments
+                and web_roles._surface.remote is None
+                and web_roles._observations is not None
                 and has_native_phase_reader(service._execution.provider)
-                and _submission_command.original_submission_program(globals(), _SUBMISSION_ORIGINALS)
+                and _submission_command.original_submission_program(
+                    globals(), _SUBMISSION_ORIGINALS
+                )
             )
             if final_web_check:
                 # The reservation, graph and claim are private to this writer.
@@ -336,12 +382,21 @@ def submit_turn(
                     preparation.require_current, _storage_session=session, _transaction_scope=scope
                 )
                 preparation._scope._run_while_active(
-                    lambda: preparation._require_context_current(storage_session=session, preliminary=True)
+                    lambda: preparation._require_context_current(
+                        storage_session=session, preliminary=True
+                    )
                 )
             elif owner is None:
-                preparation.require_current(**({} if web_roles is None else {
-                    "_storage_session": session, "_transaction_scope": scope,
-                }))
+                preparation.require_current(
+                    **(
+                        {}
+                        if web_roles is None
+                        else {
+                            "_storage_session": session,
+                            "_transaction_scope": scope,
+                        }
+                    )
+                )
             if session.agent_profile_presets.get(selection.preset_id) != profile.record:
                 raise AgentSessionConflict(
                     "function-tool run profile changed before turn acceptance."
@@ -393,14 +448,22 @@ def submit_turn(
                     scheduled, route=route, scope=scope
                 )
             elif route is not None:
-                queue_store, queue_record = require_routing_admission(context, route, parent_key=routing_parent_key)
+                queue_store, queue_record = require_routing_admission(
+                    context, route, parent_key=routing_parent_key
+                )
             if session.turns.active_for_conversation(session_id) is not None:
                 raise AgentSessionBusy("this session already has a queued or running turn.")
             require_attachments(service, context, attachments)
             stored = PreparedMessageContent(raw_input)
             claim = (queue_store, queue_record) if queue_store is not None and not remote else None
-            receipt_command = TurnSubmissionReceipt(session.idempotency, reservation.record, receipt_scope,
-                                                  idempotency_key, selection.agent_provider_id, receipt_now)
+            receipt_command = TurnSubmissionReceipt(
+                session.idempotency,
+                reservation.record,
+                receipt_scope,
+                idempotency_key,
+                selection.agent_provider_id,
+                receipt_now,
+            )
             accepted = record_queued_turn(
                 content_store=session.structured_content,
                 registry=context.registry,
@@ -418,7 +481,8 @@ def submit_turn(
                 normalized_attachments=attachments,
                 attachment_egress_confirmed=attachment_egress_confirmed,
                 web_presenter_session_id=presenter,
-                queued_claim=claim, submission_receipt=receipt_command,
+                queued_claim=claim,
+                submission_receipt=receipt_command,
             )
             record, linked = (accepted, None) if claim is None else accepted
             if remote:
@@ -445,25 +509,52 @@ def submit_turn(
                 actor_id=actor,
             )
             if owner is None and not final_web_check:
-                preparation.require_current(**({} if web_roles is None else {
-                    "_storage_session": session, "_transaction_scope": scope,
-                }))
+                preparation.require_current(
+                    **(
+                        {}
+                        if web_roles is None
+                        else {
+                            "_storage_session": session,
+                            "_transaction_scope": scope,
+                        }
+                    )
+                )
             session.require_participants(scope)
-            view = (_submission_command.new_text_turn_view(record, raw_input)
-                    if not remote and not record.attachments and (owner is not None or web_roles is not None
-                        and getattr(context.registry, "supports_linked_content", lambda *_: False)(
-                            scope, session.structured_content))
-                    and record.state is AgentSessionTurnState.RUNNING and record.output_message_id is None
-                    and record.submitted_content_object_id == content_id.value
-                    and _submission_command.original_submission_program(globals(), _SUBMISSION_ORIGINALS)
-                    else turn_view(service, context, record))
+            view = (
+                _submission_command.new_text_turn_view(record, raw_input)
+                if not remote
+                and not record.attachments
+                and (
+                    owner is not None
+                    or web_roles is not None
+                    and getattr(context.registry, "supports_linked_content", lambda *_: False)(
+                        scope, session.structured_content
+                    )
+                )
+                and record.state is AgentSessionTurnState.RUNNING
+                and record.output_message_id is None
+                and record.submitted_content_object_id == content_id.value
+                and _submission_command.original_submission_program(
+                    globals(), _SUBMISSION_ORIGINALS
+                )
+                else turn_view(service, context, record)
+            )
             result = AgentSessionTurnSubmissionResult(turn=view, duplicate=False)
     return accepted_submission(result, queue_record, linked, route=route), record
 
 
 # Capture the standard program at module load, before any caller substitution.
 
-_SUBMISSION_ORIGINALS = tuple((name, globals()[name]) for name in (
-    "record_queued_turn", "PreparedMessageContent", "require_attachments",
-    "require_session", "inspect_turn", "turn_view", "selected_route", "selected_schedule",
-))
+_SUBMISSION_ORIGINALS = tuple(
+    (name, globals()[name])
+    for name in (
+        "record_queued_turn",
+        "PreparedMessageContent",
+        "require_attachments",
+        "require_session",
+        "inspect_turn",
+        "turn_view",
+        "selected_route",
+        "selected_schedule",
+    )
+)

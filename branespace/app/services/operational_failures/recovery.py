@@ -163,9 +163,14 @@ class OperationalRecovery:
             from .uncertainty import inspect_tool_outcome
 
             return inspect_tool_outcome(journal=owner.tools, failure=failure, action=action)
-        with operational_storage(
-            provider=self.provider, readonly=True, expected_history=history,
-        ) as selected, selected.snapshot():
+        with (
+            operational_storage(
+                provider=self.provider,
+                readonly=True,
+                expected_history=history,
+            ) as selected,
+            selected.snapshot(),
+        ):
             self._require_registered_action(action)
             if not cleanup:
                 self.require_current_plugin(selected, action.plugin_id)
@@ -208,7 +213,10 @@ class OperationalRecovery:
     def recover(self, *, failure_id, action_id, expected_revision, request_id):
         with operational_storage(provider=self.provider, expected_history=self.history) as owner:
             history, service, transactions, store = (
-                owner.history, owner.service, owner.transactions, owner.store,
+                owner.history,
+                owner.service,
+                owner.transactions,
+                owner.store,
             )
             with transactions.transaction() as scope:
                 failure = service.get_failure(failure_id)
@@ -223,14 +231,19 @@ class OperationalRecovery:
                 if action is None:
                     raise OperationalFailureConflict("recovery action is no longer available")
                 if action.action_id in CLEANUP_ACTIONS or action.action_id in (
-                    "retry_indexing", "check_indexing_outcome", "rebuild_index",
+                    "retry_indexing",
+                    "check_indexing_outcome",
+                    "rebuild_index",
                 ):
                     self._require_maintenance_owner(owner)
                     owner.relevance_storage(scope=scope)
                 claim = service.request_recovery(
-                    failure_id=failure_id, expected_revision=expected_revision,
-                    action_id=action_id, request_id=request_id,
-                    operation_id=action.target_id, scope=scope,
+                    failure_id=failure_id,
+                    expected_revision=expected_revision,
+                    action_id=action_id,
+                    request_id=request_id,
+                    operation_id=action.target_id,
+                    scope=scope,
                 )
         # Confirmed claim cleanup precedes admission or owner entry. Retained
         # values are immutable operation identity and facts, never a DB owner.
@@ -245,13 +258,24 @@ class OperationalRecovery:
                 return self._current_outcome(history, failure_id)
             # A repeated command only reads the original owner's proof. It
             # never repeats a dispatch, even after a crash or lost response.
-            return self._save_result(history, claim.request, status="succeeded",
-                                     resolves=True, evidence=evidence, reconciles=True)
+            return self._save_result(
+                history,
+                claim.request,
+                status="succeeded",
+                resolves=True,
+                evidence=evidence,
+                reconciles=True,
+            )
         dispatched = False
         try:
-            with operational_storage(
-                provider=self.provider, readonly=True, expected_history=history,
-            ) as selected, selected.snapshot():
+            with (
+                operational_storage(
+                    provider=self.provider,
+                    readonly=True,
+                    expected_history=history,
+                ) as selected,
+                selected.snapshot(),
+            ):
                 self._admit(selected, action)
             dispatched = True
             status, resolves, evidence = self._execute(history, failure, action)
@@ -260,19 +284,26 @@ class OperationalRecovery:
             # admission, however, performed no recovery dispatch.
             status = "outcome_unknown" if dispatched else "failed"
             resolves, evidence = False, failure.evidence
-        return self._save_result(history, claim.request, status=status,
-                                 resolves=resolves, evidence=evidence)
+        return self._save_result(
+            history, claim.request, status=status, resolves=resolves, evidence=evidence
+        )
 
     def _current_outcome(self, history, failure_id):
-        with operational_storage(
-            provider=self.provider, readonly=True, expected_history=history,
-        ) as owner, owner.snapshot():
+        with (
+            operational_storage(
+                provider=self.provider,
+                readonly=True,
+                expected_history=history,
+            ) as owner,
+            owner.snapshot(),
+        ):
             return _outcome(owner.store.get(failure_id))
 
     def _save_result(self, history, request, **values):
         with operational_storage(provider=self.provider, expected_history=history) as owner:
-            return self._record_result(owner, owner.service, owner.transactions, owner.store,
-                                       request, **values)
+            return self._record_result(
+                owner, owner.service, owner.transactions, owner.store, request, **values
+            )
 
     def _record_result(
         self,

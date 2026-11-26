@@ -184,7 +184,15 @@ def _resources(groups):
 
 
 def acquire_turn_view(
-    provider, history, conversation_id, turn_id, profiles, *, dialect, graph_adapter, include_progress=True
+    provider,
+    history,
+    conversation_id,
+    turn_id,
+    profiles,
+    *,
+    dialect,
+    graph_adapter,
+    include_progress=True,
 ):
     from branespace.kernel.domain.substrate.branes import BraneValidationError
     from branespace.kernel.domain.substrate.objects import ObjectStoreIntegrityError

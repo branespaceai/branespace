@@ -284,21 +284,27 @@ def request_disconnect(
 
 def reserve_disconnect(journal, *, scope, expected, operation, require_owner):
     return _reserve_disconnect(
-        journal, scope=scope, expected=expected, operation=operation,
-        require_owner=require_owner, complete_inventory=True,
+        journal,
+        scope=scope,
+        expected=expected,
+        operation=operation,
+        require_owner=require_owner,
+        complete_inventory=True,
     )
 
 
 def _reserve_disconnect_owned(journal, *, scope, expected, operation, require_owner):
     return _reserve_disconnect(
-        journal, scope=scope, expected=expected, operation=operation,
-        require_owner=require_owner, complete_inventory=True,
+        journal,
+        scope=scope,
+        expected=expected,
+        operation=operation,
+        require_owner=require_owner,
+        complete_inventory=True,
     )
 
 
-def _reserve_disconnect(
-    journal, *, scope, expected, operation, require_owner, complete_inventory
-):
+def _reserve_disconnect(journal, *, scope, expected, operation, require_owner, complete_inventory):
     with journal._mutation(scope):
         owner, current, callback_current = _disconnect_inputs(
             journal, expected, complete_inventory=complete_inventory
@@ -339,20 +345,27 @@ def _reserve_disconnect(
             )
         return (
             journal._read(current.authorization_id, repair=True)[0]
-            if owner is None else owner._confirm_disconnect_inventory(current.authorization_id)
+            if owner is None
+            else owner._confirm_disconnect_inventory(current.authorization_id)
         )
 
 
 def settle_disconnect(journal, *, scope, expected, require_owner):
     return _settle_disconnect(
-        journal, scope=scope, expected=expected, require_owner=require_owner,
+        journal,
+        scope=scope,
+        expected=expected,
+        require_owner=require_owner,
         complete_inventory=True,
     )
 
 
 def _settle_disconnect_owned(journal, *, scope, expected, require_owner):
     return _settle_disconnect(
-        journal, scope=scope, expected=expected, require_owner=require_owner,
+        journal,
+        scope=scope,
+        expected=expected,
+        require_owner=require_owner,
         complete_inventory=True,
     )
 
@@ -398,7 +411,8 @@ def _settle_disconnect(journal, *, scope, expected, require_owner, complete_inve
         )
         return (
             journal._read(current.authorization_id)[0]
-            if owner is None else owner._confirm_disconnect_inventory(current.authorization_id)
+            if owner is None
+            else owner._confirm_disconnect_inventory(current.authorization_id)
         )
 
 
@@ -410,7 +424,8 @@ def _disconnect_inputs(journal, expected, *, complete_inventory):
     ordinary = getattr(journal, "_ordinary_reader", None)
     owner = (
         journal._projection
-        if complete_inventory and ordinary is not None and ordinary(_history=True) else None
+        if complete_inventory and ordinary is not None and ordinary(_history=True)
+        else None
     )
     if owner is None:
         current = journal._read(expected.authorization_id)[0]

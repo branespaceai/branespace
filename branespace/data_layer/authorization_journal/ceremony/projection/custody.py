@@ -214,7 +214,8 @@ def observe_custody(
         )
         journal._append(CUSTODY_OBSERVED, payload)
         return next(
-            item for item in projection.current(**selection).custody
+            item
+            for item in projection.current(**selection).custody
             if item.record == expected.record
         )
 
@@ -253,15 +254,20 @@ def _prepare_observation(
     }
     current = projection.current(**selection)
     if (
-        current is None or expected not in current.custody
-        or current.lease.operation_id != operation_id or current.lease.unresolved
+        current is None
+        or expected not in current.custody
+        or current.lease.operation_id != operation_id
+        or current.lease.unresolved
     ):
         raise AuthorizationCustodyConflict
     replacement = expected.state.observe(expected=expected.state, successor=successor)
     digest(evidence_digest)
-    if projection.run_custody_evidence(
-        scope, require_evidence, expected, successor, evidence_digest
-    ) is not None:
+    if (
+        projection.run_custody_evidence(
+            scope, require_evidence, expected, successor, evidence_digest
+        )
+        is not None
+    ):
         raise AuthorizationCustodyConflict
     payload = {
         **expected.record,

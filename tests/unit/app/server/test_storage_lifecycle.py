@@ -264,8 +264,10 @@ class SelectedStorageLifecycleTests(unittest.TestCase):
             self.assertEqual(active, [])
             method.reset_mock()
             with (
-                patch("branespace.app.runtime.storage.managed_history.admitted_history",
-                    side_effect=CoreStorageUnavailable("withdrawn")),
+                patch(
+                    "branespace.app.runtime.storage.managed_history.admitted_history",
+                    side_effect=CoreStorageUnavailable("withdrawn"),
+                ),
                 self.assertRaises(CoreStorageUnavailable),
             ):
                 getattr(wrapped, name)(**arguments)
@@ -276,20 +278,27 @@ class SelectedStorageLifecycleTests(unittest.TestCase):
         owner = object()
         native.oauth_refresh_session.return_value = nullcontext(owner)
         wrapped = HistoryBoundStorage(self.history, native)
-        with patch("branespace.app.runtime.storage.managed_history.admitted_history",
-                return_value=nullcontext()):
-            with wrapped.oauth_refresh_session(readonly=True,
-                    expected_history=self.history.admission) as actual:
+        with patch(
+            "branespace.app.runtime.storage.managed_history.admitted_history",
+            return_value=nullcontext(),
+        ):
+            with wrapped.oauth_refresh_session(
+                readonly=True, expected_history=self.history.admission
+            ) as actual:
                 self.assertIs(actual, owner)
             wrapped.oauth_refresh_confirmation_reader(expected_history=self.history.admission)
-        native.oauth_refresh_session.assert_called_once_with(readonly=True, wait_for_locks=True,
-            expected_history=self.history.admission)
+        native.oauth_refresh_session.assert_called_once_with(
+            readonly=True, wait_for_locks=True, expected_history=self.history.admission
+        )
         native.oauth_refresh_confirmation_reader.assert_called_once_with(
             expected_history=self.history.admission,
         )
         native.reset_mock()
-        with self.assertRaises(CoreStorageUnavailable), wrapped.oauth_refresh_session(
-            expected_history=object(),
+        with (
+            self.assertRaises(CoreStorageUnavailable),
+            wrapped.oauth_refresh_session(
+                expected_history=object(),
+            ),
         ):
             self.fail("Foreign history reached native refresh owner.")
         with self.assertRaises(CoreStorageUnavailable):
@@ -300,15 +309,25 @@ class SelectedStorageLifecycleTests(unittest.TestCase):
         native, owner = Mock(), object()
         native.phase_session.return_value = nullcontext(owner)
         wrapped = HistoryBoundStorage(self.history, native)
-        with patch("branespace.app.runtime.storage.managed_history.admitted_history",
-                return_value=nullcontext()), wrapped.phase_session(readonly=True, wait_for_locks=False,
-                expected_history=self.history.admission) as actual:
+        with (
+            patch(
+                "branespace.app.runtime.storage.managed_history.admitted_history",
+                return_value=nullcontext(),
+            ),
+            wrapped.phase_session(
+                readonly=True, wait_for_locks=False, expected_history=self.history.admission
+            ) as actual,
+        ):
             self.assertIs(actual, owner)
-        native.phase_session.assert_called_once_with(readonly=True, wait_for_locks=False,
-            expected_history=self.history.admission)
+        native.phase_session.assert_called_once_with(
+            readonly=True, wait_for_locks=False, expected_history=self.history.admission
+        )
         native.reset_mock()
-        with self.assertRaises(CoreStorageUnavailable), wrapped.phase_session(
-            expected_history=object(),
+        with (
+            self.assertRaises(CoreStorageUnavailable),
+            wrapped.phase_session(
+                expected_history=object(),
+            ),
         ):
             self.fail("Foreign history reached the native storage phase.")
         self.assertEqual(native.mock_calls, [])

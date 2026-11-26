@@ -341,7 +341,8 @@ class _BoundFunctionToolModel:
                 # This block compares host-owned route facts only. The later
                 # admission separately brackets real participant callbacks.
                 with self._configured_profile._configuration_in_storage(
-                    phase.session, scope=phase.scope,
+                    phase.session,
+                    scope=phase.scope,
                 ):
                     self._require_configured_model_identity()
                     self.prepared._require_loaded_route(self.document)
@@ -385,8 +386,15 @@ class _BoundFunctionToolModel:
             raise ValueError("function_tool_model_profile_mismatch")
 
     def _require_closed_currentness(
-        self, *, moves, parents, model_policy, model_round_ordinal, read_steering_inputs=False,
-        context_request=None, provider_entry=False,
+        self,
+        *,
+        moves,
+        parents,
+        model_policy,
+        model_round_ordinal,
+        read_steering_inputs=False,
+        context_request=None,
+        provider_entry=False,
     ) -> FunctionToolCurrentnessFacts:
         self._require_configured_model_identity()
         self.prepared._require_loaded_route(self.document)
@@ -394,8 +402,11 @@ class _BoundFunctionToolModel:
             self.identity.run_id, self.identity.binding_digest, self.identity.worker_generation_id
         )
         facts = self.session.require_closed_model_currentness(
-            admission=self.admission, moves=moves, parents=parents,
-            model_policy=model_policy, model_round_ordinal=model_round_ordinal,
+            admission=self.admission,
+            moves=moves,
+            parents=parents,
+            model_policy=model_policy,
+            model_round_ordinal=model_round_ordinal,
             sources=self.custody.result_source_binding_digests(),
             read_steering_inputs=read_steering_inputs,
             context_request=context_request,
@@ -409,11 +420,20 @@ class _BoundFunctionToolModel:
         return facts
 
     def _require_current_boundary(
-        self, *, move, require_move, require_closed_current, artifacts, read_steering_inputs=False,
-        context_request=None, provider_entry=False,
+        self,
+        *,
+        move,
+        require_move,
+        require_closed_current,
+        artifacts,
+        read_steering_inputs=False,
+        context_request=None,
+        provider_entry=False,
     ):
         return self._require_closed_current_boundary(
-            move=move, require_move=require_move, require_closed_current=require_closed_current,
+            move=move,
+            require_move=require_move,
+            require_closed_current=require_closed_current,
             artifacts=artifacts,
             read_steering_inputs=read_steering_inputs,
             context_request=context_request,
@@ -429,27 +449,40 @@ class _BoundFunctionToolModel:
             if self.artifact_custody is not None and artifacts is not None:
                 try:
                     self.artifact_custody.require_model_inputs_current(
-                        phase=phase, scope=phase.scope, artifacts=artifacts,
+                        phase=phase,
+                        scope=phase.scope,
+                        artifacts=artifacts,
                     )
                 except RunArtifactCustodyUnavailable:
                     raise SequentialAgentModelCallbackUnavailable("authority_denied") from None
 
     def _require_closed_current_boundary(
-        self, *, move, require_move, require_closed_current, artifacts, read_steering_inputs=False,
-        context_request=None, provider_entry=False,
+        self,
+        *,
+        move,
+        require_move,
+        require_closed_current,
+        artifacts,
+        read_steering_inputs=False,
+        context_request=None,
+        provider_entry=False,
     ):
         """Share current raw facts while preserving participant callback boundaries."""
         from branespace.app.services.agents.runs.function_tools.execution.currentness import (
             FunctionToolRunCurrentness,
         )
+
         profile = self._configured_profile
         if (
-            profile is None or profile._configuration is None
+            profile is None
+            or profile._configuration is None
             or type(self.session) is not FunctionToolRunCurrentness
             or self.session._turn is None
         ):
             return self._require_generic_current_boundary(
-                move=move, require_move=require_move, require_closed_current=require_closed_current,
+                move=move,
+                require_move=require_move,
+                require_closed_current=require_closed_current,
                 artifacts=artifacts,
                 read_steering_inputs=read_steering_inputs,
             )
@@ -457,19 +490,23 @@ class _BoundFunctionToolModel:
         # Recheck it at every boundary; acquired/disclosed inputs still use
         # their full authority path. Model/Run checks below remain mandatory.
         if (
-            self.artifact_custody is not None and artifacts is not None
+            self.artifact_custody is not None
+            and artifacts is not None
             and (artifacts or self.artifact_custody.has_model_inputs)
         ):
             with self._storage.read("model_artifact_currentness") as phase:
                 try:
                     self.artifact_custody.require_model_inputs_current(
-                        phase=phase, scope=phase.scope, artifacts=artifacts,
+                        phase=phase,
+                        scope=phase.scope,
+                        artifacts=artifacts,
                     )
                 except RunArtifactCustodyUnavailable:
                     raise SequentialAgentModelCallbackUnavailable("authority_denied") from None
         if context_request is not None:
             return require_closed_current(
-                context_request=context_request, provider_entry=provider_entry,
+                context_request=context_request,
+                provider_entry=provider_entry,
             ).context
         if read_steering_inputs:
             return require_closed_current(read_steering_inputs=True, provider_entry=provider_entry)
@@ -546,7 +583,8 @@ class _BoundFunctionToolModel:
         store = phase.session.personal_inputs.bound(principal, phase.scope)
         turn = store.turn_for_run(self.identity.run_id)
         return turn is not None and any(
-            item.mode == "steer" and item.target_turn_id == turn.turn_id
+            item.mode == "steer"
+            and item.target_turn_id == turn.turn_id
             and item.state in {"pending", "applied"}
             for item in store.list(turn.conversation_id)
         )
@@ -572,7 +610,9 @@ class _BoundFunctionToolModel:
 
         def current(*, read_steering_inputs=False, context_request=None, provider_entry=False):
             return self._require_current_boundary(
-                move=move, require_move=require_move, require_closed_current=require_closed_current,
+                move=move,
+                require_move=require_move,
+                require_closed_current=require_closed_current,
                 artifacts=artifacts,
                 read_steering_inputs=read_steering_inputs,
                 context_request=context_request,
@@ -708,8 +748,13 @@ class _BoundFunctionToolModel:
                 )
 
             context_layout = AgentContextLayout.capture(
-                restore_exchange=(lambda retained: self.app_run.restore_live_exchange(
-                    request.payload["tool_exchange"], retained)) if self.app_run else None,
+                restore_exchange=(
+                    lambda retained: self.app_run.restore_live_exchange(
+                        request.payload["tool_exchange"], retained
+                    )
+                )
+                if self.app_run
+                else None,
                 source=self._conversation_source,
                 layout=layout,
                 updates=updates,
@@ -735,11 +780,13 @@ class _BoundFunctionToolModel:
                     require_model_current=current,
                     read_model_context_current=(
                         (lambda request: current(context_request=request))
-                        if context_layout.owner.storage_provider is self._storage.provider else None
+                        if context_layout.owner.storage_provider is self._storage.provider
+                        else None
                     ),
                     read_model_context_dispatch=(
                         (lambda request: current(context_request=request, provider_entry=True))
-                        if context_layout.owner.storage_provider is self._storage.provider else None
+                        if context_layout.owner.storage_provider is self._storage.provider
+                        else None
                     ),
                     vault=self.vault,
                     retain_sources=retain_sources,
@@ -794,7 +841,10 @@ class _BoundFunctionToolModel:
             except ContextAuthorityDenied:
                 return False
             except FunctionToolAdmissionError as error:
-                if error.args not in (("tool_scoped_grant_required",), ("tool_scoped_grant_invalid",)):
+                if error.args not in (
+                    ("tool_scoped_grant_required",),
+                    ("tool_scoped_grant_invalid",),
+                ):
                     raise
                 return False
             except SequentialAgentModelCallbackUnavailable as error:
@@ -818,10 +868,16 @@ class _BoundFunctionToolModel:
                 pre_handler_check=pre_handler,
                 operation_authority_guard=authority_guard,
                 native_model_request=None if native is None else native.native_request,
-                model_reasoning_effort=(self._configured_profile.reasoning_effort
-                                        if self._configured_profile is not None else None),
-                connection_record_validator=(validate_connection if native is None else
-                    native.connection_validator(authority_guard, fallback=validate_connection)),
+                model_reasoning_effort=(
+                    self._configured_profile.reasoning_effort
+                    if self._configured_profile is not None
+                    else None
+                ),
+                connection_record_validator=(
+                    validate_connection
+                    if native is None
+                    else native.connection_validator(authority_guard, fallback=validate_connection)
+                ),
             )
         except BaseException:
             report_invocation_failure(
@@ -887,7 +943,9 @@ class _BoundFunctionToolModel:
         if terminal is None or terminal.payload.get("invocation_id") != invocation_id:
             raise SequentialMoveOutcomeUnknown("context_model_terminal_unknown")
         try:
-            journal.record_model_use_in_session(native, terminal, session=phase.session, scope=phase.scope)
+            journal.record_model_use_in_session(
+                native, terminal, session=phase.session, scope=phase.scope
+            )
         except Exception:
             raise SequentialMoveOutcomeUnknown("context_model_lineage_unknown") from None
 
@@ -918,5 +976,8 @@ def _classify_model_response(raw, *, response_type=ModelInferenceToolsResponse):
     return result, None, reason
 
 
-_MODEL_CLAIM_DISPATCH = tuple((name, value) for name, value in vars(_BoundFunctionToolModel).items()
-                              if type(value) in (FunctionType, staticmethod, classmethod, property))
+_MODEL_CLAIM_DISPATCH = tuple(
+    (name, value)
+    for name, value in vars(_BoundFunctionToolModel).items()
+    if type(value) in (FunctionType, staticmethod, classmethod, property)
+)

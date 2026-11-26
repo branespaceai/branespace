@@ -76,16 +76,22 @@ class MySQLRemoteSourceStore:
     def get(self, source_brane_id: str) -> CustomRemoteSource | None:
         require_correlation_id(source_brane_id)
         return read_prompt_source(
-            self, source_brane_id, lambda: self._read_current(source_brane_id),
-            implementations=_GRAPH_READERS, dependencies=_SOURCE_DEPENDENCIES, dialect="mysql",
+            self,
+            source_brane_id,
+            lambda: self._read_current(source_brane_id),
+            implementations=_GRAPH_READERS,
+            dependencies=_SOURCE_DEPENDENCIES,
+            dialect="mysql",
         )
 
     def _read_current(self, source_brane_id, *, _with_head=False):
         with self._read_boundary():
-            if (provenance_readers_match(_SOURCE_DEPENDENCIES)
-                    and source_graph_eligible(self, _GRAPH_READERS)):
-                return read_source_graph(self, source_brane_id,
-                    dialect="mysql", event=_event, with_head=_with_head)
+            if provenance_readers_match(_SOURCE_DEPENDENCIES) and source_graph_eligible(
+                self, _GRAPH_READERS
+            ):
+                return read_source_graph(
+                    self, source_brane_id, dialect="mysql", event=_event, with_head=_with_head
+                )
             if _with_head:
                 return NotImplemented
             row = native_row(
@@ -320,8 +326,9 @@ class MySQLRemoteSourceStore:
             raise RemoteSourcePersistenceError("remote_source_connection_mismatch")
 
     def _require_brane(self, source, first, *, _facts=None):
-        brane = (self._branes.get_brane(source.source_brane_id)
-                 if _facts is None else _facts["brane"])
+        brane = (
+            self._branes.get_brane(source.source_brane_id) if _facts is None else _facts["brane"]
+        )
         if brane is None or (brane.brane_type, brane.source_event_id) != (
             CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
             first,
@@ -329,8 +336,11 @@ class MySQLRemoteSourceStore:
             raise RemoteSourcePersistenceError("remote_source_brane_mismatch")
 
     def _require_relation(self, source, event_id, *, audit=False, _facts=None):
-        relation = (self._relations.get_relation(source.relation_id)
-                    if _facts is None else _facts["relation"])
+        relation = (
+            self._relations.get_relation(source.relation_id)
+            if _facts is None
+            else _facts["relation"]
+        )
         if relation is None or (
             relation.relation_type,
             relation.participants,
@@ -423,7 +433,10 @@ class MySQLRemoteSourceStore:
 
 
 _GRAPH_READERS = graph_reader_implementations(
-    MySQLRemoteSourceStore, MySQLEventStore, MySQLBraneStore, MySQLRelationStore,
+    MySQLRemoteSourceStore,
+    MySQLEventStore,
+    MySQLBraneStore,
+    MySQLRelationStore,
 )
 
 _SOURCE_DEPENDENCIES = source_dependencies(_GRAPH_READERS)

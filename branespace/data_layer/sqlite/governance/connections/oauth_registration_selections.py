@@ -106,29 +106,49 @@ class SQLiteAuthorizationRegistrationSelectionStore:
 
     def get_current_with_registration(self, *, registration_slot_digest, selection_slot_digest):
         owners = selection_readers(self)
-        if (type(registration_slot_digest) is not str or type(selection_slot_digest) is not str
-                or not selection_readers_current(self, owners, _GRAPH_READERS, _PROVENANCE_READERS)):
-            return (self._registrations.get_current(registration_slot_digest),
-                    self.get_current(selection_slot_digest))
+        if (
+            type(registration_slot_digest) is not str
+            or type(selection_slot_digest) is not str
+            or not selection_readers_current(self, owners, _GRAPH_READERS, _PROVENANCE_READERS)
+        ):
+            return (
+                self._registrations.get_current(registration_slot_digest),
+                self.get_current(selection_slot_digest),
+            )
         with self._snapshot():
             return read_provenance(
-                self, ("current_pair", registration_slot_digest, selection_slot_digest),
+                self,
+                ("current_pair", registration_slot_digest, selection_slot_digest),
                 lambda: self._read_current_pair(registration_slot_digest, selection_slot_digest),
-                implementations=_GRAPH_READERS, dependencies=_PROVENANCE_READERS,
-                additional_readers=owners[4:], current_configuration=True,
+                implementations=_GRAPH_READERS,
+                dependencies=_PROVENANCE_READERS,
+                additional_readers=owners[4:],
+                current_configuration=True,
             )
 
     def _read_current_pair(self, registration_slot_digest, selection_slot_digest):
         registration, selection = read_current_slot_pair(
-            self, registration_slot_digest, selection_slot_digest, dialect="sqlite", event=event_from_row,
+            self,
+            registration_slot_digest,
+            selection_slot_digest,
+            dialect="sqlite",
+            event=event_from_row,
         )
         slot, records, _ = self._registrations._read_checked_slot(
-            registration_slot_digest, _current=registration,
+            registration_slot_digest,
+            _current=registration,
         )
-        current_registration = None if slot.current is None else records[slot.current.registration_id][0]
+        current_registration = (
+            None if slot.current is None else records[slot.current.registration_id][0]
+        )
         slot, records = self._read_checked_slot(
-            selection_slot_digest, _current=selection, **registration_for_pair(self, current_registration))
-        current_selection = None if slot.current is None else records[slot.current.registration_id][0]
+            selection_slot_digest,
+            _current=selection,
+            **registration_for_pair(self, current_registration),
+        )
+        current_selection = (
+            None if slot.current is None else records[slot.current.registration_id][0]
+        )
         return current_registration, current_selection
 
     def get_approved_selection(self, journal, approval):
@@ -141,10 +161,17 @@ class SQLiteAuthorizationRegistrationSelectionStore:
     def _validated_record(self, selection_id, **parent):
         identity(selection_id)
         return read_provenance(
-            self, ("selection", selection_id), lambda: self._read_selection(selection_id, **parent),
-            implementations=_GRAPH_READERS, dependencies=_PROVENANCE_READERS,
-            additional_readers=(self._registrations, self._registrations._events,
-                                self._registrations._branes, self._registrations._relations),
+            self,
+            ("selection", selection_id),
+            lambda: self._read_selection(selection_id, **parent),
+            implementations=_GRAPH_READERS,
+            dependencies=_PROVENANCE_READERS,
+            additional_readers=(
+                self._registrations,
+                self._registrations._events,
+                self._registrations._branes,
+                self._registrations._relations,
+            ),
         )
 
     def _read_selection(self, selection_id, **parent):
@@ -221,10 +248,17 @@ class SQLiteAuthorizationRegistrationSelectionStore:
         if not provenance_readers_match(_PROVENANCE_READERS):
             return self._read_checked_slot(slot_digest)
         return read_graph_observation(
-            self, ("slot", slot_digest), lambda: self._read_phase_slot(slot_digest),
-            participant=None, implementations=_GRAPH_READERS,
-            additional_readers=(self._registrations, self._registrations._events,
-                                self._registrations._branes, self._registrations._relations),
+            self,
+            ("slot", slot_digest),
+            lambda: self._read_phase_slot(slot_digest),
+            participant=None,
+            implementations=_GRAPH_READERS,
+            additional_readers=(
+                self._registrations,
+                self._registrations._events,
+                self._registrations._branes,
+                self._registrations._relations,
+            ),
         )
 
     def _read_phase_slot(self, slot_digest):
@@ -285,8 +319,16 @@ class SQLiteAuthorizationRegistrationSelectionStore:
         return tuple(event_from_row(row) for row in rows)
 
     def _read_checked_slot(self, slot_digest, *, _current=None, **parent):
-        heads, row = _current if _current is not None else read_current_slot(
-            self, slot_digest, kind="selection", dialect="sqlite", event=event_from_row,
+        heads, row = (
+            _current
+            if _current is not None
+            else read_current_slot(
+                self,
+                slot_digest,
+                kind="selection",
+                dialect="sqlite",
+                event=event_from_row,
+            )
         )
         if not heads:
             if row is not None:
@@ -367,16 +409,25 @@ class SQLiteAuthorizationRegistrationSelectionStore:
         for record, _ in records.values():
             self._registration(record, registrations=registrations)
         parents = parent_facts(
-            self, records, registrations, dialect="sqlite", event=event_from_row, audit=True,
+            self,
+            records,
+            registrations,
+            dialect="sqlite",
+            event=event_from_row,
+            audit=True,
         )
         for record, fact in records.values():
-            self._require_historical_parents(record, fact, registrations=registrations, parents=parents)
+            self._require_historical_parents(
+                record, fact, registrations=registrations, parents=parents
+            )
         return current, records
 
     def _publications(self, identities):
         if type(self)._publication is not _PUBLICATION_READER or "_publication" in vars(self):
             return {identity: self._publication(identity) for identity in identities}
-        return publications(self, identities, kind="selection", dialect="sqlite", event=event_from_row)
+        return publications(
+            self, identities, kind="selection", dialect="sqlite", event=event_from_row
+        )
 
     def _publication(self, selection_id):
         rows = self._connection.execute(
@@ -437,20 +488,29 @@ class SQLiteAuthorizationRegistrationSelectionStore:
         ):
             raise RegistrationSelectionConflict
 
-    def _require_historical_parents(self, selection, event, *, registrations=None, parents=None,
-                                    paired_registration=None):
+    def _require_historical_parents(
+        self, selection, event, *, registrations=None, parents=None, paired_registration=None
+    ):
         known = registrations
-        if (paired_registration is not None
-                and paired_registration.payload["registration_id"] == selection.payload["registration_id"]):
+        if (
+            paired_registration is not None
+            and paired_registration.payload["registration_id"]
+            == selection.payload["registration_id"]
+        ):
             known = {selection.payload["registration_id"]: paired_registration}
         registration = self._registration(selection, registrations=known)
         if parents is None:
             parents = parent_facts(
-                self, {selection.payload["selection_id"]: (selection, event)},
+                self,
+                {selection.payload["selection_id"]: (selection, event)},
                 {selection.payload["registration_id"]: registration},
-                dialect="sqlite", event=event_from_row, audit=registrations is not None,
+                dialect="sqlite",
+                event=event_from_row,
+                audit=registrations is not None,
             )
-        require_parent_facts(selection, event, registration, parents[selection.payload["selection_id"]])
+        require_parent_facts(
+            selection, event, registration, parents[selection.payload["selection_id"]]
+        )
 
     @staticmethod
     def _relation(selection):
@@ -588,9 +648,13 @@ class SQLiteAuthorizationRegistrationSelectionStore:
 
     @contextmanager
     def _snapshot(self):
-        with self._boundary(), (
-            nullcontext() if self._connection.in_transaction else
-            sqlite_read_snapshot(self._connection, transactions=self._transactions)
+        with (
+            self._boundary(),
+            (
+                nullcontext()
+                if self._connection.in_transaction
+                else sqlite_read_snapshot(self._connection, transactions=self._transactions)
+            ),
         ):
             yield
 
@@ -617,7 +681,9 @@ class SQLiteAuthorizationRegistrationSelectionStore:
                         discard_after_unconfirmed_rollback,
                     )
 
-                    discard_after_unconfirmed_rollback(self._connection, transactions=self._transactions)
+                    discard_after_unconfirmed_rollback(
+                        self._connection, transactions=self._transactions
+                    )
                     raise TransactionRollbackOutcomeUnknownError(
                         "registration_selection_rollback_unknown"
                     ) from None
@@ -628,8 +694,14 @@ _PUBLICATION_READER = SQLiteAuthorizationRegistrationSelectionStore._publication
 
 
 _GRAPH_READERS = graph_reader_implementations(
-    SQLiteAuthorizationRegistrationSelectionStore, SQLiteEventStore, SQLiteBraneStore, SQLiteRelationStore,
-    SQLiteAuthorizationRegistrationStore, SQLiteEventStore, SQLiteBraneStore, SQLiteRelationStore,
+    SQLiteAuthorizationRegistrationSelectionStore,
+    SQLiteEventStore,
+    SQLiteBraneStore,
+    SQLiteRelationStore,
+    SQLiteAuthorizationRegistrationStore,
+    SQLiteEventStore,
+    SQLiteBraneStore,
+    SQLiteRelationStore,
 )
 
 _PROVENANCE_READERS = provenance_dependencies(_GRAPH_READERS, read_registration_graph)

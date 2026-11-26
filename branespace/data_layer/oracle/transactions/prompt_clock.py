@@ -27,22 +27,39 @@ def entry_prompt_versions(session, phase, interval, changes, dependencies):
     if type(unit) is not OracleUnitOfWork or type(phase) is not StorageObservationPhase:
         return None
     scope = unit._scope
-    if (scope is None or phase.session is not session or phase.scope is not scope
-            or phase._entry_visit is not phase.observation or phase._accepted != phase._initial
-            or phase._write_epoch or phase._repository_write_depth or interval.depth
-            or unit._prompt_write_interval is not interval or not fixed_writer_reads_excluded(session)):
+    if (
+        scope is None
+        or phase.session is not session
+        or phase.scope is not scope
+        or phase._entry_visit is not phase.observation
+        or phase._accepted != phase._initial
+        or phase._write_epoch
+        or phase._repository_write_depth
+        or interval.depth
+        or unit._prompt_write_interval is not interval
+        or not fixed_writer_reads_excluded(session)
+    ):
         return None
-    if (getattr(phase, "_entry_writer_check", None) != (phase._observe, unit._callback_witness)
-            or unit._callback_witness != _CALLBACK_WITNESS.__get__(unit)
-            or unit._native_witness != _NATIVE_WITNESS.__get__(unit)
-            or unit._writer_change_tracking != _WRITER_PROFILE.__get__(unit)
-            or any(getattr(interval, name) != method.__get__(interval)
-                   for name, method in _PROMPT_INTERVAL_HANDOFF_METHODS)):
+    if (
+        getattr(phase, "_entry_writer_check", None) != (phase._observe, unit._callback_witness)
+        or unit._callback_witness != _CALLBACK_WITNESS.__get__(unit)
+        or unit._native_witness != _NATIVE_WITNESS.__get__(unit)
+        or unit._writer_change_tracking != _WRITER_PROFILE.__get__(unit)
+        or any(
+            getattr(interval, name) != method.__get__(interval)
+            for name, method in _PROMPT_INTERVAL_HANDOFF_METHODS
+        )
+    ):
         return None
     components = clock_components(session, dialect="oracle")
     entry = phase.observation.visit_clock
-    if (interval.components is not components or entry is None or entry[0] != components.clock
-            or not fixed_fact_program(components) or not unit._writer_change_tracking()):
+    if (
+        interval.components is not components
+        or entry is None
+        or entry[0] != components.clock
+        or not fixed_fact_program(components)
+        or not unit._writer_change_tracking()
+    ):
         return None
     if phase.read_checkpoint(scope) != phase._initial:
         return None
@@ -56,7 +73,9 @@ def entry_prompt_versions(session, phase, interval, changes, dependencies):
     preserved = interval.before, interval.preserved
     versions = {}
     for dependency in dependencies:
-        version = changes.prompt_dependency_version(clock, dependency, writer=writer, interval=preserved)
+        version = changes.prompt_dependency_version(
+            clock, dependency, writer=writer, interval=preserved
+        )
         if version is not None:
             versions[dependency] = version
     return versions

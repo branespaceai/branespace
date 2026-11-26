@@ -30,7 +30,12 @@ class ContextGraph:
     """Projection builder shared by two closed Context persistence commands."""
 
     def __init__(self, phase, *, principal, actor_id, dialect):
-        self.phase, self.principal, self.actor_id, self.dialect = phase, principal, actor_id, dialect
+        self.phase, self.principal, self.actor_id, self.dialect = (
+            phase,
+            principal,
+            actor_id,
+            dialect,
+        )
         self.relations, self.ownerships = [], []
 
     def _require_targets(self, targets):
@@ -39,11 +44,17 @@ class ContextGraph:
         connection = self.phase.session._connection
         table = "[__core__].[branes]" if self.dialect == "sqlserver" else "branes"
         for offset in range(0, len(targets), 1000):
-            selected = targets[offset:offset + 1000]
-            source, parameters = selector_table("context_targets", tuple((key,) for key in selected),
-                                                ("target_id",), dialect=self.dialect)
-            sql = (f"WITH {source} SELECT b.id FROM rel_set_context_targets t "
-                   f"JOIN {table} b ON b.id=t.target_id")
+            selected = targets[offset : offset + 1000]
+            source, parameters = selector_table(
+                "context_targets",
+                tuple((key,) for key in selected),
+                ("target_id",),
+                dialect=self.dialect,
+            )
+            sql = (
+                f"WITH {source} SELECT b.id FROM rel_set_context_targets t "
+                f"JOIN {table} b ON b.id=t.target_id"
+            )
             if self.dialect in ("sqlite", "postgresql"):
                 with closing(connection.execute(sql, parameters)) as cursor:
                     rows = cursor.fetchall()
@@ -55,8 +66,11 @@ class ContextGraph:
 
     def append(self, kind, source, payload):
         return self.phase.session.events.append_in_current_transaction(
-            scope=self.phase.scope, event_type=kind, source=source,
-            actor_id=self.actor_id, payload=payload,
+            scope=self.phase.scope,
+            event_type=kind,
+            source=source,
+            actor_id=self.actor_id,
+            payload=payload,
         )
 
     def write_generation(self, identity, kind, *, operation_id, link_kind, omitted, terminal):
@@ -65,45 +79,97 @@ class ContextGraph:
         from branespace.kernel.domain.substrate.branes import RelationDraft
 
         actor = self.actor_id
-        facts = [dict(event_type=BRANE_CREATED_EVENT_TYPE, source=BRANE_EVENT_SOURCE, actor_id=actor,
-                      payload={"brane_id": identity, "brane_type": kind})]
+        facts = [
+            dict(
+                event_type=BRANE_CREATED_EVENT_TYPE,
+                source=BRANE_EVENT_SOURCE,
+                actor_id=actor,
+                payload={"brane_id": identity, "brane_type": kind},
+            )
+        ]
         edges = []
 
         def link(relation_type, targets):
             key = str(uuid4())
-            members = tuple(RelationParticipant(role, "brane", target, index)
-                            for index, (role, target) in enumerate(targets, 1))
+            members = tuple(
+                RelationParticipant(role, "brane", target, index)
+                for index, (role, target) in enumerate(targets, 1)
+            )
             draft = RelationDraft(relation_type, members)
             edges.append((key, draft, len(facts)))
-            facts.append(dict(event_type=RELATION_CREATED_EVENT_TYPE, source=RELATION_EVENT_SOURCE, actor_id=actor,
-                              payload={"relation_id": key, "relation_type": relation_type, "weight": 1.0,
-                                       "schema_version": 1, "participants": relation_participants_payload(members)}))
+            facts.append(
+                dict(
+                    event_type=RELATION_CREATED_EVENT_TYPE,
+                    source=RELATION_EVENT_SOURCE,
+                    actor_id=actor,
+                    payload={
+                        "relation_id": key,
+                        "relation_type": relation_type,
+                        "weight": 1.0,
+                        "schema_version": 1,
+                        "participants": relation_participants_payload(members),
+                    },
+                )
+            )
             return key
 
         principal = self.principal
-        owner = link(RESOURCE_OWNERSHIP_RELATION_TYPE, (("resource", identity),
-                     ("owner", principal.principal_id), ("space", principal.private_space_id)))
+        owner = link(
+            RESOURCE_OWNERSHIP_RELATION_TYPE,
+            (
+                ("resource", identity),
+                ("owner", principal.principal_id),
+                ("space", principal.private_space_id),
+            ),
+        )
         facts.extend(dict(event_type=k, source=s, actor_id=actor, payload=v) for k, s, v in omitted)
         link(link_kind, (("operation", operation_id), ("generation", identity)))
-        facts.extend(dict(event_type=k, source=s, actor_id=actor, payload=v) for k, s, v in terminal)
-        writer = RelationProjectionWriter(self.phase.session._connection, self.phase.session.transactions, self.dialect)
-        result = write_graph(writer, self.phase.session.events, tuple(facts), allowed=event_sets._ALLOWED, confirm_writer=True,
-            nodes=((identity, kind, 0),), links=tuple(edges),
-            owners=((identity, principal.principal_id, principal.private_space_id, owner, 1),))
+        facts.extend(
+            dict(event_type=k, source=s, actor_id=actor, payload=v) for k, s, v in terminal
+        )
+        writer = RelationProjectionWriter(
+            self.phase.session._connection, self.phase.session.transactions, self.dialect
+        )
+        result = write_graph(
+            writer,
+            self.phase.session.events,
+            tuple(facts),
+            allowed=event_sets._ALLOWED,
+            confirm_writer=True,
+            nodes=((identity, kind, 0),),
+            links=tuple(edges),
+            owners=((identity, principal.principal_id, principal.private_space_id, owner, 1),),
+        )
         return NotImplemented if result is NotImplemented else result[0][-1]
 
     def owned_brane(self, kind, *, identity=None):
         identity = str(uuid4()) if identity is None else identity
-        event = self.append(BRANE_CREATED_EVENT_TYPE, BRANE_EVENT_SOURCE,
-                            {"brane_id": identity, "brane_type": kind})
-        _insert(self.phase, self.dialect, "branes", ("id", "brane_type", "source_event_id"),
-                ((identity, kind, event.id),))
+        event = self.append(
+            BRANE_CREATED_EVENT_TYPE, BRANE_EVENT_SOURCE, {"brane_id": identity, "brane_type": kind}
+        )
+        _insert(
+            self.phase,
+            self.dialect,
+            "branes",
+            ("id", "brane_type", "source_event_id"),
+            ((identity, kind, event.id),),
+        )
         principal = self.principal
-        relation_id, ownership_event = self.link(RESOURCE_OWNERSHIP_RELATION_TYPE,
-            ("resource", "brane", identity), ("owner", "brane", principal.principal_id),
-            ("space", "brane", principal.private_space_id))
-        self.ownerships.append((identity, principal.principal_id, principal.private_space_id,
-                               relation_id, ownership_event.id))
+        relation_id, ownership_event = self.link(
+            RESOURCE_OWNERSHIP_RELATION_TYPE,
+            ("resource", "brane", identity),
+            ("owner", "brane", principal.principal_id),
+            ("space", "brane", principal.private_space_id),
+        )
+        self.ownerships.append(
+            (
+                identity,
+                principal.principal_id,
+                principal.private_space_id,
+                relation_id,
+                ownership_event.id,
+            )
+        )
         return identity
 
     def link(self, kind, *members):
@@ -114,13 +180,24 @@ class ContextGraph:
         events = []
         for kind, members in links:
             identity = str(uuid4())
-            participants = tuple(RelationParticipant(role, target_type, target_id, index)
-                for index, (role, target_type, target_id) in enumerate(members, 1))
+            participants = tuple(
+                RelationParticipant(role, target_type, target_id, index)
+                for index, (role, target_type, target_id) in enumerate(members, 1)
+            )
             drafts.append((identity, kind, participants))
-            events.append((RELATION_CREATED_EVENT_TYPE, RELATION_EVENT_SOURCE, {
-                "relation_id": identity, "relation_type": kind, "weight": 1.0, "schema_version": 1,
-                "participants": relation_participants_payload(participants),
-            }))
+            events.append(
+                (
+                    RELATION_CREATED_EVENT_TYPE,
+                    RELATION_EVENT_SOURCE,
+                    {
+                        "relation_id": identity,
+                        "relation_type": kind,
+                        "weight": 1.0,
+                        "schema_version": 1,
+                        "participants": relation_participants_payload(participants),
+                    },
+                )
+            )
         receipts = append_context_events(self.phase, self.dialect, self.actor_id, events)
         result = []
         for (identity, kind, participants), event in zip(drafts, receipts, strict=True):
@@ -130,15 +207,31 @@ class ContextGraph:
 
     def flush(self):
         write_links(self.phase, self.dialect, self.relations)
-        columns = ("resource_id", "principal_id", "private_space_id", "ownership_relation_id", "source_event_id")
+        columns = (
+            "resource_id",
+            "principal_id",
+            "private_space_id",
+            "ownership_relation_id",
+            "source_event_id",
+        )
         for offset in range(0, len(self.ownerships), 100):
-            _insert(self.phase, self.dialect, "resource_ownerships", columns, self.ownerships[offset:offset + 100])
+            _insert(
+                self.phase,
+                self.dialect,
+                "resource_ownerships",
+                columns,
+                self.ownerships[offset : offset + 100],
+            )
 
 
 class PublicationGraph(ContextGraph):
     def __init__(self, phase, command, dialect):
-        super().__init__(phase, principal=command.request.principal,
-                         actor_id=command.request.actor_id, dialect=dialect)
+        super().__init__(
+            phase,
+            principal=command.request.principal,
+            actor_id=command.request.actor_id,
+            dialect=dialect,
+        )
         # Principal/space/operation were proved by the original acquisition;
         # this unchanged writer cannot lose those parents. Check only further
         # relation targets, including callers with custom source validators.
@@ -198,19 +291,36 @@ def preserved_context_domains(session, dialect, implementations, *, content=Fals
 
     if not original_graph_command():
         return ()
-    if not all(command_implementations_current(bindings) for bindings in (
-        implementations, _GRAPH_IMPLEMENTATIONS, graph._GRAPH_IMPLEMENTATIONS, *event_sets._EVENT_IMPLEMENTATIONS,
-    )):
+    if not all(
+        command_implementations_current(bindings)
+        for bindings in (
+            implementations,
+            _GRAPH_IMPLEMENTATIONS,
+            graph._GRAPH_IMPLEMENTATIONS,
+            *event_sets._EVENT_IMPLEMENTATIONS,
+        )
+    ):
         return ()
-    event_module = import_module(f"branespace.data_layer.{dialect}" +
-                                (".substrate.events.store" if dialect == "sqlite" else ".substrate.events"))
-    prefix = {"sqlite": "SQLite", "postgresql": "PostgreSQL", "mysql": "MySQL",
-              "oracle": "Oracle", "sqlserver": "SQLServer"}[dialect]
-    if (type(session.events) is not getattr(event_module, prefix + "EventStore")
-            or not command_implementations_current(event_module._EVENT_COMMAND_IMPLEMENTATIONS,
-                                                   participants=(session.events,))):
+    event_module = import_module(
+        f"branespace.data_layer.{dialect}"
+        + (".substrate.events.store" if dialect == "sqlite" else ".substrate.events")
+    )
+    prefix = {
+        "sqlite": "SQLite",
+        "postgresql": "PostgreSQL",
+        "mysql": "MySQL",
+        "oracle": "Oracle",
+        "sqlserver": "SQLServer",
+    }[dialect]
+    if type(session.events) is not getattr(
+        event_module, prefix + "EventStore"
+    ) or not command_implementations_current(
+        event_module._EVENT_COMMAND_IMPLEMENTATIONS, participants=(session.events,)
+    ):
         return ()
-    if content and not current_message_content(session, session.structured_content, dialect=dialect):
+    if content and not current_message_content(
+        session, session.structured_content, dialect=dialect
+    ):
         return ()
     return ("catalog", "authorization")
 

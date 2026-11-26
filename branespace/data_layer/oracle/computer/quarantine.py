@@ -103,8 +103,12 @@ class OracleComputerQuarantineReader:
     def list_quarantining_physical_resource_lock_ids(self):
         with authority_snapshot(self._connection, self._transactions):
             return read_canonical_inventory(
-                self, ("computer_quarantine", self._page_size), self._read_locks,
-                dialect="oracle", participant="computer_quarantine", implementations=_QUARANTINE_READERS,
+                self,
+                ("computer_quarantine", self._page_size),
+                self._read_locks,
+                dialect="oracle",
+                participant="computer_quarantine",
+                implementations=_QUARANTINE_READERS,
                 dependencies=_QUARANTINE_PROGRAM,
                 additional_readers=(self._admission_records,),
             )
@@ -405,7 +409,8 @@ class OracleComputerQuarantineReader:
                 self._connection,
                 "SELECT /*+ INDEX(events events_job_identity) */ "
                 "sequence, id, event_type, actor_id, source, payload_json, created_at FROM events WHERE "
-                "event_type = :kind AND source = :source AND (" + EXECUTION_LOOKUPS["job_id"]
+                "event_type = :kind AND source = :source AND ("
+                + EXECUTION_LOOKUPS["job_id"]
                 + ") IN (:job_id, '?') AND (JSON_VALUE(payload_json, '$.job_id.stringOnly()' "
                 "RETURNING VARCHAR2(4000))) = :job_id ORDER BY sequence FETCH FIRST 2 ROWS ONLY",
                 {"kind": JOB_CREATED_EVENT_TYPE, "source": RUNTIME_EVENT_SOURCE, "job_id": job_id},
@@ -647,8 +652,8 @@ class OracleComputerQuarantineReader:
 
 
 _QUARANTINE_READERS = graph_reader_implementations(
-    OracleComputerQuarantineReader, OracleComputerAdmissionReader)
-_QUARANTINE_PROGRAM = (
-    capture_command_implementations(globals())
-    + capture_command_implementations(vars(_quarantine_records))
+    OracleComputerQuarantineReader, OracleComputerAdmissionReader
+)
+_QUARANTINE_PROGRAM = capture_command_implementations(globals()) + capture_command_implementations(
+    vars(_quarantine_records)
 )

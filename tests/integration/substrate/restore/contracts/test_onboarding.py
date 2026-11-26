@@ -34,12 +34,18 @@ from tests.integration.substrate.restore.sqlserver.fixture import SQLServerResto
 class OnboardingObservationContract:
     def test_plugin_list_candidate_matches_one_configuration_observation(self):
         with TemporaryDirectory() as directory:
-            runtime = SimpleNamespace(loading_result=SimpleNamespace(
-                plugin_results=(), activated_manifest_digests=(), _publication_metadata=None,
-            ))
+            runtime = SimpleNamespace(
+                loading_result=SimpleNamespace(
+                    plugin_results=(),
+                    activated_manifest_digests=(),
+                    _publication_metadata=None,
+                )
+            )
             reader = AppPluginListReader(
-                app_home=Path(directory) / "home", plugin_source_roots=(Path("plugins"),),
-                storage_provider=self.provider(), mounted_runtime=runtime,
+                app_home=Path(directory) / "home",
+                plugin_source_roots=(Path("plugins"),),
+                storage_provider=self.provider(),
+                mounted_runtime=runtime,
             )
             observed = reader.list_plugins()
             self.assertIsNone(observed.lifecycle_error)
@@ -54,15 +60,19 @@ class OnboardingObservationContract:
         wait = AgentSessionCorpusRevisionWait(provider)
         self.addCleanup(wait.close)
         with TemporaryDirectory() as directory:
+
             def read():
                 return read_agent_session_corpus_revision_details(
-                    app_home=Path(directory) / "home", storage_provider=provider,
+                    app_home=Path(directory) / "home",
+                    storage_provider=provider,
                 )
 
             def append(kind):
                 with self.provider().session() as session, session.transaction():
                     return session.events.append(
-                        event_type=kind, actor_id=None, source="test.corpus_revision",
+                        event_type=kind,
+                        actor_id=None,
+                        source="test.corpus_revision",
                         payload={"plugin_id": "test.plugin"},
                     ).sequence
 
@@ -89,7 +99,9 @@ class OnboardingObservationContract:
 
             def observe(*, inference, embedding):
                 observed = inspect_onboarding(**arguments)
-                self.assertEqual(observed.state, "configured" if inference and embedding else "needs_setup")
+                self.assertEqual(
+                    observed.state, "configured" if inference and embedding else "needs_setup"
+                )
                 self.assertEqual(
                     observed.readiness_state,
                     "repair_required" if inference and embedding else "indeterminate",

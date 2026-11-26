@@ -51,14 +51,22 @@ def tool_selection_metadata(binding: Mapping[str, Any]) -> dict[str, str]:
         # the tool, its schema, account, policy, provider release or credential binding.
         "tool_scope_digest": tool_value_digest(
             "agent.tool.editor_tool_scope.v1",
-            {key: value for key, value in reviewed.items() if key not in (
-                "model_tool_compatibility_digest", "model_options_observation_digest",
-            )},
+            {
+                key: value
+                for key, value in reviewed.items()
+                if key
+                not in (
+                    "model_tool_compatibility_digest",
+                    "model_options_observation_digest",
+                )
+            },
         ),
     }
 
 
-def saved_tool_connection_ids(*, home, bindings, storage_provider, storage_session=None) -> dict[str, str]:
+def saved_tool_connection_ids(
+    *, home, bindings, storage_provider, storage_session=None
+) -> dict[str, str]:
     """Project exact historical targets without making saved intent depend on readiness.
 
     A changed/expired catalog must not hide the Profile that needs repair. An
@@ -69,8 +77,13 @@ def saved_tool_connection_ids(*, home, bindings, storage_provider, storage_sessi
     if not selected:
         return {}
     provider = connection_storage(storage_provider)
-    with (provider.session(readonly=True) if storage_session is None else nullcontext(storage_session)) as session, (
-        session.read_snapshot() if storage_session is None else nullcontext()
+    with (
+        (
+            provider.session(readonly=True)
+            if storage_session is None
+            else nullcontext(storage_session)
+        ) as session,
+        session.read_snapshot() if storage_session is None else nullcontext(),
     ):
         session.require_coherent_read()
         return _historical_connections(session.catalog_operations, selected)

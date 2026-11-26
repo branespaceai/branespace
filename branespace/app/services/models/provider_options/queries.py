@@ -607,15 +607,30 @@ def _query_selected_model_provider_options(
     artifact_digest = selected.provider_artifact_digest
     if _SHA256_DIGEST_PATTERN.fullmatch(artifact_digest) is None:
         raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
+
     def read_current_facts(session):
         if authority.connection_type_id is not None:
-            resolve = (resolve_activated_connection_type if session is None
-                       else resolve_activated_connection_type_in_session)
-            resolved = resolve(app_home, plugin_source_roots, authority.connection_type_id,
-                **({"storage_provider": storage_provider} if session is None else {"storage_session": session}),
-                _source_discovery=_source_discovery, _activation_candidates=_activation_candidates)
-            if (resolved.plugin_id != provider.provider_plugin_id
-                    or resolved.connection_type_id != authority.connection_type_id):
+            resolve = (
+                resolve_activated_connection_type
+                if session is None
+                else resolve_activated_connection_type_in_session
+            )
+            resolved = resolve(
+                app_home,
+                plugin_source_roots,
+                authority.connection_type_id,
+                **(
+                    {"storage_provider": storage_provider}
+                    if session is None
+                    else {"storage_session": session}
+                ),
+                _source_discovery=_source_discovery,
+                _activation_candidates=_activation_candidates,
+            )
+            if (
+                resolved.plugin_id != provider.provider_plugin_id
+                or resolved.connection_type_id != authority.connection_type_id
+            ):
                 raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
         if _before_current_read is not None and _before_current_read(session) is not None:
             raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
@@ -739,7 +754,8 @@ def _validated_options(
         if (
             type(raw_option) is not dict
             or any(type(key) is not str for key in raw_option)
-            or raw_option.keys() not in (_MODEL_PROVIDER_OPTION_FIELDS, _INFERENCE_OPTION_INPUT_FIELDS)
+            or raw_option.keys()
+            not in (_MODEL_PROVIDER_OPTION_FIELDS, _INFERENCE_OPTION_INPUT_FIELDS)
         ):
             raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
         model_id = _require_identifier("model_id", raw_option["model_id"])

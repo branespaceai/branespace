@@ -344,8 +344,11 @@ def _run_memory_observe_profile_participant(
     if proven_intent is not None:
         try:
             intent = _require_caller_owned_memory_operation_intent(
-                intent=proven_intent, app_home=resolved_home, operation_id=operation_id,
-                parent_operation_id=envelope.causal_exclusion_id, participant=participant,
+                intent=proven_intent,
+                app_home=resolved_home,
+                operation_id=operation_id,
+                parent_operation_id=envelope.causal_exclusion_id,
+                participant=participant,
                 participant_snapshot=participant_snapshot,
             )
         except Exception:
@@ -356,7 +359,11 @@ def _run_memory_observe_profile_participant(
     if proven_intent is None:
         initial_state = _inspect_profile_revalidation(profile_revalidation)
         if initial_state is not _CurrentMemoryObserveState.READY:
-            state = "authority_denied" if initial_state is _CurrentMemoryObserveState.DENIED else "unavailable"
+            state = (
+                "authority_denied"
+                if initial_state is _CurrentMemoryObserveState.DENIED
+                else "unavailable"
+            )
             return _result(state)
 
     materialized = (
@@ -376,17 +383,24 @@ def _run_memory_observe_profile_participant(
         )
         document_embedding_child = _document_embedding_child(metadata)
     except Exception:
-        return (_result("unavailable") if proven_intent is None
-                else _record_terminal_result(intent=intent, state="unavailable"))
+        return (
+            _result("unavailable")
+            if proven_intent is None
+            else _record_terminal_result(intent=intent, state="unavailable")
+        )
 
     try:
-        intent = intent if proven_intent is not None else _record_memory_operation_intent(
-            app_home=resolved_home,
-            operation_id=operation_id,
-            parent_operation_id=envelope.causal_exclusion_id,
-            participant=participant,
-            participant_snapshot=participant_snapshot,
-            runtime_snapshot=mounted_runtime.loading_result,
+        intent = (
+            intent
+            if proven_intent is not None
+            else _record_memory_operation_intent(
+                app_home=resolved_home,
+                operation_id=operation_id,
+                parent_operation_id=envelope.causal_exclusion_id,
+                participant=participant,
+                participant_snapshot=participant_snapshot,
+                runtime_snapshot=mounted_runtime.loading_result,
+            )
         )
     except TransactionOutcomeUnknownError:
         return _result("outcome_unknown")

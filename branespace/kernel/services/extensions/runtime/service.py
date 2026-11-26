@@ -40,36 +40,74 @@ from branespace.kernel.ports.substrate.transactions import (
 def start_job_and_run(service, *, scope, job_type, job_payload, job_actor, run_actor):
     """Record the four ordered parent lifecycle events through the existing state machine."""
     job = service.create_job_in_current_transaction(
-        scope=scope, job_type=job_type, payload=job_payload, actor_id=job_actor)
+        scope=scope, job_type=job_type, payload=job_payload, actor_id=job_actor
+    )
     running_job = service.transition_job_in_current_transaction(
-        scope=scope, job_id=job.id, state=JobState.RUNNING, actor_id=job_actor)
-    run = service.create_run_in_current_transaction(
-        scope=scope, job_id=job.id, actor_id=run_actor)
+        scope=scope, job_id=job.id, state=JobState.RUNNING, actor_id=job_actor
+    )
+    run = service.create_run_in_current_transaction(scope=scope, job_id=job.id, actor_id=run_actor)
     running_run = service.transition_run_in_current_transaction(
-        scope=scope, run_id=run.id, state=RunState.RUNNING, actor_id=run_actor)
+        scope=scope, run_id=run.id, state=RunState.RUNNING, actor_id=run_actor
+    )
     return job, run, running_job, running_run
 
 
-def start_initial_move(service, allocation, *, scope, job_type, job_payload, move_type, move_payload,
-                       job_actor, run_actor):
+def start_initial_move(
+    service,
+    allocation,
+    *,
+    scope,
+    job_type,
+    job_payload,
+    move_type,
+    move_payload,
+    job_actor,
+    run_actor,
+):
     """Record the six ordered lifecycle facts in the single writer supplied by the caller."""
     allocation.job, allocation.run, _, _ = start_job_and_run(
-        service, scope=scope, job_type=job_type, job_payload=job_payload, job_actor=job_actor, run_actor=run_actor)
+        service,
+        scope=scope,
+        job_type=job_type,
+        job_payload=job_payload,
+        job_actor=job_actor,
+        run_actor=run_actor,
+    )
     allocation.move = service.create_move_in_current_transaction(
-        scope=scope, run_id=allocation.run.id, move_type=move_type, payload=move_payload, actor_id=run_actor)
+        scope=scope,
+        run_id=allocation.run.id,
+        move_type=move_type,
+        payload=move_payload,
+        actor_id=run_actor,
+    )
     service.transition_move_in_current_transaction(
-        scope=scope, move_id=allocation.move.id, state=MoveState.RUNNING, actor_id=run_actor)
+        scope=scope, move_id=allocation.move.id, state=MoveState.RUNNING, actor_id=run_actor
+    )
 
 
-def finish_single_move(service, *, scope, job_id, run_id, move_id, move_state, run_state, job_state,
-                       job_actor, run_actor):
+def finish_single_move(
+    service,
+    *,
+    scope,
+    job_id,
+    run_id,
+    move_id,
+    move_state,
+    run_state,
+    job_state,
+    job_actor,
+    run_actor,
+):
     """Settle from child to parent through the existing validated transitions."""
     move = service.transition_move_in_current_transaction(
-        scope=scope, move_id=move_id, state=move_state, actor_id=run_actor)
+        scope=scope, move_id=move_id, state=move_state, actor_id=run_actor
+    )
     run = service.transition_run_in_current_transaction(
-        scope=scope, run_id=run_id, state=run_state, actor_id=run_actor)
+        scope=scope, run_id=run_id, state=run_state, actor_id=run_actor
+    )
     job = service.transition_job_in_current_transaction(
-        scope=scope, job_id=job_id, state=job_state, actor_id=job_actor)
+        scope=scope, job_id=job_id, state=job_state, actor_id=job_actor
+    )
     return move, run, job
 
 
@@ -86,18 +124,32 @@ def run_creation_payload(run_id, job_id, state):
 
 
 def run_transition_payload(run_id, job_id, previous, target):
-    return {"run_id": run_id, "job_id": job_id, "from_state": previous.value, "to_state": target.value}
+    return {
+        "run_id": run_id,
+        "job_id": job_id,
+        "from_state": previous.value,
+        "to_state": target.value,
+    }
 
 
 def move_creation_payload(move_id, run_id, sequence, move_type, state, payload):
     return {
-        "move_id": move_id, "run_id": run_id, "sequence": sequence, "move_type": move_type,
-        "state": state.value, "payload": dict(payload),
+        "move_id": move_id,
+        "run_id": run_id,
+        "sequence": sequence,
+        "move_type": move_type,
+        "state": state.value,
+        "payload": dict(payload),
     }
 
 
 def move_transition_payload(move_id, run_id, previous, target):
-    return {"move_id": move_id, "run_id": run_id, "from_state": previous.value, "to_state": target.value}
+    return {
+        "move_id": move_id,
+        "run_id": run_id,
+        "from_state": previous.value,
+        "to_state": target.value,
+    }
 
 
 class RuntimeService:
@@ -267,7 +319,9 @@ class RuntimeService:
             event_type=RUN_STATE_CHANGED_EVENT_TYPE,
             actor_id=actor_id,
             source=RUNTIME_EVENT_SOURCE,
-            payload=run_transition_payload(updated_run.id, updated_run.job_id, run.state, updated_run.state),
+            payload=run_transition_payload(
+                updated_run.id, updated_run.job_id, run.state, updated_run.state
+            ),
         )
         return updated_run
 
@@ -318,8 +372,9 @@ class RuntimeService:
             event_type=MOVE_CREATED_EVENT_TYPE,
             actor_id=actor_id,
             source=RUNTIME_EVENT_SOURCE,
-            payload=move_creation_payload(move.id, move.run_id, move.sequence, move.move_type,
-                                          move.state, move.payload),
+            payload=move_creation_payload(
+                move.id, move.run_id, move.sequence, move.move_type, move.state, move.payload
+            ),
         )
         return move
 
@@ -363,8 +418,9 @@ class RuntimeService:
             event_type=MOVE_STATE_CHANGED_EVENT_TYPE,
             actor_id=actor_id,
             source=RUNTIME_EVENT_SOURCE,
-            payload=move_transition_payload(updated_move.id, updated_move.run_id,
-                                            move.state, updated_move.state),
+            payload=move_transition_payload(
+                updated_move.id, updated_move.run_id, move.state, updated_move.state
+            ),
         )
         return updated_move
 

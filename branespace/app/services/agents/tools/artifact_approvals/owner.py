@@ -429,8 +429,11 @@ class ComputerArtifactApprovalOwner:
                 challenge_id=self._challenge_id, stage="artifact_approval", error=error
             )
             return self.invalidate_pending()
-        except (WebShellPresenterVerificationUnavailableError, CoreStorageUnavailable,
-                TransactionScopeError):
+        except (
+            WebShellPresenterVerificationUnavailableError,
+            CoreStorageUnavailable,
+            TransactionScopeError,
+        ):
             self._observation_unavailable(record)
         except Exception:
             self._observation_unavailable(record)

@@ -78,12 +78,18 @@ class PluginCatalogMetadataTests(unittest.TestCase):
                     finally:
                         active -= 1
 
-        runtime = SimpleNamespace(loading_result=SimpleNamespace(
-            plugin_results=(), activated_manifest_digests=(), _publication_metadata=None,
-        ))
+        runtime = SimpleNamespace(
+            loading_result=SimpleNamespace(
+                plugin_results=(),
+                activated_manifest_digests=(),
+                _publication_metadata=None,
+            )
+        )
         reader = AppPluginListReader(
-            storage_provider=TrackedProvider(), app_home=home,
-            plugin_source_roots=PLUGIN_SOURCE_ROOTS, mounted_runtime=runtime,
+            storage_provider=TrackedProvider(),
+            app_home=home,
+            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+            mounted_runtime=runtime,
         )
         expected = reader.list_plugins()
         self.assertEqual(calls, 1)
@@ -94,14 +100,17 @@ class PluginCatalogMetadataTests(unittest.TestCase):
         def mutate_after_acquisition(roots):
             self.assertEqual(active, 0)
             disable_plugin(
-                home=home, plugin_id=OPENAI_PLUGIN_ID, command_origin="local.cli",
+                home=home,
+                plugin_id=OPENAI_PLUGIN_ID,
+                command_origin="local.cli",
                 storage_provider=provider,
             )
             return discover_source_plugins(roots)
 
         with patch(
             "branespace.app.server.features.extensions.plugin_management.composition."
-            "discover_source_plugins", side_effect=mutate_after_acquisition,
+            "discover_source_plugins",
+            side_effect=mutate_after_acquisition,
         ):
             self.assertEqual(reader.list_plugins(), expected)
         current = reader.list_plugins()

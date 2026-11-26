@@ -14,13 +14,16 @@ from branespace.data_layer.agent_custody.graph_sets.rowsets import (
 
 class OracleSelectorParameterTests(unittest.TestCase):
     def test_unicode_boundaries_preserve_order_duplicates_and_null(self):
-        values = [[0, "🪐" * 1000], [1, "é" * 2500], [2, "quote\"\\\n"],
-                  [3, None], [4, "🪐" * 1000]]
+        values = [[0, "🪐" * 1000], [1, "é" * 2500], [2, 'quote"\\\n'], [3, None], [4, "🪐" * 1000]]
         expression, parameters = oracle_json_parameter("wanted", values)
         self.assertGreater(len(parameters), 1)
         self.assertEqual(json.loads("".join(parameters.values())), values)
-        self.assertTrue(all(value.isascii() and 0 < len(value.encode("utf-8")) <= 4000
-                            for value in parameters.values()))
+        self.assertTrue(
+            all(
+                value.isascii() and 0 < len(value.encode("utf-8")) <= 4000
+                for value in parameters.values()
+            )
+        )
         self.assertEqual(re.findall(r":(\w+)", expression), list(parameters))
         self.assertNotIn("🪐", expression)
         self.assertNotIn("quote", expression)
@@ -36,7 +39,9 @@ class OracleSelectorParameterTests(unittest.TestCase):
         self.assertEqual(expression, "TO_CLOB(:wanted_0)||:wanted_1")
         self.assertEqual(tuple(map(len, parameters.values())), (4000, 1))
 
-    @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires the optional Oracle driver")
+    @unittest.skipUnless(
+        importlib.util.find_spec("oracledb"), "requires the optional Oracle driver"
+    )
     def test_large_set_uses_the_existing_native_rows_without_lob_parameters(self):
         from branespace.data_layer.agent_custody.graph_sets import read
         from branespace.data_layer.oracle.database import statements
@@ -68,13 +73,20 @@ class OracleSelectorParameterTests(unittest.TestCase):
         query = "SELECT later.sequence FROM events later WHERE 1=1 AND coalesce(x,y)<>:digest ORDER BY later.sequence"
         original = {"digest": "fixed"}
         changed, parameters = selected_currentness_query(
-            query, original, selected_definitions=selected, dialect="oracle",
+            query,
+            original,
+            selected_definitions=selected,
+            dialect="oracle",
         )
         expected = json.dumps(sorted({digest for _, digest in selected}), separators=(",", ":"))
-        self.assertEqual(parameters, original | {
-            f"sc_selected_{index}": expected[offset:offset + 4000]
-            for index, offset in enumerate(range(0, len(expected), 4000))
-        })
+        self.assertEqual(
+            parameters,
+            original
+            | {
+                f"sc_selected_{index}": expected[offset : offset + 4000]
+                for index, offset in enumerate(range(0, len(expected), 4000))
+            },
+        )
         self.assertIn("TO_CLOB(:sc_selected_0)||:sc_selected_1||:sc_selected_2", changed)
         self.assertEqual(original, {"digest": "fixed"})
 
@@ -93,14 +105,20 @@ class OraclePermissionParameterTests(unittest.TestCase):
         for risk in RiskClass:
             for reader in (latest_fact, current_scoped_fact):
                 with self.subTest(risk=risk, reader=reader.__name__):
-                    fields = dict(caller_plugin_id="fixture", capability_name="fixture.read",
-                                  risk_class=risk, authority_scope_schema_id="fixture.v1",
-                                  authority_scope_digest="sha256:" + "a" * 64)
+                    fields = dict(
+                        caller_plugin_id="fixture",
+                        capability_name="fixture.read",
+                        risk_class=risk,
+                        authority_scope_schema_id="fixture.v1",
+                        authority_scope_digest="sha256:" + "a" * 64,
+                    )
                     cursor = MagicMock()
                     cursor.__enter__.return_value = cursor
                     cursor.fetchone.return_value = None
                     connection = Mock(cursor=Mock(return_value=cursor))
-                    self.assertIsNone(reader(connection, fields, ("kernel.permission.scoped_granted",)))
+                    self.assertIsNone(
+                        reader(connection, fields, ("kernel.permission.scoped_granted",))
+                    )
                     statement, parameters = cursor.execute.call_args.args
                     self.assertIs(type(parameters["risk_class"]), str)
                     self.assertEqual(parameters["risk_class"], risk.value)
@@ -116,8 +134,9 @@ class OraclePermissionParameterTests(unittest.TestCase):
         )
         from branespace.kernel.domain.governance.permissions import RiskClass
 
-        fields = dict(caller_plugin_id="🪐" * 1001, capability_name="fixture.read",
-                      risk_class=RiskClass.LOW)
+        fields = dict(
+            caller_plugin_id="🪐" * 1001, capability_name="fixture.read", risk_class=RiskClass.LOW
+        )
         _, parameters = _latest_fact_statement(fields, ("kernel.permission.granted",), 12)
         connection = Mock()
         bound = _read_parameters(connection, parameters, tuple(fields))
@@ -166,12 +185,26 @@ class OracleDmlParameterTests(unittest.TestCase):
         value = "🪐" * 10000
         parameters = {"identity": "fixture", "text": value}
         with patch.object(records, "execute", side_effect=(0, 1, 1)) as execute:
-            records.project(connection, transactions, "fixture", parameters,
-                            keys=("identity",), clob_parameters=("text",))
-            records.project(connection, transactions, "fixture", parameters,
-                            keys=("identity",), clob_parameters=("text",))
-        self.assertEqual([call.args[1].split()[0] for call in execute.call_args_list],
-                         ["UPDATE", "INSERT", "UPDATE"])
+            records.project(
+                connection,
+                transactions,
+                "fixture",
+                parameters,
+                keys=("identity",),
+                clob_parameters=("text",),
+            )
+            records.project(
+                connection,
+                transactions,
+                "fixture",
+                parameters,
+                keys=("identity",),
+                clob_parameters=("text",),
+            )
+        self.assertEqual(
+            [call.args[1].split()[0] for call in execute.call_args_list],
+            ["UPDATE", "INSERT", "UPDATE"],
+        )
         for call in execute.call_args_list:
             self.assertEqual(call.args[2], {"field_identity": "fixture", "field_text": value})
             self.assertNotIn(value, call.args[1])
@@ -188,10 +221,22 @@ class OracleDmlParameterTests(unittest.TestCase):
         transactions.savepoint.side_effect = nullcontext
         parameters = {"identity": "fixture", "empty": "", "null": None}
         with patch.object(records, "execute", side_effect=(0, 1, 1)) as execute:
-            records.project(connection, transactions, "fixture", parameters,
-                            keys=("identity",), clob_parameters=("empty", "null"))
-            records.project(connection, transactions, "fixture", parameters,
-                            keys=("identity",), clob_parameters=("empty", "null"))
+            records.project(
+                connection,
+                transactions,
+                "fixture",
+                parameters,
+                keys=("identity",),
+                clob_parameters=("empty", "null"),
+            )
+            records.project(
+                connection,
+                transactions,
+                "fixture",
+                parameters,
+                keys=("identity",),
+                clob_parameters=("empty", "null"),
+            )
         for call in execute.call_args_list:
             self.assertIn("EMPTY_CLOB()", call.args[1])
             self.assertNotIn(":field_empty", call.args[1])

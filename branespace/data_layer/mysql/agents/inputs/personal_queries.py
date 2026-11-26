@@ -52,16 +52,24 @@ def candidate_inputs(connection, *, session_id=None, active=True, work_only=Fals
     selected = "%(session_id)s IS NULL" if session_id is None else _indexed_match("session_id")
     parameters = {"kind": INPUT_EVENT, "session_id": session_id}
     candidates = (
-        "WITH candidates AS (SELECT " + identity_key("input_id")
-        + " AS input_id FROM events WHERE event_type=%(kind)s AND " + selected
+        "WITH candidates AS (SELECT "
+        + identity_key("input_id")
+        + " AS input_id FROM events WHERE event_type=%(kind)s AND "
+        + selected
         + " UNION SELECT input_id FROM conversation_pending_inputs WHERE "
-        + ("%(session_id)s IS NULL" if session_id is None else "session_id=%(session_id)s") + ") "
+        + ("%(session_id)s IS NULL" if session_id is None else "session_id=%(session_id)s")
+        + ") "
     )
     if input_ids is not None:
-        parameters = {"kind": INPUT_EVENT, **{f"input_{i}": identity
-            for i, identity in enumerate(input_ids)}}
-        candidates = "WITH candidates AS (" + " UNION ALL ".join(
-            f"SELECT %(input_{i})s AS input_id" for i in range(len(input_ids))) + ") "
+        parameters = {
+            "kind": INPUT_EVENT,
+            **{f"input_{i}": identity for i, identity in enumerate(input_ids)},
+        }
+        candidates = (
+            "WITH candidates AS ("
+            + " UNION ALL ".join(f"SELECT %(input_{i})s AS input_id" for i in range(len(input_ids)))
+            + ") "
+        )
     query = (
         candidates
         + "SELECT c.input_id AS candidate_id,p.latest_event_id AS projected_event_id, "
@@ -71,15 +79,16 @@ def candidate_inputs(connection, *, session_id=None, active=True, work_only=Fals
         + " LEFT JOIN conversation_pending_inputs p ON p.input_id=c.input_id "
         "ORDER BY c.input_id,e.sequence"
     )
-    with closing(
-        iter_rows(connection, query, parameters)
-    ) as stream:
+    with closing(iter_rows(connection, query, parameters)) as stream:
         for identity, grouped in groupby(stream, key=lambda record: record["candidate_id"]):
             first = next(grouped)
             if (
                 active
-                and (first["projected_state"] in {"completed", "removed"}
-                     or work_only and first["projected_state"] == "held")
+                and (
+                    first["projected_state"] in {"completed", "removed"}
+                    or work_only
+                    and first["projected_state"] == "held"
+                )
                 and first["source"] == INPUT_SOURCE
                 and first["actor_id"] == "local.node.operator"
             ):
@@ -98,7 +107,8 @@ def candidate_inputs(connection, *, session_id=None, active=True, work_only=Fals
 
 def route_rows(connection, session_id):
     query = (
-        "WITH candidates AS (SELECT " + identity_key("attempt_id")
+        "WITH candidates AS (SELECT "
+        + identity_key("attempt_id")
         + " AS attempt_id FROM events WHERE event_type=%(kind)s AND "
         + _indexed_match("session_id")
         + " UNION SELECT attempt_id FROM conversation_routing_attempts WHERE conversation_id=%(session_id)s) "

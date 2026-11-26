@@ -69,7 +69,8 @@ class RefreshEnvironmentTests(OAuthDiscoveryScenario, unittest.TestCase):
             options = dict(
                 connection_id=self.connection.connection_id,
                 profile_id=OAUTH_AUTHORIZATION_PROFILE_ID,
-                planned_operation_id=str(uuid4()), planned_effect_id=str(uuid4()),
+                planned_operation_id=str(uuid4()),
+                planned_effect_id=str(uuid4()),
             )
             reader.acquire(session, **options)
             # The changed subject is absent too. Absence alone must not prove
@@ -88,10 +89,15 @@ class RefreshEnvironmentTests(OAuthDiscoveryScenario, unittest.TestCase):
             result = original(reader, connection, options)
             if not changed:
                 changed.append(None)
-                with self.network((dict(
-                    access_token="disposable.interleaved.refresh",
-                    token_type="Bearer", expires_in=3600,
-                ),)):
+                with self.network(
+                    (
+                        dict(
+                            access_token="disposable.interleaved.refresh",
+                            token_type="Bearer",
+                            expires_in=3600,
+                        ),
+                    )
+                ):
                     changed[0] = refresh_fixture.OAuthRefreshTests.refresh(self, previous, vault)
             return result
 
@@ -103,7 +109,8 @@ class RefreshEnvironmentTests(OAuthDiscoveryScenario, unittest.TestCase):
         ):
             reader = session.oauth_refresh_reader()
             _, facts = reader.acquire(
-                session, connection_id=self.connection.connection_id,
+                session,
+                connection_id=self.connection.connection_id,
                 profile_id=OAUTH_AUTHORIZATION_PROFILE_ID,
             )
         self.assertEqual(len(changed), 1)
@@ -152,7 +159,8 @@ class RefreshEnvironmentTests(OAuthDiscoveryScenario, unittest.TestCase):
                 ReadRefreshCurrent(self.connection.connection_id, OAUTH_AUTHORIZATION_PROFILE_ID)
             )
             copied = replace(
-                replacement.facts.confirmation, reader=readers[-1],
+                replacement.facts.confirmation,
+                reader=readers[-1],
                 options=dict(replacement.facts.confirmation.options),
             )
         with self.assertRaises(AuthorizationCeremonyUnavailable):
@@ -173,13 +181,19 @@ class RefreshEnvironmentTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.addCleanup(committed.close)
         captured = []
         with _borrow_observed_runtime_sources(
-            home=self.home, plugin_source_roots=self.roots, mounted_runtime=mounted, runtime=runtime,
+            home=self.home,
+            plugin_source_roots=self.roots,
+            mounted_runtime=mounted,
+            runtime=runtime,
         ) as borrowed:
+
             def acquire(storage, scope):
                 observation, facts = storage.oauth_refresh_reader().acquire(
-                    storage, connection_id=self.connection.connection_id,
+                    storage,
+                    connection_id=self.connection.connection_id,
                     profile_id=OAUTH_AUTHORIZATION_PROFILE_ID,
-                    plugin_ids=borrowed.plugin_ids, runtime_cursor=borrowed.cursor,
+                    plugin_ids=borrowed.plugin_ids,
+                    runtime_cursor=borrowed.cursor,
                 )
                 captured.append(facts)
                 return observation, facts
@@ -196,38 +210,60 @@ class RefreshEnvironmentTests(OAuthDiscoveryScenario, unittest.TestCase):
                 owner.observation_phase(acquire, confirm) as (_, _, facts),
             ):
                 pass
-            approval = next(a for a in previous.approvals if a.digest == previous.binding["ceremony_approval_digest"])
+            approval = next(
+                a
+                for a in previous.approvals
+                if a.digest == previous.binding["ceremony_approval_digest"]
+            )
             operation = next(
-                o for o in previous.operations
+                o
+                for o in previous.operations
                 if o.record.payload["operation_id"] == approval.payload["operation_id"]
             )
             exchange = next(
-                e for e in previous.effects
+                e
+                for e in previous.effects
                 if e.record.payload["operation_id"] == approval.payload["operation_id"]
-                and e.pending is not None and e.record.kind == "code_exchange"
+                and e.pending is not None
+                and e.record.kind == "code_exchange"
             )
             arguments = dict(
-                storage_session=None, home=self.home, plugin_source_roots=self.roots, runtime=runtime,
+                storage_session=None,
+                home=self.home,
+                plugin_source_roots=self.roots,
+                runtime=runtime,
                 source_id=facts.source_reference["source_id"],
                 revision=facts.source_reference["source_revision"],
                 consumer_class=facts.source_reference["consumer_class"],
                 callback_uri=facts.inputs.registration.payload["callback_uri"],
                 connection_id=self.connection.connection_id,
-                _source_inputs=borrowed.source_inputs, _current_inputs=facts.inputs,
+                _source_inputs=borrowed.source_inputs,
+                _current_inputs=facts.inputs,
                 _activation_facts=facts.activations,
                 _observed_history=facts.frontier.storage_observation.history,
             )
-            with patch("sqlite3.connect", side_effect=AssertionError("detached join opened storage")):
+            with patch(
+                "sqlite3.connect", side_effect=AssertionError("detached join opened storage")
+            ):
                 inputs = inspect_oauth_discovery_source(**arguments)
                 require_saved_ceremony_inputs(
-                    inputs=inputs, operation=operation.record, approval=approval, pending=exchange.pending,
+                    inputs=inputs,
+                    operation=operation.record,
+                    approval=approval,
+                    pending=exchange.pending,
                 )
                 environment = prepare_refresh_environment(
-                    inputs=inputs, approval=approval, activation_facts=facts.activations,
-                    runtime_cursor=borrowed.cursor, runtime_history=borrowed.history,
+                    inputs=inputs,
+                    approval=approval,
+                    activation_facts=facts.activations,
+                    runtime_cursor=borrowed.cursor,
+                    runtime_history=borrowed.history,
                     publication_plugin_ids=borrowed.plugin_ids,
                     refresh_provider=next(
-                        p for p in runtime.active_capabilities.descriptors_for(OAUTH_TOKEN_REFRESH.capability_name)
+                        p
+                        for p in runtime.active_capabilities.descriptors_for(
+                            OAUTH_TOKEN_REFRESH.capability_name
+                        )
                         if p.provider_id == OAUTH_TOKEN_REFRESH.provider_id
                     ),
                     refresh_caller=ActivePluginDescriptor(
@@ -236,35 +272,60 @@ class RefreshEnvironmentTests(OAuthDiscoveryScenario, unittest.TestCase):
                     ),
                 )
                 current = dict(
-                    source=facts.inputs.source, connection=facts.inputs.connection,
+                    source=facts.inputs.source,
+                    connection=facts.inputs.connection,
                     connection_revision=facts.inputs.connection_revision,
-                    registration=facts.inputs.registration, selection=facts.inputs.selection,
+                    registration=facts.inputs.registration,
+                    selection=facts.inputs.selection,
                     activations=facts.activations,
                 )
                 environment.require_current_inputs(**current)
-                environment.require_parents(operation=operation.record, approval=approval, pending=exchange.pending)
+                environment.require_parents(
+                    operation=operation.record, approval=approval, pending=exchange.pending
+                )
                 environment.require_policy()
-                for missing in ("_source_inputs", "_current_inputs", "_activation_facts", "_observed_history"):
+                for missing in (
+                    "_source_inputs",
+                    "_current_inputs",
+                    "_activation_facts",
+                    "_observed_history",
+                ):
                     with self.subTest(missing=missing), self.assertRaises(ValueError):
                         inspect_oauth_discovery_source(**(arguments | {missing: None}))
 
                 source = current["source"]
-                changed_content = CustomRemoteSourceContent(dict(source.content.payload, public_name="Changed"))
+                changed_content = CustomRemoteSourceContent(
+                    dict(source.content.payload, public_name="Changed")
+                )
                 variants = (
                     {"source": replace(source, revision=source.revision + 1)},
                     {"source": replace(source, state="disabled")},
                     {"source": replace(source, content=changed_content)},
-                    {"source": replace(source, connection_created_event_id="00000000-0000-4000-8000-000000009999")},
+                    {
+                        "source": replace(
+                            source,
+                            connection_created_event_id="00000000-0000-4000-8000-000000009999",
+                        )
+                    },
                     {"source": None},
                     {"connection_revision": current["connection_revision"] + 1},
-                    {"connection": replace(
-                        current["connection"], settings=dict(current["connection"].settings, changed=True),
-                    )},
-                    {"activations": tuple(
-                        replace(f, lifecycle=replace(f.lifecycle, state=PluginLifecycleState.DISABLED))
-                        if f.lifecycle.plugin_id == OAUTH_STEWARD_PLUGIN_ID else f
-                        for f in current["activations"]
-                    )},
+                    {
+                        "connection": replace(
+                            current["connection"],
+                            settings=dict(current["connection"].settings, changed=True),
+                        )
+                    },
+                    {
+                        "activations": tuple(
+                            replace(
+                                f,
+                                lifecycle=replace(f.lifecycle, state=PluginLifecycleState.DISABLED),
+                            )
+                            if f.lifecycle.plugin_id == OAUTH_STEWARD_PLUGIN_ID
+                            else f
+                            for f in current["activations"]
+                        )
+                    },
                 )
                 for variant in variants:
                     with self.subTest(changed=tuple(variant)), self.assertRaises(ValueError):

@@ -67,7 +67,9 @@ def write_function_tool_bindings(
     )
 
 
-def read_function_tool_bindings(connection: sqlite3.Connection, row: sqlite3.Row, *, binding_rows=None):
+def read_function_tool_bindings(
+    connection: sqlite3.Connection, row: sqlite3.Row, *, binding_rows=None
+):
     rows = binding_rows
     if rows is None:
         rows = connection.execute(

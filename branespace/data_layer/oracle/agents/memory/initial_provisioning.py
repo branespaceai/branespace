@@ -116,4 +116,6 @@ def prepare_initial_layout(adapter, request):
             require_readable_index(connection, table, space.dimensions)
             with transactions.transaction():
                 current()
-            return MemoryInitialVectorLayoutReceipt(request.operation_id, journal.digest, completion)
+            return MemoryInitialVectorLayoutReceipt(
+                request.operation_id, journal.digest, completion
+            )

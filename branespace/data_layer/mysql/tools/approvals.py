@@ -129,7 +129,10 @@ class MySQLToolOperationApprovalStore:
         require_correlation_id(approval_id)
         with self._read_boundary(), authority_snapshot(self._connection, self._transactions):
             acquired = read_approval_snapshot(
-                self, approval_id, dialect="mysql", implementations=_APPROVAL_READERS,
+                self,
+                approval_id,
+                dialect="mysql",
+                implementations=_APPROVAL_READERS,
                 lineage_sql=_APPROVAL_LINEAGE_SQL,
             )
             if acquired is not NotImplemented:
@@ -362,9 +365,7 @@ class MySQLToolOperationApprovalStore:
     ) -> tuple[ToolOperationApproval | None, str | None, str | None]:
         rows = native_rows(
             self._connection,
-            (
-                _APPROVAL_LINEAGE_SQL
-            ),
+            (_APPROVAL_LINEAGE_SQL),
             (approval_id,),
         )
         if len(rows) > 3:
@@ -428,8 +429,13 @@ class MySQLToolOperationApprovalStore:
         return canonical_json_bytes(approval.payload).decode("utf-8")
 
     def _readback(self, expected: ToolOperationApproval) -> ToolOperationApproval:
-        persisted = final_approval_snapshot(self, expected, dialect="mysql", implementations=_APPROVAL_READERS,
-                                            lineage_sql=_APPROVAL_LINEAGE_SQL)
+        persisted = final_approval_snapshot(
+            self,
+            expected,
+            dialect="mysql",
+            implementations=_APPROVAL_READERS,
+            lineage_sql=_APPROVAL_LINEAGE_SQL,
+        )
         if persisted is None or persisted.payload != expected.payload:
             raise ToolApprovalPersistenceError("approval_readback_uncertain")
         return persisted
@@ -987,6 +993,6 @@ _APPROVAL_LINEAGE_SQL = (
     " (JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.approval_id')) COLLATE utf8mb4_0900_bin) "
     "END)<=4000 THEN CASE WHEN (JSON_TYPE(JSON_EXTRACT(payload_json, '$.approval_id')) COLLATE "
     "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.approval_id')) "
-    'COLLATE utf8mb4_0900_bin) END END)) = %(1)s ORDER BY sequence LIMIT 4'
+    "COLLATE utf8mb4_0900_bin) END END)) = %(1)s ORDER BY sequence LIMIT 4"
 )
 _APPROVAL_READERS = graph_reader_implementations(MySQLToolOperationApprovalStore, MySQLBraneStore)

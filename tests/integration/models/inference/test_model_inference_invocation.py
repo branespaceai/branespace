@@ -472,14 +472,19 @@ class ModelInferenceInvocationTests(unittest.TestCase):
 
             with (
                 patch.object(type(provider), "phase_session", counted),
-                patch.object(type(provider), "session", side_effect=AssertionError("helper session")),
+                patch.object(
+                    type(provider), "session", side_effect=AssertionError("helper session")
+                ),
             ):
                 prepared = prepare_model_inference_provider_invocation(
-                    home=app_home, caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                    home=app_home,
+                    caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    payload=model_request("delegated hello"), provider_id=MODEL_PROVIDER_ID,
+                    payload=model_request("delegated hello"),
+                    provider_id=MODEL_PROVIDER_ID,
                     downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                    plugin_source_roots=(plugin_source_root,), runtime_loading_result=runtime_generation,
+                    plugin_source_roots=(plugin_source_root,),
+                    runtime_loading_result=runtime_generation,
                     storage_provider=provider,
                 )
                 self.assertEqual(prepared.preparation.preparation_state, "ready")

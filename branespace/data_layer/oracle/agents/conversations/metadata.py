@@ -118,13 +118,18 @@ class OracleConversationMetadataStore:
         )
         return tuple(_event(record) for record in records)
 
-    def corpus_revision_watermarks(self, *, event_types, feedback_event_type, projection_job_type) -> tuple[int, int]:
+    def corpus_revision_watermarks(
+        self, *, event_types, feedback_event_type, projection_job_type
+    ) -> tuple[int, int]:
         from branespace.data_layer.agent_custody.inputs.corpus_revision import read_watermarks
 
-        return read_watermarks(self._connection, dialect="oracle",
-            event_types=event_types, feedback_event_type=feedback_event_type,
-            projection_job_type=projection_job_type)
-
+        return read_watermarks(
+            self._connection,
+            dialect="oracle",
+            event_types=event_types,
+            feedback_event_type=feedback_event_type,
+            projection_job_type=projection_job_type,
+        )
 
     def latest_metadata_events(self, conversation_id: str):
         return tuple(
@@ -244,15 +249,29 @@ class OracleConversationMetadataStore:
     get_private_terminal_notice = private_terminal_notice
 
     def get_private_session(
-        self, conversation_id: str, principal_scope: PrincipalScope, *, _queue_heads=None, _turn_id=None, _notice=None,
+        self,
+        conversation_id: str,
+        principal_scope: PrincipalScope,
+        *,
+        _queue_heads=None,
+        _turn_id=None,
+        _notice=None,
     ):
         if not private_session_readers_current(self, _PRIVATE_SESSION_READERS):
             return self._get_private_session(conversation_id, principal_scope)
         return read_observed_record(
-            self, participant="conversations", key=("private_session", conversation_id, principal_scope),
+            self,
+            participant="conversations",
+            key=("private_session", conversation_id, principal_scope),
             read=lambda: read_private_session(
-                self, conversation_id, principal_scope, dialect="oracle", selector=SELECT_PRIVATE_SESSION,
-                queue_heads=_queue_heads, turn_id=_turn_id, notice=_notice,
+                self,
+                conversation_id,
+                principal_scope,
+                dialect="oracle",
+                selector=SELECT_PRIVATE_SESSION,
+                queue_heads=_queue_heads,
+                turn_id=_turn_id,
+                notice=_notice,
             ),
         )
 
@@ -364,5 +383,7 @@ def _list_arguments(limit, include_archived):
 
 
 _PRIVATE_SESSION_READERS = private_session_reader_implementations(
-    OracleConversationMetadataStore, OracleResourceOwnershipStore, OracleLocalIdentityStore,
+    OracleConversationMetadataStore,
+    OracleResourceOwnershipStore,
+    OracleLocalIdentityStore,
 )

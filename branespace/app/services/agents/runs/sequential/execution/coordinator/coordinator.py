@@ -278,7 +278,8 @@ class SequentialAgentRunCoordinator:
                     RunSkillResources(
                         home=prepared.app_home,
                         skills=installed_skills(
-                            prepared.app_home, prepared.plugin_source_roots,
+                            prepared.app_home,
+                            prepared.plugin_source_roots,
                             storage_provider=claim._storage_provider,
                         ),
                         goal=prepared.original_input,
@@ -329,12 +330,16 @@ class SequentialAgentRunCoordinator:
                     self._live_control_slot._publish_from_owner(control)
                     if self._http_hooks is not None:
                         self._http_hooks.ready(control, computer.approval_presenter)
+
                 def require_initial_disclosure():
                     nonlocal initialization_reason
                     with storage.read("sequential.worker_initialization") as phase:
                         initial = prepared.currentness.inspect_lifecycle_currentness(
                             phase=SequentialExecutionLifecycleCurrentnessPhase.INITIALIZATION,
-                            job=job, run=run, delegation=delegation, storage_phase=phase,
+                            job=job,
+                            run=run,
+                            delegation=delegation,
+                            storage_phase=phase,
                         )
                     if initial.state is not SequentialExecutionCurrentnessState.READY:
                         initialization_reason = (
@@ -343,10 +348,12 @@ class SequentialAgentRunCoordinator:
                             else "outcome_unknown"
                         )
                         raise AgentRunSequentialWorkerUnavailableError
+
                 worker_execute = prepared.worker.execute
                 worker_result = worker_execute(
                     semantic_input=prepared.semantic_input,
-                    host_callbacks=host, before_disclosure=require_initial_disclosure,
+                    host_callbacks=host,
+                    before_disclosure=require_initial_disclosure,
                 )
             except BaseException as error:
                 worker_error = error

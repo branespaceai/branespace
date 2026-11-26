@@ -170,7 +170,9 @@ class PostgreSQLConversationProofProvider:
             inspect_managed_conversations,
         )
 
-        return inspect_managed_conversations(self, request, namespace=namespace, dialect="postgresql")
+        return inspect_managed_conversations(
+            self, request, namespace=namespace, dialect="postgresql"
+        )
 
     def begin_context_operation(self, command, *, expected_history=None):
         from branespace.data_layer.agent_custody.context_journal.begin import (
@@ -178,7 +180,10 @@ class PostgreSQLConversationProofProvider:
         )
 
         return begin_context_operation(
-            self, command, dialect="postgresql", expected_history=expected_history,
+            self,
+            command,
+            dialect="postgresql",
+            expected_history=expected_history,
         )
 
     def record_context_progress(self, command, *, expected_history=None):
@@ -187,13 +192,18 @@ class PostgreSQLConversationProofProvider:
         )
 
         return record_context_progress(
-            self, command, dialect="postgresql", expected_history=expected_history,
+            self,
+            command,
+            dialect="postgresql",
+            expected_history=expected_history,
         )
 
     def append_canonical_event(self, command, *, wait_for_locks=True):
         from branespace.data_layer.transactions.event_commands import append_canonical_event
 
-        return append_canonical_event(self, command, dialect='postgresql', wait_for_locks=wait_for_locks)
+        return append_canonical_event(
+            self, command, dialect="postgresql", wait_for_locks=wait_for_locks
+        )
 
     def context_currentness_facts(self, request):
         from branespace.data_layer.agent_custody.context_currentness.read import (
@@ -202,7 +212,9 @@ class PostgreSQLConversationProofProvider:
 
         from .session import _CONTEXT_GRAPH
 
-        return acquire_context_currentness(self, request, dialect="postgresql", graph_adapter=_CONTEXT_GRAPH)
+        return acquire_context_currentness(
+            self, request, dialect="postgresql", graph_adapter=_CONTEXT_GRAPH
+        )
 
     def projection_planning_currentness_facts(self, request, *, expected_fixed=None):
         from branespace.data_layer.relevance.planning.read import (
@@ -210,7 +222,10 @@ class PostgreSQLConversationProofProvider:
         )
 
         return acquire_projection_planning_currentness(
-            self, request, dialect="postgresql", expected_fixed=expected_fixed,
+            self,
+            request,
+            dialect="postgresql",
+            expected_fixed=expected_fixed,
         )
 
     def memory_pair_authority_facts(self, request):
@@ -273,13 +288,23 @@ class PostgreSQLConversationProofProvider:
 
         return host_preparation_frontiers(self, history, frontiers, dialect="postgresql")
 
-    def personal_turn_view_facts(self, history, conversation_id, turn_id, profiles, *, include_progress=True):
+    def personal_turn_view_facts(
+        self, history, conversation_id, turn_id, profiles, *, include_progress=True
+    ):
         from branespace.data_layer.agent_custody.turns.view import acquire_turn_view
 
         from .session import _CONTEXT_GRAPH
 
-        return acquire_turn_view(self, history, conversation_id, turn_id, profiles, include_progress=include_progress,
-                                 dialect="postgresql", graph_adapter=_CONTEXT_GRAPH)
+        return acquire_turn_view(
+            self,
+            history,
+            conversation_id,
+            turn_id,
+            profiles,
+            include_progress=include_progress,
+            dialect="postgresql",
+            graph_adapter=_CONTEXT_GRAPH,
+        )
 
     def model_disclosure_facts(self, request, context):
         from branespace.data_layer.agent_custody.context_currentness.disclosure import (
@@ -288,14 +313,18 @@ class PostgreSQLConversationProofProvider:
 
         from .session import _CONTEXT_GRAPH
 
-        return acquire_model_disclosure(self, request, context, dialect="postgresql", graph_adapter=_CONTEXT_GRAPH)
+        return acquire_model_disclosure(
+            self, request, context, dialect="postgresql", graph_adapter=_CONTEXT_GRAPH
+        )
 
     def read_committed_tool_receipt(self, history, identity, *, approval):
         from branespace.data_layer.agent_custody.tool_invocations.readback import (
             read_committed_tool_receipt,
         )
 
-        return read_committed_tool_receipt(self, history, identity, approval=approval, dialect="postgresql")
+        return read_committed_tool_receipt(
+            self, history, identity, approval=approval, dialect="postgresql"
+        )
 
     def function_tool_currentness_facts(self, request):
         from branespace.data_layer.agent_custody.currentness.read import (
@@ -305,7 +334,10 @@ class PostgreSQLConversationProofProvider:
         from .session import _CONTEXT_GRAPH, _INVOCATION_GRAPH
 
         return acquire_function_tool_currentness(
-            self, request, dialect="postgresql", graph_adapter=_INVOCATION_GRAPH,
+            self,
+            request,
+            dialect="postgresql",
+            graph_adapter=_INVOCATION_GRAPH,
             context_graph_adapter=_CONTEXT_GRAPH,
         )
 
@@ -398,7 +430,9 @@ class PostgreSQLConversationProofProvider:
             planning_readers=_PLANNING_READERS,
             readonly=readonly,
             expected_history=expected_history,
-            confirmation_factory=None if not readonly else lambda history: PostgreSQLProfilePreparationChangeReader(
+            confirmation_factory=None
+            if not readonly
+            else lambda history: PostgreSQLProfilePreparationChangeReader(
                 self.destination,
                 self.expected_store_id,
                 expected_revision=self.expected_revision,
@@ -427,13 +461,18 @@ class PostgreSQLConversationProofProvider:
 # Original selected provider dispatch for one closed initial-preparation read.
 _INITIAL_PREPARATION_PROVIDER = (
     PostgreSQLConversationProofProvider,
-    tuple((name, value) for name, value in vars(PostgreSQLConversationProofProvider).items()
-          if name not in ("__dict__", "__weakref__")),
+    tuple(
+        (name, value)
+        for name, value in vars(PostgreSQLConversationProofProvider).items()
+        if name not in ("__dict__", "__weakref__")
+    ),
 )
 
 
 # One shared complete submission over this provider's original participants.
-_PERSONAL_SUBMISSION = SubmissionAdapter("postgresql", PostgreSQLConversationSession,
+_PERSONAL_SUBMISSION = SubmissionAdapter(
+    "postgresql",
+    PostgreSQLConversationSession,
     personal_reads=_submission_native._PERSONAL_READS,
     events=_submission_native.PostgreSQLEventStore,
     branes=_submission_native.PostgreSQLBraneStore,

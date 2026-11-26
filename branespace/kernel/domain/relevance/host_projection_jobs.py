@@ -673,10 +673,13 @@ def _optional_base_generation(
 
 def require_projection_job_authorization(authorization, job):
     """Validate the exact ordinary Job underlying projection coordination."""
-    if (type(authorization) is not RelevanceHostProjectionJobAuthorization
-            or type(job) is not Job or job.id != authorization.job_id
-            or job.job_type != RELEVANCE_HOST_PROJECTION_JOB_TYPE
-            or job.state not in (JobState.QUEUED, JobState.RUNNING)):
+    if (
+        type(authorization) is not RelevanceHostProjectionJobAuthorization
+        or type(job) is not Job
+        or job.id != authorization.job_id
+        or job.job_type != RELEVANCE_HOST_PROJECTION_JOB_TYPE
+        or job.state not in (JobState.QUEUED, JobState.RUNNING)
+    ):
         raise RelevanceHostProjectionValidationError("Projection Job is no longer live.")
     metadata = RelevanceHostProjectionJobMetadata.from_payload(job.payload)
     actual = RelevanceHostProjectionJobAuthorization.from_metadata(job_id=job.id, metadata=metadata)

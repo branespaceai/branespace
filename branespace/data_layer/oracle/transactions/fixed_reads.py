@@ -39,55 +39,95 @@ def fixed_current_reader(session, reader):
     from branespace.data_layer.transactions.fact_readers import fixed_fact_program
     from branespace.data_layer.transactions.leased_handles import LeaseConnection
 
-    if (type(session) is not OracleConversationSession or type(reader) is not partial
-            or reader.func is not history._CURRENT_ADMISSION_READER
-            or history.read_current_admission is not reader.func):
+    if (
+        type(session) is not OracleConversationSession
+        or type(reader) is not partial
+        or reader.func is not history._CURRENT_ADMISSION_READER
+        or history.read_current_admission is not reader.func
+    ):
         return False
     connection, transactions = session._connection, session.transactions
-    if (type(connection) is not LeaseConnection or connection.discarded
-            or type(connection._lease.connection) is not Connection
-            or type(transactions) is not OracleUnitOfWork
-            or transactions._connection is not connection or len(reader.args) != 2
-            or reader.args[0] is not connection or reader.args[1] is not transactions
-            or type(transactions._structural_profile_owner) is not OracleConnectionOwner
-            or not transactions._structural_profile_owner._lifecycle_profile):
+    if (
+        type(connection) is not LeaseConnection
+        or connection.discarded
+        or type(connection._lease.connection) is not Connection
+        or type(transactions) is not OracleUnitOfWork
+        or transactions._connection is not connection
+        or len(reader.args) != 2
+        or reader.args[0] is not connection
+        or reader.args[1] is not transactions
+        or type(transactions._structural_profile_owner) is not OracleConnectionOwner
+        or not transactions._structural_profile_owner._lifecycle_profile
+    ):
         return False
     raw = connection._lease.connection
-    if (connection._native is not raw or connection._lease._owner is not transactions._structural_profile_owner._owner
-            or raw.inputtypehandler is not None or raw.outputtypehandler is not None):
+    if (
+        connection._native is not raw
+        or connection._lease._owner is not transactions._structural_profile_owner._owner
+        or raw.inputtypehandler is not None
+        or raw.outputtypehandler is not None
+    ):
         return False
     revision, prior = session._expected_revision, session._expected_history
     inputs = reader.keywords
-    if (revision is None or inputs.keys() != {"expected_store_id", "expected_identity",
-                                             "expected_revision", "expected_history"}
-            or inputs["expected_store_id"] is not session._expected_store_id
-            or inputs["expected_revision"] is not revision or inputs["expected_history"] is not prior
-            or inputs["expected_identity"] is not revision.identity
-            or any(name in vars(transactions) or getattr(OracleUnitOfWork, name) is not method
-                   for name, method in _CURRENT_OWNER_METHODS)):
+    if (
+        revision is None
+        or inputs.keys()
+        != {"expected_store_id", "expected_identity", "expected_revision", "expected_history"}
+        or inputs["expected_store_id"] is not session._expected_store_id
+        or inputs["expected_revision"] is not revision
+        or inputs["expected_history"] is not prior
+        or inputs["expected_identity"] is not revision.identity
+        or any(
+            name in vars(transactions) or getattr(OracleUnitOfWork, name) is not method
+            for name, method in _CURRENT_OWNER_METHODS
+        )
+    ):
         return False
-    return (all(globals().get(name) is value for name, value in _FIXED_READ_PROGRAM)
-            and command_implementations_current(history._ADMISSION_DEPENDENCIES)
-            and fixed_fact_program(getattr(session, "_fact_components", None)))
+    return (
+        all(globals().get(name) is value for name, value in _FIXED_READ_PROGRAM)
+        and command_implementations_current(history._ADMISSION_DEPENDENCIES)
+        and fixed_fact_program(getattr(session, "_fact_components", None))
+    )
 
 
 def _profile_observation(connection):
-    records = rows(connection,
+    records = rows(
+        connection,
         "SELECT core_schema_current.*,SYS_CONTEXT('USERENV','SESSION_USER') AS profile_principal,"
         "SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS profile_namespace,"
         "SYS_CONTEXT('USERENV','CURRENT_USER') AS profile_current_user,"
         "(SELECT COUNT(*) FROM session_roles) AS profile_role_count "
-        "FROM core_schema_current FETCH FIRST 2 ROWS ONLY")
-    contexts = tuple(tuple(record.pop(name) for name in (
-        "profile_principal", "profile_namespace", "profile_current_user", "profile_role_count",
-    )) for record in records)
+        "FROM core_schema_current FETCH FIRST 2 ROWS ONLY",
+    )
+    contexts = tuple(
+        tuple(
+            record.pop(name)
+            for name in (
+                "profile_principal",
+                "profile_namespace",
+                "profile_current_user",
+                "profile_role_count",
+            )
+        )
+        for record in records
+    )
     head = decode_head(records)
     principal, namespace, current_user, count = contexts[0]
-    if (any(type(value) is not str or not value for value in (principal, namespace, current_user))
-            or type(count) is not int or count < 0):
+    if (
+        any(type(value) is not str or not value for value in (principal, namespace, current_user))
+        or type(count) is not int
+        or count < 0
+    ):
         raise TransactionScopeError("Fixed Oracle profile has no native context.")
-    roles = tuple(record["role"] for record in rows(connection,
-        "SELECT role FROM session_roles ORDER BY role")) if count else ()
+    roles = (
+        tuple(
+            record["role"]
+            for record in rows(connection, "SELECT role FROM session_roles ORDER BY role")
+        )
+        if count
+        else ()
+    )
     if len(roles) != count or any(type(role) is not str or not role for role in roles):
         raise TransactionScopeError("Fixed Oracle profile has inconsistent enabled roles.")
     return head, (principal, namespace, current_user, roles)
@@ -105,27 +145,47 @@ def _maintenance_pair(session, namespace, *, native):
 
     transactions, connection = session.transactions, session._connection
     owner = transactions._structural_profile_owner
-    if not (native and type(transactions) is OracleUnitOfWork and type(owner) is OracleConnectionOwner
-            and owner._lifecycle_profile and type(connection) is LeaseConnection
-            and transactions._connection is connection and transactions._read_exclusion is None):
-        with (session_lock(connection, namespace, "initialization", shared=True),
-              session_lock(connection, namespace, "managed:barrier", shared=True)):
+    if not (
+        native
+        and type(transactions) is OracleUnitOfWork
+        and type(owner) is OracleConnectionOwner
+        and owner._lifecycle_profile
+        and type(connection) is LeaseConnection
+        and transactions._connection is connection
+        and transactions._read_exclusion is None
+    ):
+        with (
+            session_lock(connection, namespace, "initialization", shared=True),
+            session_lock(connection, namespace, "managed:barrier", shared=True),
+        ):
             yield None
         return
     connection._require_live()
     lease = connection._lease
     state = owner._preparation.get(lease)
     keys = tuple(_lock_id(namespace, purpose) for purpose in ("initialization", "managed:barrier"))
-    if (state is None or state["keys"] != keys or state["joined"] or not state["active"]
-            or namespace != owner.destination.namespace or state["lease"] is not lease
-            or state["native"] is not connection.native_for_validation() or state["thread"] != get_ident()):
+    if (
+        state is None
+        or state["keys"] != keys
+        or state["joined"]
+        or not state["active"]
+        or namespace != owner.destination.namespace
+        or state["lease"] is not lease
+        or state["native"] is not connection.native_for_validation()
+        or state["thread"] != get_ident()
+    ):
         raise TransactionScopeError("Fixed Oracle read lost its maintenance custody.")
     state["joined"].update(keys)
     try:
         yield keys
     finally:
-        if (state["joined"] != set(keys) or owner._preparation.get(lease) is not state or not state["active"]
-                or state["thread"] != get_ident() or state["native"] is not connection.native_for_validation()):
+        if (
+            state["joined"] != set(keys)
+            or owner._preparation.get(lease) is not state
+            or not state["active"]
+            or state["thread"] != get_ident()
+            or state["native"] is not connection.native_for_validation()
+        ):
             lease.cleanup_failed()
             raise TransactionScopeError("Fixed Oracle maintenance joins changed.")
         state["joined"].difference_update(keys)
@@ -134,7 +194,10 @@ def _maintenance_pair(session, namespace, *, native):
 @contextmanager
 def read_boundary(session, *, namespace):
     """Prove both existing maintenance locks with one native call before the read."""
-    with _maintenance_pair(session, namespace, native=True) as keys, _snapshot(session.transactions, locks=keys):
+    with (
+        _maintenance_pair(session, namespace, native=True) as keys,
+        _snapshot(session.transactions, locks=keys),
+    ):
         yield
 
 
@@ -145,7 +208,9 @@ def _currentness_entry(session, namespace, *, fixed):
         _maintenance_pair(session, namespace, native=fixed) as keys,
         _snapshot(transactions, observe=keys is not None) as initial,
     ):
-        if keys is None and getattr(transactions._structural_profile_owner, "_lifecycle_profile", False):
+        if keys is None and getattr(
+            transactions._structural_profile_owner, "_lifecycle_profile", False
+        ):
             initial = transactions._native_witness()
         if keys is not None and initial is None:
             raise TransactionScopeError("Fixed Oracle read lost its native entry.")
@@ -165,10 +230,12 @@ def currentness_snapshot(session, components):
     transactions, connection = session.transactions, session._connection
     namespace = transactions._structural_profile_owner.destination.namespace
     try:
-        fixed = (fixed_fact_program(components)
+        fixed = (
+            fixed_fact_program(components)
             and all(globals().get(name) is value for name, value in _FIXED_READ_PROGRAM)
             and getattr(transactions._native_witness, "__self__", None) is transactions
-            and getattr(transactions._native_witness, "__func__", None) is _NATIVE_WITNESS)
+            and getattr(transactions._native_witness, "__func__", None) is _NATIVE_WITNESS
+        )
         with _currentness_entry(session, namespace, fixed=fixed) as initial:
             owner = transactions._structural_profile_owner
             if getattr(owner, "_lifecycle_profile", False):
@@ -180,8 +247,12 @@ def currentness_snapshot(session, components):
                 eligible = retained_clock_profile(transactions, components, head, context)
             observation, clock = _current_clock(session, components, eligible=eligible)
             witness = transactions._native_witness
-            if (fixed and initial is not None and fixed_fact_program(components)
-                    and all(globals().get(name) is value for name, value in _FIXED_READ_PROGRAM)):
+            if (
+                fixed
+                and initial is not None
+                and fixed_fact_program(components)
+                and all(globals().get(name) is value for name, value in _FIXED_READ_PROGRAM)
+            ):
                 witness = _FixedReadEntry(transactions, components, witness, initial)
             yield observation, clock, witness
     except BaseException:
@@ -210,7 +281,11 @@ def _snapshot(transactions, *, locks=None, observe=False):
                         "BEGIN SET TRANSACTION READ ONLY; "
                         ":first := SYS.DBMS_LOCK.CONVERT(id=>:a,lockmode=>4,timeout=>0); "
                         ":second := SYS.DBMS_LOCK.CONVERT(id=>:b,lockmode=>4,timeout=>0); END;",
-                        first=first, second=second, a=locks[0], b=locks[1])
+                        first=first,
+                        second=second,
+                        a=locks[0],
+                        b=locks[1],
+                    )
                     if (first.getvalue(), second.getvalue()) != (0, 0):
                         raise TransactionScopeError("Fixed Oracle maintenance custody was lost.")
             except BaseException:
@@ -266,7 +341,10 @@ def confirm_admission(owner, *, cursor=None, frontier_runtime_only=None):
                 raise ValueError
             owner._used = True
             inputs = current_confirmation_inputs(owner, cursor=cursor)
-            with owner._borrow(confirmation=True, require_cleanup=True) as transactions, _snapshot(transactions):
+            with (
+                owner._borrow(confirmation=True, require_cleanup=True) as transactions,
+                _snapshot(transactions),
+            ):
                 if frontier_runtime_only is None:
                     observation = _read_current_admission(owner._connection, **inputs)
                 else:
@@ -275,11 +353,15 @@ def confirm_admission(owner, *, cursor=None, frontier_runtime_only=None):
                     )
 
                     observation, changes = read_current_preparation_frontier(
-                        owner._connection, dialect="oracle", runtime_only=frontier_runtime_only, **inputs,
+                        owner._connection,
+                        dialect="oracle",
+                        runtime_only=frontier_runtime_only,
+                        **inputs,
                     )
-                require_current_confirmation(observation, **(
-                    inputs if frontier_runtime_only is None else dict(inputs, cursor=None)
-                ))
+                require_current_confirmation(
+                    observation,
+                    **(inputs if frontier_runtime_only is None else dict(inputs, cursor=None)),
+                )
             return observation if frontier_runtime_only is None else changes
         except TransactionAdmissionBusy:
             raise
@@ -294,7 +376,16 @@ def confirm_admission(owner, *, cursor=None, frontier_runtime_only=None):
 
 
 _NATIVE_WITNESS = OracleUnitOfWork._native_witness
-_CURRENT_OWNER_METHODS = tuple((name, getattr(OracleUnitOfWork, name)) for name in (
-    "require_readable", "require_active", "_require_owned", "_require_read_snapshot", "_native_witness",
-))
-_FIXED_READ_PROGRAM = tuple((name, value) for name, value in tuple(globals().items()) if callable(value))
+_CURRENT_OWNER_METHODS = tuple(
+    (name, getattr(OracleUnitOfWork, name))
+    for name in (
+        "require_readable",
+        "require_active",
+        "_require_owned",
+        "_require_read_snapshot",
+        "_native_witness",
+    )
+)
+_FIXED_READ_PROGRAM = tuple(
+    (name, value) for name, value in tuple(globals().items()) if callable(value)
+)

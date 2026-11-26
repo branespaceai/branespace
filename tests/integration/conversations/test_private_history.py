@@ -448,7 +448,9 @@ class PrivateHistoryContract:
 
         # The set reader fetches metadata and bytes together; corrupt that
         # native result before its unchanged integrity validator consumes it.
-        with patch.object(content, "structured_content_read_result", side_effect=changed_metadata) as read:
+        with patch.object(
+            content, "structured_content_read_result", side_effect=changed_metadata
+        ) as read:
             self.assertEqual(self.get().status_code, 503)
         read.assert_called()
 

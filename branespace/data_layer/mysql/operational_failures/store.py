@@ -40,8 +40,9 @@ from branespace.kernel.services.status.operational import failure_from_event, pr
 
 def _scope_match(field):
     # Hashes select candidates only; the complete typed value still decides.
-    return (f"scope_{field}=UNHEX(SHA2(%({field})s,256)) AND "
-            + identity_match("observation." + field, field))
+    return f"scope_{field}=UNHEX(SHA2(%({field})s,256)) AND " + identity_match(
+        "observation." + field, field
+    )
 
 
 class MySQLOperationalFailureStore:
@@ -56,7 +57,9 @@ class MySQLOperationalFailureStore:
         """Revalidate raw facts on every use; reuse only inside an owned read phase."""
         try:
             row = read_observed_record(
-                self, participant="operational_failures", key=("projection_readiness",),
+                self,
+                participant="operational_failures",
+                key=("projection_readiness",),
                 read=self._read_projection_row,
             )
             if (

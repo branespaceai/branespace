@@ -64,8 +64,13 @@ class RemoteComputerDecisionTests(unittest.TestCase):
                     yield session
                 finally:
                     active_sessions.remove(session)
-            if lose_decision_ack and session.sequential_computer_approvals in acknowledged_decisions:
-                raise TransactionCommitOutcomeUnknownError("fixture lost phone decision acknowledgement")
+            if (
+                lose_decision_ack
+                and session.sequential_computer_approvals in acknowledged_decisions
+            ):
+                raise TransactionCommitOutcomeUnknownError(
+                    "fixture lost phone decision acknowledgement"
+                )
 
         def send(*, source_event_id, purpose, text):
             self.assertEqual(active_sessions, [])
@@ -185,14 +190,19 @@ class _NativeRemoteFixture:
         from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
         from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 
-        native = {"mysql": MySQLRestoreFixture, "oracle": OracleRestoreFixture,
-                  "sqlserver": SQLServerRestoreFixture}[self.engine]
+        native = {
+            "mysql": MySQLRestoreFixture,
+            "oracle": OracleRestoreFixture,
+            "sqlserver": SQLServerRestoreFixture,
+        }[self.engine]
 
         class Fixture(_NativeFactsFixture, startup.SelectedRemoteTurnContract, unittest.TestCase):
             fixture_type = native
 
             def setUp(self):
-                startup.setup_context_worker(self, self.setup_selected_fixture.__func__, expand_tool_result=False)
+                startup.setup_context_worker(
+                    self, self.setup_selected_fixture.__func__, expand_tool_result=False
+                )
 
         return Fixture()
 
@@ -207,6 +217,8 @@ class OracleRemoteComputerDecisionTests(_NativeRemoteFixture, RemoteComputerDeci
     engine = "oracle"
 
 
-@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_SQLSERVER_FIXTURE"), "disposable SQL Server required")
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_SQLSERVER_FIXTURE"), "disposable SQL Server required"
+)
 class SQLServerRemoteComputerDecisionTests(_NativeRemoteFixture, RemoteComputerDecisionTests):
     engine = "sqlserver"

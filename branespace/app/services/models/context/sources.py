@@ -36,7 +36,11 @@ from . import journal as journal_module
 from .journal import _require_owned
 from .readback import _require_links
 
-_OWNER_READERS = (personal_storage.require_personal_scope, _require_owned, journal_module._require_owned_typed)
+_OWNER_READERS = (
+    personal_storage.require_personal_scope,
+    _require_owned,
+    journal_module._require_owned_typed,
+)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -99,7 +103,9 @@ class ConversationContextOwner:
     profile_record: object = field(kw_only=True)
     history_pin: object | None = field(default=None, kw_only=True, repr=False)
     reasoning_effort: str | None = field(default=None, kw_only=True)
-    prompt_observations: object | None = field(default=None, repr=False, compare=False, kw_only=True)
+    prompt_observations: object | None = field(
+        default=None, repr=False, compare=False, kw_only=True
+    )
 
     @property
     def conversation_id(self):
@@ -111,15 +117,20 @@ class ConversationContextOwner:
         )
 
         session.require_coherent_read()
-        if (type(self) is ConversationContextOwner
-                and (require_personal_scope, _require_owned, journal_module._require_owned_typed) == _OWNER_READERS
-                and type(self).current_turn is _CONVERSATION_CURRENT_TURN):
+        if (
+            type(self) is ConversationContextOwner
+            and (require_personal_scope, _require_owned, journal_module._require_owned_typed)
+            == _OWNER_READERS
+            and type(self).current_turn is _CONVERSATION_CURRENT_TURN
+        ):
             from branespace.kernel.ports.models.currentness import ConversationContextRead
 
             acquire = getattr(session, "conversation_context_owner_facts", None)
             history = self.history_pin or getattr(session, "admitted_history", None)
             if callable(acquire) and history is not None:
-                request = ConversationContextRead(history, self.principal, self.currentness_selector())
+                request = ConversationContextRead(
+                    history, self.principal, self.currentness_selector()
+                )
                 facts = acquire(request)
                 if facts is not NotImplemented:
                     return self.require_read_facts(request, facts)
@@ -136,11 +147,17 @@ class ConversationContextOwner:
     def require_read_facts(self, request, facts):
         from branespace.kernel.ports.models.currentness import ConversationContextReadFacts
 
-        if (type(facts) is not ConversationContextReadFacts or facts.request != request
-                or request.principal != self.principal or request.owner != self.currentness_selector()
-                or facts.owner.function_turn is not None):
+        if (
+            type(facts) is not ConversationContextReadFacts
+            or facts.request != request
+            or request.principal != self.principal
+            or request.owner != self.currentness_selector()
+            or facts.owner.function_turn is not None
+        ):
             raise ContextBudgetError("context conversation selectors changed")
-        _require_private_owner(self, facts.identity, facts.ownership, facts.conversation, facts.creation)
+        _require_private_owner(
+            self, facts.identity, facts.ownership, facts.conversation, facts.creation
+        )
         self._require_turn(facts.owner.turn)
         return self._require_profile(facts.owner.profile)
 
@@ -253,6 +270,7 @@ _CONVERSATION_PROFILE_VALIDATOR = ConversationContextOwner._require_profile
 def _require_context_owner_facts(owner, facts, selector):
     """Pure private-conversation proof shared by the existing two context owners."""
     from branespace.kernel.ports.models.currentness import ContextCurrentnessFacts
+
     if type(facts) is not ContextCurrentnessFacts or (
         facts.request.owner != selector
         or facts.request.principal != owner.principal
@@ -260,8 +278,13 @@ def _require_context_owner_facts(owner, facts, selector):
         or facts.authority.request != facts.request.authority
     ):
         raise ContextBudgetError("context private ownership changed")
-    _require_private_owner(owner, facts.authority.identity, facts.ownership, facts.conversation,
-                           facts.conversation_creation)
+    _require_private_owner(
+        owner,
+        facts.authority.identity,
+        facts.ownership,
+        facts.conversation,
+        facts.conversation_creation,
+    )
 
 
 def read_context_source(owner, session, source, *, scope=None):
@@ -338,7 +361,15 @@ _MESSAGE_CONTENT_READER = _read_message_content
 
 
 def _validate_message_source_graphs(
-    owner, session, sources, messages, *, materialize=False, graph_facts=None, refresh=False, contents=None
+    owner,
+    session,
+    sources,
+    messages,
+    *,
+    materialize=False,
+    graph_facts=None,
+    refresh=False,
+    contents=None,
 ):
     """Acquire source-specific raw graph facts within the original pure loop.
 
@@ -432,8 +463,10 @@ def _validate_message_source_graphs(
 
     if contents is not None:
         decoded = MessageContentDecode()
-        return tuple(_slice_message_content(source, body, decoded)
-                     for source, body in zip(sources, contents, strict=True))
+        return tuple(
+            _slice_message_content(source, body, decoded)
+            for source, body in zip(sources, contents, strict=True)
+        )
 
     texts = []
     if _read_message_body is not _MESSAGE_BODY_READER:
@@ -446,16 +479,25 @@ def _validate_message_source_graphs(
         from branespace.app.services.agents.sessions.context.history import observed_history_bodies
 
         observed = getattr(owner, "prompt_observations", None)
-        verified = (observed_history_bodies(session, observed, owner.conversation_id, selectors,
-                                            store=session.structured_content, refresh=refresh)
-                    if _read_message_content is _MESSAGE_CONTENT_READER else None)
+        verified = (
+            observed_history_bodies(
+                session,
+                observed,
+                owner.conversation_id,
+                selectors,
+                store=session.structured_content,
+                refresh=refresh,
+            )
+            if _read_message_content is _MESSAGE_CONTENT_READER
+            else None
+        )
         if verified is not None:
             for source in sources:
                 _, blocks, metadata, _ = verified[source.source_id, source.source_revision]
                 if source.end > metadata[0]:
                     raise ContextBudgetError("context source coverage changed")
                 if materialize:
-                    texts.append("\n\n".join(blocks)[source.start:source.end])
+                    texts.append("\n\n".join(blocks)[source.start : source.end])
             return tuple(texts)
         with message_content_batch(session.structured_content, selectors) as store:
             decoded = MessageContentDecode()
@@ -473,11 +515,15 @@ _MESSAGE_READER_IMPLEMENTATION = _read_message_source
 def _message_graph_facts(session, sources, conversation_id, *, owner=None):
     acquire = getattr(session, "context_message_graphs", None)
     observed = getattr(owner, "prompt_observations", None)
-    binding = (nullcontext() if observed is None or observed._closed
-               else observed.bind_session(session))
+    binding = (
+        nullcontext() if observed is None or observed._closed else observed.bind_session(session)
+    )
     with binding:
-        facts = (NotImplemented if not callable(acquire)
-                 else acquire(sources, conversation_id=conversation_id))
+        facts = (
+            NotImplemented
+            if not callable(acquire)
+            else acquire(sources, conversation_id=conversation_id)
+        )
     if facts is NotImplemented:
         return session.branes.get_branes(tuple(source.source_id for source in sources)), None
     from branespace.kernel.ports.models.currentness import ContextMessageGraphFacts
@@ -493,8 +539,12 @@ def _message_material(session, sources, owner):
     from branespace.kernel.ports.models.currentness import ContextMessageGraphFacts
 
     acquire = getattr(session, "context_message_material", None)
-    if (callable(acquire) and _message_graph_facts is _MESSAGE_GRAPH_READER
-            and _read_message_content is _MESSAGE_CONTENT_READER and _read_message_body is _MESSAGE_BODY_READER):
+    if (
+        callable(acquire)
+        and _message_graph_facts is _MESSAGE_GRAPH_READER
+        and _read_message_content is _MESSAGE_CONTENT_READER
+        and _read_message_body is _MESSAGE_BODY_READER
+    ):
         found = acquire(sources, conversation_id=owner.conversation_id)
         if found is not NotImplemented:
             graphs, bodies = found
@@ -557,7 +607,11 @@ def _closed_history_texts(owner, key, sources):
     if (
         type(owner) is not ConversationContextOwner
         or readback._context_read_session is not readback._CONTEXT_READ_SESSION
-        or (personal_storage.require_personal_scope, _require_owned, journal_module._require_owned_typed)
+        or (
+            personal_storage.require_personal_scope,
+            _require_owned,
+            journal_module._require_owned_typed,
+        )
         != _OWNER_READERS
         or _read_message_content is not _MESSAGE_CONTENT_READER
         or _read_message_body is not _MESSAGE_BODY_READER
@@ -571,15 +625,27 @@ def _closed_history_texts(owner, key, sources):
     facts = acquire(request, sources)
     if facts is NotImplemented:
         return NotImplemented
-    if (type(facts) is not ConversationSourceReadFacts
-            or len(facts.graphs) != len(sources) or len(facts.contents) != len(sources)):
+    if (
+        type(facts) is not ConversationSourceReadFacts
+        or len(facts.graphs) != len(sources)
+        or len(facts.contents) != len(sources)
+    ):
         raise ContextBudgetError("context source acquisition is invalid")
     owner.require_read_facts(request, facts.conversation)
     messages = tuple(fact.message for fact in facts.graphs)
-    if any(message is None or message.brane_type != CORE_MESSAGE_BRANE_TYPE for message in messages):
+    if any(
+        message is None or message.brane_type != CORE_MESSAGE_BRANE_TYPE for message in messages
+    ):
         return NotImplemented
-    return _validate_message_source_graphs(owner, None, sources, messages, materialize=True,
-                                           graph_facts=facts.graphs, contents=facts.contents)
+    return _validate_message_source_graphs(
+        owner,
+        None,
+        sources,
+        messages,
+        materialize=True,
+        graph_facts=facts.graphs,
+        contents=facts.contents,
+    )
 
 
 def history_texts(units, *, refresh=True):
@@ -614,7 +680,10 @@ def history_texts(units, *, refresh=True):
             owner.require_in_session(session)
             messages, graph_facts, bodies = _message_material(session, sources, owner)
             texts = None
-            if all(message is not None and message.brane_type == CORE_MESSAGE_BRANE_TYPE for message in messages):
+            if all(
+                message is not None and message.brane_type == CORE_MESSAGE_BRANE_TYPE
+                for message in messages
+            ):
                 texts = _validate_message_source_graphs(
                     owner,
                     session,
@@ -970,7 +1039,9 @@ def source_from_turn_metadata(
             progress_sink,
             bound_run_id=run_id,
             profile_record=None,
-            reasoning_effort=profile_effort(session.settings_registry, "sequential", turn.selection.preset_id),
+            reasoning_effort=profile_effort(
+                session.settings_registry, "sequential", turn.selection.preset_id
+            ),
         )
         owner = replace(owner, profile_record=owner.require_in_session(session))
         source, _ = materialize_turn_history(session, turn, principal, defer_bodies=True)

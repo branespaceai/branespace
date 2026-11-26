@@ -161,7 +161,9 @@ def build_relevance_host_projection_batch(owner, *, record, prepared):
     # establish that a concurrent revocation has not committed meanwhile.
     require_current()
     if not message_source:
-        return _materialize_core_record_batch(owner, record=record, prepared=prepared, changes=changes)
+        return _materialize_core_record_batch(
+            owner, record=record, prepared=prepared, changes=changes
+        )
     if share_text:
         return batch
     return materialize_relevance_host_projection_batch(
@@ -319,8 +321,14 @@ def _read_batch_changes(owner, record, prepared, storage):
             ),
         )
     else:
-        identities = tuple(dict.fromkeys(change.event.payload.get("record_id") for change in changes
-            if change.event.payload.get("declaring_plugin_id") == prepared.source.source_plugin_id))
+        identities = tuple(
+            dict.fromkeys(
+                change.event.payload.get("record_id")
+                for change in changes
+                if change.event.payload.get("declaring_plugin_id")
+                == prepared.source.source_plugin_id
+            )
+        )
         storage.source.require_owned_records(identities)
     return changes
 
@@ -397,12 +405,18 @@ def materialize_relevance_host_projection_batch(
             require_current()
             message_sources = _text_message_sources(snapshot.source, changes)
             if message_sources is not None:
-                selectors = tuple((change.source.message_id, change.source.content_object_id)
-                                  for change in changes if change.source.eligible
-                                  and change.source.changed_event_sequence <= change.event_sequence)
-                message_content_store = content_lifetime.enter_context(message_content_batch(
-                    snapshot.source.session.structured_content, selectors,
-                ))
+                selectors = tuple(
+                    (change.source.message_id, change.source.content_object_id)
+                    for change in changes
+                    if change.source.eligible
+                    and change.source.changed_event_sequence <= change.event_sequence
+                )
+                message_content_store = content_lifetime.enter_context(
+                    message_content_batch(
+                        snapshot.source.session.structured_content,
+                        selectors,
+                    )
+                )
         for change in changes:
             require_current()
             if change.corpus_revision != expected:
@@ -642,11 +656,14 @@ def _text_message_sources(storage, changes):
     if not callable(read) or len(changes) > MAX_MESSAGE_SOURCE_PAGE:
         return None
     sources = tuple(
-        change.source for change in changes
+        change.source
+        for change in changes
         if change.source.eligible and change.source.changed_event_sequence <= change.event_sequence
     )
     current = read(tuple(source.message_id for source in sources))
-    if type(current) is not dict or any(current.get(source.message_id) != source for source in sources):
+    if type(current) is not dict or any(
+        current.get(source.message_id) != source for source in sources
+    ):
         raise RelevanceHostProjectionMaintenanceUnavailable("Message source changed")
     storage.require_messages_material_authority(tuple(current.values()))
     return current
@@ -660,7 +677,11 @@ def _read_message_content(storage, source, *, message_sources=None, message_cont
         current = message_sources.get(source.message_id)
     if current != source:
         raise RelevanceHostProjectionMaintenanceUnavailable("Message source changed")
-    objects = storage.session.structured_content if message_content_store is None else message_content_store
+    objects = (
+        storage.session.structured_content
+        if message_content_store is None
+        else message_content_store
+    )
     return MessageContentReader(objects, source.message_id).get_bounded(
         ObjectId(source.content_object_id), max_bytes=1_048_576
     )
@@ -686,8 +707,12 @@ def _materialize_message(
             with projection_storage_snapshot(storage=source_storage) as snapshot:
                 raw = _read_message_content(snapshot.source, source)
         else:
-            raw = _read_message_content(message_storage, source, message_sources=message_sources,
-                                        message_content_store=message_content_store)
+            raw = _read_message_content(
+                message_storage,
+                source,
+                message_sources=message_sources,
+                message_content_store=message_content_store,
+            )
         if raw is None:
             raise RelevanceHostProjectionMaintenanceUnavailable("message content is unavailable")
         content = message_content_payload_from_bytes(raw)

@@ -116,11 +116,14 @@ class LiveOwnerContract(fixture.ProfileFixture):
             confirmed.append(result)
             return result
 
-        with (patch(_PRESENTER, return_value=True),
-              patch.object(
-                  owners, "_consume_approved_challenge_and_initialize_sequential_agent_session",
-                  capture,
-              )):
+        with (
+            patch(_PRESENTER, return_value=True),
+            patch.object(
+                owners,
+                "_consume_approved_challenge_and_initialize_sequential_agent_session",
+                capture,
+            ),
+        ):
             result = owner.present_and_consume()
         self.assertEqual(result.state.value, "initialized")
         self.addCleanup(result.custody.close)
@@ -145,8 +148,16 @@ class LiveOwnerContract(fixture.ProfileFixture):
         readback = function_tool_run_binding.read_bound_function_tool_turn_in_session
         with (
             patch(_PRESENTER, return_value=True),
-            patch.object(owners, "_consume_approved_challenge_and_initialize_sequential_agent_session", capture),
-            patch.object(function_tool_run_binding, "read_bound_function_tool_turn_in_session", wraps=readback) as read,
+            patch.object(
+                owners,
+                "_consume_approved_challenge_and_initialize_sequential_agent_session",
+                capture,
+            ),
+            patch.object(
+                function_tool_run_binding,
+                "read_bound_function_tool_turn_in_session",
+                wraps=readback,
+            ) as read,
         ):
             result = owner.present_and_consume()
         self.assertEqual(result.state.value, "initialized")
@@ -158,7 +169,9 @@ class LiveOwnerContract(fixture.ProfileFixture):
         self.assertEqual(turn.turn_id, self.turn.turn_id)
         self.assertIsNone(session._function_tool_readback)
         with self.assertRaises(RuntimeError):
-            session._take_confirmed_function_tool_turn(consent=self.prepared, challenge=result.challenge)
+            session._take_confirmed_function_tool_turn(
+                consent=self.prepared, challenge=result.challenge
+            )
         self.assertEqual(self.source.requests(), [])
 
     def _refuse_inexact_launch_turn_receipt(self, *, missing):
@@ -177,7 +190,9 @@ class LiveOwnerContract(fixture.ProfileFixture):
         with (
             patch(_PRESENTER, return_value=True),
             patch.object(
-                owners, "_consume_approved_challenge_and_initialize_sequential_agent_session", replace_receipt,
+                owners,
+                "_consume_approved_challenge_and_initialize_sequential_agent_session",
+                replace_receipt,
             ),
         ):
             result = owner.present_and_consume()

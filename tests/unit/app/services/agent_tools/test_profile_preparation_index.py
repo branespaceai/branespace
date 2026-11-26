@@ -182,12 +182,19 @@ class ProfilePreparationIndexTests(unittest.TestCase):
         for affected in (False, True):
             observation = configuration.lease.capture_observation(configuration)
             changes = self.index._tracker.changes_since(observation.cursor)
-            changes = replace(changes, cursor=replace(changes.cursor, sequence=changes.cursor.sequence + 1),
-                              changed_keys=frozenset({("profile", _PROFILE if affected else _OTHER_PROFILE)}))
+            changes = replace(
+                changes,
+                cursor=replace(changes.cursor, sequence=changes.cursor.sequence + 1),
+                changed_keys=frozenset({("profile", _PROFILE if affected else _OTHER_PROFILE)}),
+            )
             with self.subTest(affected=affected):
                 if affected:
-                    with self.assertRaisesRegex(ProfilePreparationStale, "profile_preparation_stale"):
-                        configuration.lease.reconcile_observation(observation, changes, publish=False)
+                    with self.assertRaisesRegex(
+                        ProfilePreparationStale, "profile_preparation_stale"
+                    ):
+                        configuration.lease.reconcile_observation(
+                            observation, changes, publish=False
+                        )
                 else:
                     configuration.lease.reconcile_observation(observation, changes, publish=False)
                 self.assertEqual(self.index._cursor, original)
@@ -233,7 +240,8 @@ class ProfilePreparationIndexTests(unittest.TestCase):
             with self.subTest(cursor=cursor), self.assertRaises(ProfilePreparationStale):
                 configuration.lease.reconcile_observation(
                     configuration.lease.capture_storage_observation(configuration),
-                    replace(baseline, cursor=cursor), publish=False,
+                    replace(baseline, cursor=cursor),
+                    publish=False,
                 )
         self.profile_changed()
         changed = self.index._tracker.changes_since(observation.cursor)
@@ -673,37 +681,59 @@ class PreparationObservationTests(unittest.TestCase):
         identity = CoreStoreIdentity(str(uuid4()), str(uuid4()), str(uuid4()), "a" * 64)
         history = CoreHistoryAdmission(identity, identity.history_id)
         revision = CoreStorageRevision(identity, 1, "b" * 64, "a" * 64)
+
         class Provider:
             local_changes = changes
             visits = 0
             clock = 0
             proof_available = True
+
             def observe_prompt_reads(inner, **_kwargs):
                 if not inner.proof_available or changes.capture(None) is None:
                     return None
-                return CorePromptReadObservation(history, revision, f"{inner.clock:064x}",
-                                                  changes, changes.prompt_generation)
+                return CorePromptReadObservation(
+                    history, revision, f"{inner.clock:064x}", changes, changes.prompt_generation
+                )
+
             @contextmanager
             def phase_session(inner, **_kwargs):
                 inner.visits += 1
                 yield inner
+
             @contextmanager
             def admitted_read(inner):
-                yield SimpleNamespace(require_coherent_read=lambda: None,
-                    admitted_history=history,
-                    observe_prompt_reads=inner.observe_prompt_reads,
-                    _fact_cleanup_receipt=SimpleNamespace(confirmed=True)), history
+                yield (
+                    SimpleNamespace(
+                        require_coherent_read=lambda: None,
+                        admitted_history=history,
+                        observe_prompt_reads=inner.observe_prompt_reads,
+                        _fact_cleanup_receipt=SimpleNamespace(confirmed=True),
+                    ),
+                    history,
+                )
+
         self.provider = Provider()
-        self.owner = PreparationObservations(provider=self.provider, history=history, require_local=lambda: None)
+        self.owner = PreparationObservations(
+            provider=self.provider, history=history, require_local=lambda: None
+        )
         self.addCleanup(self.owner.close)
         self.read, self.local, self.cancel = Mock(return_value="fact"), Mock(), Mock()
-        self.time = self.enterContext(patch(
-            "branespace.app.services.agents.tools.preparation.observations.monotonic", return_value=10.0))
+        self.time = self.enterContext(
+            patch(
+                "branespace.app.services.agents.tools.preparation.observations.monotonic",
+                return_value=10.0,
+            )
+        )
 
     def answer(self, **kwargs):
         with self.owner.stage(read_cancellation=self.cancel) as stage:
-            return stage.answer("one", dependencies=(("profile", "one"),),
-                                read=self.read, require_local=self.local, **kwargs)
+            return stage.answer(
+                "one",
+                dependencies=(("profile", "one"),),
+                read=self.read,
+                require_local=self.local,
+                **kwargs,
+            )
 
     def test_once_while_valid_but_cancellation_and_stage_admission_are_always_fresh(self):
         self.assertEqual(self.answer(), "fact")
@@ -733,10 +763,17 @@ class PreparationObservationTests(unittest.TestCase):
     def test_caught_local_failure_still_ends_preparation(self):
         self.answer()
         self.local.side_effect = ValueError("changed")
-        with self.assertRaisesRegex(ValueError, "observation_unavailable"), self.owner.stage() as stage:
+        with (
+            self.assertRaisesRegex(ValueError, "observation_unavailable"),
+            self.owner.stage() as stage,
+        ):
             with self.assertRaisesRegex(ValueError, "changed"):
-                stage.answer("one", dependencies=(("profile", "one"),),
-                             read=self.read, require_local=self.local)
+                stage.answer(
+                    "one",
+                    dependencies=(("profile", "one"),),
+                    read=self.read,
+                    require_local=self.local,
+                )
             self.assertEqual(self.owner._answers, {})
 
     def test_overlapping_writer_and_precommit_read_cannot_publish(self):
@@ -745,15 +782,19 @@ class PreparationObservationTests(unittest.TestCase):
         self.answer()
         self.assertEqual(self.owner._answers, {})
         changes.settle(writer, outcome="committed", dependencies=())
+
         def read(_session):
             changes.settle(changes.begin(), outcome="committed", dependencies=())
             return "fact"
+
         self.read.side_effect = read
         with self.assertRaisesRegex(ValueError, "observation_discarded"):
             self.answer()
         self.assertEqual(self.owner._answers, {})
 
-    def read_runtime_during_admission(self, on_open, *, on_read=None, cancelled=False, cleanup=True):
+    def read_runtime_during_admission(
+        self, on_open, *, on_read=None, cancelled=False, cleanup=True
+    ):
         from types import SimpleNamespace
 
         from branespace.app.services.agents.tools.preparation.observations import (
@@ -762,9 +803,15 @@ class PreparationObservationTests(unittest.TestCase):
 
         stop = Event()
         session_id = str(uuid4())
-        self.owner._read_cancellation = PendingInputCancellation(session_id, str(uuid4()), "routed", stop)
-        publication = SimpleNamespace(storage_provider=self.provider, history=self.owner.history,
-                                      cursor=None, activation_namespace=())
+        self.owner._read_cancellation = PendingInputCancellation(
+            session_id, str(uuid4()), "routed", stop
+        )
+        publication = SimpleNamespace(
+            storage_provider=self.provider,
+            history=self.owner.history,
+            cursor=None,
+            activation_namespace=(),
+        )
         admitted = self.provider.admitted_read
         changes = self.provider.local_changes
         self.namespace = Mock()
@@ -777,11 +824,13 @@ class PreparationObservationTests(unittest.TestCase):
             with admitted() as (session, history):
                 session.local_identity = Mock()
                 session.local_identity.read.return_value = SimpleNamespace(
-                    principal_id=str(uuid4()), private_space_id=str(uuid4()))
+                    principal_id=str(uuid4()), private_space_id=str(uuid4())
+                )
                 session.ownership = Mock()
                 session.routing_attempts = Mock()
                 session.routing_attempts.get.return_value = SimpleNamespace(
-                    session_id=session_id, state="dispatching", cancellation_requested=cancelled)
+                    session_id=session_id, state="dispatching", cancellation_requested=cancelled
+                )
                 session.preparation_changes = self.namespace
                 session._fact_cleanup_receipt.confirmed = cleanup
                 self.namespace.read.return_value = visit
@@ -825,7 +874,9 @@ class PreparationObservationTests(unittest.TestCase):
 
     def test_host_runtime_rechecks_local_stop_after_the_uncached_read(self):
         with self.assertRaisesRegex(ValueError, "preparation_cancelled"):
-            self.read_runtime_during_admission(lambda *_: True, on_read=lambda _visit, stop: stop.set())
+            self.read_runtime_during_admission(
+                lambda *_: True, on_read=lambda _visit, stop: stop.set()
+            )
         self.namespace.read.assert_called_once()
 
     def test_busy_host_snapshot_still_rejects_a_cancelled_route(self):
@@ -841,7 +892,9 @@ class PreparationObservationTests(unittest.TestCase):
     def test_commit_during_cached_validation_requires_one_fresh_host_read(self):
         changes = self.provider.local_changes
         self.read.side_effect = ("old", "fresh")
-        options = dict(dependencies=(), read=self.read, require_local=self.local, snapshot_read=True)
+        options = dict(
+            dependencies=(), read=self.read, require_local=self.local, snapshot_read=True
+        )
         with self.owner.stage(host_only=True) as stage:
             self.assertEqual(stage.answer("fact", **options), "old")
 
@@ -887,13 +940,16 @@ class PreparationObservationTests(unittest.TestCase):
         def read():
             self.owner.discard_prompt_facts()
             return "before wait"
+
         with self.provider.admitted_read() as (session, _):
             with self.assertRaisesRegex(ValueError, "observation_discarded"):
                 self.owner.read_in_session(session, "one", read, dependency="catalog")
             self.assertEqual(self.owner._prompt_answers, {})
             current = Mock(return_value="after wait")
-            self.assertEqual(self.owner.read_in_session(session, "one", current,
-                dependency="catalog"), "after wait")
+            self.assertEqual(
+                self.owner.read_in_session(session, "one", current, dependency="catalog"),
+                "after wait",
+            )
             current.assert_called_once()
 
     def test_discard_during_stage_clears_pending_and_prevents_republication(self):
@@ -911,6 +967,7 @@ class PreparationObservationTests(unittest.TestCase):
         def read(_session):
             self.owner.discard_prompt_facts()
             return "before wait"
+
         self.read.side_effect = read
         with self.assertRaisesRegex(ValueError, "observation_discarded"):
             self.answer()
@@ -920,16 +977,25 @@ class PreparationObservationTests(unittest.TestCase):
         with self.provider.admitted_read() as (session, _):
             for index in range(32):
                 self.owner.read_in_session(session, index, lambda: "fact", dependency="catalog")
-            self.assertEqual(self.owner.read_in_session(session, 0, self.fail, dependency="catalog"), "fact")
+            self.assertEqual(
+                self.owner.read_in_session(session, 0, self.fail, dependency="catalog"), "fact"
+            )
+
             def nested():
                 self.owner.read_in_session(session, "nested", lambda: "fact", dependency="catalog")
                 return "outer"
-            self.assertEqual(self.owner.read_in_session(session, "outer", nested, dependency="catalog"), "outer")
+
+            self.assertEqual(
+                self.owner.read_in_session(session, "outer", nested, dependency="catalog"), "outer"
+            )
             self.assertEqual(len(self.owner._prompt_answers), 32)
             self.assertNotIn(1, self.owner._prompt_answers)
             self.assertNotIn(2, self.owner._prompt_answers)
             for key in (0, "nested"):
-                self.assertEqual(self.owner.read_in_session(session, key, self.fail, dependency="catalog"), "fact")
+                self.assertEqual(
+                    self.owner.read_in_session(session, key, self.fail, dependency="catalog"),
+                    "fact",
+                )
             self.owner.discard_prompt_facts()
             self.assertEqual(self.owner._prompt_answers, {})
 
@@ -941,28 +1007,50 @@ class PreparationObservationTests(unittest.TestCase):
         with self.provider.admitted_read() as (session, _):
             read = Mock(return_value=_KEEP_ALL_RESULTS)
             for _ in range(2):
-                self.assertIs(self.owner.read_in_session(session, "default", read), _KEEP_ALL_RESULTS)
+                self.assertIs(
+                    self.owner.read_in_session(session, "default", read), _KEEP_ALL_RESULTS
+                )
             read.assert_called_once()
         for unavailable in (None, NotImplemented):
-            with self.subTest(unavailable=unavailable), self.provider.admitted_read() as (session, _):
+            with (
+                self.subTest(unavailable=unavailable),
+                self.provider.admitted_read() as (session, _),
+            ):
                 checkpoint = object()
                 session.transactions = SimpleNamespace(
-                    _scope=None, phase_checkpoint=Mock(return_value=checkpoint),
+                    _scope=None,
+                    phase_checkpoint=Mock(return_value=checkpoint),
                     require_phase_unchanged=Mock(),
                 )
                 read = Mock(return_value=unavailable)
                 for _ in range(2):
-                    self.assertIs(self.owner.read_in_session(session, "unavailable", read,
-                        dependency="catalog", skip_result=unavailable), unavailable)
+                    self.assertIs(
+                        self.owner.read_in_session(
+                            session,
+                            "unavailable",
+                            read,
+                            dependency="catalog",
+                            skip_result=unavailable,
+                        ),
+                        unavailable,
+                    )
                 self.assertEqual(read.call_count, 2)
                 self.assertEqual(session.transactions.phase_checkpoint.call_count, 2)
                 self.assertEqual(session.transactions.require_phase_unchanged.call_count, 2)
                 result = object()
                 read.return_value = result
-                self.assertIs(self.owner.read_in_session(session, "unavailable", read,
-                    dependency="catalog", skip_result=unavailable), result)
-                self.assertIs(self.owner.read_in_session(session, "unavailable", read,
-                    dependency="catalog", skip_result=unavailable), result)
+                self.assertIs(
+                    self.owner.read_in_session(
+                        session, "unavailable", read, dependency="catalog", skip_result=unavailable
+                    ),
+                    result,
+                )
+                self.assertIs(
+                    self.owner.read_in_session(
+                        session, "unavailable", read, dependency="catalog", skip_result=unavailable
+                    ),
+                    result,
+                )
                 self.assertEqual(read.call_count, 3)
                 self.owner.discard_prompt_facts()
 
@@ -975,17 +1063,30 @@ class PreparationObservationTests(unittest.TestCase):
 
         with self.provider.admitted_read() as (session, _):
             order = []
+
             class Retained:
                 def __bool__(self):
                     order.append("retain_truth")
                     return True
-            session.transactions = SimpleNamespace(_scope=None,
+
+            session.transactions = SimpleNamespace(
+                _scope=None,
                 phase_checkpoint=lambda _: order.append("checkpoint") or "witness",
-                require_phase_unchanged=lambda *_: order.append("checked"))
+                require_phase_unchanged=lambda *_: order.append("checked"),
+            )
             result = Result()
-            self.assertIs(self.owner.read_in_session(session, "identity",
-                lambda: order.append("read") or result, skip_result=None,
-                retain=lambda _: order.append("retain") or Retained()), result)
-            self.assertEqual(order, ["checkpoint", "read", "checked", "retain", "retain_truth", "checked"])
+            self.assertIs(
+                self.owner.read_in_session(
+                    session,
+                    "identity",
+                    lambda: order.append("read") or result,
+                    skip_result=None,
+                    retain=lambda _: order.append("retain") or Retained(),
+                ),
+                result,
+            )
+            self.assertEqual(
+                order, ["checkpoint", "read", "checked", "retain", "retain_truth", "checked"]
+            )
             with self.assertRaisesRegex(ValueError, "invalid_skip_result"):
                 self.owner.read_in_session(session, "invalid", lambda: None, skip_result=Result())

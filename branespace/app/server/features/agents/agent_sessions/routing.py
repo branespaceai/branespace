@@ -197,13 +197,15 @@ class AppRoutingSessionEndpoint:
 
                     def reserve(store, context):
                         if _pending_input_admission is not None:
-                            _pending_input_admission.require_routing(self._execution, context,
-                                request=command, idempotency_key=key)
+                            _pending_input_admission.require_routing(
+                                self._execution, context, request=command, idempotency_key=key
+                            )
                         previous = store.by_request(record.request_key_digest)
                         if previous is not None:
                             return previous, False, None
-                        profile = self._profile(router_profile_id, expected_revision,
-                                                storage_session=context.session)
+                        profile = self._profile(
+                            router_profile_id, expected_revision, storage_session=context.session
+                        )
                         session = require_session(context, session_id)
                         if session is None or session.archived:
                             raise RoutingSubmissionRejected()
@@ -283,7 +285,9 @@ class AppRoutingSessionEndpoint:
         surface = self.require_surface(**surface)
         try:
             digest = _digest(validate_idempotency_key(idempotency_key))
-            record, progress = self._read_progress(session_id, lambda store: store.by_request(digest))
+            record, progress = self._read_progress(
+                session_id, lambda store: store.by_request(digest)
+            )
             expired = False
             with self._lock:
                 owner = self._owners.get(record.attempt_id)
@@ -291,7 +295,9 @@ class AppRoutingSessionEndpoint:
                     owner[0].set()
                     if record.state in ROUTING_ACTIVE_STATES:
                         expired = True
-                        record = self._finish(record.attempt_id, state=None, reason="routing_deadline_exceeded")
+                        record = self._finish(
+                            record.attempt_id, state=None, reason="routing_deadline_exceeded"
+                        )
             if expired:
                 return self._projection(record, surface)
             return self._observed_projection(record, progress, surface)
@@ -303,7 +309,9 @@ class AppRoutingSessionEndpoint:
     def for_turn(self, *, session_id, turn_id, **surface):
         surface = self.require_surface(**surface)
         try:
-            record, progress = self._read_progress(session_id, lambda store: store.for_turn(turn_id))
+            record, progress = self._read_progress(
+                session_id, lambda store: store.for_turn(turn_id)
+            )
             return self._observed_projection(record, progress, surface)
         except RoutingSubmissionNotFound:
             raise
@@ -353,6 +361,7 @@ class AppRoutingSessionEndpoint:
             if _surface is not None:
                 self.require_surface(**_surface, _storage_session=context.session)
             return self._advance_in_session(store, attempt_id, **changes)
+
         if _surface is not None:
             # Serialize the presented transition with reservation and shutdown.
             with plugin_runtime_callback_gate(), self._lock:
@@ -372,13 +381,18 @@ class AppRoutingSessionEndpoint:
 
     def _finish(self, attempt_id, state, reason):
         """For an interruption without a known outcome, classify the current writer state."""
+
         def change(store, _):
             current = store.get(attempt_id)
             if current is None or current.state not in ROUTING_ACTIVE_STATES:
                 return current
             outcome = state
             if outcome is None:
-                outcome = "outcome_unknown" if current.state in {"classifying", "dispatching"} else "failed"
+                outcome = (
+                    "outcome_unknown"
+                    if current.state in {"classifying", "dispatching"}
+                    else "failed"
+                )
             return store.advance(current, state=outcome, reason_code=reason)
 
         return self._transaction(change)
@@ -405,12 +419,21 @@ class AppRoutingSessionEndpoint:
                 if current.state not in ROUTING_ACTIVE_STATES:
                     return current, None, None, None
                 if current.cancellation_requested:
-                    return (attempts.advance(current, state="cancelled",
-                                             reason_code="operator_cancelled"), None, None, None)
+                    return (
+                        attempts.advance(
+                            current, state="cancelled", reason_code="operator_cancelled"
+                        ),
+                        None,
+                        None,
+                        None,
+                    )
                 binding = inspect_router_binding(
-                    self._home, profile.document.router_provider_id,
-                    plugin_source_roots=self._roots, mounted_runtime=self._mounted,
-                    storage_provider=self._storage, storage_session=storage.session,
+                    self._home,
+                    profile.document.router_provider_id,
+                    plugin_source_roots=self._roots,
+                    mounted_runtime=self._mounted,
+                    storage_provider=self._storage,
+                    storage_session=storage.session,
                     transaction_scope=storage.scope,
                 )
                 from branespace.app.services.agents.tools.preparation.observations import (
@@ -423,21 +446,36 @@ class AppRoutingSessionEndpoint:
 
                 observed = None
                 if binding.classifier is not None and self._execution.expected_history is not None:
-                    observed = lifetime.enter_context(PreparationObservations(
-                        provider=self._execution.provider, history=self._execution.expected_history,
-                        require_local=require_local,
-                    ))
+                    observed = lifetime.enter_context(
+                        PreparationObservations(
+                            provider=self._execution.provider,
+                            history=self._execution.expected_history,
+                            require_local=require_local,
+                        )
+                    )
                 context, previous_alias = routing_context(
-                    home=self._home, execution=self._execution, record=record, prompt_observations=observed,
-                    profile=profile, binding=binding,
-                    generation_id=(None if binding.classifier is None else
-                                   self._mounted.computer_resources.host_generation_id),
+                    home=self._home,
+                    execution=self._execution,
+                    record=record,
+                    prompt_observations=observed,
+                    profile=profile,
+                    binding=binding,
+                    generation_id=(
+                        None
+                        if binding.classifier is None
+                        else self._mounted.computer_resources.host_generation_id
+                    ),
                     _storage_context=(attempts, storage),
                 )
                 current = attempts.advance(
-                    current, state="classifying", router_invocation_id=invocation_id,
-                    classifier_invocation_id=(None if binding.classifier is None else
-                                              str(uuid5(UUID(invocation_id), "classifier"))),
+                    current,
+                    state="classifying",
+                    router_invocation_id=invocation_id,
+                    classifier_invocation_id=(
+                        None
+                        if binding.classifier is None
+                        else str(uuid5(UUID(invocation_id), "classifier"))
+                    ),
                 )
                 return current, binding, context, previous_alias
 
@@ -477,7 +515,11 @@ class AppRoutingSessionEndpoint:
                     result.reason_code or "routing_failed",
                 )
                 return
-            alias = result.target_alias if result.state == "selected" else profile.document.fallback_alias
+            alias = (
+                result.target_alias
+                if result.state == "selected"
+                else profile.document.fallback_alias
+            )
             from branespace.app.services.agents.routing_profiles.authority import (
                 require_routing_profile_authority,
             )
@@ -491,23 +533,45 @@ class AppRoutingSessionEndpoint:
                 if current.state not in ROUTING_ACTIVE_STATES:
                     return current, None, None
                 if cancellation.is_set() or current.cancellation_requested:
-                    return attempts.advance(current, state="cancelled", reason_code="operator_cancelled"), None, None
+                    return (
+                        attempts.advance(
+                            current, state="cancelled", reason_code="operator_cancelled"
+                        ),
+                        None,
+                        None,
+                    )
                 expired = time.monotonic_ns() >= deadline
                 if expired or alias is None:
-                    reason = "routing_deadline_exceeded" if expired else "routing_selection_unresolved"
+                    reason = (
+                        "routing_deadline_exceeded" if expired else "routing_selection_unresolved"
+                    )
                     return attempts.advance(current, state="failed", reason_code=reason), None, None
-                candidate = next(item for item in profile.document.candidates if item.alias == alias)
-                target = RoutingTarget(alias, candidate.family, candidate.preset_id, candidate.preset_revision)
-                current = attempts.advance(current, state="selected", selected_target=target,
-                                           used_fallback=result.state == "uncertain")
+                candidate = next(
+                    item for item in profile.document.candidates if item.alias == alias
+                )
+                target = RoutingTarget(
+                    alias, candidate.family, candidate.preset_id, candidate.preset_revision
+                )
+                current = attempts.advance(
+                    current,
+                    state="selected",
+                    selected_target=target,
+                    used_fallback=result.state == "uncertain",
+                )
                 try:
-                    self._profile(current.router_profile_id, current.router_profile_revision,
-                                  storage_session=context.session)
+                    self._profile(
+                        current.router_profile_id,
+                        current.router_profile_revision,
+                        storage_session=context.session,
+                    )
                     selected = resolve_routing_candidates((candidate,), session=context.session)[0]
                     binding = inspect_router_binding(
-                        self._home, profile.document.router_provider_id,
-                        plugin_source_roots=self._roots, mounted_runtime=self._mounted,
-                        storage_provider=self._storage, storage_session=context.session,
+                        self._home,
+                        profile.document.router_provider_id,
+                        plugin_source_roots=self._roots,
+                        mounted_runtime=self._mounted,
+                        storage_provider=self._storage,
+                        storage_session=context.session,
                         transaction_scope=context.scope,
                     )
                     require_routing_profile_authority(
@@ -529,10 +593,16 @@ class AppRoutingSessionEndpoint:
             handoff_reason = None
             if target.family == SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY:
                 has_files = bool(command["attachments"])
-                if not function_tool_profile_accepts_artifacts(selected.execution_profile, has_files):
+                if not function_tool_profile_accepts_artifacts(
+                    selected.execution_profile, has_files
+                ):
                     reduced = text_only_image_handoff(command) if has_files else None
                     if reduced is None:
-                        reason = "routing_target_files_unsupported" if has_files else "routing_target_file_required"
+                        reason = (
+                            "routing_target_files_unsupported"
+                            if has_files
+                            else "routing_target_file_required"
+                        )
                         self._finish(record.attempt_id, "failed", reason)
                         return
                     command = reduced
@@ -566,11 +636,15 @@ class AppRoutingSessionEndpoint:
             if cancellation.is_set() or time.monotonic_ns() >= deadline:
                 self._finish(record.attempt_id, "failed", "routing_dispatch_expired")
                 return
-            record = self._advance(record.attempt_id, state="dispatching", reason_code=handoff_reason, _surface=surface)
+            record = self._advance(
+                record.attempt_id, state="dispatching", reason_code=handoff_reason, _surface=surface
+            )
             if record.state != "dispatching":
                 return
             if target.family == SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY:
-                candidate = next(item for item in profile.document.candidates if item.alias == target.alias)
+                candidate = next(
+                    item for item in profile.document.candidates if item.alias == target.alias
+                )
                 try:
                     self._prepare_catalogs(
                         record, profile, candidate, selected, surface, cancellation, deadline
@@ -583,7 +657,10 @@ class AppRoutingSessionEndpoint:
             submitted = None
             try:
                 dispatch = self._dispatch
-                if getattr(dispatch, "__func__", None) is _HOST_DISPATCH and dispatch.__self__ is self:
+                if (
+                    getattr(dispatch, "__func__", None) is _HOST_DISPATCH
+                    and dispatch.__self__ is self
+                ):
                     submitted = dispatch(record, selected, command, surface, parent_key=parent_key)
                 else:
                     dispatch(record, selected, command, surface)
@@ -595,7 +672,10 @@ class AppRoutingSessionEndpoint:
                 self._finish(record.attempt_id, "failed", "routing_target_rejected")
                 return
             # Ordinary acceptance commits its route linkage in the same transaction.
-            if not acknowledged_route(submitted, record) and self._read(record.attempt_id).state != "submitted":
+            if (
+                not acknowledged_route(submitted, record)
+                and self._read(record.attempt_id).state != "submitted"
+            ):
                 raise RuntimeError("Routing target acceptance was not proven.")
         except FunctionToolWebEndpointToolsChanged:
             # The target proves this key was never accepted. This can arrive
@@ -612,8 +692,11 @@ class AppRoutingSessionEndpoint:
                     sites,
                     database_errors,
                     extra=failure_diagnostic_extra(
-                        "routing", attempt_id=record.attempt_id, stage=record.state,
-                        host_sites=sites, database_errors=database_errors,
+                        "routing",
+                        attempt_id=record.attempt_id,
+                        stage=record.state,
+                        host_sites=sites,
+                        database_errors=database_errors,
                         exception_families=capture_host_exception_families(error),
                     ),
                 )
@@ -679,7 +762,9 @@ class AppRoutingSessionEndpoint:
             with ExitStack() as transaction:
                 try:
                     with plugin_runtime_callback_gate():
-                        attempts, context = transaction.enter_context(routing_session(self._execution, readonly=True))
+                        attempts, context = transaction.enter_context(
+                            routing_session(self._execution, readonly=True)
+                        )
                         require_local()
                         session = context.session
                         self.require_surface(**surface, _storage_session=session)
@@ -687,23 +772,35 @@ class AppRoutingSessionEndpoint:
                     current = attempts.get(record.attempt_id)
                     if current is not None and current.cancellation_requested:
                         raise RoutingCatalogPreflightFailed("cancelled")
-                    if (current is None or current.state != "dispatching"
-                            or current.selected_target != record.selected_target):
+                    if (
+                        current is None
+                        or current.state != "dispatching"
+                        or current.selected_target != record.selected_target
+                    ):
                         raise RoutingCatalogPreflightFailed("unavailable")
-                    profile_current = self._profile(
-                        record.router_profile_id, record.router_profile_revision,
-                        storage_session=session,
-                    ) == profile
+                    profile_current = (
+                        self._profile(
+                            record.router_profile_id,
+                            record.router_profile_revision,
+                            storage_session=session,
+                        )
+                        == profile
+                    )
                     selected_current = resolve_routing_candidates((candidate,), session=session)[0]
                     if not profile_current or selected_current != selected:
                         raise RoutingCatalogPreflightFailed("tools_changed")
                     binding = inspect_router_binding(
-                        self._home, profile.document.router_provider_id,
-                        plugin_source_roots=self._roots, mounted_runtime=self._mounted,
-                        storage_provider=self._storage, storage_session=session,
+                        self._home,
+                        profile.document.router_provider_id,
+                        plugin_source_roots=self._roots,
+                        mounted_runtime=self._mounted,
+                        storage_provider=self._storage,
+                        storage_session=session,
                     )
                     require_routing_profile_authority(
-                        session.scoped_permissions, record=profile, binding=binding,
+                        session.scoped_permissions,
+                        record=profile,
+                        binding=binding,
                     )
                 except RoutingSubmissionRejected, RoutingProfileConflict:
                     raise RoutingCatalogPreflightFailed("tools_changed") from None
@@ -720,17 +817,24 @@ class AppRoutingSessionEndpoint:
                 # A provider supplied without a pinned history owns an ordinary
                 # snapshot. Only an admitted phase can witness reusable reads.
                 if observations is None and self._execution.expected_history is not None:
-                    observations = lifetime.enter_context(PreparationObservations(
-                        provider=self._execution.provider, history=self._execution.expected_history,
-                        require_local=require_local,
-                    ))
+                    observations = lifetime.enter_context(
+                        PreparationObservations(
+                            provider=self._execution.provider,
+                            history=self._execution.expected_history,
+                            require_local=require_local,
+                        )
+                    )
                 with nullcontext() if observations is None else observations.bind_session(session):
                     yield session
 
         with ExitStack() as lifetime:
             refresh_routed_catalogs(
-                self._catalog, profile=selected.record, attempt_id=record.attempt_id,
-                deadline_ns=deadline, require_current=require_current, read_stage=read_stage,
+                self._catalog,
+                profile=selected.record,
+                attempt_id=record.attempt_id,
+                deadline_ns=deadline,
+                require_current=require_current,
+                read_stage=read_stage,
                 _review_provider=self._execution.provider,
             )
         require_local()
@@ -753,8 +857,11 @@ class AppRoutingSessionEndpoint:
         else:
             endpoint, submit, original = self._sessions, self._sessions.submit_turn, _SESSION_SUBMIT
             endpoint_type = AppAgentSessionEndpoint
-        host = (type(endpoint) is endpoint_type and getattr(submit, "__func__", None) is original
-                and submit.__self__ is endpoint)
+        host = (
+            type(endpoint) is endpoint_type
+            and getattr(submit, "__func__", None) is original
+            and submit.__self__ is endpoint
+        )
         if host:
             common["_routing_parent_key"] = parent_key
         if target.family == "agent.run.composition_preset.model_only.v1":
@@ -813,7 +920,9 @@ class AppRoutingSessionEndpoint:
     def _projection(self, record, surface):
         if record is None:
             raise RoutingSubmissionNotFound()
-        current, progress = self._read_progress(record.session_id, lambda store: store.get(record.attempt_id))
+        current, progress = self._read_progress(
+            record.session_id, lambda store: store.get(record.attempt_id)
+        )
         return self._observed_projection(current, progress, surface)
 
     def _read_progress(self, session_id, lookup):

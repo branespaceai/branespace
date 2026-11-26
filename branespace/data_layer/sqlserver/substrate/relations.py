@@ -65,7 +65,7 @@ class SQLServerRelationStore:
 
         self._transactions.require_readable(self._connection)
         return read_relation_matches(
-            self._connection, selectors, store=self, dialect='sqlserver', decode=_relation
+            self._connection, selectors, store=self, dialect="sqlserver", decode=_relation
         )
 
     def get_relations(self, relation_ids) -> dict[str, Relation]:
@@ -122,9 +122,11 @@ class SQLServerRelationStore:
 
     def get_relation(self, relation_id: str) -> Relation | None:
         records = read_relation_page(
-            self._connection, "SELECT * FROM relations WHERE id=%(id)s",
+            self._connection,
+            "SELECT * FROM relations WHERE id=%(id)s",
             {"id": require_non_empty("relation_id", relation_id)},
-            dialect="sqlserver", decode=_relation,
+            dialect="sqlserver",
+            decode=_relation,
         )
         return records[0] if records else None
 
@@ -134,7 +136,8 @@ class SQLServerRelationStore:
             "SELECT r.* FROM relations r WHERE EXISTS (SELECT 1 FROM relation_participants "
             "p WHERE p.relation_id=r.id AND p.target_type='brane' AND p.target_id=%(id)s)",
             {"id": require_non_empty("brane_id", brane_id)},
-            dialect="sqlserver", decode=_relation,
+            dialect="sqlserver",
+            decode=_relation,
         )
 
     def list_relations_for_target_by_types(
@@ -162,7 +165,8 @@ class SQLServerRelationStore:
             f"p.target_id=%(target_id)s) ORDER BY r.created_at,r.id OFFSET 0 ROWS FETCH "
             f"NEXT %(page_limit)s ROWS ONLY",
             {**parameters, **types},
-            dialect="sqlserver", decode=_relation,
+            dialect="sqlserver",
+            decode=_relation,
         )
 
     def find_relation_by_type_and_participants(
@@ -206,7 +210,8 @@ class SQLServerRelationStore:
             f"{' OR '.join(alternatives)}"
             f"))=%(total)s ORDER BY r.created_at,r.id OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY",
             parameters,
-            dialect="sqlserver", decode=_relation,
+            dialect="sqlserver",
+            decode=_relation,
         )
         return records[0] if records else None
 
@@ -252,7 +257,8 @@ class SQLServerRelationStore:
                 f" ORDER BY r.created_at,r.id OFFSET 0 ROWS FETCH NEXT %(page_limit)s ROWS "
                 f"ONLY",
                 parameters,
-                dialect="sqlserver", decode=_read_result,
+                dialect="sqlserver",
+                decode=_read_result,
             )
         except Error, OSError, OverflowError:
             raise RelationReadError(RELATION_READ_FAILED_REASON) from None
@@ -365,7 +371,9 @@ def _read_result(record: dict, participants: list[dict]) -> RelationReadResult:
 
 _MODEL_RELATION_STORE = SQLServerRelationStore
 _MODEL_RELATION_READERS = tuple(
-    (name, getattr(SQLServerRelationStore, name)) for name in (
-        "read_matches", "list_relations_for_target_by_types",
+    (name, getattr(SQLServerRelationStore, name))
+    for name in (
+        "read_matches",
+        "list_relations_for_target_by_types",
     )
 )

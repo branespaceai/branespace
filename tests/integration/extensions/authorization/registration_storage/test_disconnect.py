@@ -39,10 +39,20 @@ class DisconnectContract(CallbackRecoveryFixture):
         )
 
         with (
-            patch.object(native, "reserve_disconnect", native._reserve_disconnect_owned if enabled
-                         else partial(native._reserve_disconnect, complete_inventory=False)),
-            patch.object(native, "settle_disconnect", native._settle_disconnect_owned if enabled
-                         else partial(native._settle_disconnect, complete_inventory=False)),
+            patch.object(
+                native,
+                "reserve_disconnect",
+                native._reserve_disconnect_owned
+                if enabled
+                else partial(native._reserve_disconnect, complete_inventory=False),
+            ),
+            patch.object(
+                native,
+                "settle_disconnect",
+                native._settle_disconnect_owned
+                if enabled
+                else partial(native._settle_disconnect, complete_inventory=False),
+            ),
         ):
             yield
 
@@ -85,9 +95,7 @@ class DisconnectContract(CallbackRecoveryFixture):
                 core_port=8765,
             )
             destination = getattr(provider, "destination", None)
-            database_peer = (
-                getattr(destination, "host", None), getattr(destination, "port", None)
-            )
+            database_peer = (getattr(destination, "host", None), getattr(destination, "port", None))
             resolve, database_resolutions = socket.getaddrinfo, []
 
             def database_only(host, port, *args, **kwargs):
@@ -312,7 +320,8 @@ class DisconnectContract(CallbackRecoveryFixture):
                 callback(current, scope)
                 prior = current.custody[0].record["generation"]
                 object.__setattr__(
-                    current.custody[0], "record",
+                    current.custody[0],
+                    "record",
                     dict(current.custody[0].record) | {"generation": prior + 100},
                 )
                 changed.append(current.custody[0].record["subject_id"])
@@ -511,8 +520,10 @@ class DisconnectContract(CallbackRecoveryFixture):
                     store._db.execute("PRAGMA busy_timeout=0")
                 try:
                     count = owner._write(
-                        "UPDATE branes SET brane_type=" + owner._bind("kind")
-                        + " WHERE id=" + owner._bind("auth"),
+                        "UPDATE branes SET brane_type="
+                        + owner._bind("kind")
+                        + " WHERE id="
+                        + owner._bind("auth"),
                         {"kind": brane_type, "auth": authorization_id},
                     )
                 except sqlite3.OperationalError:

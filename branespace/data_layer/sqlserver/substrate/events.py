@@ -67,7 +67,8 @@ class SQLServerEventStore(ObservedEventCommands):
             self._connection,
             namespace=namespace,
             event_type=event_type,
-            before_sequence=before_sequence, store=self,
+            before_sequence=before_sequence,
+            store=self,
             dialect="sqlserver",
             decode=_event,
         )
@@ -118,7 +119,7 @@ class SQLServerEventStore(ObservedEventCommands):
             self._prompt_event_write(event_type, source, payload),
             self._projection_boundary(_resource_projection, self._transactions.savepoint)
             if projected
-            else nullcontext()
+            else nullcontext(),
         ):
             binding = self._rejection_binding(event_type, source, payload) if rejected else None
             # The INSTEAD OF INSERT trigger assigns the canonical sequence;
@@ -190,8 +191,14 @@ class SQLServerEventStore(ObservedEventCommands):
             return NotImplemented
         self._transactions.require_readable(self._connection)
         return model_run_candidates(
-            self._connection, runtime, roots, child_types, relations=relations, move_id=move_id,
-            dialect="sqlserver", decode=_event,
+            self._connection,
+            runtime,
+            roots,
+            child_types,
+            relations=relations,
+            move_id=move_id,
+            dialect="sqlserver",
+            decode=_event,
         )
 
     def read_event_windows(self, windows):
@@ -418,8 +425,12 @@ _SCALAR_EVENT_READ = SQLServerEventStore.get_event
 
 _MODEL_EVENT_STORE = SQLServerEventStore
 _MODEL_EVENT_READERS = tuple(
-    (name, getattr(SQLServerEventStore, name)) for name in (
-        "read_event_windows", "list_events_by_type", "get_event", "read_agent_relation_events",
+    (name, getattr(SQLServerEventStore, name))
+    for name in (
+        "read_event_windows",
+        "list_events_by_type",
+        "get_event",
+        "read_agent_relation_events",
         "read_model_run_candidates",
     )
 )

@@ -151,9 +151,14 @@ class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixtur
 
         with (
             patch.object(RunStorage, "currentness_facts", observed),
-            patch.object(SelectedFunctionToolCurrentness, "_require_participant_callbacks", participant),
-            patch.object(mounted_currentness, "_borrow_observed_runtime_sources",
-                         wraps=mounted_currentness._borrow_observed_runtime_sources) as borrowed,
+            patch.object(
+                SelectedFunctionToolCurrentness, "_require_participant_callbacks", participant
+            ),
+            patch.object(
+                mounted_currentness,
+                "_borrow_observed_runtime_sources",
+                wraps=mounted_currentness._borrow_observed_runtime_sources,
+            ) as borrowed,
         ):
             result = execute_function_tool_cli_launch(custody)
         self.assertEqual(result.state, "succeeded", result.reason_code)
@@ -163,8 +168,9 @@ class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixtur
         self.assertGreater(len(callbacks), 0)
         context_reads = sum(request.context is not None for request in requests)
         self.assertGreater(borrowed.call_count, 0)
-        self.assertTrue(all(call.kwargs["include_source_inputs"] is False
-                            for call in borrowed.call_args_list))
+        self.assertTrue(
+            all(call.kwargs["include_source_inputs"] is False for call in borrowed.call_args_list)
+        )
         self.assertGreater(context_reads, 0)
         self.assertFalse(any(request.read_steering_inputs for request in requests))
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
@@ -189,8 +195,10 @@ class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixtur
                 phases[-1].require()
             return present(**kwargs)
 
-        with (patch.object(RunStorage, "read", read),
-              patch.object(coordinator, "_operation_presenter", presenter)):
+        with (
+            patch.object(RunStorage, "read", read),
+            patch.object(coordinator, "_operation_presenter", presenter),
+        ):
             result = execute_function_tool_cli_launch(custody)
         self.assertEqual(result.state, "succeeded", result.reason_code)
         self.assertEqual(len(self.source.requests()), 1)
@@ -216,17 +224,23 @@ class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixtur
             facts = live._execution_facts
             with self.reopen().session() as session:
                 ScopedPermissionGrantService(
-                    grants=session.scoped_permissions, events=session.events, transactions=session,
+                    grants=session.scoped_permissions,
+                    events=session.events,
+                    transactions=session,
                 ).revoke(
                     caller_plugin_id=facts.caller_plugin_id,
-                    capability_name="model.infer", risk_class=RiskClass.HIGH,
+                    capability_name="model.infer",
+                    risk_class=RiskClass.HIGH,
                     authority_scope_schema_id=facts.model_scope.schema_id,
-                    authority_scope_digest=facts.model_scope.digest, actor_id="fixture.operator",
+                    authority_scope_digest=facts.model_scope.digest,
+                    actor_id="fixture.operator",
                 )
             revoked.append(True)
             return result
 
-        with patch.object(SelectedFunctionToolCurrentness, "_require_participant_callbacks", revoke):
+        with patch.object(
+            SelectedFunctionToolCurrentness, "_require_participant_callbacks", revoke
+        ):
             result = execute_function_tool_cli_launch(custody)
         self.assertNotEqual(result.state, "succeeded")
         self.assertEqual(revoked, [True])
@@ -248,8 +262,11 @@ class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixtur
 
         with (
             patch.object(type(self.provider), "function_tool_currentness_facts", observed),
-            patch.object(RetainedToolContext, "_retain_units",
-                         side_effect=AssertionError("empty source retention writer")),
+            patch.object(
+                RetainedToolContext,
+                "_retain_units",
+                side_effect=AssertionError("empty source retention writer"),
+            ),
         ):
             result = execute_function_tool_cli_launch(custody)
         self.assertEqual(result.state, "succeeded", result.reason_code)
@@ -274,17 +291,23 @@ class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixtur
             if request.context is not None:
                 requests.append(request.context)
             if request.context is not None and len(requests) == 2:
-                selector = next(value for value in request.context.authority.scoped_grants
-                                if value.capability_name == "context.compact")
+                selector = next(
+                    value
+                    for value in request.context.authority.scoped_grants
+                    if value.capability_name == "context.compact"
+                )
                 with provider.session() as writer:
                     ScopedPermissionGrantService(
-                        grants=writer.scoped_permissions, events=writer.events,
+                        grants=writer.scoped_permissions,
+                        events=writer.events,
                         transactions=writer.transactions,
                     ).revoke(**asdict(selector), actor_id="fixture.operator")
                 revoked.append(True)
             return acquire(provider, request)
 
-        with patch.object(type(self.provider), "function_tool_currentness_facts", revoke_before_acquisition):
+        with patch.object(
+            type(self.provider), "function_tool_currentness_facts", revoke_before_acquisition
+        ):
             result = execute_function_tool_cli_launch(custody)
         self.assertNotEqual(result.state, "succeeded")
         self.assertEqual(revoked, [True])
@@ -317,10 +340,19 @@ class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixtur
             self.assertIs(owner._phase, phase)
             self.assertIsNotNone(phase.scope)
             commands.append(command)
-            with (patch.object(phase.session.runtime, "get_job", side_effect=AssertionError("claim job reread")),
-                  patch.object(phase.session.runtime, "get_run", side_effect=AssertionError("claim Run reread")),
-                  patch.object(phase.session.agent_run_policy, "read_captured",
-                               side_effect=AssertionError("claim policy reread"))):
+            with (
+                patch.object(
+                    phase.session.runtime, "get_job", side_effect=AssertionError("claim job reread")
+                ),
+                patch.object(
+                    phase.session.runtime, "get_run", side_effect=AssertionError("claim Run reread")
+                ),
+                patch.object(
+                    phase.session.agent_run_policy,
+                    "read_captured",
+                    side_effect=AssertionError("claim policy reread"),
+                ),
+            ):
                 result = start(owner, command, phase=phase)
             self.assertEqual(result.started.payload, command.started_fields)
             self.assertLess(result.selection.sequence, result.intent.sequence)
@@ -416,7 +448,8 @@ class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixtur
         )
 
         self._require_custom_writer_authority_preserved(
-            FunctionToolRunCurrentness, "require_callback_delegation_revision",
+            FunctionToolRunCurrentness,
+            "require_callback_delegation_revision",
         )
 
     def test_model_start_keeps_custom_model_writer_check(self):
@@ -429,7 +462,9 @@ class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixtur
             FunctionToolRunAdmission,
         )
 
-        self._require_custom_writer_authority_preserved(FunctionToolRunAdmission, "require_model_release")
+        self._require_custom_writer_authority_preserved(
+            FunctionToolRunAdmission, "require_model_release"
+        )
 
     def test_closed_model_start_lost_commit_reply_is_unknown_without_dispatch_or_retry(self):
         custody = self.consume()
@@ -506,11 +541,14 @@ class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixtur
         def changed(admitted, command):
             acquire(admitted, command)
             commands.append(command)
-            mutations.append(admitted.session.events.append(
-                event_type="fixture.model_start.unowned_mutation",
-                actor_id="local.node.operator", source="fixture.model_start",
-                payload={"attempt": "must_roll_back"},
-            ))
+            mutations.append(
+                admitted.session.events.append(
+                    event_type="fixture.model_start.unowned_mutation",
+                    actor_id="local.node.operator",
+                    source="fixture.model_start",
+                    payload={"attempt": "must_roll_back"},
+                )
+            )
 
         with (
             patch.object(native_command, "_require_facts", changed),
@@ -573,7 +611,10 @@ class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixtur
                 if sessions and native._session is sessions[-1]:
                     native._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
 
-            with patch.object(provider_type, "phase_session", changed), owner_writer(owner) as phase:
+            with (
+                patch.object(provider_type, "phase_session", changed),
+                owner_writer(owner) as phase,
+            ):
                 sessions.append(phase.session)
                 yield phase
 
@@ -637,7 +678,10 @@ class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixtur
             with self.assertRaisesRegex(ValueError, "caller-owned scalar"):
                 replace(command, run=supplied)
             with self.assertRaisesRegex(ValueError, "child_mismatch"):
-                replace(command, started_fields={**command.started_fields, "invocation_id": str(uuid4())})
+                replace(
+                    command,
+                    started_fields={**command.started_fields, "invocation_id": str(uuid4())},
+                )
             rejected.append(True)
             return command
 
@@ -824,7 +868,9 @@ class SQLiteLaunchTests(SelectedLaunchContract, unittest.TestCase):
             observed.append(revision)
             return revision
 
-        with patch.object(FunctionToolRunCurrentness, "require_callback_delegation_revision", measured):
+        with patch.object(
+            FunctionToolRunCurrentness, "require_callback_delegation_revision", measured
+        ):
             result = execute_function_tool_cli_launch(custody)
         self.assertEqual(result.state, "succeeded", result.reason_code)
         self.assertEqual(len(observed), 1)
@@ -883,14 +929,18 @@ class SQLiteLaunchTests(SelectedLaunchContract, unittest.TestCase):
         def observed(owner, *args):
             if not inserted:
                 turn = owner._bound.session._turn
-                inserted.append(PendingInputs(
-                    self.home, execution=PersonalExecutionStorage(self.provider),
-                ).enqueue(
-                    session_id=turn.conversation_id,
-                    input_id=str(uuid4()), mode="steer",
-                    target_turn_id=turn.turn_id,
-                    command={"family": "steer", "submission": {"text": text}},
-                ))
+                inserted.append(
+                    PendingInputs(
+                        self.home,
+                        execution=PersonalExecutionStorage(self.provider),
+                    ).enqueue(
+                        session_id=turn.conversation_id,
+                        input_id=str(uuid4()),
+                        mode="steer",
+                        target_turn_id=turn.turn_id,
+                        command={"family": "steer", "submission": {"text": text}},
+                    )
+                )
             return start(owner, *args)
 
         @contextmanager
@@ -940,14 +990,21 @@ class PostgreSQLLaunchTests(SelectedLaunchContract, unittest.TestCase):
             with provider.session(readonly=True) as reader, reader.read_snapshot():
                 history = reader.history.current()
             revision = CoreStorageRevision(
-                history.identity, 1, "a" * 64, history.identity.bootstrap_digest,
+                history.identity,
+                1,
+                "a" * 64,
+                history.identity.bootstrap_digest,
             )
             owner = PostgreSQLConnectionOwner(
-                provider.destination, expected_revision=revision, expected_history=history,
+                provider.destination,
+                expected_revision=revision,
+                expected_history=history,
             )
             self.addCleanup(owner.close)
             self._selected_launch_provider = replace(
-                provider, expected_revision=revision, expected_history=history,
+                provider,
+                expected_revision=revision,
+                expected_history=history,
                 connection_owner=owner,
             )
         return self._selected_launch_provider
@@ -982,8 +1039,11 @@ class MySQLLaunchTests(_NativeFactsFixture, SelectedLaunchContract, MySQLRestore
             provider = self.native_facts.provider()
             with provider.session(readonly=True) as reader, reader.read_snapshot():
                 history = reader.history.current()
-            resources = MySQLRuntimeConnections(provider.destination,
-                expected_revision=provider.expected_revision, expected_history=history)
+            resources = MySQLRuntimeConnections(
+                provider.destination,
+                expected_revision=provider.expected_revision,
+                expected_history=history,
+            )
             self.addCleanup(resources.close)
             selected = replace(provider, expected_history=history, resources=resources)
             self._selected_launch_provider = selected

@@ -34,6 +34,7 @@ def source_command(method):
     SQLite's local mutation witness needs no consolidation. No exit receipt is
     issued: arbitrary application work resumes after this command returns.
     """
+
     @wraps(method)
     def execute(subject, *, scope, **kwargs):
         from branespace.data_layer.transactions.phase import (
@@ -104,12 +105,16 @@ def _closed_source_values(arguments):
 
     records = (
         ceremony_approvals.OAuthCeremonyApproval,
-        ceremony_effects.OAuthCeremonyEffect, ceremony_effects.OAuthPendingAttempt,
-        credentials.OAuthCredentialBundleMetadata, credentials.OAuthCredentialValidation,
+        ceremony_effects.OAuthCeremonyEffect,
+        ceremony_effects.OAuthPendingAttempt,
+        credentials.OAuthCredentialBundleMetadata,
+        credentials.OAuthCredentialValidation,
         approvals.OAuthMetadataDiscoveryApproval,
         issuer_candidates.OAuthAuthorizationServerCandidates,
-        metadata_effects.OAuthMetadataEffect, effect_events.OAuthMetadataEffectSnapshot,
-        events.OAuthCallbackAdmission, events.OAuthOperationSnapshot,
+        metadata_effects.OAuthMetadataEffect,
+        effect_events.OAuthMetadataEffectSnapshot,
+        events.OAuthCallbackAdmission,
+        events.OAuthOperationSnapshot,
         operations.OAuthAuthorizationOperation,
     )
 

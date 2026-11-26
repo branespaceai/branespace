@@ -92,8 +92,11 @@ class SourceWriterConfirmationContract(SelectionFixture):
         with self.presenter(), self.network(), self.attempt() as attempt:
             reader = attempt._source_confirmation._reader
             dialect = attempt._source_reader._components.dialect
-            name = ("observe_oauth_confirmation" if dialect in ("mysql", "oracle", "sqlserver")
-                    else "observe_phase")
+            name = (
+                "observe_oauth_confirmation"
+                if dialect in ("mysql", "oracle", "sqlserver")
+                else "observe_phase"
+            )
             before = self.inspect()
             with patch.object(reader, name, refuse), self.assertRaises(Refused):
                 attempt._writer(lambda store, effects, admission, scope, resolve: resolve())
@@ -141,6 +144,7 @@ class SourceWriterConfirmationContract(SelectionFixture):
         with self.presenter(), self.network(), self.attempt() as attempt:
             before = self.inspect()
             with ExitStack() as patches:
+
                 def replace_reader(store, effects, admission, scope, resolve):
                     resolve()
                     patches.enter_context(patch.object(SourcePhaseReader, "_read", refuse))
@@ -161,8 +165,11 @@ class SourceWriterConfirmationContract(SelectionFixture):
         with self.presenter(), self.network(), self.attempt() as attempt:
             reader = attempt._source_confirmation._reader
             dialect = attempt._source_reader._components.dialect
-            name = ("observe_oauth_confirmation" if dialect in ("mysql", "oracle", "sqlserver")
-                    else "observe_phase")
+            name = (
+                "observe_oauth_confirmation"
+                if dialect in ("mysql", "oracle", "sqlserver")
+                else "observe_phase"
+            )
             original = getattr(type(reader), name)
 
             class Replacement:
@@ -209,6 +216,7 @@ class SourceWriterConfirmationContract(SelectionFixture):
         with self.presenter(), self.network(), self.attempt() as attempt:
             before = self.inspect()
             with ExitStack() as patches:
+
                 def remove_witness(store, effects, admission, scope, resolve):
                     resolve()
                     patches.enter_context(patch.object(ProjectionAccess, "read", omit_connection))
@@ -230,6 +238,7 @@ class SourceWriterConfirmationContract(SelectionFixture):
         @contextmanager
         def lose_reply(provider, **options):
             with phase_session(provider, **options) as owner:
+
                 class LostReplyOwner:
                     def __getattr__(self, name):
                         return getattr(owner, name)

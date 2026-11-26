@@ -158,9 +158,7 @@ class _AgentRunSequentialMemoryOuterPrebinding(_SequentialResponseConstructionFe
             _SequentialMemoryProfileCallerConstructionPairCustody | None
         ) = None
         self.__memory_provider_ids: tuple[str, str] | None = None
-        self.__memory_active_generation_fence: MemoryActiveGenerationFenceCustody | None = (
-            None
-        )
+        self.__memory_active_generation_fence: MemoryActiveGenerationFenceCustody | None = None
         self.__response_construction_fence_receipt: object | None = None
         self.__memory_activation: ActivatedPluginManifestDigest | None = None
         self.__memory_activation_snapshot: ActivatedPluginManifestDigest | None = None
@@ -234,7 +232,8 @@ class _AgentRunSequentialMemoryOuterPrebinding(_SequentialResponseConstructionFe
     def _revalidate_memory_plan_caller_activation(
         self,
         caller_activation: ActivatedPluginManifestDigest,
-        *, runtime_observation=None,
+        *,
+        runtime_observation=None,
     ) -> None:
         self._revalidate_currentness(runtime_observation=runtime_observation)
         with self.__lock:
@@ -262,7 +261,9 @@ class _AgentRunSequentialMemoryOuterPrebinding(_SequentialResponseConstructionFe
 
     def _revalidate_construction_pair_custody(
         self,
-        custody: _SequentialMemoryProfileCallerConstructionPairCustody, *, runtime_observation=None,
+        custody: _SequentialMemoryProfileCallerConstructionPairCustody,
+        *,
+        runtime_observation=None,
     ) -> None:
         with self.__lock:
             if self.__state != "live" or self.__construction_pair_custody is not custody:
@@ -509,7 +510,9 @@ class _SequentialMemoryProfileCallerConstructionPairCustody(
         self.__lock = RLock()
         outer_prebinding._claim_construction_pair_custody(self)
 
-    def _register_caller_evidence(self, evidence: _ProfileScopedCallerEvidence, *, runtime_observation=None) -> None:
+    def _register_caller_evidence(
+        self, evidence: _ProfileScopedCallerEvidence, *, runtime_observation=None
+    ) -> None:
         with self.__lock:
             if (
                 self.__state != "assembling"
@@ -529,15 +532,21 @@ class _SequentialMemoryProfileCallerConstructionPairCustody(
                 self.__observe_evidence = evidence
             else:
                 raise _unavailable()
-        self.__outer_prebinding._revalidate_construction_pair_custody(self, runtime_observation=runtime_observation)
+        self.__outer_prebinding._revalidate_construction_pair_custody(
+            self, runtime_observation=runtime_observation
+        )
 
-    def _revalidate_caller_evidence(self, evidence: _ProfileScopedCallerEvidence,
-                                    *, runtime_observation=None) -> None:
+    def _revalidate_caller_evidence(
+        self, evidence: _ProfileScopedCallerEvidence, *, runtime_observation=None
+    ) -> None:
         with self.__lock:
             if self.__state not in ("assembling", "ready", "transferred"):
                 raise _unavailable()
-            if (evidence is not self.__recall_evidence and evidence is not self.__observe_evidence
-                    or evidence.outer_prebinding is not self.__outer_prebinding):
+            if (
+                evidence is not self.__recall_evidence
+                and evidence is not self.__observe_evidence
+                or evidence.outer_prebinding is not self.__outer_prebinding
+            ):
                 raise _unavailable()
             outer = self.__outer_prebinding
         outer._revalidate_construction_pair_custody(self, runtime_observation=runtime_observation)
@@ -557,7 +566,9 @@ class _SequentialMemoryProfileCallerConstructionPairCustody(
             ):
                 raise _unavailable()
             self.__state = "ready"
-        self.__outer_prebinding._revalidate_construction_pair_custody(self, runtime_observation=runtime_observation)
+        self.__outer_prebinding._revalidate_construction_pair_custody(
+            self, runtime_observation=runtime_observation
+        )
 
     def _transfer_to_execution_identity(
         self,
@@ -583,7 +594,9 @@ class _SequentialMemoryProfileCallerConstructionPairCustody(
                 profile="sequential",
                 runtime_observation=runtime_observation,
             )
-            outer._revalidate_construction_pair_custody(self, runtime_observation=runtime_observation)
+            outer._revalidate_construction_pair_custody(
+                self, runtime_observation=runtime_observation
+            )
             with self.__lock:
                 if self.__state != "ready" or self.__execution_identity is not None:
                     raise _unavailable()
@@ -851,7 +864,9 @@ def _resolve_sequential_agent_role(
         raise _unavailable()
     activation = _exact_activation(runtime, plugin_id=plugin_id, require_artifact=True)
     source_record = _require_source_activation(
-        source=source, activation=activation, prepared=source_preparation,
+        source=source,
+        activation=activation,
+        prepared=source_preparation,
     )
     requirement = worker_facet.runtime_requirement
     # The outer owns an independent copy of the fixed host contract. Compare
@@ -859,12 +874,16 @@ def _resolve_sequential_agent_role(
     exact_requirement = expected_requirement
     if exact_requirement is None:
         exact_requirement = AgentRunSequentialRuntimeRequirementDescriptor(
-            provider_id=provider.provider_id, provider_plugin_id=plugin_id,
+            provider_id=provider.provider_id,
+            provider_plugin_id=plugin_id,
             execution_profile=requirement.execution_profile,
         )
-    elif (exact_requirement is requirement or exact_requirement.provider_id != provider.provider_id
-          or exact_requirement.provider_plugin_id != plugin_id
-          or exact_requirement.execution_profile != requirement.execution_profile):
+    elif (
+        exact_requirement is requirement
+        or exact_requirement.provider_id != provider.provider_id
+        or exact_requirement.provider_plugin_id != plugin_id
+        or exact_requirement.execution_profile != requirement.execution_profile
+    ):
         raise _unavailable()
     recipe = worker_facet.worker_launch_recipe
     recipe_snapshot = rematerialize_agent_run_sequential_worker_launch_recipe(recipe)

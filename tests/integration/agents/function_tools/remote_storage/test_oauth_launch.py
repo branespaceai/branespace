@@ -52,8 +52,13 @@ from tools.repository.repository_paths import REPOSITORY_ROOT
 class OAuthLaunchContract(OAuthWorkerFixture):
     def assert_provider_idle(self, provider):
         dialect = getattr(self, "dialect", None)
-        owner = (provider.resources._owner if dialect == "mysql" else
-                 provider.connections if dialect == "sqlserver" else provider.connection_owner)
+        owner = (
+            provider.resources._owner
+            if dialect == "mysql"
+            else provider.connections
+            if dialect == "sqlserver"
+            else provider.connection_owner
+        )
         self.assertIsNotNone(owner)
         self.assertEqual(owner.state().active, 0)
 
@@ -67,10 +72,14 @@ class OAuthLaunchContract(OAuthWorkerFixture):
                 self.assert_provider_idle(selected)
                 value = read(reference)
                 authority = self.profile.remote_tools[0].authority_scope
-                fields = dict(caller_plugin_id=self.profile.agent.caller_activation.plugin_id,
-                    capability_name="mcp.tool.invoke", risk_class=RiskClass.CRITICAL.value,
+                fields = dict(
+                    caller_plugin_id=self.profile.agent.caller_activation.plugin_id,
+                    capability_name="mcp.tool.invoke",
+                    risk_class=RiskClass.CRITICAL.value,
                     authority_scope_schema_id=authority.schema_id,
-                    authority_scope_digest=authority.digest, actor_id="fixture.operator")
+                    authority_scope_digest=authority.digest,
+                    actor_id="fixture.operator",
+                )
                 if external:
                     script = """import json,sys
 from pathlib import Path
@@ -83,25 +92,43 @@ with sqlite_storage_provider(Path(home)).session() as writer:
  assert result.grant_found and not result.already_revoked
 """
                     generation = self.provider.local_changes.prompt_generation
-                    subprocess.run([sys.executable, "-c", script], input=json.dumps(
-                        [str(self.home), fields]), text=True, check=True, capture_output=True, timeout=10)
+                    subprocess.run(
+                        [sys.executable, "-c", script],
+                        input=json.dumps([str(self.home), fields]),
+                        text=True,
+                        check=True,
+                        capture_output=True,
+                        timeout=10,
+                    )
                     self.assertEqual(self.provider.local_changes.prompt_generation, generation)
                 else:
                     with self.reopen().session() as writer:
-                        result = ScopedPermissionGrantService(grants=writer.scoped_permissions,
-                            events=writer.events, transactions=writer).revoke(**fields)
+                        result = ScopedPermissionGrantService(
+                            grants=writer.scoped_permissions,
+                            events=writer.events,
+                            transactions=writer,
+                        ).revoke(**fields)
                     self.assertTrue(result.grant_found)
                     self.assertFalse(result.already_revoked)
                 revoked.append(True)
                 return value
 
             timer = StageTimer()
-            timer.watch(FunctionToolInvocationJournal._acquire_bearer_inputs,
-                        kind="count", label="composed_bearer")
+            timer.watch(
+                FunctionToolInvocationJournal._acquire_bearer_inputs,
+                kind="count",
+                label="composed_bearer",
+            )
             with patch.object(self.vault, "read_secret", revoke), timer:
                 result, seen = self.launch_oauth()
-            self.assertEqual(sum(row["calls"] for row in timer.snapshot()["calls"]
-                                 if row["boundary"] == "composed_bearer"), 1)
+            self.assertEqual(
+                sum(
+                    row["calls"]
+                    for row in timer.snapshot()["calls"]
+                    if row["boundary"] == "composed_bearer"
+                ),
+                1,
+            )
             self.assertEqual(revoked, [True])
             self.assertEqual(result.state.value, "outcome_unknown", result.reason_code)
             self.assertEqual(seen, [])
@@ -200,13 +227,18 @@ with sqlite_storage_provider(Path(home)).session() as writer:
 
     def test_stored_cancellation_revokes_delegation_after_uncertain_remote_dispatch(self):
         def cancel_then_error(body, _headers):
-            with closing(AgentSessionService(
-                app_home=self.home, plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
-                storage_provider=self.reopen(),
-            )) as service:
+            with closing(
+                AgentSessionService(
+                    app_home=self.home,
+                    plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
+                    storage_provider=self.reopen(),
+                )
+            ) as service:
                 cancellation = service.cancel_turn(
-                    session_id=self.turn.conversation_id, turn_id=self.turn.turn_id,
-                    command_origin="local.cli", authority_scope=f"app_home:{self.home}",
+                    session_id=self.turn.conversation_id,
+                    turn_id=self.turn.turn_id,
+                    command_origin="local.cli",
+                    authority_scope=f"app_home:{self.home}",
                     idempotency_key=str(uuid4()),
                 )
             self.assertFalse(cancellation.duplicate)
@@ -221,7 +253,9 @@ with sqlite_storage_provider(Path(home)).session() as writer:
             self.assertEqual([m.state for m in moves], [MoveState.COMPLETED, MoveState.RUNNING])
             self.assertIsNone(record.settlement)
             inspection = inspect_function_tool_run(
-                storage_provider=self.reopen(), home=self.home, job_id=result.job_id,
+                storage_provider=self.reopen(),
+                home=self.home,
+                job_id=result.job_id,
             )
             self.assertEqual(inspection["record"]["delegation_state"], "revoked")
             self.assertEqual(len(seen), 1)
@@ -345,25 +379,46 @@ class SQLiteOAuthLaunchTests(OAuthLaunchContract, unittest.TestCase):
 
     def test_credential_request_has_two_full_authority_acquisitions(self):
         with self.ready_profile():
-            timer = StageTimer(capture_statement_callsites=True, maximum_statement_callsite_frames=256)
-            timer.watch(_InvokeContext.require_oauth_access_token,
-                        kind="stage", label="oauth_credential_request")
+            timer = StageTimer(
+                capture_statement_callsites=True, maximum_statement_callsite_frames=256
+            )
+            timer.watch(
+                _InvokeContext.require_oauth_access_token,
+                kind="stage",
+                label="oauth_credential_request",
+            )
             timer.watch(LeaseConnection._invoke_native, kind="statement", label="native_statement")
-            timer.watch(FunctionToolInvocationJournal._revalidate,
-                        kind="count", label="bearer_authority")
-            timer.watch(FunctionToolInvocationJournal._acquire_bearer_inputs,
-                        kind="count", label="composed_bearer")
+            timer.watch(
+                FunctionToolInvocationJournal._revalidate, kind="count", label="bearer_authority"
+            )
+            timer.watch(
+                FunctionToolInvocationJournal._acquire_bearer_inputs,
+                kind="count",
+                label="composed_bearer",
+            )
             with timer:
                 result, seen = self.launch_oauth()
             snapshot = timer.snapshot()
-            calls = sum(row["calls"] for row in snapshot["calls"]
-                        if row["stage"] == "oauth_credential_request"
-                        and row["boundary"] == "bearer_authority")
+            calls = sum(
+                row["calls"]
+                for row in snapshot["calls"]
+                if row["stage"] == "oauth_credential_request"
+                and row["boundary"] == "bearer_authority"
+            )
             self.credential_statement_count = statement_executions(
-                snapshot, stage="oauth_credential_request")
-            self.assertEqual(calls, 2, f"credential SQL executions: {self.credential_statement_count}")
-            self.assertEqual(sum(row["calls"] for row in snapshot["calls"]
-                                 if row["boundary"] == "composed_bearer"), 1)
+                snapshot, stage="oauth_credential_request"
+            )
+            self.assertEqual(
+                calls, 2, f"credential SQL executions: {self.credential_statement_count}"
+            )
+            self.assertEqual(
+                sum(
+                    row["calls"]
+                    for row in snapshot["calls"]
+                    if row["boundary"] == "composed_bearer"
+                ),
+                1,
+            )
             self.assertGreater(self.credential_statement_count, 0)
             self.assertLessEqual(self.credential_statement_count, 53)
             self.assertEqual(result.state.value, "completed", result.reason_code)
@@ -379,18 +434,34 @@ class SQLiteOAuthLaunchTests(OAuthLaunchContract, unittest.TestCase):
                 return original(vault, **fields)
 
             timer = StageTimer()
-            timer.watch(_InvokeContext.require_oauth_access_token,
-                        kind="stage", label="oauth_credential_request")
-            timer.watch(FunctionToolInvocationJournal._revalidate,
-                        kind="count", label="bearer_authority")
-            timer.watch(FunctionToolInvocationJournal._acquire_bearer_inputs,
-                        kind="count", label="composed_bearer")
+            timer.watch(
+                _InvokeContext.require_oauth_access_token,
+                kind="stage",
+                label="oauth_credential_request",
+            )
+            timer.watch(
+                FunctionToolInvocationJournal._revalidate, kind="count", label="bearer_authority"
+            )
+            timer.watch(
+                FunctionToolInvocationJournal._acquire_bearer_inputs,
+                kind="count",
+                label="composed_bearer",
+            )
             with patch.object(OAuthCredentialVault, "read_candidate", supplied), timer:
                 result, seen = self.launch_oauth()
             calls = timer.snapshot()["calls"]
-            self.assertEqual(sum(row["calls"] for row in calls if row["boundary"] == "composed_bearer"), 0)
-            self.assertEqual(sum(row["calls"] for row in calls
-                if row["stage"] == "oauth_credential_request" and row["boundary"] == "bearer_authority"), 5)
+            self.assertEqual(
+                sum(row["calls"] for row in calls if row["boundary"] == "composed_bearer"), 0
+            )
+            self.assertEqual(
+                sum(
+                    row["calls"]
+                    for row in calls
+                    if row["stage"] == "oauth_credential_request"
+                    and row["boundary"] == "bearer_authority"
+                ),
+                5,
+            )
             self.assertEqual(before, [None])
             self.assertEqual(result.state.value, "completed", result.reason_code)
             self.assertEqual(len(seen), 1)
@@ -402,29 +473,50 @@ class SQLiteOAuthLaunchTests(OAuthLaunchContract, unittest.TestCase):
             def supplied(owner, approval, operation):
                 result = original(owner, approval, operation)
                 frame = sys._getframe(1)
-                while frame is not None and frame.f_code is not _InvokeContext.require_oauth_access_token.__code__:
+                while (
+                    frame is not None
+                    and frame.f_code is not _InvokeContext.require_oauth_access_token.__code__
+                ):
                     frame = frame.f_back
                 if frame is not None and not revoked:
                     authority = self.profile.remote_tools[0].authority_scope
                     with self.reopen().session() as writer:
-                        changed = ScopedPermissionGrantService(grants=writer.scoped_permissions,
-                            events=writer.events, transactions=writer).revoke(
+                        changed = ScopedPermissionGrantService(
+                            grants=writer.scoped_permissions,
+                            events=writer.events,
+                            transactions=writer,
+                        ).revoke(
                             caller_plugin_id=self.profile.agent.caller_activation.plugin_id,
-                            capability_name="mcp.tool.invoke", risk_class=RiskClass.CRITICAL,
+                            capability_name="mcp.tool.invoke",
+                            risk_class=RiskClass.CRITICAL,
                             authority_scope_schema_id=authority.schema_id,
-                            authority_scope_digest=authority.digest, actor_id="fixture.operator")
+                            authority_scope_digest=authority.digest,
+                            actor_id="fixture.operator",
+                        )
                     self.assertTrue(changed.grant_found)
                     revoked.append(True)
                 return result
 
             timer = StageTimer()
-            timer.watch(FunctionToolInvocationJournal._acquire_bearer_inputs,
-                        kind="count", label="composed_bearer")
-            with (patch.object(FunctionToolOperationApprovals, "_guard_admission", supplied),
-                  patch.object(self.vault, "read_secret") as secret, timer):
+            timer.watch(
+                FunctionToolInvocationJournal._acquire_bearer_inputs,
+                kind="count",
+                label="composed_bearer",
+            )
+            with (
+                patch.object(FunctionToolOperationApprovals, "_guard_admission", supplied),
+                patch.object(self.vault, "read_secret") as secret,
+                timer,
+            ):
                 result, seen = self.launch_oauth()
-            self.assertEqual(sum(row["calls"] for row in timer.snapshot()["calls"]
-                                 if row["boundary"] == "composed_bearer"), 0)
+            self.assertEqual(
+                sum(
+                    row["calls"]
+                    for row in timer.snapshot()["calls"]
+                    if row["boundary"] == "composed_bearer"
+                ),
+                0,
+            )
             self.assertEqual(revoked, [True])
             secret.assert_not_called()
             self.assertEqual(seen, [])
@@ -455,9 +547,7 @@ class NativeBearerLaunchContract(OAuthWorkerFixture):
     test_public_oauth_turn_completes_worker_and_selected_durable_run = (
         OAuthLaunchContract.test_public_oauth_turn_completes_worker_and_selected_durable_run
     )
-    test_stored_cancellation_revokes_delegation_after_uncertain_remote_dispatch = (
-        OAuthLaunchContract.test_stored_cancellation_revokes_delegation_after_uncertain_remote_dispatch
-    )
+    test_stored_cancellation_revokes_delegation_after_uncertain_remote_dispatch = OAuthLaunchContract.test_stored_cancellation_revokes_delegation_after_uncertain_remote_dispatch
 
     def setUp(self):
         self.setup_launch(SelectionFixture.native_setup)

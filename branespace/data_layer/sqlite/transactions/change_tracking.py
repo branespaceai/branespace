@@ -42,14 +42,27 @@ def _fixed_trigger_sources():
     matches = [m for m in load_migrations() if m.name == "storage_change_clock"]
     if len(matches) != 1:
         raise TransactionScopeError("Committed-change schema is unavailable.")
-    additions = [m for m in load_migrations() if m.name in {
-        "turn_work_heads", "worker_wake_heads", "context_summary_candidates",
-        "corpus_revision_heads", "agent_relation_targets", "event_correlations", "input_inventory_changes",
-    }]
+    additions = [
+        m
+        for m in load_migrations()
+        if m.name
+        in {
+            "turn_work_heads",
+            "worker_wake_heads",
+            "context_summary_candidates",
+            "corpus_revision_heads",
+            "agent_relation_targets",
+            "event_correlations",
+            "input_inventory_changes",
+        }
+    ]
     if len(additions) != 7:
         raise TransactionScopeError("Committed-change schema is unavailable.")
-    return frozenset(re.findall(r'CREATE TRIGGER "(sc_[a-z0-9_]+)"',
-                              matches[0].sql + "".join(m.sql for m in additions)))
+    return frozenset(
+        re.findall(
+            r'CREATE TRIGGER "(sc_[a-z0-9_]+)"', matches[0].sql + "".join(m.sql for m in additions)
+        )
+    )
 
 
 def authorized_trigger(source):
@@ -95,9 +108,15 @@ def change_tracking_eligible(connection):
             connection._require_live()
             native = connection._lease.connection
             profile = owner._physical_revisions.get(id(native))
-            return (profile is not None and profile[0] is native
-                    and profile[1] == owner.changes.structure_generation and profile[2] is not None)
-    cursor = connection.execute("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'sc_%'")
+            return (
+                profile is not None
+                and profile[0] is native
+                and profile[1] == owner.changes.structure_generation
+                and profile[2] is not None
+            )
+    cursor = connection.execute(
+        "SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'sc_%'"
+    )
     try:
         actual = {row["name"]: row["sql"].strip().removesuffix(";") for row in cursor}
     finally:

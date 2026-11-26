@@ -382,9 +382,17 @@ class RemoteFunctionToolExecutor:
 
                 prepared_reservation = NotImplemented
                 readiness_error = None
-                if getattr(self._refresh_before_reservation, "__func__", None) is _REFRESH_BEFORE_RESERVATION:
+                if (
+                    getattr(self._refresh_before_reservation, "__func__", None)
+                    is _REFRESH_BEFORE_RESERVATION
+                ):
                     prepared_reservation = reserve_with_current_credential(
-                        self._journal, prepared, self._admission, approval, arguments, result_limit_bytes,
+                        self._journal,
+                        prepared,
+                        self._admission,
+                        approval,
+                        arguments,
+                        result_limit_bytes,
                     )
                 if prepared_reservation is NotImplemented:
                     deadline = self._journal.preparation_deadline(approval)
@@ -415,7 +423,9 @@ class RemoteFunctionToolExecutor:
                 with prepared._catalog._mounted.open_operation_scope() as scope:
 
                     def prepare():
-                        item = provider_binding_after_revalidation(self._journal, seal, prepared, self._admission)
+                        item = provider_binding_after_revalidation(
+                            self._journal, seal, prepared, self._admission
+                        )
                         prepared._require_route_current()
                         cutoff = self._deadline(seal)
                         pin = self._network.prepare(
@@ -481,10 +491,13 @@ class RemoteFunctionToolExecutor:
                     # its own writer before any result can be published. Custom
                     # staging keeps the original checks on both sides of its callback.
                     checked_before_staging = not _original_result_staging(self)
-                    scope._run_while_active(lambda: (
-                        self._require_current(context, settlement=True) if checked_before_staging
-                        else self._require_network_current(context)
-                    ))
+                    scope._run_while_active(
+                        lambda: (
+                            self._require_current(context, settlement=True)
+                            if checked_before_staging
+                            else self._require_network_current(context)
+                        )
+                    )
                     phase, phase_started = "response_validation", diagnostic_monotonic()
                     frame = self._result_frame(
                         result, model_call, binding.definition.payload["tool_alias"]
@@ -572,16 +585,25 @@ class RemoteFunctionToolExecutor:
         admission = self._admission
 
         def require_local():
-            if (current_thread() is not self._thread or not self._busy or self._closed.is_set()
-                    or prepared._catalog._closed.is_set() or prepared._catalog._authority._closed):
+            if (
+                current_thread() is not self._thread
+                or not self._busy
+                or self._closed.is_set()
+                or prepared._catalog._closed.is_set()
+                or prepared._catalog._authority._closed
+            ):
                 raise RemoteToolExecutionUnavailable("remote_tool_context_unavailable")
 
         observed = admission._prompt_observations
         if observed is not None:
             storage = admission._storage
-            if (type(observed) is not PreparationObservations or storage._prompt_observations is not observed
-                    or observed.provider is not storage.provider
-                    or observed.history != admission._history or observed.history != storage.history):
+            if (
+                type(observed) is not PreparationObservations
+                or storage._prompt_observations is not observed
+                or observed.provider is not storage.provider
+                or observed.history != admission._history
+                or observed.history != storage.history
+            ):
                 raise RemoteToolExecutionUnavailable("remote_tool_context_unavailable")
             require_local()
             observed.require_open()
@@ -599,10 +621,14 @@ class RemoteFunctionToolExecutor:
 
         publication = prepared._route._runtime_snapshot._publication_metadata
         observed = PreparationObservations(
-            provider=admission._storage.provider, history=admission._history, require_local=require_local,
-            runtime_cursor=publication.cursor if publication is not None
+            provider=admission._storage.provider,
+            history=admission._history,
+            require_local=require_local,
+            runtime_cursor=publication.cursor
+            if publication is not None
             and publication.storage_provider is admission._storage.provider
-            and publication.history == admission._history else None,
+            and publication.history == admission._history
+            else None,
         )
         admission._prompt_observations = observed
         try:
@@ -674,15 +700,24 @@ class RemoteFunctionToolExecutor:
 
         catalog = prepared._catalog
         with self._admission._storage.read("remote_tool_refresh_readiness") as phase:
-            item = prepared._binding_observation(maintenance=True, admitted_run=True,
-                _storage_session=phase.session, _prompt_observations=self._admission._prompt_observations)
+            item = prepared._binding_observation(
+                maintenance=True,
+                admitted_run=True,
+                _storage_session=phase.session,
+                _prompt_observations=self._admission._prompt_observations,
+            )
             # The saved catalog owner already checked the current OAuth operation,
             # recipient, source and credential in this read. Only a refresh needs
             # the pointer. Reservation and bearer release each admit their own use.
-            if (type(item) is _SavedBindingObservation and item.ready_credential_expires_at_ms is not None
-                    and item.ready_credential_expires_at_ms > deadline + 60_000):
+            if (
+                type(item) is _SavedBindingObservation
+                and item.ready_credential_expires_at_ms is not None
+                and item.ready_credential_expires_at_ms > deadline + 60_000
+            ):
                 return
-            oauth = catalog._authority._oauth(item.selection, maintenance=True, storage_session=phase.session)
+            oauth = catalog._authority._oauth(
+                item.selection, maintenance=True, storage_session=phase.session
+            )
         if oauth.snapshot.lifecycle.state == "refreshing" or (
             oauth.metadata.payload["refresh_available"]
             and oauth.metadata.payload["expires_at_epoch_ms"] <= deadline + 60000
@@ -846,8 +881,17 @@ class RemoteFunctionToolExecutor:
         observation = self._observation(model_call, binding, succeeded=False, diagnostic=diagnostic)
         return self._settle(seal, proposal, observation, None, 0)
 
-    def _settle(self, seal, proposal, observation, frame, size, *, response_admission_digest=None,
-                authority_checked_before_staging=False):
+    def _settle(
+        self,
+        seal,
+        proposal,
+        observation,
+        frame,
+        size,
+        *,
+        response_admission_digest=None,
+        authority_checked_before_staging=False,
+    ):
         try:
             move_id = self._journal.inspect(seal).reservation.payload["move_id"]
             staged = self._custody.prepare_known_result(
@@ -867,7 +911,9 @@ class RemoteFunctionToolExecutor:
         except ToolSettlementAuthorityUnavailable:
             if authority_checked_before_staging:
                 self._close_custody()
-                raise RemoteToolSettlementUnavailable("remote_tool_settlement_unavailable") from None
+                raise RemoteToolSettlementUnavailable(
+                    "remote_tool_settlement_unavailable"
+                ) from None
             self._unknown()
         except BaseException:
             self._close_custody()
@@ -900,26 +946,42 @@ class RemoteFunctionToolExecutor:
 
 
 _REFRESH_BEFORE_RESERVATION = RemoteFunctionToolExecutor._refresh_before_reservation
-_RESULT_STAGING = tuple((name, getattr(RemoteFunctionToolExecutor, name))
-                        for name in ("_result_frame", "_observation", "_settle"))
-_CUSTODY_STAGING = tuple((name, getattr(RunToolCustody, name))
-                        for name in ("_check", "prepare_known_result"))
+_RESULT_STAGING = tuple(
+    (name, getattr(RemoteFunctionToolExecutor, name))
+    for name in ("_result_frame", "_observation", "_settle")
+)
+_CUSTODY_STAGING = tuple(
+    (name, getattr(RunToolCustody, name)) for name in ("_check", "prepare_known_result")
+)
 _BEARER_IMPLEMENTATIONS = tuple(
-    tuple((name, getattr(kind, name)) for name in names) for kind, names in (
-        (_InvokeContext, ("_require_local", "_require_live", "require_secret", "require_oauth_access_token")),
+    tuple((name, getattr(kind, name)) for name in names)
+    for kind, names in (
+        (
+            _InvokeContext,
+            ("_require_local", "_require_live", "require_secret", "require_oauth_access_token"),
+        ),
         (RemoteFunctionToolExecutor, ("_require_network_current", "_require_current", "_deadline")),
     )
 )
 
 
 def _original_result_staging(executor):
-    if type(executor) is not RemoteFunctionToolExecutor or type(executor._custody) is not RunToolCustody:
+    if (
+        type(executor) is not RemoteFunctionToolExecutor
+        or type(executor._custody) is not RunToolCustody
+    ):
         return False
-    for owner, implementations in ((executor, _RESULT_STAGING), (executor._custody, _CUSTODY_STAGING)):
+    for owner, implementations in (
+        (executor, _RESULT_STAGING),
+        (executor._custody, _CUSTODY_STAGING),
+    ):
         for name, original in implementations:
             actual = getattr(owner, name)
             if getattr(actual, "__func__", actual) is not original:
                 return False
-            if name not in ("_result_frame", "_observation") and getattr(actual, "__self__", None) is not owner:
+            if (
+                name not in ("_result_frame", "_observation")
+                and getattr(actual, "__self__", None) is not owner
+            ):
                 return False
     return True

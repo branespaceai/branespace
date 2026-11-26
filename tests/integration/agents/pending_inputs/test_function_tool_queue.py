@@ -44,14 +44,27 @@ class QueuedFunctionToolHttpTests(unittest.TestCase):
         self.addCleanup(f.doCleanups)
         f.setUp()
         session = AppAgentSessionEndpoint(service=f.f.f.sessions, worker=None)
-        queue = AppPendingInputEndpoint(home=f.h.home, session=session, function_tools=f.endpoint, routing=None)
+        queue = AppPendingInputEndpoint(
+            home=f.h.home, session=session, function_tools=f.endpoint, routing=None
+        )
         self.addCleanup(queue.close)
         sid = f.f.f.session_id
         record = f.f.roles.profile.record
-        queue.enqueue(session_id=sid, input_id=str(uuid4()), mode="queue", family="function_tools",
-            target_turn_id=None, surface=f.surface, submission=dict(preset_id=record.preset_id,
-                expected_revision=record.revision, goal=[dict(type="text", text="Use the selected tool.")],
-                computer_allowance=1, delegation_lifetime_seconds=600))
+        queue.enqueue(
+            session_id=sid,
+            input_id=str(uuid4()),
+            mode="queue",
+            family="function_tools",
+            target_turn_id=None,
+            surface=f.surface,
+            submission=dict(
+                preset_id=record.preset_id,
+                expected_revision=record.revision,
+                goal=[dict(type="text", text="Use the selected tool.")],
+                computer_allowance=1,
+                delegation_lifetime_seconds=600,
+            ),
+        )
         claim = queue.service.claim(sid)
         entered, release = Event(), Event()
         prepare = web.prepare_function_tool_web_roles
@@ -63,8 +76,11 @@ class QueuedFunctionToolHttpTests(unittest.TestCase):
             with prepare(**options) as roles:
                 yield roles
 
-        with (patch.object(web, "prepare_function_tool_web_roles", delayed),
-              patch.object(web, "_MAX_WAIT_MS", 0), ThreadPoolExecutor(max_workers=1) as pool):
+        with (
+            patch.object(web, "prepare_function_tool_web_roles", delayed),
+            patch.object(web, "_MAX_WAIT_MS", 0),
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
             dispatch = pool.submit(queue._dispatch, claim)
             try:
                 self.assertTrue(entered.wait(10))
@@ -230,8 +246,11 @@ class QueuedFunctionToolHttpTests(unittest.TestCase):
         timer.watch(_read_current_admission, kind="count", label="current_admission")
         with timer:
             f.exercise_hosted_tool_worker(retire=False)
-        calls = {row["boundary"]: row["calls"] for row in timer.snapshot()["calls"]
-                 if row["stage"] == "tool_submission" and row["kind"] == "count"}
+        calls = {
+            row["boundary"]: row["calls"]
+            for row in timer.snapshot()["calls"]
+            if row["stage"] == "tool_submission" and row["kind"] == "count"
+        }
         self.assertGreater(calls.get("current_admission", 0), 0)
         self.assertEqual(calls.get("history_reconstruction", 0), 0)
         self.assertEqual(queue.snapshot(session_id=f.f.f.session_id)["items"], [])
@@ -264,7 +283,8 @@ class QueuedAgentIntakeTests(fixture.ProfileFixture, unittest.TestCase):
                 preset_id=roles.profile.record.preset_id,
                 expected_revision=roles.profile.record.revision,
                 goal=[dict(type="text", text=t) for t in self.intake["text_blocks"]],
-                computer_allowance=1, delegation_lifetime_seconds=600,
+                computer_allowance=1,
+                delegation_lifetime_seconds=600,
             ),
             surface=dict(
                 authority_scope=roles._surface.authority_scope,
@@ -273,8 +293,10 @@ class QueuedAgentIntakeTests(fixture.ProfileFixture, unittest.TestCase):
             ),
         )
         item = self.queue.enqueue(
-            session_id=self.intake["session_id"], input_id=str(uuid4()),
-            mode="queue", command=command,
+            session_id=self.intake["session_id"],
+            input_id=str(uuid4()),
+            mode="queue",
+            command=command,
         )
         self.parent = self.queue.claim(item.session_id)
         self.request = FunctionToolCommand.from_payload(command)
@@ -309,9 +331,17 @@ class QueuedAgentIntakeTests(fixture.ProfileFixture, unittest.TestCase):
             replace(self.request, delegation_lifetime_seconds=601),
             replace(self.request, expected_revision="rev_" + uuid4().hex),
             replace(self.request, text_blocks=("Different instructions.",)),
-            replace(self.request, read_requests=(CapturedReadRequest(
-                str(uuid4()), 1, (b'{"query":"changed"}',),
-            ),), read_requests_present=True),
+            replace(
+                self.request,
+                read_requests=(
+                    CapturedReadRequest(
+                        str(uuid4()),
+                        1,
+                        (b'{"query":"changed"}',),
+                    ),
+                ),
+                read_requests_present=True,
+            ),
             replace(self.request, authority_scope="app_home:/another/home"),
             None,
         ):
@@ -368,17 +398,24 @@ class RoutingSettlementCompositionTests(unittest.TestCase):
 
         _, (f, endpoint, identity) = self.fixture(offered=True)
         store_type = SQLitePersonalPendingInputStore
-        with (patch.object(store_type, "snapshot_facts", autospec=True,
-                           side_effect=store_type.snapshot_facts) as snapshots,
-              patch.object(store_type, "list", autospec=True,
-                           side_effect=store_type.list) as inventories,
-              patch.object(store_type, "active_route", autospec=True,
-                           side_effect=store_type.active_route) as active):
+        with (
+            patch.object(
+                store_type, "snapshot_facts", autospec=True, side_effect=store_type.snapshot_facts
+            ) as snapshots,
+            patch.object(
+                store_type, "list", autospec=True, side_effect=store_type.list
+            ) as inventories,
+            patch.object(
+                store_type, "active_route", autospec=True, side_effect=store_type.active_route
+            ) as active,
+        ):
             sessions, first, (claimed, command) = endpoint._claim_inventory()
         self.assertEqual((sessions, first), ((f.session,), f.session))
         self.assertEqual((claimed.input_id, claimed.state), (identity, "dispatching"))
         self.assertEqual(command["family"], "routing")
-        self.assertEqual((snapshots.call_count, inventories.call_count, active.call_count), (1, 1, 1))
+        self.assertEqual(
+            (snapshots.call_count, inventories.call_count, active.call_count), (1, 1, 1)
+        )
         self.assertEqual(tuple(f.calls), ())
 
     def _unknown_receipt(self):
@@ -399,10 +436,17 @@ class RoutingSettlementCompositionTests(unittest.TestCase):
 
         f, endpoint, item, _ = self._unknown_receipt()
         store_type = SQLitePersonalPendingInputStore
-        with (patch.object(store_type, "list", autospec=True,
-                           side_effect=store_type.list) as inventories,
-              patch.object(store_type, "route_by_request", autospec=True,
-                           side_effect=store_type.route_by_request) as routes):
+        with (
+            patch.object(
+                store_type, "list", autospec=True, side_effect=store_type.list
+            ) as inventories,
+            patch.object(
+                store_type,
+                "route_by_request",
+                autospec=True,
+                side_effect=store_type.route_by_request,
+            ) as routes,
+        ):
             readback = endpoint._settle_routing(f.session, _return_readback=True)
         self.assertEqual(tuple(readback), (False, True, False))
         self.assertEqual((inventories.call_count, routes.call_count), (1, 1))

@@ -21,16 +21,27 @@ from branespace.kernel.domain.governance.scoped_permissions import ScopedPermiss
 
 JOB_COLUMNS = ("id", "job_type", "state", "payload_json", "created_at", "updated_at")
 GRANT_KEY = (
-    "caller_plugin_id", "capability_name", "risk_class", "authority_scope_schema_id",
+    "caller_plugin_id",
+    "capability_name",
+    "risk_class",
+    "authority_scope_schema_id",
     "authority_scope_digest",
 )
 GRANT_COLUMNS = (
-    *GRANT_KEY, "authority_scope_json", "status", "granted_by", "granted_at",
-    "revoked_by", "revoked_at",
+    *GRANT_KEY,
+    "authority_scope_json",
+    "status",
+    "granted_by",
+    "granted_at",
+    "revoked_by",
+    "revoked_at",
 )
 EVENT_COLUMNS = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
 ABANDONMENT_COLUMNS = (
-    "event_id", "request_digest", "provider_receipt_digest", "provider_runtime_artifact_digest",
+    "event_id",
+    "request_digest",
+    "provider_receipt_digest",
+    "provider_runtime_artifact_digest",
 )
 
 
@@ -90,16 +101,20 @@ def query_parts(request, *, known_grant_head=None):
             "operation_automatic_claim." + name + " AS operation_automatic_claim_" + name
             for name in EVENT_COLUMNS
         )
-        joins.extend((
-            "LEFT JOIN relevance_host_projection_abandonments operation_abandoned "
-            "ON k.record_role='operation_abandoned' AND operation_abandoned.job_id=k.record_key",
-            "LEFT JOIN events operation_abandonment_event ON k.record_role='operation_abandoned' "
-            "AND operation_abandonment_event.id=operation_abandoned.event_id",
-            "LEFT JOIN events operation_automatic_claim ON k.record_role='operation_abandoned' "
-            "AND operation_automatic_claim.id="
-            "json_extract(operation_abandonment_event.payload_json,'$.automatic_recovery_claim_id')",
-        ))
-        promotion_columns, promotion_joins = promotion_query_parts("sqlite", COLUMN_NAMES, EVENT_COLUMNS)
+        joins.extend(
+            (
+                "LEFT JOIN relevance_host_projection_abandonments operation_abandoned "
+                "ON k.record_role='operation_abandoned' AND operation_abandoned.job_id=k.record_key",
+                "LEFT JOIN events operation_abandonment_event ON k.record_role='operation_abandoned' "
+                "AND operation_abandonment_event.id=operation_abandoned.event_id",
+                "LEFT JOIN events operation_automatic_claim ON k.record_role='operation_abandoned' "
+                "AND operation_automatic_claim.id="
+                "json_extract(operation_abandonment_event.payload_json,'$.automatic_recovery_claim_id')",
+            )
+        )
+        promotion_columns, promotion_joins = promotion_query_parts(
+            "sqlite", COLUMN_NAMES, EVENT_COLUMNS
+        )
         columns.extend(promotion_columns)
         joins.extend(promotion_joins)
     return ctes, keys, columns, joins, parameters
@@ -126,10 +141,18 @@ def decode_records(records, request, *, retained_grant=None):
     frozen = one("frozen", COLUMN_NAMES) if groups["frozen"] else None
     grant = grant_revision = abandoned = None
     if retained_grant is not None:
-        if (request.grant is None or groups["grant"] or type(retained_grant) is not tuple
-                or len(retained_grant) != 2 or type(retained_grant[0]) is not ScopedPermissionGrantRecord
-                or any(getattr(retained_grant[0], key) != getattr(request.grant, key) for key in GRANT_KEY)
-                or type(retained_grant[1]) is not int or retained_grant[1] < 1):
+        if (
+            request.grant is None
+            or groups["grant"]
+            or type(retained_grant) is not tuple
+            or len(retained_grant) != 2
+            or type(retained_grant[0]) is not ScopedPermissionGrantRecord
+            or any(
+                getattr(retained_grant[0], key) != getattr(request.grant, key) for key in GRANT_KEY
+            )
+            or type(retained_grant[1]) is not int
+            or retained_grant[1] < 1
+        ):
             raise ValueError("Retained grant evidence belongs to another exact selector.")
         grant, grant_revision = retained_grant
     elif request.grant is not None:
@@ -148,15 +171,19 @@ def decode_records(records, request, *, retained_grant=None):
             for name in EVENT_COLUMNS
         }
         claim = None if claim_row["id"] is None else event_from_row(claim_row)
-        promotion = decode_promotion_parts(groups["abandoned"][0], COLUMN_NAMES, EVENT_COLUMNS,
-                                           record_from_row, event_from_row)
-        abandoned = abandonment_from_rows(row if row["event_id"] is not None else None,
-                                          event, request.record, claim, promotion)
+        promotion = decode_promotion_parts(
+            groups["abandoned"][0], COLUMN_NAMES, EVENT_COLUMNS, record_from_row, event_from_row
+        )
+        abandoned = abandonment_from_rows(
+            row if row["event_id"] is not None else None, event, request.record, claim, promotion
+        )
     elif groups["abandoned"]:
         raise ValueError("Ordinary operation cannot acquire retirement evidence.")
     return dict(
         durable=None if durable["job_id"] is None else record_from_row(durable),
         frozen=None if frozen is None else record_from_row(frozen),
         job=None if job["id"] is None else job_from_row(job),
-        grant=grant, grant_revision=grant_revision, abandoned=abandoned,
+        grant=grant,
+        grant_revision=grant_revision,
+        abandoned=abandoned,
     )

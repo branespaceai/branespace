@@ -71,9 +71,11 @@ class EmbeddingSourceEligibilityTests(unittest.TestCase):
                 result = original(**values)
             except Exception as error:
                 if after:
-                    checks.append("RelevanceHostProjectionMaintenanceUnavailable"
-                                  if isinstance(error, RelevanceHostProjectionMaintenanceUnavailable)
-                                  else type(error).__name__)
+                    checks.append(
+                        "RelevanceHostProjectionMaintenanceUnavailable"
+                        if isinstance(error, RelevanceHostProjectionMaintenanceUnavailable)
+                        else type(error).__name__
+                    )
                 raise
             if after:
                 checks.append("current")
@@ -103,9 +105,12 @@ class EmbeddingSourceEligibilityTests(unittest.TestCase):
             self.assertTrue(checks, "post-callback source admission was never reached")
             self.assertEqual(str(attempt.state), "retry", attempt)
             self.assertEqual(
-                (case.call_log.read_text().splitlines() if case.call_log.exists() else [],
-                 case._embedding_facts(attempt.job_id)),
-                ([], ((0, 0, 0), 0, ("reserved",), 0)), checks,
+                (
+                    case.call_log.read_text().splitlines() if case.call_log.exists() else [],
+                    case._embedding_facts(attempt.job_id),
+                ),
+                ([], ((0, 0, 0), 0, ("reserved",), 0)),
+                checks,
             )
             self.assertIn("RelevanceHostProjectionMaintenanceUnavailable", checks)
 
@@ -130,9 +135,12 @@ class EmbeddingSourceEligibilityTests(unittest.TestCase):
             self.assertTrue(checks, "post-bookkeeping source admission was never reached")
             self.assertEqual(str(attempt.state), "invalidated", attempt)
             self.assertEqual(
-                (case.call_log.read_text().splitlines() if case.call_log.exists() else [],
-                 case._embedding_facts(attempt.job_id)),
-                ([], ((1, 0, 1), 1, ("aborted",), 0)), checks,
+                (
+                    case.call_log.read_text().splitlines() if case.call_log.exists() else [],
+                    case._embedding_facts(attempt.job_id),
+                ),
+                ([], ((1, 0, 1), 1, ("aborted",), 0)),
+                checks,
             )
             self.assertIn("RelevanceHostProjectionMaintenanceUnavailable", checks)
             case._no_embedding_replay(service)
@@ -156,8 +164,10 @@ class EmbeddingSourceEligibilityTests(unittest.TestCase):
             self.assertEqual(completed, [True])
             self.assertEqual(str(attempt.state), "invalidated", attempt)
             self.assertEqual(
-                (case.call_log.read_text().splitlines() if case.call_log.exists() else [],
-                 case._embedding_facts(attempt.job_id)),
+                (
+                    case.call_log.read_text().splitlines() if case.call_log.exists() else [],
+                    case._embedding_facts(attempt.job_id),
+                ),
                 ([], ((1, 0, 1), 1, ("aborted",), 0)),
             )
             with case.storage.session(readonly=True) as session, session.read_snapshot():
@@ -206,21 +216,32 @@ class EmbeddingSourceEligibilityTests(unittest.TestCase):
                 proof, record = values["_no_entry"], values["record"]
                 proofs.append(proof)
                 with self.assertRaises(ValueError):
-                    proof.take(replace(record, acquisition_generation=record.acquisition_generation + 1),
-                               proof.history)
-                foreign = replace(proof.history, identity=replace(
-                    proof.history.identity, bootstrap_digest="f" * 64,
-                ))
+                    proof.take(
+                        replace(record, acquisition_generation=record.acquisition_generation + 1),
+                        proof.history,
+                    )
+                foreign = replace(
+                    proof.history,
+                    identity=replace(
+                        proof.history.identity,
+                        bootstrap_digest="f" * 64,
+                    ),
+                )
                 with self.assertRaises(ValueError):
                     proof.take(record, foreign)
                 from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
                     ProjectionStorageUnavailable,
                 )
+
                 with self.assertRaises(ProjectionStorageUnavailable):
                     SelectedProjectionStateController(
-                        provider=case.storage, history=proof.history, record=record,
-                        request_digest="sha256:" + "1" * 64, phase="recover_receipt",
-                        observe_current=lambda _session: record, no_entry_proof=object(),
+                        provider=case.storage,
+                        history=proof.history,
+                        record=record,
+                        request_digest="sha256:" + "1" * 64,
+                        phase="recover_receipt",
+                        observe_current=lambda _session: record,
+                        no_entry_proof=object(),
                     )
                 result = recover(**values)
                 with self.assertRaises(ValueError):
@@ -228,7 +249,9 @@ class EmbeddingSourceEligibilityTests(unittest.TestCase):
                 return result
 
             with (
-                patch.object(worker_protocol, "_seal_relevance_host_projection_worker_context", context),
+                patch.object(
+                    worker_protocol, "_seal_relevance_host_projection_worker_context", context
+                ),
                 patch.object(SelectedProjectionStateController, "with_transaction", checkpoint),
                 patch.object(service, "_recover_operation", recovery),
             ):
@@ -236,8 +259,9 @@ class EmbeddingSourceEligibilityTests(unittest.TestCase):
             self.assertEqual(str(attempt.state), "invalidated", attempt)
             self.assertEqual((len(retired), len(proofs)), (1, 1))
             with self.assertRaises(RuntimeConnectionResolutionError):
-                retired[0].embed_documents(text_inputs=("synthetic late child",),
-                                           before_dispatch=lambda: None)
+                retired[0].embed_documents(
+                    text_inputs=("synthetic late child",), before_dispatch=lambda: None
+                )
             with self.assertRaises(RuntimeConnectionResolutionError):
                 _ = retired[0].projection_storage
             self.assertFalse(case.call_log.exists())
@@ -273,8 +297,7 @@ class EmbeddingSourceEligibilityTests(unittest.TestCase):
             self.assertEqual(str(attempt.state), "invalidated", attempt)
             self.assertEqual(len(attempts), 2)
             self.assertFalse(case.call_log.exists())
-            self.assertEqual(case._embedding_facts(attempt.job_id),
-                             ((1, 0, 1), 1, ("aborted",), 0))
+            self.assertEqual(case._embedding_facts(attempt.job_id), ((1, 0, 1), 1, ("aborted",), 0))
             case._no_embedding_replay(service)
 
     def _assert_late_archive_uncertain(self, fault):
@@ -349,8 +372,12 @@ class EmbeddingSourceEligibilityTests(unittest.TestCase):
             self.assertEqual(completed, [True])
             self.assertEqual(injected, [fault])
             self.assertEqual(str(attempt.state), "retry", attempt)
-            self.assertEqual(case.call_log.read_text().splitlines() if case.call_log.exists() else [], [])
-            self.assertEqual(case._embedding_facts(attempt.job_id)[2:], (("embedding_dispatched",), 0))
+            self.assertEqual(
+                case.call_log.read_text().splitlines() if case.call_log.exists() else [], []
+            )
+            self.assertEqual(
+                case._embedding_facts(attempt.job_id)[2:], (("embedding_dispatched",), 0)
+            )
             case._no_embedding_replay(service)
             with case.storage.session(readonly=True) as session, session.read_snapshot():
                 record = session.relevance_projections.get(attempt.job_id)
@@ -407,7 +434,9 @@ class EmbeddingSourceEligibilityTests(unittest.TestCase):
             with case.storage.session(readonly=True) as session, session.read_snapshot():
                 record = session.relevance_projections.get(attempt.job_id)
             self.assertEqual(record.terminal_provider_outcome, "not_committed")
-            self.assertEqual(case.call_log.read_text().splitlines() if case.call_log.exists() else [], [])
+            self.assertEqual(
+                case.call_log.read_text().splitlines() if case.call_log.exists() else [], []
+            )
 
     def test_archive_before_independent_confirmation_blocks_handler(self):
         from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes import (
@@ -453,9 +482,11 @@ class EmbeddingSourceEligibilityTests(unittest.TestCase):
             self.assertEqual(completed, [True], injections)
             self.assertEqual(str(attempt.state), "retry", attempt)
             self.assertEqual(
-                (outcomes,
-                 case.call_log.read_text().splitlines() if case.call_log.exists() else [],
-                 case._embedding_facts(attempt.job_id)),
+                (
+                    outcomes,
+                    case.call_log.read_text().splitlines() if case.call_log.exists() else [],
+                    case._embedding_facts(attempt.job_id),
+                ),
                 ([False], [], ((1, 0, 1), 1, ("embedding_dispatched",), 0)),
             )
             case._no_embedding_replay(service)
@@ -476,8 +507,9 @@ class EmbeddingSourceEligibilityTests(unittest.TestCase):
             self.assertEqual(completed, [True])
             self.assertEqual(str(attempt.state), "retry", attempt)
             self.assertEqual(case.call_log.read_text().splitlines(), ["called"])
-            self.assertEqual(case._embedding_facts(attempt.job_id),
-                             ((1, 1, 0), 1, ("embedding_dispatched",), 0))
+            self.assertEqual(
+                case._embedding_facts(attempt.job_id), ((1, 1, 0), 1, ("embedding_dispatched",), 0)
+            )
             case._no_embedding_replay(service)
 
     def test_healthy_and_restored_source_admit_one_call(self):
@@ -502,8 +534,9 @@ class EmbeddingSourceEligibilityTests(unittest.TestCase):
                 self.assertEqual(completed, [True])
                 self.assertEqual(str(attempt.state), "applied", attempt)
                 self.assertEqual(case.call_log.read_text().splitlines(), ["called"])
-                self.assertEqual(case._embedding_facts(attempt.job_id),
-                                 ((1, 1, 0), 1, ("completed",), 1))
+                self.assertEqual(
+                    case._embedding_facts(attempt.job_id), ((1, 1, 0), 1, ("completed",), 1)
+                )
 
     def test_actual_handler_entry_without_request_cannot_become_non_entry(self):
         from tests.support.models import embedding_provider
@@ -514,11 +547,15 @@ class EmbeddingSourceEligibilityTests(unittest.TestCase):
             source = original(**values)
             start = "def handle_model_embed(request, context):\n"
             self.assertEqual(source.count(start), 1)
-            return source.replace(start, start + (
-                "    with open(CALL_LOG_PATH + '.entry', 'a', encoding='utf-8') as entered:\n"
-                "        entered.write('entered\\n')\n"
-                "    raise RuntimeError('synthetic before request')\n"
-            ))
+            return source.replace(
+                start,
+                start
+                + (
+                    "    with open(CALL_LOG_PATH + '.entry', 'a', encoding='utf-8') as entered:\n"
+                    "        entered.write('entered\\n')\n"
+                    "    raise RuntimeError('synthetic before request')\n"
+                ),
+            )
 
         with (
             patch.object(embedding_provider, "_provider_runtime_source", provider),
@@ -529,8 +566,9 @@ class EmbeddingSourceEligibilityTests(unittest.TestCase):
             def settlement(operation, **values):
                 self.assertTrue(operation.entry.entered)
                 self.assertFalse(operation.entry.confirmed_no_entry)
-                self.assertEqual(case.call_log.with_name(case.call_log.name + ".entry").read_text(),
-                                 "entered\n")
+                self.assertEqual(
+                    case.call_log.with_name(case.call_log.name + ".entry").read_text(), "entered\n"
+                )
                 self.mutate_and_prove(case, message_id, archived=True)
                 entered.append(True)
                 return settle(operation, **values)
@@ -565,17 +603,27 @@ class EmbeddingSourceEligibilityTests(unittest.TestCase):
 
         def child(**values):
             values["_own_runtime"](Runtime())
-            return bound_invocations._bound_result("unavailable", no_entry=_EmbeddingNoEntryProof(
-                "synthetic-child", "sha256:" + "1" * 64, object(), _NO_ENTRY_SEAL,
-            ))
+            return bound_invocations._bound_result(
+                "unavailable",
+                no_entry=_EmbeddingNoEntryProof(
+                    "synthetic-child",
+                    "sha256:" + "1" * 64,
+                    object(),
+                    _NO_ENTRY_SEAL,
+                ),
+            )
 
         with (
             patch.object(bound_invocations, "_invoke_current_model_embedding", child),
             self.assertRaisesRegex(RuntimeError, "synthetic runtime cleanup acknowledgement lost"),
         ):
             bound_invocations._invoke_presealed_model_embedding(
-                app_home=Path("/synthetic-not-opened"), plugin_source_roots=(), child=object(),
-                command_origin="local.cli", vault=None, pre_provider_revalidation=lambda: None,
+                app_home=Path("/synthetic-not-opened"),
+                plugin_source_roots=(),
+                child=object(),
+                command_origin="local.cli",
+                vault=None,
+                pre_provider_revalidation=lambda: None,
             )
         self.assertEqual(retired, [True])
 
@@ -604,7 +652,8 @@ class EmbeddingSourceEligibilityTests(unittest.TestCase):
                 with self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable) as caught:
                     require_material_sources_current(
                         source=SimpleNamespace(source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID),
-                        items=({"target": {"brane_id": "synthetic"}},), tombstones=(),
+                        items=({"target": {"brane_id": "synthetic"}},),
+                        tombstones=(),
                         storage=SimpleNamespace(source=source, current_operation=None),
                     )
                 self.assertNotIsInstance(caught.exception, RelevanceMaterialIneligible)
@@ -641,7 +690,8 @@ class EmbeddingSourceEligibilityTests(unittest.TestCase):
                 source = RelevanceSourceStorage(session=session)
                 with source.snapshot():
                     require_material_sources_current(
-                        items=(item,), tombstones=(),
+                        items=(item,),
+                        tombstones=(),
                         source=SimpleNamespace(source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID),
                         storage=SimpleNamespace(source=source, current_operation=None),
                     )

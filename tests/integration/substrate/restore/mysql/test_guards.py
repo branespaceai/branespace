@@ -14,8 +14,9 @@ class MySQLSelectedWriterProfileTests(native_fixture.MySQLRestoreFixture):
         if history_pinned:
             with self.provider().session(readonly=True) as session, session.read_snapshot():
                 history = session.history.current()
-        owner = MySQLRuntimeConnections(self.runtime, expected_revision=self.revision,
-            expected_history=history)
+        owner = MySQLRuntimeConnections(
+            self.runtime, expected_revision=self.revision, expected_history=history
+        )
         if cleanup:
             self.addCleanup(owner.close)
         return owner
@@ -74,8 +75,11 @@ class MySQLSelectedWriterProfileTests(native_fixture.MySQLRestoreFixture):
             before = _head(connection, "mysql")
             self.namespace.drain()
             self.assertEqual(_head(connection, "mysql"), before)
-        with (self.assertRaises(TransactionScopeError), owner.session() as (_, manager),
-              manager.transaction() as scope):
+        with (
+            self.assertRaises(TransactionScopeError),
+            owner.session() as (_, manager),
+            manager.transaction() as scope,
+        ):
             manager.phase_checkpoint(scope)
         self.assertEqual(scope.outcome, "rolled_back")
         self.assertIsNone(owner._structural_profile_entry)
@@ -108,8 +112,11 @@ class MySQLSelectedWriterProfileTests(native_fixture.MySQLRestoreFixture):
 
         owner = self.owner(cleanup=False)
         try:
-            with patch.object(connections, "reset_runtime_connection",
-                              side_effect=OSError("synthetic lost reset acknowledgement")):
+            with patch.object(
+                connections,
+                "reset_runtime_connection",
+                side_effect=OSError("synthetic lost reset acknowledgement"),
+            ):
                 profile = self.checkpoint(owner)
             self.assertIsNotNone(profile)
             self.assertIsNone(owner._structural_profile_entry)
@@ -133,8 +140,9 @@ class MySQLSelectedWriterProfileTests(native_fixture.MySQLRestoreFixture):
 
         owner = self.owner()
         self.checkpoint(owner)
-        request = RecordSchemaRequest(PLUGIN, "1.0.0", "sha256:" + "a" * 64, None,
-            (record_declaration("entry"),))
+        request = RecordSchemaRequest(
+            PLUGIN, "1.0.0", "sha256:" + "a" * 64, None, (record_declaration("entry"),)
+        )
         execute = record_preparation.execute
         attempted = []
 
@@ -146,14 +154,20 @@ class MySQLSelectedWriterProfileTests(native_fixture.MySQLRestoreFixture):
             return result
 
         self.namespace.drain()
-        with (patch.object(record_preparation, "execute", lose_acknowledgement),
-              self.assertRaises(TimeoutError), self.namespace.maintenance() as custody):
+        with (
+            patch.object(record_preparation, "execute", lose_acknowledgement),
+            self.assertRaises(TimeoutError),
+            self.namespace.maintenance() as custody,
+        ):
             custody.prepare_record_schema(request)
         self.assertEqual(attempted, [True])
         with open_connection(self.operator) as connection:
             self.assertEqual(_head(connection, "mysql")["complete"], 0)
-        with (self.assertRaises(TransactionScopeError), owner.session() as (_, manager),
-              manager.transaction() as scope):
+        with (
+            self.assertRaises(TransactionScopeError),
+            owner.session() as (_, manager),
+            manager.transaction() as scope,
+        ):
             manager.phase_checkpoint(scope)
         self.assertEqual(scope.outcome, "rolled_back")
         self.assertIsNone(owner._structural_profile_entry)
@@ -176,13 +190,18 @@ class MySQLRuntimeResetTests(native_fixture.MySQLRestoreFixture):
         with patch.object(connections, "execute", wraps=connections.execute) as reset_sql:
             with resources.session(readonly=True, cleanup_receipt=receipt) as (connection, _):
                 native_id = row(connection, "SELECT CONNECTION_ID() AS value")["value"]
-                execute(connection, "SET SESSION sql_mode='', time_zone='+03:00', "
+                execute(
+                    connection,
+                    "SET SESSION sql_mode='', time_zone='+03:00', "
                     "transaction_isolation='READ-COMMITTED', innodb_lock_wait_timeout=9, "
-                    "lock_wait_timeout=11, max_execution_time=1234, @branespace_mutation_count=42")
+                    "lock_wait_timeout=11, max_execution_time=1234, @branespace_mutation_count=42",
+                )
             self.assertTrue(receipt.confirmed)
             self.assertEqual(reset_sql.call_count, 1)
             with resources.session(readonly=True) as (connection, _):
-                state = row(connection, "SELECT CONNECTION_ID() AS connection_id, "
+                state = row(
+                    connection,
+                    "SELECT CONNECTION_ID() AS connection_id, "
                     "@@session.sql_mode AS sql_mode, @@session.time_zone AS time_zone, "
                     "@@session.transaction_isolation AS isolation_level, "
                     "@@session.innodb_lock_wait_timeout AS innodb_timeout, "
@@ -190,13 +209,27 @@ class MySQLRuntimeResetTests(native_fixture.MySQLRestoreFixture):
                     "@@session.max_execution_time AS execution_timeout, "
                     "@branespace_mutation_count AS mutations, DATABASE() AS database_name, "
                     "@@session.character_set_connection AS charset, "
-                    "@@session.collation_connection AS collation, @@session.autocommit AS autocommit")
+                    "@@session.collation_connection AS collation, @@session.autocommit AS autocommit",
+                )
                 self.assertEqual(state.pop("connection_id"), native_id)
-                self.assertEqual(set(state.pop("sql_mode").split(",")), set(SESSION_SQL_MODE.split(",")))
-                self.assertEqual(state, dict(time_zone="+00:00", isolation_level="REPEATABLE-READ",
-                    innodb_timeout=5, lock_timeout=5, execution_timeout=5000, mutations=0,
-                    database_name=self.runtime.database, charset="utf8mb4",
-                    collation="utf8mb4_0900_bin", autocommit=1))
+                self.assertEqual(
+                    set(state.pop("sql_mode").split(",")), set(SESSION_SQL_MODE.split(","))
+                )
+                self.assertEqual(
+                    state,
+                    dict(
+                        time_zone="+00:00",
+                        isolation_level="REPEATABLE-READ",
+                        innodb_timeout=5,
+                        lock_timeout=5,
+                        execution_timeout=5000,
+                        mutations=0,
+                        database_name=self.runtime.database,
+                        charset="utf8mb4",
+                        collation="utf8mb4_0900_bin",
+                        autocommit=1,
+                    ),
+                )
             self.assertEqual(reset_sql.call_count, 2)
 
     def test_native_reset_assignment_failure_discards_and_withholds_factory_success(self):
@@ -325,14 +358,19 @@ class MySQLTransactionObservationTests(native_fixture.MySQLRestoreFixture):
 
         history = self.enroll()
         resources = MySQLRuntimeConnections(
-            self.runtime, expected_revision=self.revision, expected_history=history,
+            self.runtime,
+            expected_revision=self.revision,
+            expected_history=history,
         )
         self.addCleanup(resources.close)
         provider = replace(self.provider(history), resources=resources)
         with provider.session() as session:
-            brane = BraneRegistryService(branes=session.branes, relations=session.relations,
-                events=session.events, transactions=session).create_brane(
-                    brane_type="fixture.writer.isolation", actor_id=None)
+            brane = BraneRegistryService(
+                branes=session.branes,
+                relations=session.relations,
+                events=session.events,
+                transactions=session,
+            ).create_brane(brane_type="fixture.writer.isolation", actor_id=None)
         written = []
         select = "SELECT brane_type FROM branes WHERE id=%s"
         update = "UPDATE branes SET brane_type=%s WHERE id=%s"
@@ -345,18 +383,26 @@ class MySQLTransactionObservationTests(native_fixture.MySQLRestoreFixture):
                             # before the actual public generic writer starts.
                             execute(session._connection, "SET TRANSACTION ISOLATION LEVEL " + mode)
                         with session.transaction():
-                            self.assertEqual(row(session._connection, select, (brane.id,))["brane_type"],
-                                             brane.brane_type)
+                            self.assertEqual(
+                                row(session._connection, select, (brane.id,))["brane_type"],
+                                brane.brane_type,
+                            )
                             execute(operator, update, ("fixture.changed", brane.id))
                             try:
-                                self.assertEqual(row(session._connection, select, (brane.id,))["brane_type"],
-                                                 brane.brane_type)
+                                self.assertEqual(
+                                    row(session._connection, select, (brane.id,))["brane_type"],
+                                    brane.brane_type,
+                                )
                             finally:
                                 execute(operator, update, (brane.brane_type, brane.id))
-                            written.append(session.events.append(
-                                event_type="fixture.writer.isolation", actor_id=None,
-                                source="fixture.writer", payload={"index": len(written)},
-                            ))
+                            written.append(
+                                session.events.append(
+                                    event_type="fixture.writer.isolation",
+                                    actor_id=None,
+                                    source="fixture.writer",
+                                    payload={"index": len(written)},
+                                )
+                            )
                     self.assertTrue(session._fact_cleanup_receipt.confirmed)
                     with provider.session(readonly=True) as reader, reader.read_snapshot():
                         self.assertEqual(reader.events.get_event(written[-1].id), written[-1])
@@ -374,7 +420,10 @@ class MySQLTransactionObservationTests(native_fixture.MySQLRestoreFixture):
         from branespace.data_layer.mysql.transactions.fixed_reads import _snapshot
 
         with open_connection(self.operator) as operator, open_connection(self.runtime) as reader:
-            execute(operator, "CREATE TABLE fixed_read_evidence(id INT PRIMARY KEY,value INT) ENGINE=InnoDB")
+            execute(
+                operator,
+                "CREATE TABLE fixed_read_evidence(id INT PRIMARY KEY,value INT) ENGINE=InnoDB",
+            )
             execute(operator, "INSERT INTO fixed_read_evidence VALUES(1,1)")
             execute(
                 operator,
@@ -385,8 +434,16 @@ class MySQLTransactionObservationTests(native_fixture.MySQLRestoreFixture):
             execute(reader, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
             manager = unit_of_work.MySQLUnitOfWork(reader, readonly=True)
             with (
-                patch.object(manager._native_observations, "observe", side_effect=AssertionError("generic witness")),
-                patch.object(manager._native_observations, "begin", side_effect=AssertionError("generic custody")),
+                patch.object(
+                    manager._native_observations,
+                    "observe",
+                    side_effect=AssertionError("generic witness"),
+                ),
+                patch.object(
+                    manager._native_observations,
+                    "begin",
+                    side_effect=AssertionError("generic custody"),
+                ),
                 _snapshot(manager),
             ):
                 self.assertEqual(row(reader, "SELECT value FROM fixed_read_evidence")["value"], 1)
@@ -460,9 +517,15 @@ class MySQLTransactionObservationTests(native_fixture.MySQLRestoreFixture):
             # Existing personal maintenance excludes new writers before any
             # profile can be captured or dynamic record schema DDL dispatched.
             with _initialization_lock(operator, self.runtime.database):
-                with self.assertRaises(TransactionAdmissionBusy), writer.transaction(defer_unstarted=True):
+                with (
+                    self.assertRaises(TransactionAdmissionBusy),
+                    writer.transaction(defer_unstarted=True),
+                ):
                     self.fail("Deferred writer entered during personal schema maintenance.")
-                with self.assertRaisesRegex(TransactionError, "maintenance excludes"), writer.transaction():
+                with (
+                    self.assertRaisesRegex(TransactionError, "maintenance excludes"),
+                    writer.transaction(),
+                ):
                     self.fail("Ordinary writer entered during personal schema maintenance.")
             with writer.transaction() as scope:
                 checkpoint = writer.phase_checkpoint(scope)
@@ -835,7 +898,9 @@ class MySQLLeasedCustodyTests(native_fixture.MySQLRestoreFixture):
         with self.assertRaises(TransactionScopeError):
             manager.require_rolled_back(scope)
         with open_connection(self.runtime) as reader:
-            self.assertEqual(row(reader, "SELECT id FROM events WHERE id=%s", (event.id,))["id"], event.id)
+            self.assertEqual(
+                row(reader, "SELECT id FROM events WHERE id=%s", (event.id,))["id"], event.id
+            )
 
     def test_raw_alias_from_returned_borrower_forces_fresh_checks_after_reset(self):
         from pymysql.cursors import Cursor
@@ -850,7 +915,10 @@ class MySQLLeasedCustodyTests(native_fixture.MySQLRestoreFixture):
                 resources = MySQLRuntimeConnections(self.runtime)
                 self.addCleanup(resources.close)
                 first, second = MySQLCleanupReceipt(), MySQLCleanupReceipt()
-                with resources.session(readonly=True, cleanup_receipt=first) as (connection, manager):
+                with resources.session(readonly=True, cleanup_receipt=first) as (
+                    connection,
+                    manager,
+                ):
                     identity = row(connection, "SELECT CONNECTION_ID() AS id")["id"]
                     with manager.read_snapshot():
                         self._assert_retained(connection, manager._observation_witness)
@@ -870,9 +938,14 @@ class MySQLLeasedCustodyTests(native_fixture.MySQLRestoreFixture):
                 self.assertTrue(first.confirmed)
                 with (
                     self.assertRaises(TransactionScopeError),
-                    resources.session(readonly=True, cleanup_receipt=second) as (connection, manager),
+                    resources.session(readonly=True, cleanup_receipt=second) as (
+                        connection,
+                        manager,
+                    ),
                 ):
-                    self.assertEqual(row(connection, "SELECT CONNECTION_ID() AS id")["id"], identity)
+                    self.assertEqual(
+                        row(connection, "SELECT CONNECTION_ID() AS id")["id"], identity
+                    )
                     with manager.read_snapshot():
                         for _ in range(2):
                             self.assertEqual(self._execute_count(manager._observation_witness), 2)
@@ -912,8 +985,11 @@ class MySQLLeasedCustodyTests(native_fixture.MySQLRestoreFixture):
                     # KILL dispatch is asynchronous. Confirm disappearance
                     # on the independent connection before checking custody.
                     deadline = monotonic() + 5
-                    while row(killer, "SELECT COUNT(*) AS value FROM information_schema.PROCESSLIST "
-                               "WHERE ID=%s", (identity,))["value"]:
+                    while row(
+                        killer,
+                        "SELECT COUNT(*) AS value FROM information_schema.PROCESSLIST WHERE ID=%s",
+                        (identity,),
+                    )["value"]:
                         self.assertLess(monotonic(), deadline, "Killed session did not terminate.")
                         sleep(0.01)
                     self.assertEqual(self._execute_count(manager._observation_witness), 0)
@@ -949,7 +1025,9 @@ class MySQLLeasedCustodyTests(native_fixture.MySQLRestoreFixture):
                 self.assertRaises(TransactionScopeError),
             ):
                 with provider.session(readonly=True) as session, session.read_snapshot():
-                    self._assert_retained(session._connection, session.transactions._observation_witness)
+                    self._assert_retained(
+                        session._connection, session.transactions._observation_witness
+                    )
                 released.append("read_result")
             self.assertEqual(attempts, ["native_reset"])
             self.assertEqual(released, [])

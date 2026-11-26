@@ -143,12 +143,19 @@ class ProjectionEmbeddingBindingTests(unittest.TestCase):
         )
 
         resolver = _ProductionRelevanceResolver(
-            app_home=self.fixture.app_home, plugin_source_roots=(self.fixture.plugin_source_root,),
-            mounted_runtime=self.mounted, vault=None,
+            app_home=self.fixture.app_home,
+            plugin_source_roots=(self.fixture.plugin_source_root,),
+            mounted_runtime=self.mounted,
+            vault=None,
         )
-        document = ValidatedPluginSettingsDocument({}, (
-            PluginSettingsModelSelector(("embedding",), "model.embed", FIXTURE_PROVIDER_ID, FIXTURE_MODEL_ID),
-        ))
+        document = ValidatedPluginSettingsDocument(
+            {},
+            (
+                PluginSettingsModelSelector(
+                    ("embedding",), "model.embed", FIXTURE_PROVIDER_ID, FIXTURE_MODEL_ID
+                ),
+            ),
+        )
         original = resolver._eligible_embedding_targets(document, runtime_snapshot=self.runtime)
         self.assertEqual(len(original), 1)
         # Editable source may advertise a future release. It cannot change the
@@ -158,8 +165,12 @@ class ProjectionEmbeddingBindingTests(unittest.TestCase):
             resolver._eligible_embedding_targets(document, runtime_snapshot=self.runtime), original
         )
         with (
-            patch.object(type(self.runtime), "_publication_metadata",
-                         new_callable=PropertyMock, return_value=None),
+            patch.object(
+                type(self.runtime),
+                "_publication_metadata",
+                new_callable=PropertyMock,
+                return_value=None,
+            ),
             self.assertRaises(ValueError),
         ):
             resolver._eligible_embedding_targets(document, runtime_snapshot=self.runtime)
@@ -192,9 +203,12 @@ class ProjectionEmbeddingPlanScopeTests(unittest.TestCase):
         self.metadata = self.enterContext(
             patch(
                 prefix + "resolve_projection_embedding_binding",
-                return_value=SimpleNamespace(binding=SimpleNamespace(
-                    provider_plugin_id="example.model", connection_type_id=None,
-                )),
+                return_value=SimpleNamespace(
+                    binding=SimpleNamespace(
+                        provider_plugin_id="example.model",
+                        connection_type_id=None,
+                    )
+                ),
             )
         )
         self.dependencies = self.enterContext(
@@ -306,12 +320,16 @@ class ProjectionEmbeddingPlanScopeTests(unittest.TestCase):
         self.metadata.return_value.binding.digest = "binding"
         with self.plans.source_scope(source, purpose):
             selected = self.plans.resolve_selection(
-                resolver=self.resolver, facts=self.facts, request=source,
+                resolver=self.resolver,
+                facts=self.facts,
+                request=source,
                 configuration=self.configuration,
             )
             if selected is None:
                 selected = SimpleNamespace(
-                    target=self.target, binding=self.resolve().binding, authority_scope=object(),
+                    target=self.target,
+                    binding=self.resolve().binding,
+                    authority_scope=object(),
                 )
                 self.plans.retain_selection(source, selected)
             return selected

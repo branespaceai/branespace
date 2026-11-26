@@ -30,8 +30,12 @@ def initial_prompt_observations(profile, source):
     observed = context.prompt_observations
     provider = runtime_storage_provider(profile.home, profile.agent.generation)
     history = profile.agent.generation._publication_metadata.history
-    if (type(observed) is not PreparationObservations or observed.provider is not provider
-            or observed.history != history or context.storage_provider is not provider):
+    if (
+        type(observed) is not PreparationObservations
+        or observed.provider is not provider
+        or observed.history != history
+        or context.storage_provider is not provider
+    ):
         raise ValueError("Initial preparation observation belongs to another owner.")
     if observed._closed:
         return None
@@ -59,8 +63,10 @@ def _plain_request(value, *, depth=0):
     if depth >= 32:
         return False
     if kind is dict:
-        return all(type(key) is str and _plain_request(item, depth=depth + 1)
-                   for key, item in value.items())
+        return all(
+            type(key) is str and _plain_request(item, depth=depth + 1)
+            for key, item in value.items()
+        )
     if kind is tuple or kind is list:
         return all(_plain_request(item, depth=depth + 1) for item in value)
     return False
@@ -73,8 +79,10 @@ def _original_consent_dispatch():
     return (
         kind.__getattribute__ is object.__getattribute__
         and not any("__getattr__" in base.__dict__ for base in kind.__mro__)
-        and all(kind.__dict__.get(name) is original
-                for name, original in initial._INITIAL_PREPARATION_DISPATCH)
+        and all(
+            kind.__dict__.get(name) is original
+            for name, original in initial._INITIAL_PREPARATION_DISPATCH
+        )
         and all(vars(initial).get(name) is original for name, original in initial._INITIAL_READERS)
     )
 
@@ -87,23 +95,38 @@ def _source_provider(profile, computer, *, consumption=False):
     )
     from branespace.app.services.agents.tools.preparation.profile import PreparedFunctionToolProfile
 
-    if (not _original_consent_dispatch()
-            or type(profile) is not PreparedFunctionToolProfile
-            or type(computer) is not SequentialRunComputerResourcePreparation
-            or not original_profile_configuration(profile)):
+    if (
+        not _original_consent_dispatch()
+        or type(profile) is not PreparedFunctionToolProfile
+        or type(computer) is not SequentialRunComputerResourcePreparation
+        or not original_profile_configuration(profile)
+    ):
         return None
     dispatch = dict(_PREPARATION_DISPATCH)
-    if (not _original_dispatch(computer, SequentialRunComputerResourcePreparation,
-                               dispatch[SequentialRunComputerResourcePreparation])
-            or not _plain_fields(computer, (
-                "_catalog", "_web_presenter", "_remote_presenter", "_channel_grant_review",
-            ))
-            or not _plain_fields(computer._catalog, ("_lock", "_mounted", "_home", "_source_roots"))
-            or not _original_dispatch(computer._catalog, MountedComputerResourceCatalog,
-                                      dispatch[MountedComputerResourceCatalog])):
+    if (
+        not _original_dispatch(
+            computer,
+            SequentialRunComputerResourcePreparation,
+            dispatch[SequentialRunComputerResourcePreparation],
+        )
+        or not _plain_fields(
+            computer,
+            (
+                "_catalog",
+                "_web_presenter",
+                "_remote_presenter",
+                "_channel_grant_review",
+            ),
+        )
+        or not _plain_fields(computer._catalog, ("_lock", "_mounted", "_home", "_source_roots"))
+        or not _original_dispatch(
+            computer._catalog,
+            MountedComputerResourceCatalog,
+            dispatch[MountedComputerResourceCatalog],
+        )
+    ):
         return None
-    if (computer._remote_presenter is not None
-            or computer._channel_grant_review is not None):
+    if computer._remote_presenter is not None or computer._channel_grant_review is not None:
         return None
     if computer._web_presenter is not None:
         from branespace.app.services.governance.local_access.web_shell_presenter.resolution import (
@@ -113,9 +136,14 @@ def _source_provider(profile, computer, *, consumption=False):
         if not consumption or not original_snapshot_resolution(computer._web_presenter.registry):
             return None
     provider = runtime_storage_provider(profile.home, profile.agent.generation)
-    return provider if (has_native_phase_reader(provider)
-                        and _initial_profile_sources(
-                            profile, provider, native_metadata=consumption)) else None
+    return (
+        provider
+        if (
+            has_native_phase_reader(provider)
+            and _initial_profile_sources(profile, provider, native_metadata=consumption)
+        )
+        else None
+    )
 
 
 def _inert_initial_inputs(inputs):
@@ -128,9 +156,12 @@ def _inert_initial_inputs(inputs):
         or inputs.get("require_remote_presenter", False) is not False
         or inputs.get("memory") is not None
         or inputs.get("response_construction") is not None
-        or type(artifacts) is not tuple or len(artifacts) != 0
-        or type(delegations) is not tuple or len(delegations) != 0
-        or now is not None and (type(now) is not datetime or now.tzinfo is not UTC)
+        or type(artifacts) is not tuple
+        or len(artifacts) != 0
+        or type(delegations) is not tuple
+        or len(delegations) != 0
+        or now is not None
+        and (type(now) is not datetime or now.tzinfo is not UTC)
         or type(inputs.get("computer_cwd")) is not str
         or not _plain_request(inputs.get("computer_predicates"))
         or not _plain_request(inputs.get("request"))
@@ -138,8 +169,11 @@ def _inert_initial_inputs(inputs):
 
 
 def _selected_provider(inputs):
-    return (_source_provider(inputs.get("profile"), inputs.get("computer"))
-            if _inert_initial_inputs(inputs) else None)
+    return (
+        _source_provider(inputs.get("profile"), inputs.get("computer"))
+        if _inert_initial_inputs(inputs)
+        else None
+    )
 
 
 def _consumption_provider(consent):
@@ -148,14 +182,20 @@ def _consumption_provider(consent):
 
     if type(consent) is not PreparedFunctionToolInitialConsent or not _original_consent_dispatch():
         return None
-    if (consent.construction is not None or consent.remote is not None
-            or type(consent.artifact_inputs) is not tuple or len(consent.artifact_inputs) != 0
-            or type(consent.prepare_result) is not SequentialRunPrepareResult):
+    if (
+        consent.construction is not None
+        or consent.remote is not None
+        or type(consent.artifact_inputs) is not tuple
+        or len(consent.artifact_inputs) != 0
+        or type(consent.prepare_result) is not SequentialRunPrepareResult
+    ):
         return None
     request = consent.prepare_result.challenge_packet.prepare_request.payload
-    if (consent.prepare_result.plan.payload["command_origin"] not in ("local.cli", "local.http")
-            or request.get("function_tool_delegations")
-            or request.get("response_construction")):
+    if (
+        consent.prepare_result.plan.payload["command_origin"] not in ("local.cli", "local.http")
+        or request.get("function_tool_delegations")
+        or request.get("response_construction")
+    ):
         return None
     if not _original_memory_binding(consent.memory):
         return None
@@ -167,7 +207,9 @@ def _consumption_provider(consent):
             SequentialBoundMemoryInitialOwner,
         )
 
-        if not _original_dispatch(consent.memory_owner, SequentialBoundMemoryInitialOwner, owner_dispatch):
+        if not _original_dispatch(
+            consent.memory_owner, SequentialBoundMemoryInitialOwner, owner_dispatch
+        ):
             return None
     elif consent.memory_owner is not None:
         return None
@@ -181,7 +223,9 @@ def _original_memory_binding(memory):
     )
 
     return memory is None or _original_dispatch(
-        memory, _SequentialBoundMemoryPreparation, _CONSUMPTION_DISPATCH,
+        memory,
+        _SequentialBoundMemoryPreparation,
+        _CONSUMPTION_DISPATCH,
     )
 
 
@@ -190,8 +234,10 @@ def require_consent_in_owned_read(consent, *, now):
     if provider is None:
         return False
     profile, readiness = consent.profile, []
-    with (profile_read_session(profile.home, profile.agent.generation) as session,
-          bind_initial_prompt_observations(profile, consent.conversation_source, session)):
+    with (
+        profile_read_session(profile.home, profile.agent.generation) as session,
+        bind_initial_prompt_observations(profile, consent.conversation_source, session),
+    ):
         consent.require_current(now=now, _storage_session=session, _readiness=readiness)
         if _consumption_provider(consent) is not provider:
             raise ValueError("Initial consumption changed its storage owner.")
@@ -199,7 +245,9 @@ def require_consent_in_owned_read(consent, *, now):
     return True
 
 
-def require_consent_for_turn(consent, *, expected, now, storage_session=None, transaction_scope=None):
+def require_consent_for_turn(
+    consent, *, expected, now, storage_session=None, transaction_scope=None
+):
     """Keep the final turn writer and join its fresh initial-consent check."""
     from branespace.app.services.agents.sessions.runtime.function_tool_run_binding import (
         require_unbound_function_tool_turn,
@@ -213,33 +261,52 @@ def require_consent_for_turn(consent, *, expected, now, storage_session=None, tr
     if storage_session is not None:
         if not joined or transaction_scope is None:
             raise ValueError("Initial preparation lost its original turn writer.")
-        with bind_initial_prompt_observations(profile, consent.conversation_source, storage_session):
+        with bind_initial_prompt_observations(
+            profile, consent.conversation_source, storage_session
+        ):
             storage_session.require_participants(transaction_scope)
-            storage_session.history.require_current(consent.computer._storage_history, scope=transaction_scope)
-            _require_current_in_writer(consent, storage=storage_session, scope=transaction_scope,
-                                       provider=provider, now=now)
-            if require_unbound_function_tool_turn(storage=storage_session, consent=consent) != expected:
+            storage_session.history.require_current(
+                consent.computer._storage_history, scope=transaction_scope
+            )
+            _require_current_in_writer(
+                consent,
+                storage=storage_session,
+                scope=transaction_scope,
+                provider=provider,
+                now=now,
+            )
+            if (
+                require_unbound_function_tool_turn(storage=storage_session, consent=consent)
+                != expected
+            ):
                 raise ValueError("Initial consent turn changed.")
         return
     if not joined:
         consent.require_current(now=now)
     with ExitStack() as resources:
         if has_native_phase_reader(provider):
-            owner = resources.enter_context(provider.phase_session(
-                expected_history=consent.computer._storage_history))
+            owner = resources.enter_context(
+                provider.phase_session(expected_history=consent.computer._storage_history)
+            )
             observed = initial_prompt_observations(profile, consent.conversation_source)
-            acquisition = (owner.admitted_transaction() if observed is None
-                           else observed.admission(owner, writer=True))
+            acquisition = (
+                owner.admitted_transaction()
+                if observed is None
+                else observed.admission(owner, writer=True)
+            )
             storage, scope, _ = resources.enter_context(acquisition)
         else:
             storage = resources.enter_context(provider.session())
             scope = resources.enter_context(storage.transaction())
-        resources.enter_context(bind_initial_prompt_observations(
-            profile, consent.conversation_source, storage))
+        resources.enter_context(
+            bind_initial_prompt_observations(profile, consent.conversation_source, storage)
+        )
         storage.require_participants(scope)
         storage.history.require_current(consent.computer._storage_history, scope=scope)
         if joined:
-            _require_current_in_writer(consent, storage=storage, scope=scope, provider=provider, now=now)
+            _require_current_in_writer(
+                consent, storage=storage, scope=scope, provider=provider, now=now
+            )
         if require_unbound_function_tool_turn(storage=storage, consent=consent) != expected:
             raise ValueError("Initial consent turn changed.")
 
@@ -258,7 +325,9 @@ def require_preparing_turn(session, expected):
         raise ValueError("Initial preparation turn changed.")
 
 
-def prepare_policy_binding(profile, computer, memory, *, expected_turn=None, conversation_source=None):
+def prepare_policy_binding(
+    profile, computer, memory, *, expected_turn=None, conversation_source=None
+):
     """Finish the initial read before Memory finalization can write its grants."""
     from branespace.app.services.agents.tools.authority.execution_facts import (
         function_tool_profile_binding_payload,
@@ -267,19 +336,33 @@ def prepare_policy_binding(profile, computer, memory, *, expected_turn=None, con
         SequentialAgentRunBinding,
     )
 
-    provider = (_source_provider(profile, computer, consumption=True)
-                if _original_memory_binding(memory) else None)
+    provider = (
+        _source_provider(profile, computer, consumption=True)
+        if _original_memory_binding(memory)
+        else None
+    )
     readiness = []
-    with (profile_read_session(profile.home, profile.agent.generation) as session,
-          bind_initial_prompt_observations(profile, conversation_source, session)):
+    with (
+        profile_read_session(profile.home, profile.agent.generation) as session,
+        bind_initial_prompt_observations(profile, conversation_source, session),
+    ):
         require_preparing_turn(session, expected_turn)
         policy = session.agent_run_policy.inspect()
         if provider is not None:
-            binding = SequentialAgentRunBinding(function_tool_profile_binding_payload(
-                profile, computer, profile._binding_fields(computer, memory),
-            ))
-            profile.require_binding_current(binding, computer=computer, memory=memory,
-                storage_session=session, _readiness=readiness)
+            binding = SequentialAgentRunBinding(
+                function_tool_profile_binding_payload(
+                    profile,
+                    computer,
+                    profile._binding_fields(computer, memory),
+                )
+            )
+            profile.require_binding_current(
+                binding,
+                computer=computer,
+                memory=memory,
+                storage_session=session,
+                _readiness=readiness,
+            )
             if _source_provider(profile, computer, consumption=True) is not provider:
                 raise ValueError("Initial preparation changed its storage owner.")
     if provider is None:
@@ -296,15 +379,19 @@ def owned_initial_observation(inputs):
     if provider is not None:
         profile, readiness = inputs["profile"], []
         history = profile.agent.generation._publication_metadata.history
-        with (provider.phase_session(expected_history=history) as owner,
-              owner.transaction() as (session, scope),
-              bind_initial_prompt_observations(profile, inputs.get("_conversation_source"), session)):
+        with (
+            provider.phase_session(expected_history=history) as owner,
+            owner.transaction() as (session, scope),
+            bind_initial_prompt_observations(profile, inputs.get("_conversation_source"), session),
+        ):
             require_preparing_turn(session, inputs["_expected_unbound_turn"])
             transactions = session.transactions
             checkpoint = transactions.phase_checkpoint(scope)
             yield session, readiness, scope
-            if (_selected_web_turn_provider(inputs) is not provider
-                    or session.transactions is not transactions):
+            if (
+                _selected_web_turn_provider(inputs) is not provider
+                or session.transactions is not transactions
+            ):
                 raise ValueError("Initial preparation changed its turn writer.")
             session.require_participants(scope)
             transactions.require_phase_unchanged(scope, checkpoint)
@@ -318,8 +405,10 @@ def owned_initial_observation(inputs):
         return
     profile = inputs["profile"]
     readiness = []
-    with (profile_read_session(profile.home, profile.agent.generation) as session,
-          bind_initial_prompt_observations(profile, inputs.get("_conversation_source"), session)):
+    with (
+        profile_read_session(profile.home, profile.agent.generation) as session,
+        bind_initial_prompt_observations(profile, inputs.get("_conversation_source"), session),
+    ):
         require_preparing_turn(session, inputs.get("_expected_unbound_turn"))
         transactions = session.transactions
         checkpoint = transactions.phase_checkpoint(None)
@@ -342,9 +431,11 @@ def _selected_web_turn_provider(inputs):
     from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnRecord
 
     expected = inputs.get("_expected_unbound_turn")
-    if (inputs.get("require_web_presenter") is not True
-            or type(expected) is not AgentSessionTurnRecord
-            or expected.command_origin != "local.http"):
+    if (
+        inputs.get("require_web_presenter") is not True
+        or type(expected) is not AgentSessionTurnRecord
+        or expected.command_origin != "local.http"
+    ):
         return None
     ordinary = {**inputs, "require_web_presenter": False, "_expected_unbound_turn": None}
     # Apply the same inert-input restrictions as the existing standalone read,

@@ -55,7 +55,9 @@ def _journal_transaction(provider, *, admitted=False, expected_history=None):
     """Keep a completed commit distinct from a subsequent cleanup failure."""
     committed = False
     try:
-        with provider.phase_session(**({} if expected_history is None else {"expected_history": expected_history})) as owner:
+        with provider.phase_session(
+            **({} if expected_history is None else {"expected_history": expected_history})
+        ) as owner:
             boundary = owner.admitted_transaction() if admitted else owner.transaction()
             with boundary as entry:
                 session, scope = entry[:2]
@@ -68,7 +70,9 @@ def _journal_transaction(provider, *, admitted=False, expected_history=None):
         raise
     except BaseException as error:
         if committed:
-            raise TransactionOutcomeUnknownError("Committed Context writer cleanup is unconfirmed.") from error
+            raise TransactionOutcomeUnknownError(
+                "Committed Context writer cleanup is unconfirmed."
+            ) from error
         raise
 
 
@@ -143,8 +147,14 @@ def _publication_unit(unit):
     if type(unit) is not ContextUnit:
         raise ContextBudgetError("context publication unit is invalid")
     unit.__post_init__()
-    return ContextPublicationUnit(unit.handle, unit.role, tuple(replace(source) for source in unit.sources),
-                                  unit.compactable, unit.splittable, unit.content_digest)
+    return ContextPublicationUnit(
+        unit.handle,
+        unit.role,
+        tuple(replace(source) for source in unit.sources),
+        unit.compactable,
+        unit.splittable,
+        unit.content_digest,
+    )
 
 
 def _publication_sources(journal, session, scope, sources, validator, *, batch_only=False):
@@ -201,21 +211,32 @@ class ContextJournal:
         expected_history=None,
     ):
         command = ContextBeginCommand(
-            principal=principal, conversation_id=conversation_id, actor_id=actor_id,
-            model_target=model_target, compaction_provider_id=compaction_provider_id,
-            profile_revision=profile_revision, process_generation=process_generation,
-            turn_id=turn_id, routing_attempt_id=routing_attempt_id,
+            principal=principal,
+            conversation_id=conversation_id,
+            actor_id=actor_id,
+            model_target=model_target,
+            compaction_provider_id=compaction_provider_id,
+            profile_revision=profile_revision,
+            process_generation=process_generation,
+            turn_id=turn_id,
+            routing_attempt_id=routing_attempt_id,
             compaction_revision=compaction_revision,
         )
-        with _journal_transaction(storage_provider, admitted=True, expected_history=expected_history) as (session, scope):
+        with _journal_transaction(
+            storage_provider, admitted=True, expected_history=expected_history
+        ) as (session, scope):
             session.require_participants(scope)
             require_authority(session, scope=scope)
             operation_id = session.apply_context_begin(command, scope=scope)
             history = session.admitted_history
-        return cls.from_committed_begin(storage_provider, command, operation_id, expected_history=history)
+        return cls.from_committed_begin(
+            storage_provider, command, operation_id, expected_history=history
+        )
 
     @classmethod
-    def from_committed_begin(cls, storage_provider, command, operation_id, *, expected_history=None):
+    def from_committed_begin(
+        cls, storage_provider, command, operation_id, *, expected_history=None
+    ):
         from branespace.kernel.domain.model_context.record_deltas import generation_namespace
 
         journal = cls(
@@ -249,7 +270,8 @@ class ContextJournal:
                 return events
         self._require_owned(session)
         return session.events.list_events_by_type(
-            event_types=(CONTEXT_OPERATION_STATUS,), operation_id=self.operation_id,
+            event_types=(CONTEXT_OPERATION_STATUS,),
+            operation_id=self.operation_id,
         )
 
     def _require_owned(self, session):
@@ -264,12 +286,16 @@ class ContextJournal:
         else:
             session.ownership.require_private_scope(self.principal)
             resources = read(ids, self.principal)
-            if any(value is None or value.id != identity or value.brane_type != kind
-                   for value, identity, kind in zip(resources, ids, kinds, strict=True)):
+            if any(
+                value is None or value.id != identity or value.brane_type != kind
+                for value, identity, kind in zip(resources, ids, kinds, strict=True)
+            ):
                 raise ResourceAuthorityError("Context resource is unavailable.")
         entries = session.relations.read_adjacency_window(
-            anchor_target_type="brane", anchor_target_id=self.operation_id,
-            relation_type=CONVERSATION_CONTEXT_OPERATION, limit=2,
+            anchor_target_type="brane",
+            anchor_target_id=self.operation_id,
+            relation_type=CONVERSATION_CONTEXT_OPERATION,
+            limit=2,
         )
         relation_ids = {entry.relation_id for entry in entries}
         if len(relation_ids) != 1:
@@ -310,32 +336,66 @@ class ContextJournal:
         """
         from .readback import require_summary_unit
 
-        units, derivations, omitted_sources = tuple(units), tuple(derivations), tuple(omitted_sources)
+        units, derivations, omitted_sources = (
+            tuple(units),
+            tuple(derivations),
+            tuple(omitted_sources),
+        )
         summaries = dict(summary_sources or {})
-        if any(type(k) is not str or not k or type(v) is not str or not v for k, v in summaries.items()):
+        if any(
+            type(k) is not str or not k or type(v) is not str or not v for k, v in summaries.items()
+        ):
             raise ContextBudgetError("context summary selectors are invalid")
         captured_units = tuple(_publication_unit(item) for item in units)
         captured_derivations = []
         for derived in derivations:
             if type(derived) is not SummaryDerivation:
                 raise ContextBudgetError("context derivation is invalid")
-            captured_derivations.append((_publication_unit(derived.summary),
-                                        tuple(_publication_unit(item) for item in derived.inputs)))
+            captured_derivations.append(
+                (
+                    _publication_unit(derived.summary),
+                    tuple(_publication_unit(item) for item in derived.inputs),
+                )
+            )
             derived.__post_init__()
         omitted = tuple(replace(source) for source in omitted_sources)
-        request = ContextPublicationRequest(self.principal, self.conversation_id, self.operation_id, self.actor_id,
-                                            self._generation_namespace)
-        captured = ContextPublicationCommand(request, captured_units, (), tuple(summaries.items()),
-            omitted, replace(measurement), budget.commitment)
+        request = ContextPublicationRequest(
+            self.principal,
+            self.conversation_id,
+            self.operation_id,
+            self.actor_id,
+            self._generation_namespace,
+        )
+        captured = ContextPublicationCommand(
+            request,
+            captured_units,
+            (),
+            tuple(summaries.items()),
+            omitted,
+            replace(measurement),
+            budget.commitment,
+        )
         original_provider, history = self.provider, self._history
 
         def require_binding():
-            if (self.provider is not original_provider or self._history != history
-                    or ContextPublicationRequest(self.principal, self.conversation_id,
-                        self.operation_id, self.actor_id, self._generation_namespace) != request):
+            if (
+                self.provider is not original_provider
+                or self._history != history
+                or ContextPublicationRequest(
+                    self.principal,
+                    self.conversation_id,
+                    self.operation_id,
+                    self.actor_id,
+                    self._generation_namespace,
+                )
+                != request
+            ):
                 raise ContextBudgetError("context publication owner changed")
 
-        with _journal_transaction(original_provider, admitted=True, expected_history=history) as (session, scope):
+        with _journal_transaction(original_provider, admitted=True, expected_history=history) as (
+            session,
+            scope,
+        ):
             session.require_participants(scope)
             require_authority(session, scope=scope)
             require_binding()
@@ -345,8 +405,13 @@ class ContextJournal:
             def validate_summary(item, captured):
                 if captured.handle in built:
                     previous = built[captured.handle]
-                    if previous.unit.sources != captured.sources or previous.text != item.materialized_text:
-                        raise ContextBudgetError("summary does not match prepared content and coverage")
+                    if (
+                        previous.unit.sources != captured.sources
+                        or previous.text != item.materialized_text
+                    ):
+                        raise ContextBudgetError(
+                            "summary does not match prepared content and coverage"
+                        )
                 else:
                     parent = summaries.get(captured.handle)
                     if parent is None:
@@ -378,7 +443,9 @@ class ContextJournal:
                 # unknown validators/tool sources keep their original order.
                 group = captured_units[position:end]
                 sources = tuple(source for unit in group for source in unit.sources)
-                if not _publication_sources(self, session, scope, sources, validate_source, batch_only=True):
+                if not _publication_sources(
+                    self, session, scope, sources, validate_source, batch_only=True
+                ):
                     for unit in group:
                         _publication_sources(self, session, scope, unit.sources, validate_source)
                 position = end
@@ -388,10 +455,16 @@ class ContextJournal:
             for derived, (saved, inputs) in zip(derivations, captured_derivations, strict=True):
                 originals.append((derived.summary, saved))
                 originals.extend(zip(derived.inputs, inputs, strict=True))
-            if any(_publication_unit(item) != captured for item, captured in originals) or omitted != omitted_sources:
+            if (
+                any(_publication_unit(item) != captured for item, captured in originals)
+                or omitted != omitted_sources
+            ):
                 raise ContextBudgetError("context publication inputs changed")
             require_binding()
-            if replace(captured, measurement=measurement, budget_commitment=budget.commitment) != captured:
+            if (
+                replace(captured, measurement=measurement, budget_commitment=budget.commitment)
+                != captured
+            ):
                 raise ContextBudgetError("context publication measurement changed")
             command = replace(captured, summaries=tuple(prepared))
             result = session.apply_context_publication(command, scope=scope)
@@ -400,7 +473,10 @@ class ContextJournal:
 
     def record_model_use(self, prepared, terminal):
         """Standalone settlement for callers that do not own a model writer."""
-        with _journal_transaction(self.provider, expected_history=self._history) as (session, scope):
+        with _journal_transaction(self.provider, expected_history=self._history) as (
+            session,
+            scope,
+        ):
             self.record_model_use_in_session(prepared, terminal, session=session, scope=scope)
 
     def record_model_use_in_session(self, prepared, terminal, *, session, scope):
@@ -424,10 +500,21 @@ class ContextJournal:
         session.require_participants(scope)
         grouped = NotImplemented
         read = getattr(type(session), "read_model_settlement_inputs", None)
-        if (read is not None and getattr(self._require_owned, "__func__", None) is _JOURNAL_OWNERSHIP
-                and require_relation_fact is _JOURNAL_RELATION_VALIDATOR):
-            grouped = read(session, self.principal, self.conversation_id, self.operation_id,
-                           terminal.id, terminal.payload.get("invocation_id"), prepared.generation_id, scope=scope)
+        if (
+            read is not None
+            and getattr(self._require_owned, "__func__", None) is _JOURNAL_OWNERSHIP
+            and require_relation_fact is _JOURNAL_RELATION_VALIDATOR
+        ):
+            grouped = read(
+                session,
+                self.principal,
+                self.conversation_id,
+                self.operation_id,
+                terminal.id,
+                terminal.payload.get("invocation_id"),
+                prepared.generation_id,
+                scope=scope,
+            )
         if grouped is NotImplemented:
             self._require_owned(session)
             stored = session.events.get_event(terminal.id)
@@ -448,28 +535,30 @@ class ContextJournal:
         windows = getattr(session.events, "read_event_windows", None)
         if grouped is NotImplemented and windows is None:
             publications = session.events.list_events_by_type(
-                event_types=(CONTEXT_GENERATION_PUBLISHED,), operation_id=self.operation_id,
+                event_types=(CONTEXT_GENERATION_PUBLISHED,),
+                operation_id=self.operation_id,
             )
         elif grouped is NotImplemented:
-            publications, uses = windows((
-                EventReadWindow((CONTEXT_GENERATION_PUBLISHED,), 2, operation_id=self.operation_id),
-                EventReadWindow((CONTEXT_GENERATION_USED,), 2, invocation_id=value["invocation_id"]),
-            ))
+            publications, uses = windows(
+                (
+                    EventReadWindow(
+                        (CONTEXT_GENERATION_PUBLISHED,), 2, operation_id=self.operation_id
+                    ),
+                    EventReadWindow(
+                        (CONTEXT_GENERATION_USED,), 2, invocation_id=value["invocation_id"]
+                    ),
+                )
+            )
         self._require_publication(prepared, publications)
         if grouped is NotImplemented and windows is None:
             uses = session.events.list_events_by_type(
-                event_types=(CONTEXT_GENERATION_USED,), invocation_id=value["invocation_id"],
+                event_types=(CONTEXT_GENERATION_USED,),
+                invocation_id=value["invocation_id"],
             )
         use = self._use(prepared, value["invocation_id"], terminal.id)
         if uses:
-            if (
-                len(uses) != 1
-                or uses[0].source != CONTEXT_EVENT_SOURCE
-                or uses[0].payload != use
-            ):
-                raise ContextBudgetError(
-                    "model invocation already has different context evidence"
-                )
+            if len(uses) != 1 or uses[0].source != CONTEXT_EVENT_SOURCE or uses[0].payload != use:
+                raise ContextBudgetError("model invocation already has different context evidence")
             from .readback import _require_link
 
             _require_link(
@@ -482,9 +571,13 @@ class ContextJournal:
             )
             return
         append = getattr(type(session), "append_context_model_use", None)
-        if (grouped is not NotImplemented and append is not None
-                and _append is _JOURNAL_APPEND and _link is _JOURNAL_LINK
-                and append(session, use, self.actor_id, scope=scope) is not NotImplemented):
+        if (
+            grouped is not NotImplemented
+            and append is not None
+            and _append is _JOURNAL_APPEND
+            and _link is _JOURNAL_LINK
+            and append(session, use, self.actor_id, scope=scope) is not NotImplemented
+        ):
             return
         _append(
             session,
@@ -504,18 +597,30 @@ class ContextJournal:
 
     def _require_model_target(self, prepared, payload):
         target = prepared.proof.budget.target
-        if (payload["selected_provider_id"] != target.provider_id or payload["selected_model_id"] != target.model_id
-                or payload["caller_plugin_id"] != self.actor_id):
+        if (
+            payload["selected_provider_id"] != target.provider_id
+            or payload["selected_model_id"] != target.model_id
+            or payload["caller_plugin_id"] != self.actor_id
+        ):
             raise ContextBudgetError("model terminal target does not match prepared context")
 
     def _require_publication(self, prepared, publications):
-        if (len(publications) != 1 or publications[0].payload["generation_id"] != prepared.generation_id
-                or publications[0].payload["request_digest"] != prepared.proof.measurement.request_digest):
+        if (
+            len(publications) != 1
+            or publications[0].payload["generation_id"] != prepared.generation_id
+            or publications[0].payload["request_digest"]
+            != prepared.proof.measurement.request_digest
+        ):
             raise ContextBudgetError("prepared context publication mismatch")
 
     def _use(self, prepared, invocation_id, terminal_id):
-        return dict(operation_id=self.operation_id, generation_id=prepared.generation_id, invocation_id=invocation_id,
-                    terminal_event_id=terminal_id, request_digest=prepared.proof.measurement.request_digest)
+        return dict(
+            operation_id=self.operation_id,
+            generation_id=prepared.generation_id,
+            invocation_id=invocation_id,
+            terminal_event_id=terminal_id,
+            request_digest=prepared.proof.measurement.request_digest,
+        )
 
 
 def publish_model_return(journal, prepared, returning, *, session, scope):
@@ -528,19 +633,32 @@ def publish_model_return(journal, prepared, returning, *, session, scope):
 
     read = getattr(type(session), "read_model_settlement_inputs", None)
     append = getattr(type(session), "append_context_model_use", None)
-    if (type(journal) is not ContextJournal or read is None or append is None
-            or getattr(journal.record_model_use_in_session, "__func__", None) is not _JOURNAL_MODEL_USE
-            or getattr(journal._require_owned, "__func__", None) is not _JOURNAL_OWNERSHIP
-            or _append is not _JOURNAL_APPEND or _link is not _JOURNAL_LINK
-            or require_relation_fact is not _JOURNAL_RELATION_VALIDATOR):
+    if (
+        type(journal) is not ContextJournal
+        or read is None
+        or append is None
+        or getattr(journal.record_model_use_in_session, "__func__", None) is not _JOURNAL_MODEL_USE
+        or getattr(journal._require_owned, "__func__", None) is not _JOURNAL_OWNERSHIP
+        or _append is not _JOURNAL_APPEND
+        or _link is not _JOURNAL_LINK
+        or require_relation_fact is not _JOURNAL_RELATION_VALIDATOR
+    ):
         return NotImplemented
     session.require_participants(scope)
     payload = parse_model_invocation_terminal_payload(returning[0]["payload"])
     journal._require_model_target(prepared, payload)
     identity = str(uuid4())
     use = journal._use(prepared, payload["invocation_id"], identity)
-    inputs = read(session, journal.principal, journal.conversation_id, journal.operation_id, identity,
-                  payload["invocation_id"], prepared.generation_id, scope=scope)
+    inputs = read(
+        session,
+        journal.principal,
+        journal.conversation_id,
+        journal.operation_id,
+        identity,
+        payload["invocation_id"],
+        prepared.generation_id,
+        scope=scope,
+    )
     if inputs is NotImplemented:
         return NotImplemented
     stored, publications, prior = inputs
@@ -551,7 +669,7 @@ def publish_model_return(journal, prepared, returning, *, session, scope):
     if actual is NotImplemented:
         return NotImplemented
     session.require_participants(scope)
-    return actual[0][:len(returning)]
+    return actual[0][: len(returning)]
 
 
 _JOURNAL_OWNERSHIP = ContextJournal._require_owned

@@ -205,9 +205,9 @@ class IndexingAttentionHttpTests(unittest.TestCase):
             resolve_host_local_execution_binding=self.binding_resolver,
         )
         for discover in ("_discover_routes", "_discover_routes_in_snapshot"):
-            self.enterContext(patch.object(
-                self.service, discover, side_effect=lambda **_: (self.discovered,)
-            ))
+            self.enterContext(
+                patch.object(self.service, discover, side_effect=lambda **_: (self.discovered,))
+            )
         self.transactions = SQLiteUnitOfWork(self.connection)
         self.store = SQLiteRelevanceHostProjectionCoordinationStore(
             self.connection,

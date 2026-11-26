@@ -94,20 +94,35 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
         from branespace.kernel.domain.governance.permissions import PermissionGrantStatus
 
         with self.ready_resource():
-            runtime = self.mounted.loading_result_for_host(app_home=self.home, source_roots=self.roots)
+            runtime = self.mounted.loading_result_for_host(
+                app_home=self.home, source_roots=self.roots
+            )
             provider = runtime._publication_metadata.storage_provider
-            values = dict(home=self.home, storage_provider=provider, runtime_loading_result=runtime,
-                          caller_plugin_id=self.source_id.rsplit(".", 1)[0], capability_name="document.read")
+            values = dict(
+                home=self.home,
+                storage_provider=provider,
+                runtime_loading_result=runtime,
+                caller_plugin_id=self.source_id.rsplit(".", 1)[0],
+                capability_name="document.read",
+            )
             expected = read_permission_grants(**values, status=PermissionGrantStatus.ACTIVE)
             self.assertEqual(len(expected), 1)
-            with patch.object(DeferredStorageSession, "admitted_read",
-                              side_effect=AssertionError("Fixed permission read used callback phase")):
+            with patch.object(
+                DeferredStorageSession,
+                "admitted_read",
+                side_effect=AssertionError("Fixed permission read used callback phase"),
+            ):
                 actual = read_published_permission_grants(**values)
             self.assertEqual(actual, expected)
             self.assertEqual(self.active_storage_leases(provider), 0)
-            revoke_permission(home=self.home, storage_provider=provider,
-                              caller_plugin_id=values["caller_plugin_id"], capability_name="document.read",
-                              risk_class=self.resource_risk_class, command_origin="local.cli")
+            revoke_permission(
+                home=self.home,
+                storage_provider=provider,
+                caller_plugin_id=values["caller_plugin_id"],
+                capability_name="document.read",
+                risk_class=self.resource_risk_class,
+                command_origin="local.cli",
+            )
             self.assertEqual(read_published_permission_grants(**values), ())
             self.assertEqual(self.active_storage_leases(provider), 0)
 
@@ -128,15 +143,24 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
         with self.ready_resource():
-            runtime = self.mounted.loading_result_for_host(app_home=self.home, source_roots=self.roots)
+            runtime = self.mounted.loading_result_for_host(
+                app_home=self.home, source_roots=self.roots
+            )
             publication = runtime._publication_metadata
             provider = publication.storage_provider
             caller = self.source_id.rsplit(".", 1)[0]
-            request = RuntimeAuthorityRequest(publication.history, (publication.cursor,), (), (),
-                                             permission_request=PermissionRequest(caller, "document.read"))
-            for changed in (replace(request, include_identity=True),
-                            replace(request, permission_request=None),
-                            replace(request, runtime_cursors=(publication.cursor, publication.cursor))):
+            request = RuntimeAuthorityRequest(
+                publication.history,
+                (publication.cursor,),
+                (),
+                (),
+                permission_request=PermissionRequest(caller, "document.read"),
+            )
+            for changed in (
+                replace(request, include_identity=True),
+                replace(request, permission_request=None),
+                replace(request, runtime_cursors=(publication.cursor, publication.cursor)),
+            ):
                 with self.assertRaises(ValueError):
                     provider.permission_admission_facts(changed)
             facts = provider.permission_admission_facts(request)
@@ -149,36 +173,62 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
                 return result
 
             try:
-                with (patch.object(type(provider), "permission_admission_facts", replace_publication),
-                      self.assertRaises(PermissionGrantReadError)):
+                with (
+                    patch.object(type(provider), "permission_admission_facts", replace_publication),
+                    self.assertRaises(PermissionGrantReadError),
+                ):
                     read_published_permission_grants(
-                        self.home, storage_provider=provider, runtime_loading_result=runtime,
-                        caller_plugin_id=caller, capability_name="document.read",
+                        self.home,
+                        storage_provider=provider,
+                        runtime_loading_result=runtime,
+                        caller_plugin_id=caller,
+                        capability_name="document.read",
                     )
             finally:
                 object.__setattr__(runtime, "_publication_metadata", publication)
-            values = dict(home=self.home, provider=provider, runtime=runtime,
-                          caller_plugin_id=caller, capability_name="document.read")
-            changes, = facts.runtime_changes
+            values = dict(
+                home=self.home,
+                provider=provider,
+                runtime=runtime,
+                caller_plugin_id=caller,
+                capability_name="document.read",
+            )
+            (changes,) = facts.runtime_changes
             for changed in (
-                object(), replace(changes, reason="unavailable"),
-                replace(changes, invalidate_all=True), replace(changes, changed_keys=set()),
+                object(),
+                replace(changes, reason="unavailable"),
+                replace(changes, invalidate_all=True),
+                replace(changes, changed_keys=set()),
                 replace(changes, cursor=replace(changes.cursor, history_id="foreign")),
-                replace(changes, cursor=replace(changes.cursor, sequence=publication.cursor.sequence - 1)),
+                replace(
+                    changes,
+                    cursor=replace(changes.cursor, sequence=publication.cursor.sequence - 1),
+                ),
                 replace(changes, cursor=replace(publication.cursor, event_id="foreign")),
             ):
-                with (self.assertRaises(PermissionGrantReadError),
-                      PermissionAdmissionObservation.for_runtime_authority(
-                          facts=replace(facts, runtime_changes=(changed,)), **values)):
+                with (
+                    self.assertRaises(PermissionGrantReadError),
+                    PermissionAdmissionObservation.for_runtime_authority(
+                        facts=replace(facts, runtime_changes=(changed,)), **values
+                    ),
+                ):
                     self.fail("Malformed permission publication evidence was released.")
-            with PermissionAdmissionObservation.for_runtime_authority(facts=facts, **values) as observed:
+            with PermissionAdmissionObservation.for_runtime_authority(
+                facts=facts, **values
+            ) as observed:
                 self.assertEqual(observed.require_grants(**values), facts.permissions)
-                for changed in (dict(provider=object()), dict(runtime=replace(runtime)),
-                                dict(caller_plugin_id="fixture.foreign"), dict(capability_name="fixture.foreign")):
+                for changed in (
+                    dict(provider=object()),
+                    dict(runtime=replace(runtime)),
+                    dict(caller_plugin_id="fixture.foreign"),
+                    dict(capability_name="fixture.foreign"),
+                ):
                     with self.assertRaises(PermissionGrantReadError):
                         observed.require_grants(**(values | changed))
-                with (ThreadPoolExecutor(max_workers=1) as executor,
-                      self.assertRaises(PermissionGrantReadError)):
+                with (
+                    ThreadPoolExecutor(max_workers=1) as executor,
+                    self.assertRaises(PermissionGrantReadError),
+                ):
                     executor.submit(observed.require_grants, **values).result(timeout=1)
             with self.assertRaises(PermissionGrantReadError):
                 observed.require_grants(**values)
@@ -191,8 +241,10 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
                     yield owner
                 session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
 
-            with (patch.object(fact_readers, "closed_read_phase", unconfirmed),
-                  self.assertRaises(TransactionScopeError)):
+            with (
+                patch.object(fact_readers, "closed_read_phase", unconfirmed),
+                self.assertRaises(TransactionScopeError),
+            ):
                 provider.permission_admission_facts(request)
             self.assertEqual(self.active_storage_leases(provider), 0)
 
@@ -271,7 +323,12 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
         self.assertTrue(all(active == 0 for _, active in effects), effects)
 
     def invoke_resource(
-        self, vault, *, text="Authorized document", document_id="doc-1", replay=False,
+        self,
+        vault,
+        *,
+        text="Authorized document",
+        document_id="doc-1",
+        replay=False,
         pre_handler_check=None,
     ):
         expected = {"schema_version": 1, "text": text, "private_trace": ""}
@@ -305,7 +362,8 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
                 )
 
                 invoked = _invoke_untyped_prepared_capability_provider(
-                    prepared, pre_handler_check=pre_handler_check,
+                    prepared,
+                    pre_handler_check=pre_handler_check,
                 )
             if replay:
                 from branespace.app.services.governance.capabilities.invocations import oauth
@@ -391,9 +449,11 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
             owner.deadline_ns = 0
             return reserve(owner)
 
-        with (self.ready_resource(expires_in=110) as (_, vault),
-              patch.object(oauth._DirectInvocation, "reserve", expired),
-              patch.object(refresh, "refresh_oauth_authorization") as maintenance):
+        with (
+            self.ready_resource(expires_in=110) as (_, vault),
+            patch.object(oauth._DirectInvocation, "reserve", expired),
+            patch.object(refresh, "refresh_oauth_authorization") as maintenance,
+        ):
             invoked, socket, _ = self.invoke_resource(vault)
             self.assertEqual(maintenance.call_count, 0)
             self.assertNotEqual(invoked.invocation_state, "succeeded")
@@ -409,16 +469,20 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
         def revoke():
             if not called:
                 result = revoke_permission(
-                    home=self.home, storage_provider=self.provider,
+                    home=self.home,
+                    storage_provider=self.provider,
                     caller_plugin_id=self.source_id.rsplit(".", 1)[0],
-                    capability_name="document.read", risk_class=self.resource_risk_class,
+                    capability_name="document.read",
+                    risk_class=self.resource_risk_class,
                     command_origin="local.cli",
                 )
                 called.append(result.status)
 
-        with (self.ready_resource(expires_in=110) as (_, vault),
-              patch.object(oauth_commands, "execute_direct_command") as fixed,
-              patch.object(refresh, "refresh_oauth_authorization") as maintenance):
+        with (
+            self.ready_resource(expires_in=110) as (_, vault),
+            patch.object(oauth_commands, "execute_direct_command") as fixed,
+            patch.object(refresh, "refresh_oauth_authorization") as maintenance,
+        ):
             invoked, socket, _ = self.invoke_resource(vault, pre_handler_check=revoke)
             self.assertEqual(fixed.call_count, 0)
             self.assertEqual(maintenance.call_count, 0)
@@ -439,26 +503,35 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
 
         def revoke_before_entry(prepared):
             revoke_permission(
-                home=self.home, storage_provider=self.provider,
+                home=self.home,
+                storage_provider=self.provider,
                 caller_plugin_id=self.source_id.rsplit(".", 1)[0],
-                capability_name="document.read", risk_class=self.resource_risk_class,
+                capability_name="document.read",
+                risk_class=self.resource_risk_class,
                 command_origin="local.cli",
             )
-            expected = results.result_from_preparation(preparation=queries.revalidate_prepared_invocation(
-                prepared=prepared, request_envelope=prepared.request_envelope,
-            ))
+            expected = results.result_from_preparation(
+                preparation=queries.revalidate_prepared_invocation(
+                    prepared=prepared,
+                    request_envelope=prepared.request_envelope,
+                )
+            )
             with patch.object(oauth, "_DirectInvocation", wraps=oauth._DirectInvocation) as entered:
                 result = invoke(prepared)
             self.assertEqual(entered.call_count, 1)
             self.assertEqual(result.invocation_state, expected.invocation_state)
             self.assertEqual(result.invocation_reason, expected.invocation_reason)
-            prepared._oauth_admission.require_available(prepared.request_envelope, prepared.runtime_loading_result)
+            prepared._oauth_admission.require_available(
+                prepared.request_envelope, prepared.runtime_loading_result
+            )
             denied.append(True)
             return result
 
-        with (self.ready_resource(expires_in=110) as (_, vault),
-              patch(__name__ + ".invoke_prepared_capability_provider", revoke_before_entry),
-              patch.object(refresh, "refresh_oauth_authorization") as maintenance):
+        with (
+            self.ready_resource(expires_in=110) as (_, vault),
+            patch(__name__ + ".invoke_prepared_capability_provider", revoke_before_entry),
+            patch.object(refresh, "refresh_oauth_authorization") as maintenance,
+        ):
             invoked, socket, _ = self.invoke_resource(vault)
             self.assertEqual(denied, [True])
             self.assertEqual(maintenance.call_count, 0)
@@ -477,11 +550,13 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
             prepared._oauth_admission.consume(prepared.request_envelope, runtime)
             return owner
 
-        with (self.ready_resource() as (_, vault),
-              patch.object(oauth, "_DirectInvocation", side_effect=lose_after_read),
-              patch.object(owner_type, "reserve") as reserve,
-              patch.object(owner_type, "inspect") as inspect,
-              patch.object(owner_type, "settle") as settle):
+        with (
+            self.ready_resource() as (_, vault),
+            patch.object(oauth, "_DirectInvocation", side_effect=lose_after_read),
+            patch.object(owner_type, "reserve") as reserve,
+            patch.object(owner_type, "inspect") as inspect,
+            patch.object(owner_type, "settle") as settle,
+        ):
             invoked, socket, _ = self.invoke_resource(vault)
             self.assertEqual(invoked.invocation_state, "unavailable")
             self.assertEqual((reserve.call_count, inspect.call_count, settle.call_count), (0, 0, 0))
@@ -491,11 +566,15 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
     def test_disabled_provider_entry_preserves_original_denial(self):
         from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 
-        self._assert_entry_parent_denial(lambda prepared: disable_plugin(
-            home=self.home, plugin_source_roots=self.roots,
-            plugin_id=prepared.request_envelope.selected_provider_plugin_id,
-            command_origin="local.cli", storage_provider=self.provider,
-        ))
+        self._assert_entry_parent_denial(
+            lambda prepared: disable_plugin(
+                home=self.home,
+                plugin_source_roots=self.roots,
+                plugin_id=prepared.request_envelope.selected_provider_plugin_id,
+                command_origin="local.cli",
+                storage_provider=self.provider,
+            )
+        )
 
     def test_unavailable_history_entry_preserves_original_denial(self):
         from dataclasses import replace
@@ -505,10 +584,16 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
             runtime = prepared.runtime_loading_result
             publication = runtime._publication_metadata
             history_id = str(uuid4())
-            history = replace(publication.history, history_id=history_id,
-                              identity=replace(publication.history.identity, history_id=history_id))
-            changed = replace(publication, history=history,
-                              cursor=replace(publication.cursor, history_id=history_id))
+            history = replace(
+                publication.history,
+                history_id=history_id,
+                identity=replace(publication.history.identity, history_id=history_id),
+            )
+            changed = replace(
+                publication,
+                history=history,
+                cursor=replace(publication.cursor, history_id=history_id),
+            )
             object.__setattr__(runtime, "_publication_metadata", changed)
 
         self._assert_entry_parent_denial(change_history)
@@ -523,14 +608,20 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
 
         def inspect_admission(prepared):
             result = invoke(prepared)
-            prepared._oauth_admission.require_available(prepared.request_envelope, prepared.runtime_loading_result)
+            prepared._oauth_admission.require_available(
+                prepared.request_envelope, prepared.runtime_loading_result
+            )
             unavailable.append(True)
             return result
 
-        with (self.ready_resource() as (_, vault),
-              patch(__name__ + ".invoke_prepared_capability_provider", inspect_admission),
-              patch.object(ResourcePhaseReader, "acquire", side_effect=RuntimeError("injected read failure")) as read,
-              patch.object(refresh, "refresh_oauth_authorization") as maintenance):
+        with (
+            self.ready_resource() as (_, vault),
+            patch(__name__ + ".invoke_prepared_capability_provider", inspect_admission),
+            patch.object(
+                ResourcePhaseReader, "acquire", side_effect=RuntimeError("injected read failure")
+            ) as read,
+            patch.object(refresh, "refresh_oauth_authorization") as maintenance,
+        ):
             invoked, socket, _ = self.invoke_resource(vault)
             self.assertEqual((read.call_count, maintenance.call_count), (1, 0))
             self.assertEqual(unavailable, [True])
@@ -546,20 +637,27 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
         def changed_before_entry(prepared):
             change(prepared)
             preparation = queries.revalidate_prepared_invocation(
-                prepared=prepared, request_envelope=prepared.request_envelope,
+                prepared=prepared,
+                request_envelope=prepared.request_envelope,
             )
             self.assertIsNotNone(preparation)
             expected = results.result_from_preparation(preparation=preparation)
             result = invoke(prepared)
-            self.assertEqual((result.invocation_state, result.invocation_reason),
-                             (expected.invocation_state, expected.invocation_reason))
-            prepared._oauth_admission.require_available(prepared.request_envelope, prepared.runtime_loading_result)
+            self.assertEqual(
+                (result.invocation_state, result.invocation_reason),
+                (expected.invocation_state, expected.invocation_reason),
+            )
+            prepared._oauth_admission.require_available(
+                prepared.request_envelope, prepared.runtime_loading_result
+            )
             denied.append(True)
             return result
 
-        with (self.ready_resource() as (_, vault),
-              patch(__name__ + ".invoke_prepared_capability_provider", changed_before_entry),
-              patch.object(refresh, "refresh_oauth_authorization") as maintenance):
+        with (
+            self.ready_resource() as (_, vault),
+            patch(__name__ + ".invoke_prepared_capability_provider", changed_before_entry),
+            patch.object(refresh, "refresh_oauth_authorization") as maintenance,
+        ):
             invoked, socket, _ = self.invoke_resource(vault)
             self.assertEqual(denied, [True])
             self.assertEqual(maintenance.call_count, 0)
@@ -576,9 +674,11 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
                 self.assertEqual(self.active_storage_leases(provider), 0)
                 secret = original(reference)
                 result = revoke_permission(
-                    home=self.home, storage_provider=provider,
+                    home=self.home,
+                    storage_provider=provider,
                     caller_plugin_id=self.source_id.rsplit(".", 1)[0],
-                    capability_name="document.read", risk_class=self.resource_risk_class,
+                    capability_name="document.read",
+                    risk_class=self.resource_risk_class,
                     command_origin="local.cli",
                 )
                 self.assertEqual(result.status, "revoked")
@@ -609,9 +709,11 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
             self.assertEqual(owner.envelope.selected_risk_class, "medium")
             self.assertEqual(self.active_storage_leases(owner.provider), 0)
             revoked = revoke_permission(
-                home=self.home, storage_provider=owner.provider,
+                home=self.home,
+                storage_provider=owner.provider,
                 caller_plugin_id=self.source_id.rsplit(".", 1)[0],
-                capability_name="document.read", risk_class=self.resource_risk_class,
+                capability_name="document.read",
+                risk_class=self.resource_risk_class,
                 command_origin="local.cli",
             )
             self.assertEqual(revoked.status, "revoked")
@@ -649,7 +751,8 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
             provider = owner.provider
             if cleanup:
                 name = (
-                    "_resource_read_phase" if hasattr(provider, "_resource_read_phase")
+                    "_resource_read_phase"
+                    if hasattr(provider, "_resource_read_phase")
                     else "phase_session"
                 )
                 native = getattr(type(provider), name)
@@ -663,7 +766,8 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
                 replacement = patch.object(type(provider), name, failed_release)
             else:
                 replacement = patch.object(
-                    LogicalResourceReadOwner, "read_current",
+                    LogicalResourceReadOwner,
+                    "read_current",
                     side_effect=OSError("synthetic independent receipt read loss"),
                 )
             try:
@@ -706,7 +810,8 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
                 self.assertIsNotNone(owner.record.dispatch)
                 with patch.object(credentials, "default_secret_vault_registry", return_value=vault):
                     pending = disconnect_oauth_authorization(
-                        home=self.home, connection_id=self.connection.connection_id,
+                        home=self.home,
+                        connection_id=self.connection.connection_id,
                         storage_provider=self.reopen(),
                     )
                 self.assertTrue(pending.disconnect_requested)
@@ -714,7 +819,10 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
                 requests.append(pending.disconnects[-1].request)
             return original(owner, operation, **values)
 
-        with self.ready_resource() as (_, vault), patch.object(oauth._DirectInvocation, "write", write):
+        with (
+            self.ready_resource() as (_, vault),
+            patch.object(oauth._DirectInvocation, "write", write),
+        ):
             invoked, socket, expected = self.invoke_resource(vault)
             self.assertEqual(len(requests), 1)
             self.assertEqual(invoked.invocation_state, "succeeded", invoked.invocation_reason)
@@ -722,7 +830,8 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
             self.assertEqual(len(socket.sent), 1)
             with patch.object(credentials, "default_secret_vault_registry", return_value=vault):
                 completed = disconnect_oauth_authorization(
-                    home=self.home, connection_id=self.connection.connection_id,
+                    home=self.home,
+                    connection_id=self.connection.connection_id,
                     storage_provider=self.reopen(),
                 )
             self.assertEqual(completed.lifecycle.state, "disconnected")

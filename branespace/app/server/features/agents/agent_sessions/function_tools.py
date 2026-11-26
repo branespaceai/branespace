@@ -115,9 +115,12 @@ class AppFunctionToolWebEndpoint:
         self._owners = OrderedDict()
         self.scheduled_owners = lambda: ()
         from .app_documents import WorkspaceDocuments
+
         self._documents = WorkspaceDocuments(self, storage_provider)
 
-    def require_surface(self, *, authority_scope, shell_origin, presenter_session_id, _storage_session=None):
+    def require_surface(
+        self, *, authority_scope, shell_origin, presenter_session_id, _storage_session=None
+    ):
         """Check real presenter authority before a route reads a command body."""
         with _errors():
             # Same-Origin GET requests may omit Origin. Mutations require it
@@ -250,7 +253,9 @@ class AppFunctionToolWebEndpoint:
                     owner = FunctionToolWebTurn(**self._configuration, **command)
                     self._owners[key] = (digest, owner)
             if _caller_shutdown is not None and type(owner) is _LIVE_TURN:
-                return _submission_projection(owner.submit(_caller_shutdown=_caller_shutdown, **surface))
+                return _submission_projection(
+                    owner.submit(_caller_shutdown=_caller_shutdown, **surface)
+                )
             return _submission_projection(owner.submit(**surface))
 
     def read_submission(self, *, session_id, idempotency_key, **surface):
@@ -346,9 +351,17 @@ class AppFunctionToolWebEndpoint:
                 job_id=job_id, presenter_session_id=tool_presenter_session_id, retired=retired
             )
 
-    def subscribe_observation(self, callback, *, observation, session_id=None,
-                              turn_id=None, job_id=None, tool_presenter_session_id=None,
-                              **surface):
+    def subscribe_observation(
+        self,
+        callback,
+        *,
+        observation,
+        session_id=None,
+        turn_id=None,
+        job_id=None,
+        tool_presenter_session_id=None,
+        **surface,
+    ):
         """Subscribe to hints only; every delivered snapshot checks authority afresh."""
         with _errors():
             surface = self.require_surface(**surface)
@@ -358,16 +371,23 @@ class AppFunctionToolWebEndpoint:
             if observation not in ("tool", "artifact"):
                 raise FunctionToolWebEndpointUnavailable()
             try:
-                presenter = (self._tool_presenter if observation == "tool"
-                             else self._artifact_presenter)(
-                    job_id, tool_presenter_session_id, surface,
+                presenter = (
+                    self._tool_presenter if observation == "tool" else self._artifact_presenter
+                )(
+                    job_id,
+                    tool_presenter_session_id,
+                    surface,
                 )
             except FunctionToolWebTurnUnavailable:
                 # A new wait may start after the live presenter retired. Only
                 # the exact parent's retained closure can admit that read.
                 owner.closed_approval_presentation(
-                    job_id=job_id, tool_presenter_session_id=tool_presenter_session_id,
-                    artifact=observation == "artifact", after_revision=0, wait_ms=0, **surface,
+                    job_id=job_id,
+                    tool_presenter_session_id=tool_presenter_session_id,
+                    artifact=observation == "artifact",
+                    after_revision=0,
+                    wait_ms=0,
+                    **surface,
                 )
                 return owner.subscribe_observation(callback)
             if presenter is None:
@@ -654,8 +674,11 @@ _HOST_SUBMIT = AppFunctionToolWebEndpoint.submit
 def submit_claimed_tool_turn(endpoint, caller_shutdown, **command):
     """Only the local hosted endpoint receives the dispatcher's shutdown signal."""
     submit = endpoint.submit
-    if (type(endpoint) is AppFunctionToolWebEndpoint and getattr(submit, "__func__", None) is _HOST_SUBMIT
-            and submit.__self__ is endpoint):
+    if (
+        type(endpoint) is AppFunctionToolWebEndpoint
+        and getattr(submit, "__func__", None) is _HOST_SUBMIT
+        and submit.__self__ is endpoint
+    ):
         return submit(_caller_shutdown=caller_shutdown, **command)
     return submit(**command)
 

@@ -14,7 +14,6 @@ def _field(name, alias=""):
     return f"JSON_VALUE({alias}payload_json, '$.{name}.stringOnly()' RETURNING CLOB)"
 
 
-
 def _event_coordinate_match(fields, *, prefix=""):
     """Candidate index only; callers retain every full typed key comparison."""
     if set(fields) == set(SCOPED_KEYS):

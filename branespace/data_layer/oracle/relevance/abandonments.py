@@ -48,8 +48,13 @@ def read_abandonment(
             from .projections import OracleRelevanceHostProjectionCoordinationStore
 
             claim, promotion = require_automatic_recovery_claim(
-                OracleRelevanceHostProjectionCoordinationStore(connection, transactions=transactions),
-                dialect="oracle", record=record, claim_id=claim_id, include_promotion=True,
+                OracleRelevanceHostProjectionCoordinationStore(
+                    connection, transactions=transactions
+                ),
+                dialect="oracle",
+                record=record,
+                claim_id=claim_id,
+                include_promotion=True,
             )
         return abandonment_from_rows(row, event, record, claim, promotion)
 
@@ -128,15 +133,20 @@ def append_abandonment(
 
         require_automatic_recovery_claim(
             OracleRelevanceHostProjectionCoordinationStore(connection, transactions=transactions),
-            dialect="oracle", record=record, claim_id=automatic_recovery_claim_id,
+            dialect="oracle",
+            record=record,
+            claim_id=automatic_recovery_claim_id,
         )
     previous = read_abandonment(connection, record, transactions=transactions)
     if previous is not None:
         return previous
     event = OracleEventStore(connection, transactions).append(
         event_type=ABANDONED,
-        actor_id=("kernel.operational.operator" if automatic_recovery_claim_id is None
-                  else "kernel.relevance.projection_maintenance.automatic"),
+        actor_id=(
+            "kernel.operational.operator"
+            if automatic_recovery_claim_id is None
+            else "kernel.relevance.projection_maintenance.automatic"
+        ),
         source=SOURCE,
         payload={
             "schema_version": 1,
@@ -151,8 +161,11 @@ def append_abandonment(
             "provider_receipt_digest": provider_receipt_digest,
             "provider_runtime_artifact_digest": provider_runtime_artifact_digest,
             "previous_effect_outcome": "outcome_unknown",
-            **({} if automatic_recovery_claim_id is None else
-               {"automatic_recovery_claim_id": automatic_recovery_claim_id}),
+            **(
+                {}
+                if automatic_recovery_claim_id is None
+                else {"automatic_recovery_claim_id": automatic_recovery_claim_id}
+            ),
         },
     )
     native_execute(

@@ -69,14 +69,22 @@ class SelectedComputerPublicationContract(SelectedWorkerFixture):
             )
 
             profile = computer.test_preparation
-            self.enterContext(patch.object(
-                profile.FunctionToolProfilePreparationTests, "harness",
-                with_context_profile(profile.FunctionToolProfilePreparationTests.harness),
-            ))
-            self.enterContext(patch.object(
-                profile.options_fixture, "_install",
-                with_context_install(profile.options_fixture._install, expand_tool_result=False),
-            ))
+            self.enterContext(
+                patch.object(
+                    profile.FunctionToolProfilePreparationTests,
+                    "harness",
+                    with_context_profile(profile.FunctionToolProfilePreparationTests.harness),
+                )
+            )
+            self.enterContext(
+                patch.object(
+                    profile.options_fixture,
+                    "_install",
+                    with_context_install(
+                        profile.options_fixture._install, expand_tool_result=False
+                    ),
+                )
+            )
             selection = (
                 "    result_handles = context.settled_result_context(\n"
                 "        role='computer_execution', operation_ordinal=1)\n"
@@ -87,12 +95,13 @@ class SelectedComputerPublicationContract(SelectedWorkerFixture):
                 source = imports + source[: source.index("    return")] + selection + body
             else:
                 source = source.replace(
-                    "    return", selection
-                    + "    base = context.seal_base_blocks(tuple(request['goal']))\n"
+                    "    return",
+                    selection + "    base = context.seal_base_blocks(tuple(request['goal']))\n"
                     "    context.invoke_bound_tool_model_inference(\n"
                     "        layout=(*context.conversation_history_handles, *base, *result_handles), "
                     "generation={}, transcript=None)\n"
-                    "    return", 1,
+                    "    return",
+                    1,
                 )
         with patch.object(computer, "WORKER", source):
             computer.SelectedComputerWorkerContract.setup_computer(self, setup)
@@ -244,10 +253,14 @@ class SelectedComputerPublicationContract(SelectedWorkerFixture):
         first, second = self.source.requests()
         self.assertEqual(first["tool_exchange"], [])
         self.assertTrue(second["tool_exchange"])
-        self.assertTrue(all(entry["tool_alias"] != "computer_execution" for entry in second["tool_exchange"]))
+        self.assertTrue(
+            all(entry["tool_alias"] != "computer_execution" for entry in second["tool_exchange"])
+        )
         self.assertEqual(first["input"][-1], second["input"][-1])
-        self.assertEqual(json.loads(second["input"][-1]["text"])["tool_exchange"][-1]["tool_alias"],
-                         "computer_execution")
+        self.assertEqual(
+            json.loads(second["input"][-1]["text"])["tool_exchange"][-1]["tool_alias"],
+            "computer_execution",
+        )
         proof = self.inspect(turn, after_sequence=2, page_limit=1)
         self.assertEqual(proof["record"]["known_attempt_count"], 1)
         self.assertEqual(
@@ -316,7 +329,9 @@ class SelectedComputerPublicationContract(SelectedWorkerFixture):
 
     def lose_acknowledgement(self, event_type):
         return computer.SelectedComputerWorkerContract.launch_with_lost_acknowledgement(
-            self, event_type, launch=self.execute,
+            self,
+            event_type,
+            launch=self.execute,
         )
 
     def test_lost_intent_acknowledgement_cannot_publish_or_dispatch(self):

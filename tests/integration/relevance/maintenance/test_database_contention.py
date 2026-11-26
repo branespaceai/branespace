@@ -165,18 +165,24 @@ class MaintenanceDatabaseContentionTests(TestCase):
 
     def test_host_read_contention_after_reservation_waits_for_exact_receipt(self):
         phases = []
+
         def busy(**values):
             phases.append(values["request"].payload["phase"])
             raise ProjectionReadAdmissionBusy("no storage session")
 
-        with (self.assertNoLogs("branespace.app.services.relevance.maintenance", level="WARNING"),
-              patch.object(self.owner, "_invoke_worker", side_effect=busy)):
+        with (
+            self.assertNoLogs("branespace.app.services.relevance.maintenance", level="WARNING"),
+            patch.object(self.owner, "_invoke_worker", side_effect=busy),
+        ):
             self._assert_waiting(self.owner.run_once())
             opened = self._record(self.record.job_id).inflight_operation
             self._assert_waiting(self.owner.run_once())
-            self.assertIsNone(commands.read_active_failure(
-                problem_key(self.record), storage_provider=sqlite_storage_provider(self.home),
-            ))
+            self.assertIsNone(
+                commands.read_active_failure(
+                    problem_key(self.record),
+                    storage_provider=sqlite_storage_provider(self.home),
+                )
+            )
         self.assertIsNotNone(opened)
         self.assertEqual(self._record(self.record.job_id).inflight_operation, opened)
         self.assertEqual(phases, ["execute", "recover_receipt"])
@@ -582,7 +588,9 @@ class MaintenanceDatabaseContentionTests(TestCase):
                     self.assertRaises(SQLiteWriteAdmissionBusy),
                     defer_unstarted_write(connection),
                 ):
-                    connection.execute("UPDATE admission_sample SET id = id RETURNING id").fetchone()
+                    connection.execute(
+                        "UPDATE admission_sample SET id = id RETURNING id"
+                    ).fetchone()
             finally:
                 reader.execute("ROLLBACK")
             self.assertEqual(connection.total_changes, before)

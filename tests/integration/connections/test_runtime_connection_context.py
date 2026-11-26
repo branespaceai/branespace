@@ -729,8 +729,12 @@ class RuntimeConnectionContextTests(unittest.TestCase):
                 "sqlite leaked OPENAI_API_KEY raw-secret-value /tmp/leaky-branespace.db"
             )
 
-        original_default_resolution = runtime_connection_queries.resolve_global_default_connection_in_session
-        runtime_connection_queries.resolve_global_default_connection_in_session = leaky_default_resolution
+        original_default_resolution = (
+            runtime_connection_queries.resolve_global_default_connection_in_session
+        )
+        runtime_connection_queries.resolve_global_default_connection_in_session = (
+            leaky_default_resolution
+        )
         try:
             with tempfile.TemporaryDirectory() as tmpdir:
                 app_home = initialized_home(tmpdir)

@@ -27,8 +27,11 @@ def conversation_candidate_query(
 ) -> str:
     """Compose closed adapter SQL fragments; values are supplied as native binds."""
     kinds = ",".join("'" + kind + "'" for kind in TURN_EVENT_TYPES)
-    history = "projected.history_id AS candidate_history_id," if history_column else (
-        "projected.history_transition_id AS candidate_history_transition_id,")
+    history = (
+        "projected.history_id AS candidate_history_id,"
+        if history_column
+        else ("projected.history_transition_id AS candidate_history_transition_id,")
+    )
     native = _Native(dialect)
     turn = turn_key.replace("payload_json", "e.payload_json")
     conversation = conversation_key.replace("payload_json", "e.payload_json")
@@ -42,17 +45,21 @@ def conversation_candidate_query(
         # A scalar equality for each real/fallback key lets Oracle seek the
         # candidate index. The full original typed identity still decides.
         locator = EXECUTION_LOOKUPS["turn_id"].replace("payload_json", "e.payload_json")
-        extra = (", lookup_keys AS (SELECT turn_id,turn_id AS lookup_key FROM candidates "
-                 "UNION SELECT turn_id,'?' FROM candidates)")
-        source = (f"lookup_keys c JOIN events e ON ({locator})=c.lookup_key AND ({match})")
+        extra = (
+            ", lookup_keys AS (SELECT turn_id,turn_id AS lookup_key FROM candidates "
+            "UNION SELECT turn_id,'?' FROM candidates)"
+        )
+        source = f"lookup_keys c JOIN events e ON ({locator})=c.lookup_key AND ({match})"
         hint = "/*+ LEADING(c e) USE_NL(e) INDEX(e events_correlation_turn_id) */ "
-    scoped_hint = "/*+ INDEX(e events_correlation_conversation_id) */ " if dialect == "oracle" else ""
+    scoped_hint = (
+        "/*+ INDEX(e events_correlation_conversation_id) */ " if dialect == "oracle" else ""
+    )
     exact_turn = "+c.turn_id" if dialect == "sqlite" else "c.turn_id"
     return f"""
         WITH candidates AS (
-            SELECT {scoped_hint}{turn} AS turn_id FROM {native.table('events')} e
+            SELECT {scoped_hint}{turn} AS turn_id FROM {native.table("events")} e
             WHERE event_type IN ({kinds}) AND ({scoped}) AND {conversation}={conversation_bind}
-            UNION SELECT turn_id FROM {native.table('conversation_agent_turns')}
+            UNION SELECT turn_id FROM {native.table("conversation_agent_turns")}
             WHERE conversation_id={conversation_bind}
         ){extra}, facts AS (
             SELECT {hint}e.*, c.turn_id AS candidate_turn_id,
@@ -63,7 +70,7 @@ def conversation_candidate_query(
             CASE WHEN projected.turn_id IS NOT NULL THEN 1 ELSE 0 END AS candidate_projected,
             projected.state AS candidate_state, {history} facts.*
         FROM candidates
-        LEFT JOIN {native.table('conversation_agent_turns')} projected ON projected.turn_id=candidates.turn_id
+        LEFT JOIN {native.table("conversation_agent_turns")} projected ON projected.turn_id=candidates.turn_id
         LEFT JOIN facts ON facts.candidate_turn_id=candidates.turn_id AND facts.first_rank<=9
             AND (projected.turn_id IS NULL OR projected.state IN
                 ('completed','failed','cancelled','outcome_unknown'))
@@ -72,7 +79,14 @@ def conversation_candidate_query(
 
 
 def conversation_inventory_parts(
-    conversation_id, *, dialect, after_sequence, before_sequence, limit, terminal, include_sequence=False,
+    conversation_id,
+    *,
+    dialect,
+    after_sequence,
+    before_sequence,
+    limit,
+    terminal,
+    include_sequence=False,
 ):
     """The original canonical/projection inventory, also composable in a closed read.
 
@@ -82,8 +96,11 @@ def conversation_inventory_parts(
     native = _Native(dialect)
     bind, table = native.bind, native.table
     turn = native.identity("turn_id").replace("e.payload_json", "payload_json")
-    match = native.match("conversation_id", value=bind("pi_conversation")).replace(
-        "e.payload_json", "payload_json").replace("e.correlation_", "correlation_")
+    match = (
+        native.match("conversation_id", value=bind("pi_conversation"))
+        .replace("e.payload_json", "payload_json")
+        .replace("e.correlation_", "correlation_")
+    )
     parameters = {"pi_conversation": conversation_id}
     parameters.update({f"pi_kind{i}": value for i, value in enumerate(TURN_EVENT_TYPES)})
     kinds = ",".join(bind(f"pi_kind{i}") for i in range(len(TURN_EVENT_TYPES)))
@@ -91,7 +108,8 @@ def conversation_inventory_parts(
         " AND EXISTS (SELECT 1 FROM pi_facts z WHERE z.turn_id=a.turn_id "
         "AND z.fact_rank=1 AND z.event_type IN ('kernel.conversation.turn.completed',"
         "'kernel.conversation.turn.failed','kernel.conversation.turn.cancelled'))"
-        if terminal else ""
+        if terminal
+        else ""
     )
     # SQLite/PostgreSQL previously joined accepted facts to the same inventory;
     # that join excludes NULL identities. Native typed readers preserve NULL
@@ -106,8 +124,9 @@ def conversation_inventory_parts(
         f"(PARTITION BY {turn} ORDER BY sequence DESC) AS fact_rank FROM {table('events')} "
         f"WHERE event_type IN ({kinds}) AND ({match}))",
         "pi_candidates AS (SELECT a.turn_id,a.sequence AS accepted_sequence FROM pi_facts a "
-        "WHERE a.event_type='kernel.conversation.turn.accepted'" + latest +
-        " UNION SELECT turn_id,COALESCE((SELECT MIN(sequence) FROM pi_facts "
+        "WHERE a.event_type='kernel.conversation.turn.accepted'"
+        + latest
+        + " UNION SELECT turn_id,COALESCE((SELECT MIN(sequence) FROM pi_facts "
         "WHERE pi_facts.turn_id=t.turn_id AND event_type='kernel.conversation.turn.accepted'),"
         f"accepted_event_sequence) FROM {table('conversation_agent_turns')} t "
         f"WHERE conversation_id={bind('pi_conversation')}" + projected + ")",
@@ -128,9 +147,11 @@ def conversation_inventory_parts(
     columns = "turn_id,accepted_sequence" if include_sequence else "turn_id"
     query = "SELECT " + columns + " FROM pi_inventory WHERE " + where + " ORDER BY " + order
     query += (
-        " OFFSET 0 ROWS FETCH NEXT " + bind("pi_limit") + " ROWS ONLY" if dialect == "sqlserver" else
-        " FETCH FIRST " + bind("pi_limit") + " ROWS ONLY" if dialect == "oracle" else
-        " LIMIT " + bind("pi_limit")
+        " OFFSET 0 ROWS FETCH NEXT " + bind("pi_limit") + " ROWS ONLY"
+        if dialect == "sqlserver"
+        else " FETCH FIRST " + bind("pi_limit") + " ROWS ONLY"
+        if dialect == "oracle"
+        else " LIMIT " + bind("pi_limit")
     )
     return ctes, query, parameters
 
@@ -142,12 +163,14 @@ def conversation_inventory_query(conversation_id, **selectors):
 
 def worker_frontier_query(native):
     kinds = ",".join("'" + kind + "'" for kind in TURN_EVENT_TYPES)
-    return (f"SELECT h.sequence,e.id,w.turn_projection_revision,CASE WHEN EXISTS (SELECT 1 FROM "
-            f"{native.table('conversation_agent_turns')} WHERE state IN ('queued','running','cancellation_requested')) "
-            f"THEN 1 ELSE 0 END AS has_active FROM {native.table('worker_wake_state')} w "
-            f"LEFT JOIN (SELECT MAX(sequence) AS sequence FROM {native.table('event_type_heads')} "
-            f"WHERE event_type IN ({kinds})) h ON 1=1 "
-            f"LEFT JOIN {native.table('events')} e ON e.sequence=h.sequence WHERE w.singleton=1")
+    return (
+        f"SELECT h.sequence,e.id,w.turn_projection_revision,CASE WHEN EXISTS (SELECT 1 FROM "
+        f"{native.table('conversation_agent_turns')} WHERE state IN ('queued','running','cancellation_requested')) "
+        f"THEN 1 ELSE 0 END AS has_active FROM {native.table('worker_wake_state')} w "
+        f"LEFT JOIN (SELECT MAX(sequence) AS sequence FROM {native.table('event_type_heads')} "
+        f"WHERE event_type IN ({kinds})) h ON 1=1 "
+        f"LEFT JOIN {native.table('events')} e ON e.sequence=h.sequence WHERE w.singleton=1"
+    )
 
 
 def observed_worker_frontier(personal, read):
@@ -156,14 +179,22 @@ def observed_worker_frontier(personal, read):
     from branespace.data_layer.transactions.phase import StorageObservationPhase
 
     phase = getattr(personal._transactions, "_storage_phase", None)
-    if (type(phase) is not StorageObservationPhase or phase.session.personal_turns is not personal
-            or phase.scope is not None and not fixed_writer_reads_excluded(phase.session)):
+    if (
+        type(phase) is not StorageObservationPhase
+        or phase.session.personal_turns is not personal
+        or phase.scope is not None
+        and not fixed_writer_reads_excluded(phase.session)
+    ):
         return read()
     from .worker_visit import admitted_worker_rows
 
     observed = admitted_worker_rows(personal)
-    return read_observed_record(personal, participant="personal_turns", key=("worker_frontier",),
-                                read=read if observed is None else lambda: (dict(observed[0]),))
+    return read_observed_record(
+        personal,
+        participant="personal_turns",
+        key=("worker_frontier",),
+        read=read if observed is None else lambda: (dict(observed[0]),),
+    )
 
 
 def active_candidate_ids(store, conversation_id, history, read):
@@ -173,12 +204,21 @@ def active_candidate_ids(store, conversation_id, history, read):
     from branespace.data_layer.transactions.phase import StorageObservationPhase
 
     phase = getattr(store._transactions, "_storage_phase", None)
-    if (type(phase) is not StorageObservationPhase or phase.session.turns is not store
-            or phase.session._connection is not store._connection or phase.observation.history != history
-            or phase.scope is not None and not fixed_writer_reads_excluded(phase.session)):
+    if (
+        type(phase) is not StorageObservationPhase
+        or phase.session.turns is not store
+        or phase.session._connection is not store._connection
+        or phase.observation.history != history
+        or phase.scope is not None
+        and not fixed_writer_reads_excluded(phase.session)
+    ):
         return read(conversation_id)
-    return read_observed_record(store, participant="turns", key=("active_candidates", conversation_id, history.history_id),
-                                read=lambda: read(conversation_id))
+    return read_observed_record(
+        store,
+        participant="turns",
+        key=("active_candidates", conversation_id, history.history_id),
+        read=lambda: read(conversation_id),
+    )
 
 
 def worker_frontier(personal, current, scope, *, dialect):
@@ -191,28 +231,50 @@ def worker_frontier(personal, current, scope, *, dialect):
     from branespace.data_layer.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
 
     proof = personal._no_work_proof
-    if (proof is None or not proof.eligible(scope)
-            or type(personal._read_adapter) is not PersonalTurnReadAdapter
-            or any(name in vars(personal) for name in (
-                "_active_candidates", "_candidate_records", "_idle_selection", "_facts",
+    if (
+        proof is None
+        or not proof.eligible(scope)
+        or type(personal._read_adapter) is not PersonalTurnReadAdapter
+        or any(
+            name in vars(personal)
+            for name in (
+                "_active_candidates",
+                "_candidate_records",
+                "_idle_selection",
+                "_facts",
                 "_require_terminal_closure",
-            ))):
+            )
+        )
+    ):
         return None, None, False
     native = _Native(dialect)
-    records = observed_worker_frontier(personal, lambda: _read(personal._connection,
-        worker_frontier_query(native), {}, dialect=dialect, bound=1))
+    records = observed_worker_frontier(
+        personal,
+        lambda: _read(
+            personal._connection, worker_frontier_query(native), {}, dialect=dialect, bound=1
+        ),
+    )
     if len(records) != 1:
         raise AgentSessionTurnValidationError("Worker change evidence is unavailable.")
     row = records[0]
     sequence, revision = row["sequence"] or 0, row["turn_projection_revision"]
-    if (type(sequence) is not int or type(revision) is not int or sequence < 0 or revision < 0
-            or (sequence == 0) != (row["id"] is None)):
+    if (
+        type(sequence) is not int
+        or type(revision) is not int
+        or sequence < 0
+        or revision < 0
+        or (sequence == 0) != (row["id"] is None)
+    ):
         raise AgentSessionTurnValidationError("Worker change evidence is invalid.")
     observed = (storage_payload_digest(current.to_payload()), sequence, row["id"], revision)
     prior = proof.frontier()
     if prior is not None and prior[0] == observed[0]:
-        if (sequence < prior[1] or revision < prior[3]
-                or sequence == prior[1] and observed[2] != prior[2]):
+        if (
+            sequence < prior[1]
+            or revision < prior[3]
+            or sequence == prior[1]
+            and observed[2] != prior[2]
+        ):
             proof.fail()
             raise AgentSessionTurnValidationError("Worker change evidence regressed.")
     else:
@@ -236,16 +298,33 @@ def worker_page(native, prior, cursor, limit):
     )
     if dialect in {"sqlite", "mysql", "sqlserver"}:
         indexes = ("turn_projection_change_revision", "turn_worker_state_lookup")
-        branches = (branches[0], *tuple(branch.replace(" WHERE ", (
-            f" INDEXED BY {index} WHERE " if dialect == "sqlite" else
-            f" FORCE INDEX ({index}) WHERE " if dialect == "mysql" else
-            f" WITH (INDEX({index})) WHERE "
-        ), 1) for branch, index in zip(branches[1:], indexes, strict=True)))
+        branches = (
+            branches[0],
+            *tuple(
+                branch.replace(
+                    " WHERE ",
+                    (
+                        f" INDEXED BY {index} WHERE "
+                        if dialect == "sqlite"
+                        else f" FORCE INDEX ({index}) WHERE "
+                        if dialect == "mysql"
+                        else f" WITH (INDEX({index})) WHERE "
+                    ),
+                    1,
+                )
+                for branch, index in zip(branches[1:], indexes, strict=True)
+            ),
+        )
     parameters = {"wc_sequence": prior[1], "wc_revision": prior[3]}
     if cursor is not None:
         parameters["wc_cursor"] = cursor
-    end = (f" OFFSET 0 ROWS FETCH NEXT {limit} ROWS ONLY" if dialect == "sqlserver" else
-           f" FETCH FIRST {limit} ROWS ONLY" if dialect == "oracle" else f" LIMIT {limit}")
+    end = (
+        f" OFFSET 0 ROWS FETCH NEXT {limit} ROWS ONLY"
+        if dialect == "sqlserver"
+        else f" FETCH FIRST {limit} ROWS ONLY"
+        if dialect == "oracle"
+        else f" LIMIT {limit}"
+    )
     pages = []
     for index, branch in enumerate(branches):
         column = turn_key if index == 0 else "turn_id"
@@ -270,14 +349,21 @@ def worker_page(native, prior, cursor, limit):
         "ROW_NUMBER() OVER(PARTITION BY q.turn_id ORDER BY e.sequence) AS first_rank "
         f"FROM wc_requested q {join} {table('events')} e ON ({match}) WHERE e.event_type IN ({kinds}))",
     )
-    history = ("p.history_transition_id AS candidate_history_transition_id" if dialect == "sqlite"
-               else "p.history_id AS candidate_history_id")
-    query = ("SELECT q.turn_id AS selected_turn_id,CASE WHEN p.turn_id IS NULL THEN 0 ELSE 1 END AS candidate_projected,"
-             "p.state AS candidate_state," + history + ",f.sequence,f.id,f.event_type,f.actor_id,f.source,"
-             "f.payload_json,f.created_at FROM wc_requested q "
-             f"LEFT JOIN {table('conversation_agent_turns')} p ON p.turn_id=q.turn_id "
-             "LEFT JOIN wc_facts f ON f.candidate_turn_id=q.turn_id AND f.first_rank<=9 "
-             "AND (p.turn_id IS NULL OR p.state IN ('completed','failed','cancelled','outcome_unknown'))")
+    history = (
+        "p.history_transition_id AS candidate_history_transition_id"
+        if dialect == "sqlite"
+        else "p.history_id AS candidate_history_id"
+    )
+    query = (
+        "SELECT q.turn_id AS selected_turn_id,CASE WHEN p.turn_id IS NULL THEN 0 ELSE 1 END AS candidate_projected,"
+        "p.state AS candidate_state,"
+        + history
+        + ",f.sequence,f.id,f.event_type,f.actor_id,f.source,"
+        "f.payload_json,f.created_at FROM wc_requested q "
+        f"LEFT JOIN {table('conversation_agent_turns')} p ON p.turn_id=q.turn_id "
+        "LEFT JOIN wc_facts f ON f.candidate_turn_id=q.turn_id AND f.first_rank<=9 "
+        "AND (p.turn_id IS NULL OR p.state IN ('completed','failed','cancelled','outcome_unknown'))"
+    )
     return ctes, query, parameters
 
 
@@ -291,15 +377,26 @@ def changed_worker_candidates(personal, principal, current, prior, *, dialect):
     cursor = None
     observed = admitted_worker_rows(personal)
     while True:
-        if cursor is None and observed is not None and observed[1] == prior and observed[2] is not None:
+        if (
+            cursor is None
+            and observed is not None
+            and observed[1] == prior
+            and observed[2] is not None
+        ):
             rows, limit = observed[2], 4
         else:
             limit = 100
             parts, records, parameters = worker_page(native, prior, cursor, limit)
             query = "WITH " + ",".join(parts) + " " + records + " ORDER BY q.turn_id,f.sequence"
             rows = _read(personal._connection, query, parameters, dialect=dialect, bound=9 * limit)
-        identities = tuple(dict.fromkeys(validate_uuid("turn_id", row["selected_turn_id"]) for row in rows))
-        if len(identities) > limit or cursor is not None and any(identity <= cursor for identity in identities):
+        identities = tuple(
+            dict.fromkeys(validate_uuid("turn_id", row["selected_turn_id"]) for row in rows)
+        )
+        if (
+            len(identities) > limit
+            or cursor is not None
+            and any(identity <= cursor for identity in identities)
+        ):
             raise AgentSessionTurnValidationError("Worker change cursor did not advance.")
         yield from personal._candidate_records(iter(rows), principal, current)
         if len(identities) < limit:
@@ -307,7 +404,9 @@ def changed_worker_candidates(personal, principal, current, prior, *, dialect):
         cursor = identities[-1]
 
 
-def active_conversation_candidates(personal, principal, current, scope, conversation_id, *, dialect):
+def active_conversation_candidates(
+    personal, principal, current, scope, conversation_id, *, dialect
+):
     """Reuse only a settled canonical closure prefix, then read every change.
 
     The prefix contains no messages or permission decisions. Changed projections
@@ -324,26 +423,43 @@ def active_conversation_candidates(personal, principal, current, scope, conversa
     proof = personal._no_work_proof
     phase = getattr(personal._transactions, "_storage_phase", None)
     local_key = None
-    if (observed is not None and type(phase) is StorageObservationPhase
-            and phase.session.personal_turns is personal
-            and (scope is None or fixed_writer_reads_excluded(phase.session))
-            and personal._read_adapter._current_readers(personal, current)):
+    if (
+        observed is not None
+        and type(phase) is StorageObservationPhase
+        and phase.session.personal_turns is personal
+        and (scope is None or fixed_writer_reads_excluded(phase.session))
+        and personal._read_adapter._current_readers(personal, current)
+    ):
         local_key = (conversation_id, principal.principal_id, principal.private_space_id, observed)
         if proof.conversation_is_empty(local_key):
             return ()
     # A complete conversation scan certifies only this conversation. In a
     # pristine serialized writer its input was already committed before entry.
     # A later caller compares both fresh heads after checking current ownership.
-    pristine = (local_key is not None and scope is not None and dialect == "sqlite"
-                and personal._transactions.pristine_writer(scope))
+    pristine = (
+        local_key is not None
+        and scope is not None
+        and dialect == "sqlite"
+        and personal._transactions.pristine_writer(scope)
+    )
     if prior is not None:
-        result = tuple(changed_worker_candidates(personal, principal, current, prior, dialect=dialect))
+        result = tuple(
+            changed_worker_candidates(personal, principal, current, prior, dialect=dialect)
+        )
     else:
-        with personal._active_candidates(principal, current, conversation_id=conversation_id) as records:
+        with personal._active_candidates(
+            principal, current, conversation_id=conversation_id
+        ) as records:
             result = tuple(records)
-    if local_key is not None and (scope is None or pristine and personal._transactions.pristine_writer(scope)) and not any(
-        row is not None and row.conversation_id == conversation_id and row.state in {"queued", "running", "cancellation_requested"}
-        for row in result
+    if (
+        local_key is not None
+        and (scope is None or pristine and personal._transactions.pristine_writer(scope))
+        and not any(
+            row is not None
+            and row.conversation_id == conversation_id
+            and row.state in {"queued", "running", "cancellation_requested"}
+            for row in result
+        )
     ):
         proof.stage_empty_conversation(local_key, pristine_scope=scope)
     return result

@@ -215,7 +215,9 @@ class NativeCurrentContract(ProjectionWriterConfirmationContract):
             )
 
 
-class SQLiteCurrentOperationTests(NativeCurrentContract, fixture.SQLiteVectorFixture, unittest.TestCase):
+class SQLiteCurrentOperationTests(
+    NativeCurrentContract, fixture.SQLiteVectorFixture, unittest.TestCase
+):
     def test_independent_confirmation_detects_committed_grant_revocation(self):
         assert_sqlite_independent_confirmation_after_snapshot_cleanup(self)
 
@@ -671,18 +673,28 @@ class OracleFrozenWorkTests(oracle_selected_fixture.OracleRestoreFixture):
                 with self.provider.session() as session:
                     try:
                         with session.transaction() as scope:
-                            selected = metadata(1, source_plugin_id="fixture.writer.probe.r" + uuid4().hex)
-                            job = session.runtime.create_job(
-                                job_type=RELEVANCE_HOST_PROJECTION_JOB_TYPE, payload=selected.payload
+                            selected = metadata(
+                                1, source_plugin_id="fixture.writer.probe.r" + uuid4().hex
                             )
-                            sid = int(row(session._connection,
-                                "SELECT SYS_CONTEXT('USERENV','SID') AS sid FROM dual")["sid"])
+                            job = session.runtime.create_job(
+                                job_type=RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+                                payload=selected.payload,
+                            )
+                            sid = int(
+                                row(
+                                    session._connection,
+                                    "SELECT SYS_CONTEXT('USERENV','SID') AS sid FROM dual",
+                                )["sid"]
+                            )
                             before = logical_reads(sid)
                             session.relevance_projections.create(
                                 scope=scope,
                                 authorization=RelevanceHostProjectionJobAuthorization.from_metadata(
-                                    job_id=job.id, metadata=selected,
-                                ), target_corpus_revision=2, now=NOW,
+                                    job_id=job.id,
+                                    metadata=selected,
+                                ),
+                                target_corpus_revision=2,
+                                now=NOW,
                             )
                             used = logical_reads(sid) - before
                             raise RollbackProbe
@@ -707,8 +719,12 @@ class OracleFrozenWorkTests(oracle_selected_fixture.OracleRestoreFixture):
                 # Compare total boundary work against the original fixed limit.
                 result = [measured[0], sum(measured[1:4]), sum(measured[4:7])]
                 with self.provider.session(readonly=True) as session, session.read_snapshot():
-                    sid = int(row(session._connection,
-                        "SELECT SYS_CONTEXT('USERENV','SID') AS sid FROM dual")["sid"])
+                    sid = int(
+                        row(
+                            session._connection,
+                            "SELECT SYS_CONTEXT('USERENV','SID') AS sid FROM dual",
+                        )["sid"]
+                    )
                     for method in ("get_build_for_route", "get_latest_for_route"):
                         before = logical_reads(sid)
                         actual = getattr(session.relevance_projections, method)(
@@ -781,11 +797,13 @@ class OracleFrozenWorkTests(oracle_selected_fixture.OracleRestoreFixture):
         self.assertIs(natives[0], natives[1])
         for long_value in ("x" * 4001, "é" * 20001):
             with self.provider.session(readonly=True) as session, session.read_snapshot():
-                self.assertIsNone(session.relevance_projections.get_latest_for_source(
-                    source_plugin_id=self.record.authorization.payload["source_plugin_id"],
-                    source_authority_id=long_value,
-                    source_corpus_id=self.record.authorization.payload["source_corpus_id"],
-                ))
+                self.assertIsNone(
+                    session.relevance_projections.get_latest_for_source(
+                        source_plugin_id=self.record.authorization.payload["source_plugin_id"],
+                        source_authority_id=long_value,
+                        source_corpus_id=self.record.authorization.payload["source_corpus_id"],
+                    )
+                )
                 first = row(
                     session._connection,
                     query,

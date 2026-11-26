@@ -144,7 +144,10 @@ def _resolve_memory_retention_dependency_from_settings(
         )
 
         require_current = _PublishedModelCurrentness(
-            publication, runtime_snapshot, resolve_home(home), source_roots,
+            publication,
+            runtime_snapshot,
+            resolve_home(home),
+            source_roots,
         )
 
         accepted = _accepted_retention_contracts(runtime_snapshot, memory_activation, source_roots)
@@ -161,7 +164,8 @@ def _resolve_memory_retention_dependency_from_settings(
             raise _unavailable()
         discovery, candidates = (
             publication._connection_inputs(model_authority.connection_type_id)
-            if publication is not None else (None, None)
+            if publication is not None
+            else (None, None)
         )
         option_inspection = inspect_model_provider_option(
             home=home,
@@ -202,8 +206,12 @@ def _resolve_memory_retention_dependency_from_settings(
             # Provider callbacks above keep their fresh guards. Constructing
             # the returned dependency is only host preparation metadata.
             with host_observations.host_runtime((publication,)) as observed:
-                observed.require_current(publication, runtime_snapshot=runtime_snapshot,
-                    home=resolve_home(home), plugin_source_roots=source_roots)
+                observed.require_current(
+                    publication,
+                    runtime_snapshot=runtime_snapshot,
+                    home=resolve_home(home),
+                    plugin_source_roots=source_roots,
+                )
         return MemoryRetentionInferenceDependency(
             caller_activation=memory_activation,
             provider=model_provider,
@@ -234,29 +242,56 @@ def _memory_model_selector(
         with host_observations.stage(host_only=True) as stage:
             stage.runtime_namespace(published)
             return _memory_model_selector_in_storage(
-                home=home, source_roots=source_roots, memory_activation=memory_activation,
-                capability_name=capability_name, runtime_snapshot=runtime_snapshot,
+                home=home,
+                source_roots=source_roots,
+                memory_activation=memory_activation,
+                capability_name=capability_name,
+                runtime_snapshot=runtime_snapshot,
                 session=stage.session,
             )
-    with (published.storage_provider.phase_session(readonly=True, expected_history=published.history) as owner,
-          owner.admitted_read() as (session, _)):
+    with (
+        published.storage_provider.phase_session(
+            readonly=True, expected_history=published.history
+        ) as owner,
+        owner.admitted_read() as (session, _),
+    ):
         return _memory_model_selector_in_storage(
-            home=home, source_roots=source_roots, memory_activation=memory_activation,
-            capability_name=capability_name, runtime_snapshot=runtime_snapshot, session=session,
+            home=home,
+            source_roots=source_roots,
+            memory_activation=memory_activation,
+            capability_name=capability_name,
+            runtime_snapshot=runtime_snapshot,
+            session=session,
         )
 
 
 def _memory_model_selector_in_storage(
-    *, home, source_roots, memory_activation, capability_name, runtime_snapshot, session,
+    *,
+    home,
+    source_roots,
+    memory_activation,
+    capability_name,
+    runtime_snapshot,
+    session,
 ):
     return _memory_model_selection_in_storage(
-        home=home, source_roots=source_roots, memory_activation=memory_activation,
-        capability_name=capability_name, runtime_snapshot=runtime_snapshot, session=session,
+        home=home,
+        source_roots=source_roots,
+        memory_activation=memory_activation,
+        capability_name=capability_name,
+        runtime_snapshot=runtime_snapshot,
+        session=session,
     )[0]
 
 
 def _memory_model_selection_in_storage(
-    *, home, source_roots, memory_activation, capability_name, runtime_snapshot, session,
+    *,
+    home,
+    source_roots,
+    memory_activation,
+    capability_name,
+    runtime_snapshot,
+    session,
 ):
     publication = _retain_published_runtime_participant(
         home=resolve_home(home),
@@ -268,7 +303,9 @@ def _memory_model_selection_in_storage(
         raise _unavailable()
     records = tuple(
         record
-        for record in publication._source_discovery(plugin_ids=(memory_activation.plugin_id,)).records
+        for record in publication._source_discovery(
+            plugin_ids=(memory_activation.plugin_id,)
+        ).records
         if record.manifest.id == memory_activation.plugin_id
     )
     if (
@@ -287,7 +324,8 @@ def _memory_model_selection_in_storage(
     if current is None:
         raise _unavailable()
     inspection = PluginSettingsInspectResult(
-        app_home=resolve_home(home), snapshot=plugin_settings_snapshot_result(current))
+        app_home=resolve_home(home), snapshot=plugin_settings_snapshot_result(current)
+    )
     if (
         type(artifact) is not PluginSettingsSchemaArtifact
         or type(inspection) is not PluginSettingsInspectResult

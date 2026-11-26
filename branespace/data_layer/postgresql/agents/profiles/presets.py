@@ -116,8 +116,14 @@ class PostgreSQLAgentRunCompositionPresetStore:
         from branespace.data_layer.agent_custody.currentness.profiles import model_preset_with_event
 
         return model_preset_with_event(
-            self, preset_id, dialect="postgresql", head=_LATEST_PRESET_EVENT, kinds=_MUTATION_TYPES,
-            projection=_record, event=read_stored_event, readers=_MODEL_PRESET_READERS,
+            self,
+            preset_id,
+            dialect="postgresql",
+            head=_LATEST_PRESET_EVENT,
+            kinds=_MUTATION_TYPES,
+            projection=_record,
+            event=read_stored_event,
+            readers=_MODEL_PRESET_READERS,
         )
 
     def latest_event(self, preset_id):
@@ -285,8 +291,12 @@ class PostgreSQLRoutingProfileStore:
         self._transactions = transactions
         access = RoutingAccess(connection, "postgresql")
         self._current = RoutingCurrentProjection(
-            connection, self._fields, dialect="postgresql",
-            read=access.read, execute=access.write, event=access.event,
+            connection,
+            self._fields,
+            dialect="postgresql",
+            read=access.read,
+            execute=access.write,
+            event=access.event,
         )
 
     def get(self, profile_id):

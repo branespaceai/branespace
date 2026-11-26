@@ -13,8 +13,10 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 class MoveStartPhase(_ClosedCommandPhase):
     def require_admitted_checkpoint(self, admitted):
         if (
-            type(admitted) is not StorageObservationPhase or admitted.session is not self.session
-            or admitted.scope is not self.scope or admitted._initial[0] is not admitted
+            type(admitted) is not StorageObservationPhase
+            or admitted.session is not self.session
+            or admitted.scope is not self.scope
+            or admitted._initial[0] is not admitted
             or admitted._initial[1] != self.witness()
         ):
             self.close()
@@ -80,24 +82,43 @@ def start_move(phase, command, move_type, *, native):
     from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
     ordinal = len(command.prefix) + 1
-    writer = (_runtime_writer(phase.session.runtime_commands, phase.scope, _INITIAL_COMMAND_PROGRAM)
-              if native else None)
+    writer = (
+        _runtime_writer(phase.session.runtime_commands, phase.scope, _INITIAL_COMMAND_PROGRAM)
+        if native
+        else None
+    )
     if writer is not None:
         with phase.fragment():
-            move = write_move(writer, run=command.run, ordinal=ordinal, move_type=move_type,
-                              payload=command.move_metadata, actor_id=command.actor_id,
-                              target=MoveState.RUNNING, start_command=command)
+            move = write_move(
+                writer,
+                run=command.run,
+                ordinal=ordinal,
+                move_type=move_type,
+                payload=command.move_metadata,
+                actor_id=command.actor_id,
+                target=MoveState.RUNNING,
+                start_command=command,
+            )
         if move is not NotImplemented:
             return move
-    runtime = RuntimeService(runtime=MoveStartRuntime(phase, run=command.run), events=MoveStartEvents(phase),
-                             transactions=phase.session.transactions)
+    runtime = RuntimeService(
+        runtime=MoveStartRuntime(phase, run=command.run),
+        events=MoveStartEvents(phase),
+        transactions=phase.session.transactions,
+    )
     pending = runtime.create_move_in_current_transaction(
-        scope=phase.scope, run_id=command.run.id, move_type=move_type,
-        payload=command.move_metadata, actor_id=command.actor_id,
+        scope=phase.scope,
+        run_id=command.run.id,
+        move_type=move_type,
+        payload=command.move_metadata,
+        actor_id=command.actor_id,
     )
     if pending.sequence != ordinal:
         raise TransactionScopeError("Move start allocated a different ordinal.")
     move = runtime.transition_move_in_current_transaction(
-        scope=phase.scope, move_id=pending.id, state=MoveState.RUNNING, actor_id=command.actor_id,
+        scope=phase.scope,
+        move_id=pending.id,
+        state=MoveState.RUNNING,
+        actor_id=command.actor_id,
     )
     return (move,)

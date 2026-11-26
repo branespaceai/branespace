@@ -321,7 +321,8 @@ class BrowserBindingAuthorityCoordinator:
                             registration_request_id=challenge.request_id,
                             registration_grant_id=challenge.registration_grant_id,
                         ),
-                        operation=self._store.register, active_binding_limit=self._active_binding_limit,
+                        operation=self._store.register,
+                        active_binding_limit=self._active_binding_limit,
                     )
                 except BindingQuotaExceededError:
                     raise BrowserBindingProtocolError("quota_exceeded") from None
@@ -584,7 +585,8 @@ class BrowserBindingAuthorityCoordinator:
                         binding_id=challenge.target_binding_id,
                         revocation_request_id=challenge.request_id,
                         reason_code=challenge.reason_code,
-                    ), self._store.revoke,
+                    ),
+                    self._store.revoke,
                 )
             except TransactionOutcomeUnknownError:
                 # A possible durable revocation must immediately fence every
@@ -633,7 +635,8 @@ class BrowserBindingAuthorityCoordinator:
                             binding_id=binding.binding_id,
                             revocation_request_id=_allocate_uuid(self._new_uuid),
                             reason_code=reason_code,
-                        ), self._store.revoke,
+                        ),
+                        self._store.revoke,
                     )
                     self._retire_binding_authority(mutation.binding.binding_id)
             except TransactionOutcomeUnknownError:

@@ -37,8 +37,14 @@ def acquire(parts, *, read, dialect):
 def acquire_admitted(components, *, history, cursor, parts, read):
     from branespace.data_layer.transactions.query_parts import admitted_records
 
-    return admitted_records(components, history=history, cursor=cursor, parts=parts,
-        maximum_rows=MAX_PHASE_ROWS, read=lambda sql, values: read(sql, values, MAX_PHASE_ROWS))
+    return admitted_records(
+        components,
+        history=history,
+        cursor=cursor,
+        parts=parts,
+        maximum_rows=MAX_PHASE_ROWS,
+        read=lambda sql, values: read(sql, values, MAX_PHASE_ROWS),
+    )
 
 
 def split_records(records):
@@ -46,8 +52,18 @@ def split_records(records):
     grouped = {
         name: []
         for name in (
-            "ceremony", "storage", "input", "activation", "authority", "seed", "resource",
-            "committed", "permission", "projection", "receipt", "guard",
+            "ceremony",
+            "storage",
+            "input",
+            "activation",
+            "authority",
+            "seed",
+            "resource",
+            "committed",
+            "permission",
+            "projection",
+            "receipt",
+            "guard",
         )
     }
     for row in records:

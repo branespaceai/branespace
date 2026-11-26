@@ -298,15 +298,21 @@ def current_identity_query_parts(*, known_revision=None):
         return statement
 
     ctes = [renamed(part) for part in ctes]
-    parameters = {"identity_owner_kind": PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
-                  "identity_event_kind": LOCAL_IDENTITY_EVENT_TYPE}
+    parameters = {
+        "identity_owner_kind": PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
+        "identity_event_kind": LOCAL_IDENTITY_EVENT_TYPE,
+    }
     if known_revision is not None:
         if type(known_revision) is not int or not -1 <= known_revision < 2**63:
             raise ValueError("Retained identity revision is invalid.")
         parameters["retention_known_identity"] = known_revision
-        cold = ("NOT EXISTS (SELECT 1 FROM retention_identity_head "
-                "WHERE revision=:retention_known_identity)")
-        ctes[0] = ctes[0].replace("local_identity_bindings", "local_identity_bindings WHERE " + cold, 1)
+        cold = (
+            "NOT EXISTS (SELECT 1 FROM retention_identity_head "
+            "WHERE revision=:retention_known_identity)"
+        )
+        ctes[0] = ctes[0].replace(
+            "local_identity_bindings", "local_identity_bindings WHERE " + cold, 1
+        )
         ctes[1] = ctes[1].replace("WHERE event_type", "WHERE " + cold + " AND event_type", 1)
     payload = _limit(
         "SELECT * FROM (" + " UNION ALL ".join(branches) + ") identity_payload",

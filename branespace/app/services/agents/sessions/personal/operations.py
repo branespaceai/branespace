@@ -45,7 +45,9 @@ def prepare_worker_inventory(service):
 def claim_next_turn(service, *, generation_id, work_observed=False, return_backlog=False):
     with personal_operation("next durable turn could not be claimed."):
         if not work_observed:
-            with personal_turn_session(service._execution, readonly=True, worker_read=True) as context:
+            with personal_turn_session(
+                service._execution, readonly=True, worker_read=True
+            ) as context:
                 if context.turns.next_queued() is None:
                     return (None, False) if return_backlog else None
         with personal_turn_session(service._execution, atomic=True, worker_read=True) as context:
@@ -72,7 +74,9 @@ def poll_next_turn(service, *, generation_id):
         available = service._execution.provider.queued_turn_work_available()
         if available is False:
             return None
-        return claim_next_turn(service, generation_id=generation_id, work_observed=available is True)
+        return claim_next_turn(
+            service, generation_id=generation_id, work_observed=available is True
+        )
 
 
 def cancel_turn(service, *, session_id, turn_id, _remote_control=None, **kwargs):
@@ -88,7 +92,9 @@ def cancel_turn(service, *, session_id, turn_id, _remote_control=None, **kwargs)
         with personal_turn_session(
             # Cancellation also writes remote receipts and raw turn projections,
             # which are outside the admitted personal command program.
-            service._execution, profiles=service._execution.view_profiles, admitted_writer=False
+            service._execution,
+            profiles=service._execution.view_profiles,
+            admitted_writer=False,
         ) as context:
             require_session(context, session_id, turn_id=turn_id)
             current = inspect_turn(service, context, turn_id)
@@ -155,10 +161,17 @@ def run_turn_phase(
             expected_history=expected_history,
         )
         if sequential
-        else personal_turn_session(service._execution, atomic=True, private_read=PersonalConversationRead(
-            kwargs["claimed"].conversation_id, kwargs["claimed"].turn_id,
-            input_id=queued_answer.selected_input_id() if type(queued_answer) is QueuedAnswerInput else None,
-        ))
+        else personal_turn_session(
+            service._execution,
+            atomic=True,
+            private_read=PersonalConversationRead(
+                kwargs["claimed"].conversation_id,
+                kwargs["claimed"].turn_id,
+                input_id=queued_answer.selected_input_id()
+                if type(queued_answer) is QueuedAnswerInput
+                else None,
+            ),
+        )
     )
     with (
         personal_operation("durable personal turn could not be settled."),
@@ -182,7 +195,8 @@ def run_turn_phase(
             )
 
             if service._clock is _utc_now and phase in (
-                complete_turn_in_current_transaction, settle_requested_cancellation_in_current_transaction,
+                complete_turn_in_current_transaction,
+                settle_requested_cancellation_in_current_transaction,
                 fail_turn_in_current_transaction,
             ):
                 kwargs["_require_current_turn"] = True
@@ -230,7 +244,9 @@ def reconcile_interrupted_turns(service):
             ) as context:
                 batch = reconcile_interrupted_turns_in_current_transaction(
                     transaction_scope=context.scope,
-                    clock=service._clock, events=context.session.events, turns=context.turns
+                    clock=service._clock,
+                    events=context.session.events,
+                    turns=context.turns,
                 )
             recovered.extend(batch)
             if len(batch) < 100:

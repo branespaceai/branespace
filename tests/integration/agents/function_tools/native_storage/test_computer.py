@@ -151,7 +151,9 @@ class SelectedComputerWorkerContract(SelectedWorkerFixture):
             with patch.object(catalog, "prepare_resource", new=resolve_then_tighten):
                 return original(proof, **arguments)
 
-        with patch.object(SequentialComputerCurrentnessProof, "prepare_computer_operation", preparing):
+        with patch.object(
+            SequentialComputerCurrentnessProof, "prepare_computer_operation", preparing
+        ):
             result = self.launch(custody)
         self.assertEqual(changed, [True])
         self.assertEqual(result.state, "failed", result.reason_code)
@@ -212,11 +214,17 @@ class SelectedComputerWorkerContract(SelectedWorkerFixture):
 
         with (
             patch.object(ceremony, "_utc_timestamp", side_effect=lambda: deadline or clock()),
-            patch.object(LocalSequentialComputerOperationApprovalPresenter, "present", side_effect=leave_unanswered),
+            patch.object(
+                LocalSequentialComputerOperationApprovalPresenter,
+                "present",
+                side_effect=leave_unanswered,
+            ),
             self.assertNoLogs("branespace.app.runtime.agent_worker.diagnostics", level="WARNING"),
         ):
             turn = execute_function_tool_cli_turn(self.consume(), computer_process_gates=self.gates)
-        self.assertEqual((turn.state.value, turn.reason_code), ("failed", "computer_operation_approval_expired"))
+        self.assertEqual(
+            (turn.state.value, turn.reason_code), ("failed", "computer_operation_approval_expired")
+        )
         self.assertFalse(self.source.computer_calls.exists())
         self.assertEqual(len(approval_ids), 1)
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
@@ -266,7 +274,8 @@ class SelectedComputerWorkerContract(SelectedWorkerFixture):
                 yield phase
                 if operation == target:
                     observed = phase.session.events.list_events_by_type(
-                        event_types=(event_type,), limit=1,
+                        event_types=(event_type,),
+                        limit=1,
                     )
             if observed and not lost:
                 lost.append(True)
@@ -378,5 +387,7 @@ class OracleComputerWorkerTests(_NativeComputerWorkerFixture, test_launch.Oracle
     fixture_type = test_launch.OracleRestoreFixture
 
 
-class SQLServerComputerWorkerTests(_NativeComputerWorkerFixture, test_launch.SQLServerRestoreFixture):
+class SQLServerComputerWorkerTests(
+    _NativeComputerWorkerFixture, test_launch.SQLServerRestoreFixture
+):
     fixture_type = test_launch.SQLServerRestoreFixture

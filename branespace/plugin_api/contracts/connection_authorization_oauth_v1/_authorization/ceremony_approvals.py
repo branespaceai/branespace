@@ -270,9 +270,13 @@ class OAuthCeremonyApproval:
 
     @property
     def digest(self):
-        if value_digest is _CEREMONY_ENCODER and owned_json_unchanged(self._digest_witness, self.payload):
+        if value_digest is _CEREMONY_ENCODER and owned_json_unchanged(
+            self._digest_witness, self.payload
+        ):
             if self._digest_value is None:
-                object.__setattr__(self, "_digest_value", value_digest(CEREMONY_APPROVAL_SCHEMA_ID, self.payload))
+                object.__setattr__(
+                    self, "_digest_value", value_digest(CEREMONY_APPROVAL_SCHEMA_ID, self.payload)
+                )
             return self._digest_value
         return value_digest(CEREMONY_APPROVAL_SCHEMA_ID, self.payload)
 

@@ -133,13 +133,13 @@ def _materialize_memory_recall_profile_participant(
             fence.revalidate_host()
 
             revalidate_embedding_host = _MemoryProfileCallbackCurrentness(
-                    fence=fence,
-                    selection=selection,
-                    provider_currentness=provider_currentness,
-                    retention_currentness=retention_currentness,
-                    evidence=evidence,
-                    selected_resolver=selected_resolver,
-                    selected_resolver_callable=selected_resolver_callable,
+                fence=fence,
+                selection=selection,
+                provider_currentness=provider_currentness,
+                retention_currentness=retention_currentness,
+                evidence=evidence,
+                selected_resolver=selected_resolver,
+                selected_resolver_callable=selected_resolver_callable,
             )
 
             embedding_binding, embedding_seal = _resolve_active_embedding_binding_profile(
@@ -166,9 +166,11 @@ def _materialize_memory_recall_profile_participant(
             query_embedding=query_embedding,
         )
         published = provider_currentness._published
-        publications = (*fence.admission_lease._runtime_publications(),
-                        None if published is None else published[0],
-                        *(seal._route._publication for seal in embedding_currentness))
+        publications = (
+            *fence.admission_lease._runtime_publications(),
+            None if published is None else published[0],
+            *(seal._route._publication for seal in embedding_currentness),
+        )
         with fence.host_read(publications, read_settings=False) as (session, observed):
             participant = _prepare_memory_recall_profile_participant(
                 home=fence.app_home,
@@ -265,13 +267,13 @@ def _materialize_memory_observe_profile_participant(
         fence.revalidate_host()
 
         revalidate_embedding_host = _MemoryProfileCallbackCurrentness(
-                fence=fence,
-                selection=selection,
-                provider_currentness=provider_currentness,
-                retention_currentness=retention_currentness,
-                evidence=evidence,
-                selected_resolver=selected_resolver,
-                selected_resolver_callable=selected_resolver_callable,
+            fence=fence,
+            selection=selection,
+            provider_currentness=provider_currentness,
+            retention_currentness=retention_currentness,
+            evidence=evidence,
+            selected_resolver=selected_resolver,
+            selected_resolver_callable=selected_resolver_callable,
         )
 
         if resolved.state is _MemoryActiveGenerationPinState.ACTIVE:
@@ -313,11 +315,14 @@ def _materialize_memory_observe_profile_participant(
             desired_embedding_settings_revision=desired_embedding_settings_revision,
         )
         published = provider_currentness._published
-        publications = (*fence.admission_lease._runtime_publications(),
-                        None if published is None else published[0],
-                        *(seal._route._publication for seal in (embedding_seal,)))
+        publications = (
+            *fence.admission_lease._runtime_publications(),
+            None if published is None else published[0],
+            *(seal._route._publication for seal in (embedding_seal,)),
+        )
         with fence.host_read(
-            publications, read_settings=dependency.desired_embedding_settings_revision is not None,
+            publications,
+            read_settings=dependency.desired_embedding_settings_revision is not None,
         ) as (session, observed):
             participant = _prepare_memory_observe_profile_participant(
                 home=fence.app_home,

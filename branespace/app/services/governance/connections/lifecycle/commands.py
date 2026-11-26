@@ -224,7 +224,9 @@ def update_connection(
                     or definition_review != current_review
                     or connection_binding_digest(submitted) != connection_binding_digest(existing)
                 ):
-                    raise ConnectionCommandError("The reviewed connection or its definition changed.")
+                    raise ConnectionCommandError(
+                        "The reviewed connection or its definition changed."
+                    )
             validated_settings = _validate_settings(settings, resolved.settings_schema)
             validated_secret_refs = _validate_secret_refs(
                 secret_refs,

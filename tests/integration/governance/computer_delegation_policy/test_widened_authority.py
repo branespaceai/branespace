@@ -111,15 +111,22 @@ class WidenedComputerAuthorityTests(unittest.TestCase):
             storage = RunStorage(claim._storage_provider, claim._history)
             self.addCleanup(storage.close)
             predicate = claim.bind_move_session_predicate(
-                currentness=prepared.currentness, storage=storage,
+                currentness=prepared.currentness,
+                storage=storage,
             )
             lifecycle = SequentialAgentMoveLifecycleOwner(
-                job=claim.job, run=claim.run, actor_id=metadata["agent_provider_plugin_id"],
-                storage=storage, session=predicate,
+                job=claim.job,
+                run=claim.run,
+                actor_id=metadata["agent_provider_plugin_id"],
+                storage=storage,
+                session=predicate,
             )
             computer = _compose_sequential_computer_callback(
-                prepared=prepared, metadata=metadata, lifecycle=lifecycle,
-                storage=storage, expected_history=storage.history,
+                prepared=prepared,
+                metadata=metadata,
+                lifecycle=lifecycle,
+                storage=storage,
+                expected_history=storage.history,
             )
             callback = computer.callback
             self.addCleanup(callback.freeze)
@@ -176,9 +183,9 @@ class WidenedComputerAuthorityTests(unittest.TestCase):
             with storage.read("test.operation_receipts") as phase:
                 for row in rows:
                     self.assertEqual(
-                        phase.session.sequential_computer_operations.get_operation(row["operation_id"]).payload[
-                            "allowance_ordinal"
-                        ],
+                        phase.session.sequential_computer_operations.get_operation(
+                            row["operation_id"]
+                        ).payload["allowance_ordinal"],
                         row["allowance_ordinal"],
                     )
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM moves").fetchone()[0], 42)

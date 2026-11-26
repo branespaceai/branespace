@@ -150,12 +150,21 @@ class SelectedWorkerFixture(model_fixture.SelectedModelFixture):
                 store = phase.session.scoped_permissions
                 self.assertIsNotNone(getattr(store, "_retained_fact_binding", None))
                 with (
-                    patch.object(admission_rows, "_acquire_current_grant_set",
-                                 wraps=admission_rows._acquire_current_grant_set) as batch,
-                    patch.object(fact_readers, "_acquire_retained_grant",
-                                 wraps=fact_readers._acquire_retained_grant) as scalar,
-                    patch.object(fact_readers, "_acquire_retained_identity",
-                                 wraps=fact_readers._acquire_retained_identity) as identities,
+                    patch.object(
+                        admission_rows,
+                        "_acquire_current_grant_set",
+                        wraps=admission_rows._acquire_current_grant_set,
+                    ) as batch,
+                    patch.object(
+                        fact_readers,
+                        "_acquire_retained_grant",
+                        wraps=fact_readers._acquire_retained_grant,
+                    ) as scalar,
+                    patch.object(
+                        fact_readers,
+                        "_acquire_retained_identity",
+                        wraps=fact_readers._acquire_retained_identity,
+                    ) as identities,
                 ):
                     expected = store.get_current_set_with_event_revisions(grants=request.grants)
                     first = store.get_current_with_event_revision(**asdict(request.grants[0]))
@@ -163,31 +172,59 @@ class SelectedWorkerFixture(model_fixture.SelectedModelFixture):
                     native = phase.session.transactions._storage_phase
                     checkpoint = native.checkpoint(native.scope)
                     native.require_unchanged(native.scope, checkpoint)
-                    self.assertEqual(store.get_current_set_with_event_revisions(grants=request.grants), expected)
-                    self.assertEqual(store.get_current_with_event_revision(**asdict(request.grants[0])), first)
+                    self.assertEqual(
+                        store.get_current_set_with_event_revisions(grants=request.grants), expected
+                    )
+                    self.assertEqual(
+                        store.get_current_with_event_revision(**asdict(request.grants[0])), first
+                    )
                     self.assertEqual(phase.session.local_identity.read(), identity)
                     self.assertEqual(identities.call_count, 1 if reusable else 2)
                     self.assertEqual(expected, (first,))
                     self.assertEqual(batch.call_count, 1 if reusable else 2)
                     self.assertEqual(scalar.call_count, 0 if reusable else 2)
-                    absent = tuple(replace(request.grants[0], capability_name=f"fixture.phase.absent.{i}")
-                                   for i in range(2))
+                    absent = tuple(
+                        replace(request.grants[0], capability_name=f"fixture.phase.absent.{i}")
+                        for i in range(2)
+                    )
                     meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
                     with meter.enabled(), meter.measure("overlapping_grants"):
-                        self.assertEqual(store.get_current_set_with_event_revisions(
-                            grants=(request.grants[0], absent[0])), (first, (None, None)))
-                        self.assertEqual(store.get_current_set_with_event_revisions(grants=absent),
-                                         ((None, None), (None, None)))
-                        self.assertEqual(store.get_current_set_with_event_revisions(
-                            grants=(absent[1], request.grants[0], absent[0])), ((None, None), first, (None, None)))
+                        self.assertEqual(
+                            store.get_current_set_with_event_revisions(
+                                grants=(request.grants[0], absent[0])
+                            ),
+                            (first, (None, None)),
+                        )
+                        self.assertEqual(
+                            store.get_current_set_with_event_revisions(grants=absent),
+                            ((None, None), (None, None)),
+                        )
+                        self.assertEqual(
+                            store.get_current_set_with_event_revisions(
+                                grants=(absent[1], request.grants[0], absent[0])
+                            ),
+                            ((None, None), first, (None, None)),
+                        )
                     self.assertTrue(meter.report()["valid"])
                     if self.dialect == "sqlite":
-                        self.assertEqual(meter.report()["windows"]["overlapping_grants"]["product"]["execute"], 2)
+                        self.assertEqual(
+                            meter.report()["windows"]["overlapping_grants"]["product"]["execute"], 2
+                        )
                     self.assertEqual(batch.call_count, 3 if reusable else 5)
-                    expected_calls = ((request.grants, (absent[0],), (absent[1],)) if reusable else (
-                        request.grants, request.grants, (request.grants[0], absent[0]),
-                        absent, (absent[1], request.grants[0], absent[0])))
-                    self.assertEqual(tuple(call.args[1] for call in batch.call_args_list), expected_calls)
+                    expected_calls = (
+                        (request.grants, (absent[0],), (absent[1],))
+                        if reusable
+                        else (
+                            request.grants,
+                            request.grants,
+                            (request.grants[0], absent[0]),
+                            absent,
+                            (absent[1], request.grants[0], absent[0]),
+                        )
+                    )
+                    self.assertEqual(
+                        tuple(call.args[1] for call in batch.call_args_list), expected_calls
+                    )
 
     def current_boundary(self, scope, selected, *, phase):
         return self.outer.read_current_boundary(scope, selected, phase=phase)
@@ -219,8 +256,12 @@ class SelectedWorkerContract(SelectedWorkerFixture):
 
         plugin_id = "fixture.unrelated.publication"
         write_manifest(self.root / plugin_id / "plugin.json", plugin_id=plugin_id, entrypoint=None)
-        values = dict(home=self.home, plugin_id=plugin_id, command_origin="local.cli",
-                      storage_provider=self.provider)
+        values = dict(
+            home=self.home,
+            plugin_id=plugin_id,
+            command_origin="local.cli",
+            storage_provider=self.provider,
+        )
         install_plugin(plugin_source_roots=(self.root,), **values)
         if activate:
             enable_plugin(**values)
@@ -288,8 +329,12 @@ class SelectedWorkerContract(SelectedWorkerFixture):
 
         self.arrange()
         self.publish_unrelated_plugin(activate=True)
-        disable_plugin(home=self.home, storage_provider=self.provider, command_origin="local.cli",
-                       plugin_id=self.outer._computer._direct_binding.provider_plugin_id)
+        disable_plugin(
+            home=self.home,
+            storage_provider=self.provider,
+            command_origin="local.cli",
+            plugin_id=self.outer._computer._direct_binding.provider_plugin_id,
+        )
         with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
             self.execute()
         self.assertEqual(self.requests(), [])
@@ -373,12 +418,16 @@ class SelectedWorkerContract(SelectedWorkerFixture):
             with self.storage.write("fixture_post_write_authority") as phase:
                 session, scope = phase.session, phase.scope
                 session.events.append_in_current_transaction(
-                    scope=scope, event_type="fixture.unrelated", source="fixture",
-                    actor_id="fixture.operator", payload={},
+                    scope=scope,
+                    event_type="fixture.unrelated",
+                    source="fixture",
+                    actor_id="fixture.operator",
+                    payload={},
                 )
                 with (
                     patch.object(
-                        session, "read_function_tool_invocation_currentness",
+                        session,
+                        "read_function_tool_invocation_currentness",
                         side_effect=AssertionError("Cannot reuse initial admission after a write"),
                     ),
                     self.assertRaises(FunctionToolSessionUnavailable) if revoked else nullcontext(),
@@ -526,7 +575,10 @@ class SelectedWorkerContract(SelectedWorkerFixture):
             # Corrupt only this disposable projection; canonical facts remain.
             placeholder = (
                 "?"
-                if getattr(connection, "native_for_validation", lambda: connection)().__class__.__module__ == "sqlite3"
+                if getattr(
+                    connection, "native_for_validation", lambda: connection
+                )().__class__.__module__
+                == "sqlite3"
                 else "%s"
             )
             connection.execute(
@@ -681,10 +733,15 @@ class InvocationRowsContract:
 
         self.arrange()
         request = self.invocation_request()
-        observed = self.enterContext(PreparationObservations(
-            provider=self.storage.provider, history=self.history, require_local=lambda: None))
+        observed = self.enterContext(
+            PreparationObservations(
+                provider=self.storage.provider, history=self.history, require_local=lambda: None
+            )
+        )
         with self.storage.read("fixture_prompt_history") as phase:
-            observed.read_in_session(phase.session, "fixture.history", lambda: (), dependency="history")
+            observed.read_in_session(
+                phase.session, "fixture.history", lambda: (), dependency="history"
+            )
         with patch.object(invocation_graph, "_read", wraps=invocation_graph._read) as acquire:
             acquisitions = 0
             for open_phase in (self.storage.read, self.storage.write) * 2:
@@ -727,19 +784,33 @@ class InvocationRowsContract:
                         job_id=request.job_id, run_id=request.run_id, phase=phase
                     ),
                 )
-                with patch.object(
-                    type(self.provider), "session", side_effect=AssertionError("reopened provider")
-                ), patch.object(session, "observe_core_writer_reads",
-                                side_effect=AssertionError("unnecessary reuse clock")):
+                with (
+                    patch.object(
+                        type(self.provider),
+                        "session",
+                        side_effect=AssertionError("reopened provider"),
+                    ),
+                    patch.object(
+                        session,
+                        "observe_core_writer_reads",
+                        side_effect=AssertionError("unnecessary reuse clock"),
+                    ),
+                ):
                     native_phase = session.transactions._storage_phase
                     # SQLite stamps are local; network witness assertions remain unchanged.
                     native_method = "checkpoint" if self.dialect == "sqlite" else "_observe"
                     if native_phase is not None and self.dialect == "sqlite":
                         self.assertIsNotNone(session.transactions._phase_guard)
                         self.assertTrue(session.transactions._phase_guard_active)
-                    with (nullcontext() if native_phase is None else patch.object(
-                        native_phase, native_method, wraps=getattr(native_phase, native_method),
-                    )) as native:
+                    with (
+                        nullcontext()
+                        if native_phase is None
+                        else patch.object(
+                            native_phase,
+                            native_method,
+                            wraps=getattr(native_phase, native_method),
+                        )
+                    ) as native:
                         facts = session.read_function_tool_invocation_currentness(
                             request, scope=phase.scope
                         )
@@ -761,10 +832,18 @@ class InvocationRowsContract:
                             return value
 
                         with (
-                            patch.object(session, "read_function_tool_invocation_currentness", capture),
-                            (nullcontext() if native_phase is None else patch.object(
-                                native_phase, native_method, wraps=getattr(native_phase, native_method),
-                            )) as boundary_native,
+                            patch.object(
+                                session, "read_function_tool_invocation_currentness", capture
+                            ),
+                            (
+                                nullcontext()
+                                if native_phase is None
+                                else patch.object(
+                                    native_phase,
+                                    native_method,
+                                    wraps=getattr(native_phase, native_method),
+                                )
+                            ) as boundary_native,
                         ):
                             first = self.outer._rows(phase=phase, row_read=rows)
                             payload = dict(observed[0].job.payload)
@@ -776,7 +855,9 @@ class InvocationRowsContract:
                                 self.assertEqual(boundary_native.call_count, 2)
                             isolated = rows.read()
                             self.assertEqual(isolated.job.payload, payload)
-                            object.__setattr__(isolated.job, "payload", {"fixture": "consumer edit"})
+                            object.__setattr__(
+                                isolated.job, "payload", {"fixture": "consumer edit"}
+                            )
                             self.assertEqual(rows.read().job.payload, payload)
                         self.assertEqual(len(observed), 1)
                         self.assertEqual(first, second)
@@ -803,16 +884,22 @@ class InvocationRowsContract:
                 foreign.require_phase_unchanged(None, checkpoint)
             with self.assertRaises(TransactionScopeError):
                 session.read_function_tool_invocation_currentness(
-                    request, scope=None, checkpoint=(object(), checkpoint[1]),
+                    request,
+                    scope=None,
+                    checkpoint=(object(), checkpoint[1]),
                 )
             with self.assertRaises(TransactionScopeError):
                 transactions.accept_phase_owned_writes(None)
         with self.assertRaises(TransactionScopeError):
             transactions.require_phase_unchanged(None, checkpoint)
-        with (self.storage.read("fixture_fresh_read_checkpoint") as phase,
-              self.assertRaises(TransactionScopeError)):
+        with (
+            self.storage.read("fixture_fresh_read_checkpoint") as phase,
+            self.assertRaises(TransactionScopeError),
+        ):
             phase.session.read_function_tool_invocation_currentness(
-                request, scope=None, checkpoint=checkpoint,
+                request,
+                scope=None,
+                checkpoint=checkpoint,
             )
 
     def test_invocation_rows_reject_same_history_revision_rebase(self):
@@ -828,20 +915,31 @@ class InvocationRowsContract:
                 first = rows.read()
                 revision = replace(first.revision, revision=first.revision.revision + 1)
                 # A matching history never authorizes a new provider revision.
-                with (patch.object(session, "_expected_revision", revision),
-                      self.assertRaises((CoreStorageUnavailable, TransactionScopeError))):
+                with (
+                    patch.object(session, "_expected_revision", revision),
+                    self.assertRaises((CoreStorageUnavailable, TransactionScopeError)),
+                ):
                     rows.read()
                 acquire = session.read_function_tool_invocation_currentness
 
                 def rebase(*args, **kwargs):
                     return replace(acquire(*args, **kwargs), revision=revision)
 
-                with (patch.object(session, "read_function_tool_invocation_currentness", rebase),
-                      self.assertRaisesRegex(TransactionScopeError, "reader changed")):
+                with (
+                    patch.object(session, "read_function_tool_invocation_currentness", rebase),
+                    self.assertRaisesRegex(TransactionScopeError, "reader changed"),
+                ):
                     rows.read()
-                for invalid in (None, replace(revision, identity=replace(
-                    revision.identity, store_id=str(uuid4()),
-                ))):
+                for invalid in (
+                    None,
+                    replace(
+                        revision,
+                        identity=replace(
+                            revision.identity,
+                            store_id=str(uuid4()),
+                        ),
+                    ),
+                ):
                     with self.assertRaises(ValueError):
                         replace(first, revision=invalid)
 
@@ -853,13 +951,18 @@ class InvocationRowsContract:
         self.arrange()
         with self.storage.read("fixture_before_callback") as phase:
             before = phase.session.events.head_sequence()
-        with (self.assertRaises(TransactionScopeError),
-              self.storage.write("fixture_changed_callback") as phase,
-              invocation_parent_rows(self.outer, phase) as rows):
+        with (
+            self.assertRaises(TransactionScopeError),
+            self.storage.write("fixture_changed_callback") as phase,
+            invocation_parent_rows(self.outer, phase) as rows,
+        ):
             first = rows.read()
             phase.session.events.append_in_current_transaction(
-                scope=phase.scope, event_type="fixture.callback_change",
-                source="fixture", actor_id=None, payload={},
+                scope=phase.scope,
+                event_type="fixture.callback_change",
+                source="fixture",
+                actor_id=None,
+                payload={},
             )
             # The same original checkpoint reaches the acquisition. A new
             # checkpoint here would incorrectly admit the callback's mutation.
@@ -889,10 +992,13 @@ class InvocationRowsContract:
                 return facts
 
             try:
-                with (patch.object(adapter, "acquire", replace_revision),
-                      self.assertRaises((CoreStorageUnavailable, TransactionScopeError))):
+                with (
+                    patch.object(adapter, "acquire", replace_revision),
+                    self.assertRaises((CoreStorageUnavailable, TransactionScopeError)),
+                ):
                     session.read_function_tool_invocation_currentness(
-                        self.invocation_request(), scope=phase.scope,
+                        self.invocation_request(),
+                        scope=phase.scope,
                     )
             finally:
                 session._expected_revision = revision
@@ -912,10 +1018,13 @@ class InvocationRowsContract:
                     session._expected_revision = replace(revision, revision=revision.revision + 1)
 
             try:
-                with (patch.object(session, "require_participants", replace_after_validation),
-                      self.assertRaisesRegex(TransactionScopeError, "original owner")):
+                with (
+                    patch.object(session, "require_participants", replace_after_validation),
+                    self.assertRaisesRegex(TransactionScopeError, "original owner"),
+                ):
                     session.read_function_tool_invocation_currentness(
-                        self.invocation_request(), scope=phase.scope,
+                        self.invocation_request(),
+                        scope=phase.scope,
                     )
             finally:
                 session._expected_revision = revision
@@ -988,13 +1097,19 @@ class _NativeWorkerFixture:
         return self.native_facts.provider()
 
 
-class MySQLWorkerCurrentnessTests(_NativeWorkerFixture, SelectedWorkerContract, MySQLRestoreFixture):
+class MySQLWorkerCurrentnessTests(
+    _NativeWorkerFixture, SelectedWorkerContract, MySQLRestoreFixture
+):
     fixture_type = MySQLRestoreFixture
 
 
-class OracleWorkerCurrentnessTests(_NativeWorkerFixture, SelectedWorkerContract, OracleRestoreFixture):
+class OracleWorkerCurrentnessTests(
+    _NativeWorkerFixture, SelectedWorkerContract, OracleRestoreFixture
+):
     fixture_type = OracleRestoreFixture
 
 
-class SQLServerWorkerCurrentnessTests(_NativeWorkerFixture, SelectedWorkerContract, SQLServerRestoreFixture):
+class SQLServerWorkerCurrentnessTests(
+    _NativeWorkerFixture, SelectedWorkerContract, SQLServerRestoreFixture
+):
     fixture_type = SQLServerRestoreFixture

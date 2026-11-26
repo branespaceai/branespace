@@ -488,9 +488,12 @@ def _capture_event_storage(app_home, runtime_snapshot):
     from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 
     publication = None if runtime_snapshot is None else runtime_snapshot._publication_metadata
-    if (publication is None or publication.home != app_home
-            or publication.storage_provider is None
-            or type(publication.history) is not CoreHistoryAdmission):
+    if (
+        publication is None
+        or publication.home != app_home
+        or publication.storage_provider is None
+        or type(publication.history) is not CoreHistoryAdmission
+    ):
         raise _unavailable()
     # These values are expectations, not a fresh authority result. Both callers
     # immediately enter the audit writer, which proves this exact pin before
@@ -521,8 +524,12 @@ def _append_and_confirm(
                 preceding = before_append(events)
                 session.transactions.require_phase_unchanged(scope, checkpoint)
                 readback = _append_memory_fact_in_transaction(
-                    session, scope, event_type=event_type, actor_id=actor_id,
-                    payload=payload, preceding=preceding,
+                    session,
+                    scope,
+                    event_type=event_type,
+                    actor_id=actor_id,
+                    payload=payload,
+                    preceding=preceding,
                 )
             # A failed physical release after acknowledged commit cannot turn
             # the durable intent/outcome into an aborted or retryable command.
@@ -531,7 +538,7 @@ def _append_and_confirm(
         if cleanup is None or cleanup.confirmed is not True:
             raise _outcome_unknown()
         return readback
-    except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
+    except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
         raise _outcome_unknown() from None
     except Exception:
         if commit_confirmed:
@@ -540,21 +547,32 @@ def _append_and_confirm(
 
 
 def _append_memory_fact_in_transaction(
-    session, scope, *, event_type, actor_id, payload, preceding=None,
+    session,
+    scope,
+    *,
+    event_type,
+    actor_id,
+    payload,
+    preceding=None,
 ):
     """Append and validate a provisional Memory fact in its caller's writer."""
     written = session.events.append_in_current_transaction(
-        scope=scope, event_type=event_type, actor_id=actor_id,
-        source=MEMORY_OPERATION_EVENT_SOURCE, payload=payload,
+        scope=scope,
+        event_type=event_type,
+        actor_id=actor_id,
+        source=MEMORY_OPERATION_EVENT_SOURCE,
+        payload=payload,
     )
     checkpoint = session.transactions.phase_checkpoint(scope)
-    _require_exact_event(written, expected=None, event_type=event_type,
-                         actor_id=actor_id, payload=payload)
+    _require_exact_event(
+        written, expected=None, event_type=event_type, actor_id=actor_id, payload=payload
+    )
     if type(preceding) is Event and written.sequence <= preceding.sequence:
         raise _MemoryOperationFactInvariantError
     readback = session.events.get_event(written.id)
-    _require_exact_event(readback, expected=written, event_type=event_type,
-                         actor_id=actor_id, payload=payload)
+    _require_exact_event(
+        readback, expected=written, event_type=event_type, actor_id=actor_id, payload=payload
+    )
     session.transactions.require_phase_unchanged(scope, checkpoint)
     return readback
 

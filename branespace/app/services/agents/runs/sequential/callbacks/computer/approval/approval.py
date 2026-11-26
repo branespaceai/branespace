@@ -383,7 +383,11 @@ class SequentialComputerOperationApprovalCeremony:
         approval: SequentialComputerOperationApproval | None = None
         expired: SequentialRunDelegation | None = None
         try:
-            with self._persistence.write("computer_approval_prepare") as (phase, active_scope, participants):
+            with self._persistence.write("computer_approval_prepare") as (
+                phase,
+                active_scope,
+                participants,
+            ):
                 scope = active_scope
                 current = participants.delegations.get(delegation.delegation_id)
                 if current != delegation:
@@ -465,7 +469,9 @@ class SequentialComputerOperationApprovalCeremony:
             with self._persistence.read("computer_approval_prepare_readback") as participants:
                 current_delegation = participants.delegations.get(delegation.delegation_id)
                 current_approval = (
-                    None if approval is None else participants.approvals.get_by_id(approval.approval_id)
+                    None
+                    if approval is None
+                    else participants.approvals.get_by_id(approval.approval_id)
                 )
         except Exception as exc:
             raise SequentialComputerOperationApprovalOutcomeUnknown(
@@ -483,9 +489,7 @@ class SequentialComputerOperationApprovalCeremony:
             raise SequentialComputerOperationApprovalOutcomeUnknown(
                 "computer operation T0 result is uncertain."
             )
-        if current_approval != approval or (
-            current_delegation != delegation
-        ):
+        if current_approval != approval or (current_delegation != delegation):
             raise SequentialComputerOperationApprovalOutcomeUnknown(
                 "computer operation T0 readback is uncertain."
             )
@@ -503,7 +507,11 @@ class SequentialComputerOperationApprovalCeremony:
         scope: TransactionScope | None = None
         outcome: _DecisionOutcome | None = None
         try:
-            with self._persistence.write("computer_approval_decide") as (phase, active_scope, participants):
+            with self._persistence.write("computer_approval_decide") as (
+                phase,
+                active_scope,
+                participants,
+            ):
                 scope = active_scope
                 transitioned_at = _require_timestamp("transitioned_at", self._timestamp_now())
                 current = participants.approvals.access_by_id(
@@ -676,9 +684,6 @@ class _OperationApprovalCurrentnessChanged(RuntimeError):
 
 class _OperationApprovalStructuralInvalid(RuntimeError):
     pass
-
-
-
 
 
 def _presenter_session_id(

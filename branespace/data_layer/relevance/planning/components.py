@@ -19,15 +19,36 @@ from branespace.kernel.ports.relevance.relevance_projections import (
 )
 
 _ACTIVATION_COLUMNS = (
-    "plugin_id", "name", "version", "state", "source_root", "manifest_path",
-    "installed_at", "updated_at", "activation_event_id", "activation_event_sequence",
+    "plugin_id",
+    "name",
+    "version",
+    "state",
+    "source_root",
+    "manifest_path",
+    "installed_at",
+    "updated_at",
+    "activation_event_id",
+    "activation_event_sequence",
     "activation_projection_complete",
-    *("activation_e_" + name for name in (
-        "sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at",
-    )),
+    *(
+        "activation_e_" + name
+        for name in (
+            "sequence",
+            "id",
+            "event_type",
+            "actor_id",
+            "source",
+            "payload_json",
+            "created_at",
+        )
+    ),
 )
 _PROMOTED_FIELDS = (
-    "source_authority_id", "source_corpus_id", "source_plugin_id", "provider_id", "provider_plugin_id",
+    "source_authority_id",
+    "source_corpus_id",
+    "source_plugin_id",
+    "provider_id",
+    "provider_plugin_id",
 )
 
 
@@ -51,7 +72,9 @@ def _owner_part(sql, parameters, *, role, columns, dialect):
     scalar_from = " FROM dual" if dialect == "oracle" else ""
     return (
         [role + " AS (" + sql + ")"],
-        [f"SELECT '{role}' AS record_role,'1' AS record_key,{null} AS record_position{scalar_from}"],
+        [
+            f"SELECT '{role}' AS record_role,'1' AS record_key,{null} AS record_position{scalar_from}"
+        ],
         [f"{role}.{name} AS {role}_{name}" for name in columns],
         [f"LEFT JOIN {role} ON k.record_role='{role}'"],
         parameters,
@@ -61,7 +84,8 @@ def _owner_part(sql, parameters, *, role, columns, dialect):
 def _owner_rows(records, *, role, columns, primary):
     rows = [
         {name: row[role + "_" + name] for name in columns}
-        for row in records if row["record_role"] == role
+        for row in records
+        if row["record_role"] == role
     ]
     if not rows:
         raise ValueError("Planning owner evidence is missing.")
@@ -74,8 +98,10 @@ def _owner_rows(records, *, role, columns, primary):
 
 def _promoted_parameters(sql, parameters, *, dialect):
     names = tuple("planning_promoted_" + field for field in _PROMOTED_FIELDS)
-    bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else (
-        lambda name: "%(" + name + ")s"
+    bind = (
+        (lambda name: ":" + name)
+        if dialect in ("sqlite", "oracle")
+        else (lambda name: "%(" + name + ")s")
     )
     if dialect in ("sqlite", "postgresql"):
         token = r"\?" if dialect == "sqlite" else "%s"
@@ -97,15 +123,21 @@ def acquire_fixed_payload(session, request, *, dialect):
     session._require_read_participants()
     components = CurrentComponents(dialect, facts=getattr(session, "_fact_components", None))
     prefix = f"branespace.data_layer.{dialect}."
-    lifecycle = import_module(prefix + (
-        "extensions.plugins.store" if dialect == "sqlite" else "extensions.plugins"
-    ))
-    bases = import_module(prefix + (
-        "relevance.projections._bases" if dialect == "sqlite" else "relevance.projection_bases"
-    ))
-    projection = import_module(prefix + (
-        "relevance.projections._records" if dialect == "sqlite" else "relevance.projection_records"
-    ))
+    lifecycle = import_module(
+        prefix + ("extensions.plugins.store" if dialect == "sqlite" else "extensions.plugins")
+    )
+    bases = import_module(
+        prefix
+        + ("relevance.projections._bases" if dialect == "sqlite" else "relevance.projection_bases")
+    )
+    projection = import_module(
+        prefix
+        + (
+            "relevance.projections._records"
+            if dialect == "sqlite"
+            else "relevance.projection_records"
+        )
+    )
     activation_columns = _ACTIVATION_COLUMNS + (
         ("plugin_key",) if dialect in ("mysql", "oracle", "sqlserver") else ()
     )
@@ -113,41 +145,69 @@ def acquire_fixed_payload(session, request, *, dialect):
         plugin_ids=request.activation_plugin_ids,
     )
     projection_columns = tuple(name.strip() for name in projection.COLUMNS.split(","))
-    promoted_sql, promoted_parameters = _promoted_parameters(*bases.promoted_source_query(**{
-        name: request.record.authorization.payload[name] for name in _PROMOTED_FIELDS
-    }), dialect=dialect)
+    promoted_sql, promoted_parameters = _promoted_parameters(
+        *bases.promoted_source_query(
+            **{name: request.record.authorization.payload[name] for name in _PROMOTED_FIELDS}
+        ),
+        dialect=dialect,
+    )
     selector = _PlanningCoordinationSelector(
         request.record,
-        "abandon_generation" if request.operation is not None
-        and request.operation.mode == "abandon_generation" else "planning",
+        "abandon_generation"
+        if request.operation is not None and request.operation.mode == "abandon_generation"
+        else "planning",
     )
     parts = (
         components.operation_parts(selector),
-        _owner_part(activation_sql, activation_parameters, role="planning_activation",
-                    columns=activation_columns, dialect=dialect),
-        _owner_part(promoted_sql, promoted_parameters, role="planning_promoted",
-                    columns=projection_columns, dialect=dialect),
+        _owner_part(
+            activation_sql,
+            activation_parameters,
+            role="planning_activation",
+            columns=activation_columns,
+            dialect=dialect,
+        ),
+        _owner_part(
+            promoted_sql,
+            promoted_parameters,
+            role="planning_promoted",
+            columns=projection_columns,
+            dialect=dialect,
+        ),
         *runtime_authority_payload_parts(request.authority, components=components),
     )
     records, observations = runtime_authority_inputs(session, request.authority, components, parts)
     operation = components.operation_decode(
-        [row for row in records if row["record_role"].startswith("operation_")], selector,
+        [row for row in records if row["record_role"].startswith("operation_")],
+        selector,
     )
-    activations = lifecycle.decode_activation_facts(_owner_rows(
-        records, role="planning_activation", columns=activation_columns, primary="plugin_id",
-    ), plugin_ids=request.activation_plugin_ids)
+    activations = lifecycle.decode_activation_facts(
+        _owner_rows(
+            records,
+            role="planning_activation",
+            columns=activation_columns,
+            primary="plugin_id",
+        ),
+        plugin_ids=request.activation_plugin_ids,
+    )
     promoted = _owner_rows(
-        records, role="planning_promoted", columns=projection_columns, primary="job_id",
+        records,
+        role="planning_promoted",
+        columns=projection_columns,
+        primary="job_id",
     )
     if len(promoted) > 1:
         raise ValueError("Promoted planning owner is ambiguous.")
     authority = decode_runtime_authority_records(
         request.authority,
         [row for row in records if not row["record_role"].startswith(("operation_", "planning_"))],
-        observations, components=components,
+        observations,
+        components=components,
     )
     session.require_coherent_read()
     session._require_read_participants()
-    return authority, activations, operation, (
-        None if not promoted else projection.record_from_row(promoted[0])
+    return (
+        authority,
+        activations,
+        operation,
+        (None if not promoted else projection.record_from_row(promoted[0])),
     )

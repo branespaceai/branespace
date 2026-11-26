@@ -68,11 +68,15 @@ class CatalogOperationContractTests(unittest.TestCase):
     def test_selected_inventory_is_complete_canonical_and_description_sensitive(self):
         current = dispatch(reservation())
         original = definition()
-        response = McpCatalogReadResponse.from_definitions([
-            {key: value for key, value in original.items() if key != "definition_digest"}
-        ])
-        fact = catalog_observed_fact(current, response=response, observed_at_epoch_ms=1_000_002,
-                                     response_admission_digest=None)
+        response = McpCatalogReadResponse.from_definitions(
+            [{key: value for key, value in original.items() if key != "definition_digest"}]
+        )
+        fact = catalog_observed_fact(
+            current,
+            response=response,
+            observed_at_epoch_ms=1_000_002,
+            response_admission_digest=None,
+        )
         observed = replay_catalog_event(current, CATALOG_EVENTS[2], fact)
         selected = ((original["remote_tool_id"], original["definition_digest"]),)
         self.assertTrue(catalog_selection_matches(observed, selected))
@@ -81,37 +85,67 @@ class CatalogOperationContractTests(unittest.TestCase):
         changed = dict(original)
         changed.pop("definition_digest")
         changed["public_description"] = "A changed permission-relevant description"
-        changed_fact = catalog_observed_fact(current, response=McpCatalogReadResponse.from_definitions([changed]),
-            observed_at_epoch_ms=1_000_002, response_admission_digest=None)
-        self.assertFalse(catalog_selection_matches(
-            replay_catalog_event(current, CATALOG_EVENTS[2], changed_fact), selected,
-        ))
+        changed_fact = catalog_observed_fact(
+            current,
+            response=McpCatalogReadResponse.from_definitions([changed]),
+            observed_at_epoch_ms=1_000_002,
+            response_admission_digest=None,
+        )
+        self.assertFalse(
+            catalog_selection_matches(
+                replay_catalog_event(current, CATALOG_EVENTS[2], changed_fact),
+                selected,
+            )
+        )
         for mutation in (
             {"tool_inventory_digest": "sha256:" + "0" * 64},
             {"tool_definition_digests": []},
             {"tool_definition_digests": fact["tool_definition_digests"] * 2, "accepted_count": 2},
             {"tool_definition_digests": ["bad"]},
         ):
-            with self.subTest(mutation=mutation), self.assertRaises(AgentToolContractValidationError):
+            with (
+                self.subTest(mutation=mutation),
+                self.assertRaises(AgentToolContractValidationError),
+            ):
                 replay_catalog_event(current, CATALOG_EVENTS[2], fact | mutation)
-        legacy = {key: value for key, value in fact.items()
-                  if key not in {"tool_definition_digests", "tool_inventory_digest"}} | {"schema_version": 1}
+        legacy = {
+            key: value
+            for key, value in fact.items()
+            if key not in {"tool_definition_digests", "tool_inventory_digest"}
+        } | {"schema_version": 1}
         old = replay_catalog_event(current, CATALOG_EVENTS[2], legacy)
         self.assertTrue(catalog_selection_matches(old, selected, legacy["catalog_digest"]))
         self.assertFalse(catalog_selection_matches(old, selected, changed_fact["catalog_digest"]))
 
     def test_inventory_bound_accepts_maximum_control_escaped_remote_id_set(self):
         current = dispatch(reservation())
-        fields = [{key: value for key, value in definition("\u0001" * 252 + f"{i:03}").items()
-                   if key != "definition_digest"} for i in range(128)]
-        fact = catalog_observed_fact(current, response=McpCatalogReadResponse.from_definitions(fields),
-            observed_at_epoch_ms=1_000_002, response_admission_digest=None)
+        fields = [
+            {
+                key: value
+                for key, value in definition("\u0001" * 252 + f"{i:03}").items()
+                if key != "definition_digest"
+            }
+            for i in range(128)
+        ]
+        fact = catalog_observed_fact(
+            current,
+            response=McpCatalogReadResponse.from_definitions(fields),
+            observed_at_epoch_ms=1_000_002,
+            response_admission_digest=None,
+        )
         self.assertLess(len(canonical_json_bytes(fact)), 32_768)
         self.assertNotIn("\\u0001", canonical_json_bytes(fact).decode())
-        self.assertEqual(replay_catalog_event(current, CATALOG_EVENTS[2], fact).terminal_fact["accepted_count"], 128)
+        self.assertEqual(
+            replay_catalog_event(current, CATALOG_EVENTS[2], fact).terminal_fact["accepted_count"],
+            128,
+        )
         items = list(reversed(fact["tool_definition_digests"]))
-        unordered = fact | {"tool_definition_digests": items,
-                            "tool_inventory_digest": tool_value_digest("agent.tool.remote_catalog_inventory.v1", items)}
+        unordered = fact | {
+            "tool_definition_digests": items,
+            "tool_inventory_digest": tool_value_digest(
+                "agent.tool.remote_catalog_inventory.v1", items
+            ),
+        }
         with self.assertRaises(AgentToolContractValidationError):
             replay_catalog_event(current, CATALOG_EVENTS[2], unordered)
 

@@ -36,7 +36,8 @@ def _pre_handler_revalidation_result(
     else:
         reason = (
             "pre-handler authority revalidation denied."
-            if authority_denied else "pre-handler revalidation unavailable."
+            if authority_denied
+            else "pre-handler revalidation unavailable."
         )
         report_invocation_failure(
             invocation_id=request_envelope.invocation_id,

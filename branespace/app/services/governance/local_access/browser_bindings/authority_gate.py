@@ -62,8 +62,13 @@ class BrowserBindingAuthorityGate:
     def allows_preliminary(self, binding_id: str) -> bool:
         """Bounded route/status observation; never proof, issuance or admission."""
         with self._condition:
-            self._condition.wait_for(lambda: binding_id not in self._reading
-                                     or not self._healthy or binding_id in self._mutating)
+            self._condition.wait_for(
+                lambda: (
+                    binding_id not in self._reading
+                    or not self._healthy
+                    or binding_id in self._mutating
+                )
+            )
             if not self._healthy or binding_id in self._mutating:
                 return False
             started = monotonic()
@@ -79,8 +84,13 @@ class BrowserBindingAuthorityGate:
         finally:
             with self._condition:
                 self._reading.discard(binding_id)
-                active = (active and self._healthy and self._version == version
-                          and binding_id not in self._mutating and monotonic() < started + 2.0)
+                active = (
+                    active
+                    and self._healthy
+                    and self._version == version
+                    and binding_id not in self._mutating
+                    and monotonic() < started + 2.0
+                )
                 if active:
                     self._active[binding_id] = started + 2.0
                     while len(self._active) > 256:
@@ -97,11 +107,15 @@ class BrowserBindingAuthorityGate:
             session.require_observed_history(self._history)
             binding = session.read_browser_binding(binding_id)
             with self._condition:
-                active = (self._healthy and binding_id not in self._mutating
-                    and type(binding) is LocalShellBrowserBinding and binding.active
+                active = (
+                    self._healthy
+                    and binding_id not in self._mutating
+                    and type(binding) is LocalShellBrowserBinding
+                    and binding.active
                     and binding.binding_id == binding_id
                     and binding.installation_id == self._installation_id
-                    and binding.shell_origin == self._shell_origin)
+                    and binding.shell_origin == self._shell_origin
+                )
                 if not active:
                     self._active.pop(binding_id, None)
                     self._version += 1
@@ -151,8 +165,10 @@ class BrowserBindingAuthorityGate:
             return self.allows(binding_id)
         with self._lock:
             return (
-                self._healthy and type(binding) is LocalShellBrowserBinding
-                and binding.binding_id == binding_id and binding.active
+                self._healthy
+                and type(binding) is LocalShellBrowserBinding
+                and binding.binding_id == binding_id
+                and binding.active
                 and binding.installation_id == self._installation_id
                 and binding.shell_origin == self._shell_origin
             )

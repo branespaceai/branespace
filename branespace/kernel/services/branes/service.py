@@ -119,7 +119,9 @@ class BraneRegistryService:
         draft = RelationDraft(relation_type, tuple(participants), weight, schema_version)
         existing = existing_relation_brane_ids(self._branes, draft.participants)
         ((relation_id, fields),) = prepare_relation_creation_events(
-            drafts=(draft,), existing_brane_ids=existing, actor_id=actor_id,
+            drafts=(draft,),
+            existing_brane_ids=existing,
+            actor_id=actor_id,
         )
         event = self._events.append(**fields)
         return self._relations.create_relation(
@@ -142,16 +144,23 @@ def new_id() -> str:
 def existing_relation_brane_ids(branes, participants):
     endpoints = tuple(dict.fromkeys(relation_brane_target_ids(participants)))
     read = getattr(branes, "get_branes", None)
-    values = (read(endpoints) if len(endpoints) > 1 and callable(read) else
-              tuple(branes.get_brane(key) for key in endpoints))
-    if len(values) != len(endpoints) or any(brane is not None and brane.id != key
-                                            for key, brane in zip(endpoints, values, strict=True)):
+    values = (
+        read(endpoints)
+        if len(endpoints) > 1 and callable(read)
+        else tuple(branes.get_brane(key) for key in endpoints)
+    )
+    if len(values) != len(endpoints) or any(
+        brane is not None and brane.id != key for key, brane in zip(endpoints, values, strict=True)
+    ):
         raise BraneValidationError("Relation endpoint evidence is inconsistent.")
     return {brane.id for brane in values if brane is not None}
 
 
 def prepare_relation_creation_events(
-    *, drafts: Sequence[RelationDraft], existing_brane_ids: Collection[str], actor_id: str | None,
+    *,
+    drafts: Sequence[RelationDraft],
+    existing_brane_ids: Collection[str],
+    actor_id: str | None,
 ) -> tuple[tuple[str, dict[str, Any]], ...]:
     """Canonical relation policy for single and batched persistence.
 
@@ -166,16 +175,21 @@ def prepare_relation_creation_events(
     result = []
     for draft in drafts:
         identity = new_id()
-        result.append((identity, {
-            "event_type": RELATION_CREATED_EVENT_TYPE,
-            "actor_id": actor_id,
-            "source": RELATION_EVENT_SOURCE,
-            "payload": {
-                "relation_id": identity,
-                "relation_type": draft.relation_type,
-                "weight": draft.weight,
-                "schema_version": draft.schema_version,
-                "participants": relation_participants_payload(draft.participants),
-            },
-        }))
+        result.append(
+            (
+                identity,
+                {
+                    "event_type": RELATION_CREATED_EVENT_TYPE,
+                    "actor_id": actor_id,
+                    "source": RELATION_EVENT_SOURCE,
+                    "payload": {
+                        "relation_id": identity,
+                        "relation_type": draft.relation_type,
+                        "weight": draft.weight,
+                        "schema_version": draft.schema_version,
+                        "participants": relation_participants_payload(draft.participants),
+                    },
+                },
+            )
+        )
     return tuple(result)

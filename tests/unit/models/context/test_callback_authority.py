@@ -34,14 +34,22 @@ class NativeRequestCustodyTests(unittest.TestCase):
         )
 
         self.payload = {"input": [{"type": "text", "text": "fixture"}]}
-        self.custody = NativeModelRequestCustody(prepared_native_model_request(
-            core_request=self.payload, native_request={"input": "fixture"},
-            facts=ModelContextFacts("fixture", model_revision="revision-1"),
-            input_tokens=4, kind="estimated", method="fixture", image_fallback={"input": "text only"},
-        ))
+        self.custody = NativeModelRequestCustody(
+            prepared_native_model_request(
+                core_request=self.payload,
+                native_request={"input": "fixture"},
+                facts=ModelContextFacts("fixture", model_revision="revision-1"),
+                input_tokens=4,
+                kind="estimated",
+                method="fixture",
+                image_fallback={"input": "text only"},
+            )
+        )
         self.checks = []
         self.allowed = True
-        self.scope = _OperationScope(authority_guard=lambda: self.checks.append(True) or self.allowed)
+        self.scope = _OperationScope(
+            authority_guard=lambda: self.checks.append(True) or self.allowed
+        )
         self.consume = self.scope.register_native_request(self.custody)
 
     def test_handoff_and_new_callbacks_each_require_current_authority(self):
@@ -98,9 +106,12 @@ class NativeRequestCustodyTests(unittest.TestCase):
             self.consume(release)
         self.consume((self.payload, "revision-1"))
         for invalid in (
-            ({}, "revision-1", alternative, 3), (self.payload, None, alternative, 3),
-            (self.payload, "revision-2", alternative, 3), (self.payload, "revision-1", {"other": 0}, 3),
-            (self.payload, "revision-1", alternative, 5), (self.payload, "revision-1", alternative, True),
+            ({}, "revision-1", alternative, 3),
+            (self.payload, None, alternative, 3),
+            (self.payload, "revision-2", alternative, 3),
+            (self.payload, "revision-1", {"other": 0}, 3),
+            (self.payload, "revision-1", alternative, 5),
+            (self.payload, "revision-1", alternative, True),
         ):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 self.consume(invalid)
@@ -133,6 +144,7 @@ class CompactionCallbackAuthorityTests(unittest.TestCase):
 
         self.authority = authority
         self.operation._require_current = authority
+
         def measured(units):
             if self.authority() is not True:
                 raise ContextBudgetError("authority changed")
@@ -140,7 +152,10 @@ class CompactionCallbackAuthorityTests(unittest.TestCase):
             self.effects.append(units)
             data = "|".join(item.text for item in units).encode()
             result = ModelRequestMeasurement(
-                sha256(data).hexdigest(), 10 + len(data), "measured", "fixture",
+                sha256(data).hexdigest(),
+                10 + len(data),
+                "measured",
+                "fixture",
             )
             self.after_measure()
             return result
@@ -168,12 +183,19 @@ class CompactionCallbackAuthorityTests(unittest.TestCase):
 
     def test_compaction_adapter_admits_each_effect_without_rechecking_returned_data(self):
         self._run_bound_provider()
-        self.assertEqual(self.calls, [
-            "authority", "measure",  # initial measurement callback
-            "authority", "dispatch", "return",  # compaction provider
-            "authority", "measure",  # final measurement callback
-            "authority",  # independently authorized publication
-        ])
+        self.assertEqual(
+            self.calls,
+            [
+                "authority",
+                "measure",  # initial measurement callback
+                "authority",
+                "dispatch",
+                "return",  # compaction provider
+                "authority",
+                "measure",  # final measurement callback
+                "authority",  # independently authorized publication
+            ],
+        )
 
     def test_provider_revocation_prevents_final_measurement_and_publication(self):
         published = []
@@ -196,9 +218,13 @@ class CompactionCallbackAuthorityTests(unittest.TestCase):
         bound.origin, bound.caller = "local.cli", "fixture.caller"
         bound.provider_id, bound.plugin_id = "fixture.compactor", "fixture.plugin"
         bound.handler = bound.vault = bound.storage = None
-        bound.runtime = SimpleNamespace(_publication_metadata=SimpleNamespace(
-            home=bound.home, storage_provider=bound.storage, history=object(),
-        ))
+        bound.runtime = SimpleNamespace(
+            _publication_metadata=SimpleNamespace(
+                home=bound.home,
+                storage_provider=bound.storage,
+                history=object(),
+            )
+        )
 
         def invoke(**kwargs):
             self.assertIs(kwargs["compaction_context"], self.operation)
@@ -219,9 +245,14 @@ class CompactionCallbackAuthorityTests(unittest.TestCase):
             return self.operation.run(bound.invoke)
 
     def test_supplied_metadata_uses_local_custody_without_authority_reads(self):
-        self.assertEqual(dict(self.context.unit_metadata["goal"]), {
-            "source_bytes": 7, "compactable": False, "splittable": False,
-        })
+        self.assertEqual(
+            dict(self.context.unit_metadata["goal"]),
+            {
+                "source_bytes": 7,
+                "compactable": False,
+                "splittable": False,
+            },
+        )
         self.assertFalse(self.context.is_compactable("goal"))
         self.assertFalse(self.context.is_splittable("goal"))
         self.assertEqual(self.context.request_size(("goal",)), 7)
@@ -238,7 +269,9 @@ class CompactionCallbackAuthorityTests(unittest.TestCase):
         self.operation._units[unit.handle] = unit
         context = CompactionProviderContext(self.operation, self.scope)
         self.assertEqual(context.request_size(("goal",)), 9)
-        self.assertEqual(set(context.unit_metadata["goal"]), {"source_bytes", "compactable", "splittable"})
+        self.assertEqual(
+            set(context.unit_metadata["goal"]), {"source_bytes", "compactable", "splittable"}
+        )
         with self.assertRaises(TypeError):
             context.unit_metadata["goal"]["compactable"] = True
         with self.assertRaises(AttributeError):
@@ -259,7 +292,9 @@ class CompactionCallbackAuthorityTests(unittest.TestCase):
         fixture.setUp()
         operation = fixture.operation()
         operation._started = True
-        context = CompactionProviderContext(operation, _OperationScope(authority_guard=operation._require_current))
+        context = CompactionProviderContext(
+            operation, _OperationScope(authority_guard=operation._require_current)
+        )
         handle = context.summarize(("old",), instructions="summarize", max_output_tokens=100)
         self.assertNotIn(handle, context.unit_metadata)
         fixture.current = False

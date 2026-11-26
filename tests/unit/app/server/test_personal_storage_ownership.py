@@ -80,14 +80,17 @@ class PersonalStorageOwnershipTests(unittest.TestCase):
         execution.close.assert_not_called()
         provider.close.assert_not_called()
 
-
     def test_server_reuses_its_existing_publication_history_without_another_read(self):
         provider = Mock()
         identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "a" * 64)
         history = CoreHistoryAdmission(identity, identity.history_id)
         service = compose_agent_session_service(
-            Path("/synthetic/session"), (), provider, full_personal=True,
-            native_statistics=None, expected_history=history,
+            Path("/synthetic/session"),
+            (),
+            provider,
+            full_personal=True,
+            native_statistics=None,
+            expected_history=history,
         )
         self.assertIs(service._execution.expected_history, history)
         provider.session.assert_not_called()

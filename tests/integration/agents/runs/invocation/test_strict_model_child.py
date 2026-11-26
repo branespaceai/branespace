@@ -130,7 +130,9 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
 
             with (
                 patch.object(type(provider), "phase_session", counted),
-                patch.object(type(provider), "session", side_effect=AssertionError("Unowned session")),
+                patch.object(
+                    type(provider), "session", side_effect=AssertionError("Unowned session")
+                ),
                 patch.object(model_child, "_invoke_untyped_prepared_capability_provider", invoke),
             ):
                 attempt = execute_child(prepared)
@@ -148,7 +150,9 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
                 writes = 0
 
                 @contextmanager
-                def cleanup_failure(owner, *, selected=provider, target=phase, original=original, **kwargs):
+                def cleanup_failure(
+                    owner, *, selected=provider, target=phase, original=original, **kwargs
+                ):
                     nonlocal writes
                     with original(owner, **kwargs) as session:
                         yield session
@@ -450,10 +454,14 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             ):
                 with self.subTest(changes=changes):
                     prepared = prepare_child(fixture)
-                    changed = replace(prepared, request_envelope=replace(prepared.request_envelope, **changes))
+                    changed = replace(
+                        prepared, request_envelope=replace(prepared.request_envelope, **changes)
+                    )
                     attempt = execute_child(changed)
                     self.assertEqual(attempt.attempt_state, "unavailable")
-                    self.assertEqual(child_events(fixture, prepared.request_envelope.invocation_id), ())
+                    self.assertEqual(
+                        child_events(fixture, prepared.request_envelope.invocation_id), ()
+                    )
                     self.assertEqual(provider_call_count(fixture), 0)
 
     def test_grant_revocation_after_claim_prevents_provider(self) -> None:
@@ -477,9 +485,13 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             self.assertEqual(attempt.attempt_state, "authority_denied")
             self.assertEqual(attempt.child_model_invocation_id, child_invocation_id)
             self.assertEqual(events, (attempt.intent_event, attempt.started_event))
-            self.assertEqual(tuple(event.event_type for event in events), (
-                AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE, MODEL_INVOCATION_STARTED_EVENT_TYPE,
-            ))
+            self.assertEqual(
+                tuple(event.event_type for event in events),
+                (
+                    AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
+                    MODEL_INVOCATION_STARTED_EVENT_TYPE,
+                ),
+            )
             self.assertEqual(provider_call_count(fixture), 0)
             self.assertIsNone(attempt.terminal_event)
             self.assertIsNone(attempt.trace_event)
@@ -714,10 +726,22 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             ),
         }
         committed_types = {
-            "intent": (AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE, MODEL_INVOCATION_STARTED_EVENT_TYPE),
-            "started": (AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE, MODEL_INVOCATION_STARTED_EVENT_TYPE),
-            "terminal": (MODEL_INVOCATION_COMPLETED_EVENT_TYPE, CAPABILITY_INVOCATION_TRACED_EVENT_TYPE),
-            "trace": (MODEL_INVOCATION_COMPLETED_EVENT_TYPE, CAPABILITY_INVOCATION_TRACED_EVENT_TYPE),
+            "intent": (
+                AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
+                MODEL_INVOCATION_STARTED_EVENT_TYPE,
+            ),
+            "started": (
+                AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
+                MODEL_INVOCATION_STARTED_EVENT_TYPE,
+            ),
+            "terminal": (
+                MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
+                CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+            ),
+            "trace": (
+                MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
+                CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+            ),
         }
         expected_calls = {"intent": 0, "started": 0, "terminal": 1, "trace": 1}
         uncertainty_cases = (

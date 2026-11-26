@@ -30,13 +30,17 @@ class AutomaticIndexRecoveryTests(unittest.TestCase):
 
     def restart(self, service):
         planner = service._planner
-        return type(service)(app_home=self.home, plugin_source_roots=(self.catalog,),
-            mounted_runtime=self.mounted, resolve_embedding_preplan=planner._resolve_embedding_preplan,
+        return type(service)(
+            app_home=self.home,
+            plugin_source_roots=(self.catalog,),
+            mounted_runtime=self.mounted,
+            resolve_embedding_preplan=planner._resolve_embedding_preplan,
             complete_provider_plan=planner._complete_provider_plan,
             revalidate_provider_plan=planner._revalidate_provider_plan,
             provider_planning_scope=service._provider_planning_scope,
             projection_storage=service._storage,
-            inspection_configuration=planner._inspection_configuration)
+            inspection_configuration=planner._inspection_configuration,
+        )
 
     def schedule(self, service, record):
         service.reconcile()
@@ -119,18 +123,24 @@ class AutomaticIndexRecoveryTests(unittest.TestCase):
                         return
                     scope = authorization.embedding_preplan.document_embedding_child.authority_scope
                     with self.storage.session() as session, session.transaction() as transaction:
-                        worker.ScopedPermissionGrantService(grants=session.scoped_permissions,
-                            events=session.events, transactions=session).revoke_in_current_transaction(
-                                scope=transaction,
-                                caller_plugin_id=authorization.sealed_route.provider.provider_plugin_id,
-                                capability_name=MODEL_EMBED_CAPABILITY_NAME,
-                                risk_class=MODEL_EMBED_REQUIRED_RISK_CLASS,
-                                authority_scope_schema_id=scope.schema_id,
-                                authority_scope_digest=scope.digest, actor_id=None,
-                            )
+                        worker.ScopedPermissionGrantService(
+                            grants=session.scoped_permissions,
+                            events=session.events,
+                            transactions=session,
+                        ).revoke_in_current_transaction(
+                            scope=transaction,
+                            caller_plugin_id=authorization.sealed_route.provider.provider_plugin_id,
+                            capability_name=MODEL_EMBED_CAPABILITY_NAME,
+                            risk_class=MODEL_EMBED_REQUIRED_RISK_CLASS,
+                            authority_scope_schema_id=scope.schema_id,
+                            authority_scope_digest=scope.digest,
+                            actor_id=None,
+                        )
 
                 with (
-                    patch.object(automatic._AutomaticRetirementAuthority, "warm", revoke_after_warm),
+                    patch.object(
+                        automatic._AutomaticRetirementAuthority, "warm", revoke_after_warm
+                    ),
                     patch.object(service._worker_invoker, "invoke") as invoke,
                 ):
                     self.assertFalse(automatic.recover_scheduled_frozen_index(service))
@@ -139,11 +149,16 @@ class AutomaticIndexRecoveryTests(unittest.TestCase):
     def test_external_recipient_is_not_automatically_rebuilt(self):
         service, _authorization, record, _failure = self.frozen()
         self.schedule(service, record)
-        external = SimpleNamespace(embedding_preplan=SimpleNamespace(
-            document_embedding_child=SimpleNamespace(binding=SimpleNamespace(
-                data_egress_class="external_network",
-            )),
-        ), source_coordinate=None)
+        external = SimpleNamespace(
+            embedding_preplan=SimpleNamespace(
+                document_embedding_child=SimpleNamespace(
+                    binding=SimpleNamespace(
+                        data_egress_class="external_network",
+                    )
+                ),
+            ),
+            source_coordinate=None,
+        )
         with (
             patch.object(service._planner, "prepare_authorization_route", return_value=external),
             patch.object(service._worker_invoker, "invoke") as invoke,
@@ -181,7 +196,9 @@ class AutomaticIndexRecoveryTests(unittest.TestCase):
             self.revoke(authorization)
             return transaction(controller, callback)
 
-        with patch.object(SelectedProjectionStateController, "with_transaction", revoke_before_writer):
+        with patch.object(
+            SelectedProjectionStateController, "with_transaction", revoke_before_writer
+        ):
             self.assertFalse(automatic.recover_scheduled_frozen_index(service))
         self.assertTrue(entered)
         with self.storage.session(readonly=True) as session, session.read_snapshot():
@@ -192,7 +209,8 @@ class AutomaticIndexRecoveryTests(unittest.TestCase):
         self.finish(service, authorization)
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             base = session.relevance_projections.get_promoted_for_route(
-                authorization.source_coordinate.maintenance_route_digest(authorization.sealed_route))
+                authorization.source_coordinate.maintenance_route_digest(authorization.sealed_route)
+            )
         self.message(self.focus, text="One later source update")
         self.assertEqual(service.reconcile().created, 1)
         invoke = worker.worker_protocol._invoke_presealed_model_embedding
@@ -201,7 +219,9 @@ class AutomaticIndexRecoveryTests(unittest.TestCase):
             invoke(**values)
             raise ConnectionError("synthetic lost incremental embedding response")
 
-        with patch.object(worker.worker_protocol, "_invoke_presealed_model_embedding", lose_response):
+        with patch.object(
+            worker.worker_protocol, "_invoke_presealed_model_embedding", lose_response
+        ):
             for _ in range(8):
                 attempt = service.run_once()
                 if str(attempt.state) == "retry":
@@ -217,7 +237,8 @@ class AutomaticIndexRecoveryTests(unittest.TestCase):
         self.assertEqual(len(self.call_log.read_text().splitlines()), 2)
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             successor = session.relevance_projections.get_latest_for_source(
-                source_plugin_id=frozen.authorization.payload["source_plugin_id"])
+                source_plugin_id=frozen.authorization.payload["source_plugin_id"]
+            )
             self.assertNotEqual(successor.job_id, frozen.job_id)
             self.assertEqual(successor.base_generation.job_id, base.job_id)
             self.assertEqual(session.relevance_projections.get(frozen.job_id), frozen)
@@ -237,12 +258,15 @@ class AutomaticIndexRecoveryTests(unittest.TestCase):
             invoke(**values)
             raise ConnectionError("synthetic successor response loss")
 
-        with patch.object(worker.worker_protocol, "_invoke_presealed_model_embedding", lose_response):
+        with patch.object(
+            worker.worker_protocol, "_invoke_presealed_model_embedding", lose_response
+        ):
             self.assertEqual(str(service.run_once().state), "retry")
         self.assertEqual(str(service.run_once().state), "outcome_unknown")
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             successor = session.relevance_projections.get_latest_for_source(
-                source_plugin_id=record.authorization.payload["source_plugin_id"])
+                source_plugin_id=record.authorization.payload["source_plugin_id"]
+            )
         self.schedule(service, successor)
         with patch.object(automatic._AutomaticRetirementAuthority, "warm") as warm:
             self.assertFalse(automatic.recover_scheduled_frozen_index(service))
@@ -291,7 +315,8 @@ class AutomaticIndexRecoveryTests(unittest.TestCase):
         def operator_before_entry(**values):
             with self.storage.session() as session:
                 operational, transactions, _ = commands.service_for_session(
-                    session, expected_history=self.history,
+                    session,
+                    expected_history=self.history,
                 )
                 with transactions.transaction() as scope:
                     operational.request_recovery(

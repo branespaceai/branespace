@@ -94,16 +94,23 @@ class SelectionFixture(RegistrationFixture):
         self.roots = (self.root,)
         self.data = json.loads((self.source / "plugin.json").read_text())
         self.data["version"] = "0.1.1"
-        old_digest = connection_type_digest(PluginManifest.from_mapping(self.data).connection_types[0])
+        old_digest = connection_type_digest(
+            PluginManifest.from_mapping(self.data).connection_types[0]
+        )
         if self.client_auth_method != "none":
             self.data["connection_types"][0]["secret_requirements"] = {
-                "client_secret": {"kind": "api_key", "required": True, "display_name": "Client secret"}
+                "client_secret": {
+                    "kind": "api_key",
+                    "required": True,
+                    "display_name": "Client secret",
+                }
             }
         manifest = PluginManifest.from_mapping(self.data)
         client = declaration_payload()
         if self.client_auth_method != "none":
             client.update(
-                client_class="confidential", token_endpoint_auth_method=self.client_auth_method,
+                client_class="confidential",
+                token_endpoint_auth_method=self.client_auth_method,
                 client_secret_requirement="client_secret",
             )
         declaration = OAuthClientRegistrationDeclaration(
@@ -151,7 +158,9 @@ class SelectionFixture(RegistrationFixture):
         }
         runtime = self.source / "branespace_mcp_sources.py"
         runtime.write_text(
-            runtime.read_text().replace(old_digest, connection_type_digest(manifest.connection_types[0]))
+            runtime.read_text().replace(
+                old_digest, connection_type_digest(manifest.connection_types[0])
+            )
             + "\n_base_register = register\ndef register(context):\n    _base_register(context)\n"
             + f"    context.declare_agent_tool_remote_source(facet=AgentToolRemoteSource({facet!r}))\n"
         )
@@ -180,7 +189,9 @@ class SelectionFixture(RegistrationFixture):
             connection_type_id=manifest.id + ".oauth",
             display_name="Selected client fixture",
             settings={"endpoint": "https://mcp.example/mcp"},
-            secret_refs={} if self.client_auth_method == "none" else {"client_secret": self.client_secret_ref},
+            secret_refs={}
+            if self.client_auth_method == "none"
+            else {"client_secret": self.client_secret_ref},
             command_origin="local.cli",
             storage_provider=self.provider,
         )

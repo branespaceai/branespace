@@ -11,9 +11,14 @@ def _column(value):
 def _parameters(connection, values, clob_parameters, *, keys=()):
     # EMPTY_CLOB is a SQL value, not a client-owned temporary locator. Keep
     # nullable values as NULL and leave unusual key bindings on their old path.
-    empty = frozenset(key for key in clob_parameters if key not in keys
-                      and type(values[key]) is str and values[key] == "")
-    values = dml_parameters(connection, values, tuple(key for key in clob_parameters if key not in empty))
+    empty = frozenset(
+        key
+        for key in clob_parameters
+        if key not in keys and type(values[key]) is str and values[key] == ""
+    )
+    values = dml_parameters(
+        connection, values, tuple(key for key in clob_parameters if key not in empty)
+    )
     parameters = {"field_" + key: value for key, value in values.items() if key not in empty}
     return values, parameters, empty
 
@@ -38,7 +43,9 @@ def project(connection, transactions, table, values, *, keys, clob_parameters=()
     values, parameters, empty = _parameters(connection, values, clob_parameters, keys=keys)
     # Bind names also have native reserved words; never reuse a column name as
     # an unprefixed bind (for example :mode).
-    assignments = ", ".join(f"{_column(key)}={_value(key, empty)}" for key in values if key not in keys)
+    assignments = ", ".join(
+        f"{_column(key)}={_value(key, empty)}" for key in values if key not in keys
+    )
     predicate = " AND ".join(f"{_column(key)}=:field_{key}" for key in keys)
     # UPDATE then INSERT uses the existing database writer exclusion. Keeping
     # large payloads in DML binds avoids Oracle SELECT/MERGE scalar bind limits.

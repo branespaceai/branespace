@@ -219,8 +219,11 @@ def create_relevance_host_projection_maintenance_runtime(
         run_once=service.run_once_more_work,
         poll_interval_seconds=poll_interval_seconds,
         max_attempts_per_cycle=max_attempts_per_cycle,
-        local_changes=(service._storage.provider.local_changes
-            if hasattr(type(service._storage.provider), "local_changes") else None),
+        local_changes=(
+            service._storage.provider.local_changes
+            if hasattr(type(service._storage.provider), "local_changes")
+            else None
+        ),
     )
     return RelevanceHostProjectionMaintenanceRuntime(service=service, worker=worker)
 

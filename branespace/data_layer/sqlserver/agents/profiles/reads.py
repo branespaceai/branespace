@@ -36,18 +36,19 @@ _KEY = (
 
 PROFILE_EVENT_MATCH = (
     "((CASE [__core__].core_json_type(payload_json,N'$',N'preset_id') WHEN 0 THEN 'null' "
-        "WHEN 1 THEN 'string' WHEN 2 THEN 'number' WHEN 3 THEN 'boolean' WHEN 4 THEN 'array' "
-        "WHEN 5 THEN 'object' END)='string' AND "
-        "CONVERT(varbinary(max),([__core__].core_json_scalar(payload_json,N'$',N'preset_id',N'1')"
-        ' COLLATE Latin1_General_100_BIN2_UTF8))=CONVERT(varbinary(max),w.preset_id))'
+    "WHEN 1 THEN 'string' WHEN 2 THEN 'number' WHEN 3 THEN 'boolean' WHEN 4 THEN 'array' "
+    "WHEN 5 THEN 'object' END)='string' AND "
+    "CONVERT(varbinary(max),([__core__].core_json_scalar(payload_json,N'$',N'preset_id',N'1')"
+    " COLLATE Latin1_General_100_BIN2_UTF8))=CONVERT(varbinary(max),w.preset_id))"
 )
 
 
 def _currents(store, identities):
     return iter_current_profiles(
-        store, identities, dialect='sqlserver', event_match=(
-            PROFILE_EVENT_MATCH
-        ),
+        store,
+        identities,
+        dialect="sqlserver",
+        event_match=(PROFILE_EVENT_MATCH),
         event_decoder=_event,
     )
 

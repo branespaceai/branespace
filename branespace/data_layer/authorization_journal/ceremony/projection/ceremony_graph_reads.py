@@ -46,10 +46,27 @@ _MAX_GRAPH_ROWS = 32768
 _BIND_BATCH = 900
 _SET_ROWS = 512
 _BRANE_COLUMNS = ("id", "brane_type", "source_event_id", "created_at")
-_RELATION_COLUMNS = ("id", "relation_type", "source_event_id", "created_at", "weight", "schema_version")
+_RELATION_COLUMNS = (
+    "id",
+    "relation_type",
+    "source_event_id",
+    "created_at",
+    "weight",
+    "schema_version",
+)
 _PARTICIPANT_COLUMNS = ("relation_id", "position", "role", "target_type", "target_id")
-_ADJACENCY_COLUMNS = ("anchor_target_type", "anchor_target_id", "relation_type", "source_event_sequence",
-    "relation_id", "peer_role", "peer_target_type", "peer_target_id", "relation_created_at", "source_event_id")
+_ADJACENCY_COLUMNS = (
+    "anchor_target_type",
+    "anchor_target_id",
+    "relation_type",
+    "source_event_sequence",
+    "relation_id",
+    "peer_role",
+    "peer_target_type",
+    "peer_target_id",
+    "relation_created_at",
+    "source_event_id",
+)
 
 
 @lru_cache(maxsize=128)
@@ -63,32 +80,60 @@ def _set_statement(counts, adjacency, named_percent):
     touching = _predicate("p.target_id", anchors, parameters, "ga", bind)
     matched = " UNION ".join(
         (["SELECT id FROM relations WHERE " + selected_relations] if expected else [])
-        + (["SELECT p.relation_id AS id FROM relation_participants p WHERE p.target_type='brane' AND "
-            + touching] if anchors else []))
-    keys = (["SELECT 'b' AS record_role,id AS record_key,0 AS record_position FROM branes WHERE "
-             + selected_branes] if branes else [])
+        + (
+            [
+                "SELECT p.relation_id AS id FROM relation_participants p WHERE p.target_type='brane' AND "
+                + touching
+            ]
+            if anchors
+            else []
+        )
+    )
+    keys = (
+        [
+            "SELECT 'b' AS record_role,id AS record_key,0 AS record_position FROM branes WHERE "
+            + selected_branes
+        ]
+        if branes
+        else []
+    )
     if matched:
-        keys.extend((
-            "SELECT 'r' AS record_role,r.id AS record_key,0 AS record_position FROM ("
-            + matched + ") matched JOIN relations r ON r.id=matched.id",
-            "SELECT 'p' AS record_role,p.relation_id AS record_key,p.position AS record_position "
-            "FROM relation_participants p WHERE p.relation_id IN (SELECT r.id FROM ("
-            + matched + ") matched JOIN relations r ON r.id=matched.id)",
-        ))
+        keys.extend(
+            (
+                "SELECT 'r' AS record_role,r.id AS record_key,0 AS record_position FROM ("
+                + matched
+                + ") matched JOIN relations r ON r.id=matched.id",
+                "SELECT 'p' AS record_role,p.relation_id AS record_key,p.position AS record_position "
+                "FROM relation_participants p WHERE p.relation_id IN (SELECT r.id FROM ("
+                + matched
+                + ") matched JOIN relations r ON r.id=matched.id)",
+            )
+        )
     columns = [("b", _BRANE_COLUMNS), ("r", _RELATION_COLUMNS), ("p", _PARTICIPANT_COLUMNS)]
-    joins = ["LEFT JOIN branes b ON k.record_role='b' AND b.id=k.record_key",
-             "LEFT JOIN relations r ON k.record_role='r' AND r.id=k.record_key",
-             "LEFT JOIN relation_participants p ON k.record_role='p' AND p.relation_id=k.record_key "
-             "AND p.position=k.record_position"]
+    joins = [
+        "LEFT JOIN branes b ON k.record_role='b' AND b.id=k.record_key",
+        "LEFT JOIN relations r ON k.record_role='r' AND r.id=k.record_key",
+        "LEFT JOIN relation_participants p ON k.record_role='p' AND p.relation_id=k.record_key "
+        "AND p.position=k.record_position",
+    ]
     if adjacency and expected:
         selected = _predicate("relation_id", expected, parameters, "gr", bind)
         keys.append("SELECT 'a',relation_id,rowid FROM relation_adjacency WHERE " + selected)
         columns.append(("a", _ADJACENCY_COLUMNS))
-        joins.append("LEFT JOIN relation_adjacency a ON k.record_role='a' AND a.rowid=k.record_position")
-    return ("SELECT k.record_role,k.record_key,k.record_position," + ",".join(
-        f"{alias}.{column} AS {alias}_{column}" for alias, names in columns for column in names)
-        + " FROM (" + " UNION ALL ".join(keys) + ") k " + " ".join(joins)
-        + " ORDER BY k.record_role,k.record_key,k.record_position")
+        joins.append(
+            "LEFT JOIN relation_adjacency a ON k.record_role='a' AND a.rowid=k.record_position"
+        )
+    return (
+        "SELECT k.record_role,k.record_key,k.record_position,"
+        + ",".join(
+            f"{alias}.{column} AS {alias}_{column}" for alias, names in columns for column in names
+        )
+        + " FROM ("
+        + " UNION ALL ".join(keys)
+        + ") k "
+        + " ".join(joins)
+        + " ORDER BY k.record_role,k.record_key,k.record_position"
+    )
 
 
 def prefetch_graph(graph, *, branes, relations, repair, replay_type, read, decode, bind):
@@ -175,13 +220,19 @@ class _GraphReadBatch:
                         f"{previous}={self._bind(f'page_{offset}')}"
                         for offset, previous in enumerate(order[:index])
                     ]
-                    terms.append("(" + " AND ".join([
-                        *prefix, f"{name}>{self._bind(f'page_{index}')}"
-                    ]) + ")")
+                    terms.append(
+                        "(" + " AND ".join([*prefix, f"{name}>{self._bind(f'page_{index}')}"]) + ")"
+                    )
                 predicate = " WHERE " + " OR ".join(terms)
             rows = self._read_rows(
-                "SELECT * FROM (" + statement + ") graph_page" + predicate
-                + " ORDER BY " + ",".join(order), values, _MAX_GRAPH_ROWS,
+                "SELECT * FROM ("
+                + statement
+                + ") graph_page"
+                + predicate
+                + " ORDER BY "
+                + ",".join(order),
+                values,
+                _MAX_GRAPH_ROWS,
             )
             yield from rows
             if len(rows) < _MAX_GRAPH_ROWS:
@@ -205,7 +256,8 @@ class _GraphReadBatch:
             )
             records = self._pages(
                 "SELECT id,brane_type,source_event_id,created_at FROM branes WHERE " + predicate,
-                parameters, ("id",),
+                parameters,
+                ("id",),
             )
             self.branes.update((row["id"], row) for row in records)
         for offset in range(0, max(len(anchors), len(expected)), _BIND_BATCH):
@@ -223,7 +275,8 @@ class _GraphReadBatch:
                 + "WHERE p.target_type='brane' AND "
                 + touching
                 + ") matched JOIN relations r ON r.id=matched.id",
-                parameters, ("created_at", "id"),
+                parameters,
+                ("created_at", "id"),
             )
             self.relation_rows.update((row["id"], row) for row in records)
         ids = tuple(sorted(self.relation_rows))
@@ -234,7 +287,9 @@ class _GraphReadBatch:
             )
             records = self._pages(
                 "SELECT relation_id,position,role,target_type,target_id FROM relation_participants WHERE "
-                + predicate, parameters, ("relation_id", "position"),
+                + predicate,
+                parameters,
+                ("relation_id", "position"),
             )
             for row in records:
                 self.participants[row["relation_id"]].append(
@@ -245,14 +300,18 @@ class _GraphReadBatch:
             for offset in range(0, len(expected), _BIND_BATCH):
                 parameters = {}
                 predicate = _predicate(
-                    "relation_id", expected[offset : offset + _BIND_BATCH],
-                    parameters, "a", self._bind,
+                    "relation_id",
+                    expected[offset : offset + _BIND_BATCH],
+                    parameters,
+                    "a",
+                    self._bind,
                 )
                 # SQLite's physical row identity also pages malformed duplicate
                 # rows without assuming the expected two-row projection shape.
                 records = self._pages(
-                    "SELECT rowid AS adjacency_rowid,* FROM relation_adjacency WHERE "
-                    + predicate, parameters, ("adjacency_rowid",),
+                    "SELECT rowid AS adjacency_rowid,* FROM relation_adjacency WHERE " + predicate,
+                    parameters,
+                    ("adjacency_rowid",),
                 )
                 for row in records:
                     self.adjacency[row["relation_id"]].append(
@@ -270,11 +329,14 @@ class _GraphReadBatch:
         placeholder = self._bind("probe")
         if placeholder not in (":probe", "%(probe)s"):
             return False
-        statement = _set_statement(tuple(map(len, self._keys)), self._with_adjacency,
-                                   placeholder == "%(probe)s")
-        parameters = {f"{prefix}_{index}": key for prefix, keys in
-                      (("gb", branes), ("ga", anchors), ("gr", expected))
-                      for index, key in enumerate(keys)}
+        statement = _set_statement(
+            tuple(map(len, self._keys)), self._with_adjacency, placeholder == "%(probe)s"
+        )
+        parameters = {
+            f"{prefix}_{index}": key
+            for prefix, keys in (("gb", branes), ("ga", anchors), ("gr", expected))
+            for index, key in enumerate(keys)
+        }
         limit = min(_SET_ROWS, _MAX_GRAPH_ROWS)
         rows = self._read_rows(statement, parameters, limit + 1)
         if len(rows) > limit:
@@ -288,8 +350,9 @@ class _GraphReadBatch:
             elif kind == "r":
                 self.relation_rows[key] = {name: row["r_" + name] for name in _RELATION_COLUMNS}
             elif kind == "p":
-                self.participants[key].append({name: row["p_" + name]
-                                               for name in _PARTICIPANT_COLUMNS[1:]})
+                self.participants[key].append(
+                    {name: row["p_" + name] for name in _PARTICIPANT_COLUMNS[1:]}
+                )
             elif kind == "a":
                 self.adjacency[key].append(tuple(row["a_" + name] for name in _ADJACENCY_COLUMNS))
             else:
@@ -297,9 +360,15 @@ class _GraphReadBatch:
         return True
 
     def _index_touching(self):
-        for row in sorted(self.relation_rows.values(), key=lambda value: (value["created_at"], value["id"])):
-            targets = {participant["target_id"] for participant in self.participants[row["id"]]
-                       if participant["target_type"] == "brane" and participant["target_id"] in self.anchors}
+        for row in sorted(
+            self.relation_rows.values(), key=lambda value: (value["created_at"], value["id"])
+        ):
+            targets = {
+                participant["target_id"]
+                for participant in self.participants[row["id"]]
+                if participant["target_type"] == "brane"
+                and participant["target_id"] in self.anchors
+            }
             for identity in targets:
                 self.touching[identity].append(row["id"])
 

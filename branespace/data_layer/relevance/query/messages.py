@@ -36,15 +36,28 @@ def read_relevance_query_messages(session, request, *, dialect):
     for row in rows:
         if row["record_role"].startswith("identity_"):
             identity_rows.append(row)
-        elif row["record_role"] in {"material_message", "material_conversation", "material_exclusion"}:
+        elif row["record_role"] in {
+            "material_message",
+            "material_conversation",
+            "material_exclusion",
+        }:
             material_rows.append(row)
         else:
             raise ValueError("Query message facts returned an unrequested owner.")
     identity = components.identity_decode(tuple(identity_rows))
-    messages, owned = material.decode_rows(session._connection, tuple(material_rows), request,
-        identity, components, conversation_ids=conversations)
-    result = RelevanceQueryMessageFacts(request,
-        tuple(messages[key] for key in sorted(messages)), tuple(owned[key] for key in sorted(owned)))
+    messages, owned = material.decode_rows(
+        session._connection,
+        tuple(material_rows),
+        request,
+        identity,
+        components,
+        conversation_ids=conversations,
+    )
+    result = RelevanceQueryMessageFacts(
+        request,
+        tuple(messages[key] for key in sorted(messages)),
+        tuple(owned[key] for key in sorted(owned)),
+    )
     session.require_coherent_read()
     session._require_read_participants()
     return detached(result)

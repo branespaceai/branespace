@@ -42,12 +42,18 @@ class _RouteProjection:
 
     def parameters(self, event_id):
         record, previous = self.record, self.previous
-        return dict(route_id=record.attempt_id, route_conversation=record.session_id,
-                    route_digest=record.request_key_digest, route_state=record.state,
-                    route_revision=record.revision, route_turn=record.turn_id,
-                    route_event=event_id, route_payload=self.payload,
-                    route_before=None if previous is None else previous.revision,
-                    route_prior_state=None if previous is None else previous.state)
+        return dict(
+            route_id=record.attempt_id,
+            route_conversation=record.session_id,
+            route_digest=record.request_key_digest,
+            route_state=record.state,
+            route_revision=record.revision,
+            route_turn=record.turn_id,
+            route_event=event_id,
+            route_payload=self.payload,
+            route_before=None if previous is None else previous.revision,
+            route_prior_state=None if previous is None else previous.state,
+        )
 
     def sql(self, dialect, event_id):
         native = _Native(dialect)
@@ -56,19 +62,26 @@ class _RouteProjection:
         if self.previous is None:
             for key in ("route_before", "route_prior_state"):
                 del params[key]
-            columns = ("attempt_id,conversation_id,request_key_digest,state,"
-                       "revision,turn_id,latest_event_id,payload_json")
+            columns = (
+                "attempt_id,conversation_id,request_key_digest,state,"
+                "revision,turn_id,latest_event_id,payload_json"
+            )
             binds = ",".join(bind(key) for key in params)
-            source = (f"SELECT {binds} FROM written_branes WHERE id={bind('route_id')}"
-                      if dialect == "postgresql" else f"VALUES ({binds})")
+            source = (
+                f"SELECT {binds} FROM written_branes WHERE id={bind('route_id')}"
+                if dialect == "postgresql"
+                else f"VALUES ({binds})"
+            )
             return f"INSERT INTO {table} ({columns}) {source}", params
         for key in ("route_conversation", "route_digest"):
             del params[key]
-        sql = (f"UPDATE {table} SET state={bind('route_state')},revision={bind('route_revision')},"
-               f"turn_id={bind('route_turn')},latest_event_id={bind('route_event')},"
-               f"payload_json={bind('route_payload')} "
-               f"WHERE attempt_id={bind('route_id')} AND revision={bind('route_before')} "
-               f"AND state={bind('route_prior_state')}")
+        sql = (
+            f"UPDATE {table} SET state={bind('route_state')},revision={bind('route_revision')},"
+            f"turn_id={bind('route_turn')},latest_event_id={bind('route_event')},"
+            f"payload_json={bind('route_payload')} "
+            f"WHERE attempt_id={bind('route_id')} AND revision={bind('route_before')} "
+            f"AND state={bind('route_prior_state')}"
+        )
         if dialect == "postgresql":
             sql += f" AND EXISTS (SELECT 1 FROM written_events WHERE id={bind('route_event')})"
         return sql, params
@@ -77,17 +90,35 @@ class _RouteProjection:
 def publish_route(store, adapter, previous, record, scope):
     phase = getattr(store._transactions, "_storage_phase", None)
     writer = RelationProjectionWriter(store._connection, store._transactions, adapter.dialect)
-    if (type(phase) is not StorageObservationPhase or scope is None or phase.scope is not scope
-            or phase.session.routing_attempts is not store or phase.session._connection is not store._connection
-            or not adapter.eligible(store) or not adapter.write_participants
-            or not native_readers_match((store._events, store._branes, store._relations),
-                                        adapter.write_participants, store._connection)
-            or not command.original_graph_command() or not original_event_store(writer, store._events)
-            or not command_implementations_current(_IMPLEMENTATIONS)):
+    if (
+        type(phase) is not StorageObservationPhase
+        or scope is None
+        or phase.scope is not scope
+        or phase.session.routing_attempts is not store
+        or phase.session._connection is not store._connection
+        or not adapter.eligible(store)
+        or not adapter.write_participants
+        or not native_readers_match(
+            (store._events, store._branes, store._relations),
+            adapter.write_participants,
+            store._connection,
+        )
+        or not command.original_graph_command()
+        or not original_event_store(writer, store._events)
+        or not command_implementations_current(_IMPLEMENTATIONS)
+    ):
         return NotImplemented
-    facts = (dict(event_type=ROUTING_ATTEMPT_EVENT, actor_id="local.node.operator",
-                  source=ROUTING_ATTEMPT_SOURCE, payload=record.payload()),)
-    values = _ordered_values(adapter.dialect, facts, {(ROUTING_ATTEMPT_EVENT, ROUTING_ATTEMPT_SOURCE)})
+    facts = (
+        dict(
+            event_type=ROUTING_ATTEMPT_EVENT,
+            actor_id="local.node.operator",
+            source=ROUTING_ATTEMPT_SOURCE,
+            payload=record.payload(),
+        ),
+    )
+    values = _ordered_values(
+        adapter.dialect, facts, {(ROUTING_ATTEMPT_EVENT, ROUTING_ATTEMPT_SOURCE)}
+    )
     if values is None:
         return NotImplemented
     event_id = values[0][0]
@@ -120,15 +151,23 @@ def _document_write(writer, values, nodes, edges, projection):
     documents = tuple(projection_documents(edges, ()))
     if len(documents) > 1 or documents and documents[0][1] is not None:
         raise RoutingAttemptConflict("routing_attempt_relation_invalid")
-    params = dict(facts=json.dumps(values, separators=(",", ":")), nodes=json.dumps(nodes, separators=(",", ":")),
-                  links=documents[0][0] if documents else "[]", **projection.parameters(values[0][0]))
+    params = dict(
+        facts=json.dumps(values, separators=(",", ":")),
+        nodes=json.dumps(nodes, separators=(",", ":")),
+        links=documents[0][0] if documents else "[]",
+        **projection.parameters(values[0][0]),
+    )
     if writer.dialect == "sqlite":
         sql = "INSERT INTO routing_attempt_commands (" + ",".join(params) + ") VALUES ("
         writer.connection.execute(sql + ",".join(":" + key for key in params) + ")", params).close()
     else:
         from branespace.data_layer.mysql.database.statements import execute
-        execute(writer.connection, "CALL core_write_routing_attempt(" + ",".join("%s" for _ in params) + ")",
-                tuple(params.values()))
+
+        execute(
+            writer.connection,
+            "CALL core_write_routing_attempt(" + ",".join("%s" for _ in params) + ")",
+            tuple(params.values()),
+        )
 
 
 _IMPLEMENTATIONS = capture_command_implementations(globals())

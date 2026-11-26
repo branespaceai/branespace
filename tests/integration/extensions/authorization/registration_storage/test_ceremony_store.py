@@ -225,8 +225,13 @@ class CeremonyStoreContract:
                 object.__setattr__(first, "authorization_id", "mutated return")
                 self.assertEqual(self.store(session, historical=True).get_current(uid(2)), expected)
                 for invalid in ({}, [], True):
-                    with self.subTest(selector=invalid), self.assertRaises(AuthorizationCeremonyUnavailable):
-                        self.store(session, historical=True)._projection.current(binding_digest=invalid)
+                    with (
+                        self.subTest(selector=invalid),
+                        self.assertRaises(AuthorizationCeremonyUnavailable),
+                    ):
+                        self.store(session, historical=True)._projection.current(
+                            binding_digest=invalid
+                        )
             changed = self.decide()
             with self.owned_read_phase() as owner, owner.admitted_read() as (session, _):
                 self.assertEqual(self.store(session, historical=True).get_current(uid(2)), changed)
@@ -244,8 +249,11 @@ class CeremonyStoreContract:
             self.assertEqual(self.store(session, historical=True).get_current(uid(2)), expected)
         with self.provider.session() as session, session.transaction():
             self.erase_projection(session, str(uuid5(UUID(uid(1)), OAUTH_OPERATION_RELATION)))
-        with (self.owned_read_phase() as owner, owner.admitted_read() as (session, _),
-              self.assertRaises(AuthorizationCeremonyUnavailable)):
+        with (
+            self.owned_read_phase() as owner,
+            owner.admitted_read() as (session, _),
+            self.assertRaises(AuthorizationCeremonyUnavailable),
+        ):
             self.store(session, historical=True).get_current(uid(2))
 
     def test_failed_admission_and_expired_approval_preserve_exact_history(self):
@@ -393,8 +401,10 @@ class CeremonyStoreContract:
         effect_id = uid(90)
         with self.provider.session() as session, session.transaction():
             collision = session.events.append(
-                event_type=EFFECT_RESERVED_EVENT, source="fixture.foreign.source",
-                actor_id="local.node.operator", payload={"effect_id": effect_id},
+                event_type=EFFECT_RESERVED_EVENT,
+                source="fixture.foreign.source",
+                actor_id="local.node.operator",
+                payload={"effect_id": effect_id},
             )
         with self.reopen().session(readonly=True) as session, session.read_snapshot():
             journal = self.store(session, historical=True)
@@ -460,9 +470,11 @@ class CeremonyStoreContract:
         for limit in ("_SET_ROWS", "_BIND_BATCH"):
             with self.subTest(limit=limit), patch.object(ceremony_graph_reads, limit, 1):
                 outcomes = []
+
                 def observe(frame, event, value, outcomes=outcomes):
                     if event == "return" and frame.f_code is original:
                         outcomes.append(value)
+
                 self.assertIsNone(sys.getprofile())
                 sys.setprofile(observe)
                 try:
@@ -497,21 +509,36 @@ class CeremonyStoreContract:
         self.prepare()
         expected = self.read()
         with self.provider.session() as session, session.transaction() as scope:
-            service = BraneRegistryService(branes=session.branes, relations=session.relations,
-                                           events=session.events, transactions=session.transactions)
-            foreign = service.create_relation_in_current_transaction(scope=scope,
-                relation_type="fixture.foreign.touching", actor_id="local.node.operator",
-                participants=(RelationParticipant("authorization", "brane", uid(2), 1),
-                              RelationParticipant("operation", "brane", uid(1), 2)))
+            service = BraneRegistryService(
+                branes=session.branes,
+                relations=session.relations,
+                events=session.events,
+                transactions=session.transactions,
+            )
+            foreign = service.create_relation_in_current_transaction(
+                scope=scope,
+                relation_type="fixture.foreign.touching",
+                actor_id="local.node.operator",
+                participants=(
+                    RelationParticipant("authorization", "brane", uid(2), 1),
+                    RelationParticipant("operation", "brane", uid(1), 2),
+                ),
+            )
         # A valid unrelated schema does not affect this authorization. Its
         # malformed participants must still be decoded before schema filtering.
         self.assertEqual(self.read(), expected)
         with self.provider.session() as session, session.transaction():
-            write_graph_fixture(session,
-                "DELETE FROM relation_participants WHERE relation_id=? AND position=2", (foreign.id,))
+            write_graph_fixture(
+                session,
+                "DELETE FROM relation_participants WHERE relation_id=? AND position=2",
+                (foreign.id,),
+            )
         for maximum in (512, 1):
-            with (self.subTest(maximum=maximum), patch.object(ceremony_graph_reads, "_SET_ROWS", maximum),
-                  self.assertRaises((AuthorizationCeremonyUnavailable, BraneValidationError))):
+            with (
+                self.subTest(maximum=maximum),
+                patch.object(ceremony_graph_reads, "_SET_ROWS", maximum),
+                self.assertRaises((AuthorizationCeremonyUnavailable, BraneValidationError)),
+            ):
                 self._read_graph_audit()
         with self.assertRaises(AuthorizationCeremonyUnavailable):
             self.read()
@@ -547,7 +574,9 @@ class SQLiteCeremonyStoreTests(CeremonyStoreContract, unittest.TestCase):
             journal = self.store(session)
             with (
                 journal.coherent_reads(scope),
-                patch.object(ceremonies, "replay_ceremony", wraps=ceremonies.replay_ceremony) as replay,
+                patch.object(
+                    ceremonies, "replay_ceremony", wraps=ceremonies.replay_ceremony
+                ) as replay,
             ):
                 self.assertTrue(ceremony_read_memo._ordinary_journal(journal))
                 first = journal.get_authorization(uid(2))

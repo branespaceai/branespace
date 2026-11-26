@@ -118,8 +118,11 @@ class PostgreSQLNativeVectorTests(NativePostgreSQLVectorFixture, unittest.TestCa
             )
             rows = session._connection.execute(query, params).fetchall()
         self.assertEqual(
-            [(row["record_key"], row["record_position"]) for row in rows
-             if row["record_role"] == "operation_durable"],
+            [
+                (row["record_key"], row["record_position"])
+                for row in rows
+                if row["record_role"] == "operation_durable"
+            ],
             [(request.job_id, None)],
         )
 

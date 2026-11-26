@@ -39,8 +39,11 @@ class SelectionParentSetTests(unittest.TestCase):
     def measured(self, callback):
         statements = []
         self.database.set_trace_callback(
-            lambda sql: statements.append(sql)
-            if sql.lstrip().upper().startswith(("SELECT", "WITH")) else None
+            lambda sql: (
+                statements.append(sql)
+                if sql.lstrip().upper().startswith(("SELECT", "WITH"))
+                else None
+            )
         )
         try:
             result = callback()
@@ -75,10 +78,12 @@ class SelectionParentSetTests(unittest.TestCase):
             self.assertEqual(sum("parent_requests AS" in sql for sql in statements), 1)
             query = next(sql for sql in statements if "parent_requests AS" in sql)
             plan = self.database.execute("EXPLAIN QUERY PLAN " + query).fetchall()
-            self.assertFalse(any(
-                row[3] in ("SCAN events", "SCAN e") or "events_event_type_idx" in row[3]
-                for row in plan
-            ))
+            self.assertFalse(
+                any(
+                    row[3] in ("SCAN events", "SCAN e") or "events_event_type_idx" in row[3]
+                    for row in plan
+                )
+            )
 
     def test_audit_reads_publications_and_parents_as_sets(self):
         counts = []
@@ -104,8 +109,12 @@ class SelectionParentSetTests(unittest.TestCase):
                 self.replace_registration()
             selected = self.record(revision=revision)
             self.publish(selected, self.store.get_slot(selected.payload["slot_digest"]))
-        with patch("branespace.data_layer.authorization_journal.source.selection_history._BATCH", 2):
-            slot, statements = self.measured(lambda: self.store.audit(selected.payload["slot_digest"]))
+        with patch(
+            "branespace.data_layer.authorization_journal.source.selection_history._BATCH", 2
+        ):
+            slot, statements = self.measured(
+                lambda: self.store.audit(selected.payload["slot_digest"])
+            )
         self.assertEqual(slot.revision, 5)
         self.assertEqual(len(statements), 19)
         self.assertEqual(sum("parent_requests AS" in sql for sql in statements), 3)
@@ -119,13 +128,23 @@ class SelectionParentSetTests(unittest.TestCase):
         # A canonical second choice maliciously names the old registration.
         # Its parent admission must reject before any selection graph is read.
         candidate = self.record(revision=2)
-        candidate = type(candidate)(dict(candidate.payload) | {
-            name: selected.payload[name] for name in ("registration_id", "registration_record_digest")
-        })
-        kind, payload = selection_event(self.store.get_slot(selected.payload["slot_digest"]), candidate)
+        candidate = type(candidate)(
+            dict(candidate.payload)
+            | {
+                name: selected.payload[name]
+                for name in ("registration_id", "registration_record_digest")
+            }
+        )
+        kind, payload = selection_event(
+            self.store.get_slot(selected.payload["slot_digest"]), candidate
+        )
         with self.transactions.transaction():
-            fact = self.events.append(event_type=kind, source=SELECTION_EVENT_SOURCE,
-                                      actor_id="local.node.operator", payload=payload)
+            fact = self.events.append(
+                event_type=kind,
+                source=SELECTION_EVENT_SOURCE,
+                actor_id="local.node.operator",
+                payload=payload,
+            )
             self.store._require_historical_parents(selected, first)
             with self.assertRaises(RegistrationSelectionUnavailable):
                 self.store._require_historical_parents(candidate, fact)
@@ -137,28 +156,37 @@ class SelectionParentSetTests(unittest.TestCase):
         with self.transactions.transaction() as scope:
             self.database.execute("SAVEPOINT source_change")
             self.sources.compare_and_set(
-                scope=scope, expected=self.source,
+                scope=scope,
+                expected=self.source,
                 replacement=replace(self.source, revision=2, state="disabled"),
             )
             latest = self.database.execute("SELECT MAX(sequence) FROM events").fetchone()[0]
             self.store._require_historical_parents(selected, first)
             with self.assertRaises(RegistrationSelectionUnavailable), self.store._snapshot():
-                self.store._require_historical_parents(selected, replace(first, sequence=latest + 1))
+                self.store._require_historical_parents(
+                    selected, replace(first, sequence=latest + 1)
+                )
             self.database.execute("ROLLBACK TO source_change")
             self.database.execute("RELEASE source_change")
         # A separate connection event must also fence a choice after it,
         # independently of the source check.
-        created = self.events.get_event(self.database.execute(
-            "SELECT id FROM events WHERE sequence=?", (self.connection_revision,)
-        ).fetchone()[0])
+        created = self.events.get_event(
+            self.database.execute(
+                "SELECT id FROM events WHERE sequence=?", (self.connection_revision,)
+            ).fetchone()[0]
+        )
         with self.transactions.transaction():
             later = self.events.append(
-                event_type=CONNECTION_CREATED_EVENT_TYPE, source=CONNECTION_EVENT_SOURCE,
-                actor_id="local.node.operator", payload=created.payload,
+                event_type=CONNECTION_CREATED_EVENT_TYPE,
+                source=CONNECTION_EVENT_SOURCE,
+                actor_id="local.node.operator",
+                payload=created.payload,
             )
             self.store._require_historical_parents(selected, first)
             with self.assertRaises(RegistrationSelectionUnavailable):
-                self.store._require_historical_parents(selected, replace(first, sequence=later.sequence + 1))
+                self.store._require_historical_parents(
+                    selected, replace(first, sequence=later.sequence + 1)
+                )
 
     def test_parent_set_rejects_changed_envelopes_local_and_other_connection(self):
         selected = self.record()
@@ -171,15 +199,25 @@ class SelectionParentSetTests(unittest.TestCase):
         self.database.execute("DROP TRIGGER events_no_update")
         for external in (False, True):
             with self.subTest(external=external):
-                self.assertEqual(self.store.get_selection(selected.payload["selection_id"]), selected)
-                context = closing(connect_existing_database(self.path)) if external else nullcontext(self.database)
+                self.assertEqual(
+                    self.store.get_selection(selected.payload["selection_id"]), selected
+                )
+                context = (
+                    closing(connect_existing_database(self.path))
+                    if external
+                    else nullcontext(self.database)
+                )
                 with context as writer:
-                    writer.execute("UPDATE events SET actor_id='foreign.actor' WHERE id=?", (source_id,))
+                    writer.execute(
+                        "UPDATE events SET actor_id='foreign.actor' WHERE id=?", (source_id,)
+                    )
                     with self.assertRaises(RegistrationSelectionUnavailable):
                         self.store.get_selection(selected.payload["selection_id"])
                     with self.assertRaises(RegistrationSelectionUnavailable):
                         self.store.audit(selected.payload["slot_digest"])
-                    writer.execute("UPDATE events SET actor_id='local.node.operator' WHERE id=?", (source_id,))
+                    writer.execute(
+                        "UPDATE events SET actor_id='local.node.operator' WHERE id=?", (source_id,)
+                    )
 
     def test_audit_publication_set_rejects_foreign_slot_duplicate(self):
         selected = self.record()
@@ -188,8 +226,13 @@ class SelectionParentSetTests(unittest.TestCase):
         payload = dict(original.payload) | {"slot_digest": "sha256:" + "a" * 64}
         self.database.execute(
             "INSERT INTO events(id,event_type,actor_id,source,payload_json) VALUES(?,?,?,?,?)",
-            (str(uuid4()), original.event_type, original.actor_id, original.source,
-             json.dumps(payload, default=dict)),
+            (
+                str(uuid4()),
+                original.event_type,
+                original.actor_id,
+                original.source,
+                json.dumps(payload, default=dict),
+            ),
         )
         with self.assertRaises(RegistrationSelectionUnavailable):
             self.store.audit(selected.payload["slot_digest"])
@@ -208,7 +251,6 @@ class SelectionParentSetTests(unittest.TestCase):
         with self.assertRaises(RegistrationSelectionUnavailable):
             self.store.audit(selected.payload["slot_digest"])
 
-
     def test_current_slot_reads_canonical_heads_and_projection_in_one_statement(self):
         from branespace.data_layer.authorization_journal.source.current_slot import (
             read_current_slot,
@@ -225,7 +267,9 @@ class SelectionParentSetTests(unittest.TestCase):
                 expected = store._head(slot)
                 (heads, pointer), statements = self.measured(
                     lambda store=store, slot=slot, kind=kind: read_current_slot(
-                        store, slot, kind=kind, dialect="sqlite", event=event_from_row))
+                        store, slot, kind=kind, dialect="sqlite", event=event_from_row
+                    )
+                )
                 self.assertEqual(heads, expected)
                 self.assertEqual(pointer["last_event_id"], expected[0].id)
                 self.assertEqual(pointer["slot_digest"], slot)
@@ -243,12 +287,23 @@ class SelectionParentSetTests(unittest.TestCase):
         selected = self.record()
         self.publish(selected)
         empty = "sha256:" + "9" * 64
-        self.assertEqual(read_current_slot(self.store, empty, kind="selection", dialect="sqlite",
-                                          event=event_from_row), ((), None))
-        self.database.execute("DELETE FROM external_authorization_registration_selection_slots WHERE slot_digest=?",
-                              (selected.payload["slot_digest"],))
-        heads, pointer = read_current_slot(self.store, selected.payload["slot_digest"], kind="selection",
-                                          dialect="sqlite", event=event_from_row)
+        self.assertEqual(
+            read_current_slot(
+                self.store, empty, kind="selection", dialect="sqlite", event=event_from_row
+            ),
+            ((), None),
+        )
+        self.database.execute(
+            "DELETE FROM external_authorization_registration_selection_slots WHERE slot_digest=?",
+            (selected.payload["slot_digest"],),
+        )
+        heads, pointer = read_current_slot(
+            self.store,
+            selected.payload["slot_digest"],
+            kind="selection",
+            dialect="sqlite",
+            event=event_from_row,
+        )
         self.assertEqual(len(heads), 1)
         self.assertIsNone(pointer)
         with self.assertRaises(RegistrationSelectionUnavailable):
@@ -259,10 +314,17 @@ class SelectionParentSetTests(unittest.TestCase):
         self.publish(selected)
         registration_slot = self.registration.payload["slot_digest"]
         selection_slot = selected.payload["slot_digest"]
-        expected, separate = self.measured(lambda: (
-            self.registrations.get_current(registration_slot), self.store.get_current(selection_slot)))
-        actual, paired = self.measured(lambda: self.store.get_current_with_registration(
-            registration_slot_digest=registration_slot, selection_slot_digest=selection_slot))
+        expected, separate = self.measured(
+            lambda: (
+                self.registrations.get_current(registration_slot),
+                self.store.get_current(selection_slot),
+            )
+        )
+        actual, paired = self.measured(
+            lambda: self.store.get_current_with_registration(
+                registration_slot_digest=registration_slot, selection_slot_digest=selection_slot
+            )
+        )
         self.assertEqual(actual, expected)
         self.assertEqual(len(paired), len(separate) - 1)
         self.assertEqual(sum("current_pair_heads" in sql for sql in paired), 1)
@@ -275,19 +337,31 @@ class SelectionParentSetTests(unittest.TestCase):
         selected = self.record()
         self.publish(selected)
         empty = "sha256:" + "9" * 64
-        self.assertEqual(self.store.get_current_with_registration(
-            registration_slot_digest=empty, selection_slot_digest=empty), (None, None))
+        self.assertEqual(
+            self.store.get_current_with_registration(
+                registration_slot_digest=empty, selection_slot_digest=empty
+            ),
+            (None, None),
+        )
         for table, slot in (
             ("external_authorization_registration_slots", self.registration.payload["slot_digest"]),
-            ("external_authorization_registration_selection_slots", selected.payload["slot_digest"]),
+            (
+                "external_authorization_registration_selection_slots",
+                selected.payload["slot_digest"],
+            ),
         ):
             with self.subTest(table=table):
-                self.database.execute(f"UPDATE {table} SET revision=revision+1 WHERE slot_digest=?", (slot,))
+                self.database.execute(
+                    f"UPDATE {table} SET revision=revision+1 WHERE slot_digest=?", (slot,)
+                )
                 with self.assertRaises(RegistrationSelectionUnavailable):
                     self.store.get_current_with_registration(
                         registration_slot_digest=self.registration.payload["slot_digest"],
-                        selection_slot_digest=selected.payload["slot_digest"])
-                self.database.execute(f"UPDATE {table} SET revision=revision-1 WHERE slot_digest=?", (slot,))
+                        selection_slot_digest=selected.payload["slot_digest"],
+                    )
+                self.database.execute(
+                    f"UPDATE {table} SET revision=revision-1 WHERE slot_digest=?", (slot,)
+                )
 
     def test_current_pair_preserves_substituted_reader_dispatch(self):
         selected = self.record()
@@ -295,7 +369,8 @@ class SelectionParentSetTests(unittest.TestCase):
         with patch.object(self.store._registrations, "get_current", return_value=None) as replaced:
             result = self.store.get_current_with_registration(
                 registration_slot_digest=self.registration.payload["slot_digest"],
-                selection_slot_digest=selected.payload["slot_digest"])
+                selection_slot_digest=selected.payload["slot_digest"],
+            )
         replaced.assert_called_once_with(self.registration.payload["slot_digest"])
         self.assertEqual(result, (None, selected))
 

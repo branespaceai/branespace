@@ -39,11 +39,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             'const selected = headers["authorization"]',
             'const headerKey = "Authorization"',
         )
-        self.assertEqual(shell_web_files_containing_header_key({"sample": choice}, "Authorization"), ())
+        self.assertEqual(
+            shell_web_files_containing_header_key({"sample": choice}, "Authorization"), ()
+        )
         for header in headers:
             with self.subTest(header=header):
                 self.assertEqual(
-                    shell_web_files_containing_header_key({"sample": choice + "\n" + header}, "Authorization"),
+                    shell_web_files_containing_header_key(
+                        {"sample": choice + "\n" + header}, "Authorization"
+                    ),
                     ("sample",),
                 )
 

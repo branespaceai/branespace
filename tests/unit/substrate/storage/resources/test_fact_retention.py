@@ -54,12 +54,16 @@ class ContentDecodeTests(unittest.TestCase):
 
         with patch.object(fact_retention, "detached", detach):
             slow = Thread(target=lambda: memo.read("slow", lambda: self.fail("cache miss")))
-            fast = Thread(target=lambda: (memo.read("fast", lambda: self.fail("cache miss")), finished.set()))
+            fast = Thread(
+                target=lambda: (memo.read("fast", lambda: self.fail("cache miss")), finished.set())
+            )
             slow.start()
             try:
                 self.assertTrue(entered.wait(1))
                 fast.start()
-                self.assertTrue(finished.wait(1), "unrelated cache hit was serialized behind copying")
+                self.assertTrue(
+                    finished.wait(1), "unrelated cache hit was serialized behind copying"
+                )
             finally:
                 release.set()
                 slow.join(2)
@@ -70,9 +74,11 @@ class ContentDecodeTests(unittest.TestCase):
         from branespace.data_layer.transactions.observations import ContentDecodeMemo
 
         memo, calls = ContentDecodeMemo(), []
+
         def decode():
             calls.append(True)
             return {"values": ({"name": "original"},)}
+
         first = memo.read(("bytes", 1), decode)
         first["values"][0]["name"] = "changed"
         second = memo.read(("bytes", 1), decode)
@@ -87,9 +93,11 @@ class ContentDecodeTests(unittest.TestCase):
 
         memo = ContentDecodeMemo(maximum_bytes=1024)
         calls = []
+
         def decode():
             calls.append(True)
             return "value"
+
         for _ in range(2):
             memo.read("x" * 2048, decode)
             with self.assertRaises(ValueError):
@@ -244,14 +252,15 @@ class FactRetentionTests(unittest.TestCase):
     def test_detached_dependency_sets_are_accounted_for_without_mutable_aliases(self):
         from branespace.data_layer.transactions.observations import detached, retained_size
 
-        original = {"dependencies": frozenset({("profile", "one"), ("plugin", "two")}),
-                    "payload": {"value": "original"}}
+        original = {
+            "dependencies": frozenset({("profile", "one"), ("plugin", "two")}),
+            "payload": {"value": "original"},
+        }
         copy = detached(original)
         self.assertEqual(copy, original)
         copy["payload"]["value"] = "mutated"
         self.assertEqual(original["payload"]["value"], "original")
-        self.assertGreater(retained_size(original["dependencies"]),
-                           retained_size(frozenset()))
+        self.assertGreater(retained_size(original["dependencies"]), retained_size(frozenset()))
 
     def test_close_fences_reads_and_drops_late_fills(self):
         scope = self.scope()
@@ -529,8 +538,9 @@ class EventRetentionTests(unittest.TestCase):
         namespace = namespace or self.namespace
         facts = self.scope(readonly, namespace)
         connection = object()
-        transactions = SimpleNamespace(_connection=connection, _scope=None,
-            _read_token=(object(),), _storage_phase=None)
+        transactions = SimpleNamespace(
+            _connection=connection, _scope=None, _read_token=(object(),), _storage_phase=None
+        )
 
         class Store:
             _connection, _transactions = connection, transactions
@@ -544,18 +554,39 @@ class EventRetentionTests(unittest.TestCase):
                 return self.rows.get(event_id)
 
         store = Store()
-        session = SimpleNamespace(transactions=transactions, _connection=connection,
-            _fact_retention_scope=facts, events=store, _require_read_participants=lambda: None)
+        session = SimpleNamespace(
+            transactions=transactions,
+            _connection=connection,
+            _fact_retention_scope=facts,
+            events=store,
+            _require_read_participants=lambda: None,
+        )
         transactions._event_fact_session = session
-        observation = CurrentStorageObservation(namespace.history, namespace.revision,
-            ProfilePreparationChangeCursor(namespace.history.identity.store_id,
-                namespace.history.history_id, prefix, None, None, None))
+        observation = CurrentStorageObservation(
+            namespace.history,
+            namespace.revision,
+            ProfilePreparationChangeCursor(
+                namespace.history.identity.store_id,
+                namespace.history.history_id,
+                prefix,
+                None,
+                None,
+                None,
+            ),
+        )
         remember_event_prefix(transactions, observation)
         return store, facts, observation
 
     def event(self, sequence=1):
-        return CanonicalEvent(sequence, str(uuid4()), "fixture.test", None, "fixture.test",
-            {"nested": {"value": "original"}}, "2026-11-02T00:00:00Z")
+        return CanonicalEvent(
+            sequence,
+            str(uuid4()),
+            "fixture.test",
+            None,
+            "fixture.test",
+            {"nested": {"value": "original"}},
+            "2026-11-02T00:00:00Z",
+        )
 
     def test_newer_retained_event_cannot_leak_into_an_older_snapshot(self):
         event = self.event(2)
@@ -574,8 +605,10 @@ class EventRetentionTests(unittest.TestCase):
         self.assertEqual(writer.get_event(committed.id), committed)
         self.assertEqual(writer.get_event(appended.id), appended)
         # Repeated admission inside the writer must not bless its own appends.
-        remember_event_prefix(writer._transactions,
-            replace(observation, cursor=replace(observation.cursor, sequence=2)))
+        remember_event_prefix(
+            writer._transactions,
+            replace(observation, cursor=replace(observation.cursor, sequence=2)),
+        )
         self.assertEqual(writer.get_event(appended.id), appended)
         scope.publish()
         next_reader, _, _ = self.reader(2)
@@ -590,9 +623,19 @@ class EventRetentionTests(unittest.TestCase):
         first.get_event(event.id)
         scope.publish()
         for namespace in (
-            replace(self.namespace, history=replace(self.namespace.history, history_id=str(uuid4()),
-                transition_event_id=str(uuid4()), transition_sequence=1, transition_digest="f" * 64,
-                cutover_iat=1, anchor_id=str(uuid4()), anchor_digest="a" * 64)),
+            replace(
+                self.namespace,
+                history=replace(
+                    self.namespace.history,
+                    history_id=str(uuid4()),
+                    transition_event_id=str(uuid4()),
+                    transition_sequence=1,
+                    transition_digest="f" * 64,
+                    cutover_iat=1,
+                    anchor_id=str(uuid4()),
+                    anchor_digest="a" * 64,
+                ),
+            ),
             replace(self.namespace, schema=replace(self.namespace.schema, digest="e" * 64)),
         ):
             with self.subTest(namespace=namespace):
@@ -656,17 +699,25 @@ class WriterPublicationTests(unittest.TestCase):
             raise refusal
 
         before = changes.capture(())
-        with (self.assertRaises(TransactionAdmissionBusy),
-              transaction(manager, defer_unstarted=True, attested=True)):
+        with (
+            self.assertRaises(TransactionAdmissionBusy),
+            transaction(manager, defer_unstarted=True, attested=True),
+        ):
             self.fail("Refused admission entered its body")
         self.assertFalse(discards)
         self.assertTrue(changes.current(before))
         self.assertFalse(changes.current(before, publishing=True))
         self.assertEqual(changes.sequence, 0)
-        for deferred, attested, enter in ((True, False, False), (False, True, False), (True, True, True)):
+        for deferred, attested, enter in (
+            (True, False, False),
+            (False, True, False),
+            (True, True, True),
+        ):
             with self.subTest(deferred=deferred, attested=attested, enter=enter):
                 discards.clear()
-                with (self.assertRaises(TransactionAdmissionBusy),
-                      transaction(manager, defer_unstarted=deferred, attested=attested, enter=enter)):
+                with (
+                    self.assertRaises(TransactionAdmissionBusy),
+                    transaction(manager, defer_unstarted=deferred, attested=attested, enter=enter),
+                ):
                     self.assertTrue(enter)
                 self.assertEqual(discards, [frozenset({"history", "catalog", "authorization"})])

@@ -323,17 +323,23 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
             with patch(
                 "branespace.app.server.features.agents.sequential_agent_run_composition_presets.composition."
                 "inspect_sequential_agent_run_composition_preset_availability",
-                return_value=SequentialAgentRunCompositionPresetAvailabilityResult("available", None, True),
+                return_value=SequentialAgentRunCompositionPresetAvailabilityResult(
+                    "available", None, True
+                ),
             ):
                 legacy = client.get(PATH, headers=AUTHORIZATION)
                 review = client.get(
-                    PATH, headers=AUTHORIZATION | {"Accept": "application/json; profile=model-input-support"}
+                    PATH,
+                    headers=AUTHORIZATION
+                    | {"Accept": "application/json; profile=model-input-support"},
                 )
             self.assertEqual(legacy.status_code, 200, legacy.text)
             self.assertEqual(review.status_code, 200, review.text)
-            legacy_row, = legacy.json()["presets"]
+            (legacy_row,) = legacy.json()["presets"]
             self.assertNotIn("supports_image_input", legacy_row)
-            self.assertEqual(review.json()["presets"], [legacy_row | {"supports_image_input": True}])
+            self.assertEqual(
+                review.json()["presets"], [legacy_row | {"supports_image_input": True}]
+            )
 
         self.assertEqual(response.status_code, 200, response.text)
         preset = response.json()["preset"]

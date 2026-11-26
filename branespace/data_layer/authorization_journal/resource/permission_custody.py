@@ -31,10 +31,14 @@ def require_writer_origin(facts, *, session, scope, checkpoint):
     origin = facts._writer_origin
     phase = session.transactions._storage_phase
     if (
-        type(origin) is not _WriterOrigin or origin.phase() is not phase
-        or id(session) != origin.session_id or id(scope) != origin.scope_id
-        or type(checkpoint) is not tuple or len(checkpoint) != 2
-        or checkpoint[0] is not phase or checkpoint[1] != origin.witness
+        type(origin) is not _WriterOrigin
+        or origin.phase() is not phase
+        or id(session) != origin.session_id
+        or id(scope) != origin.scope_id
+        or type(checkpoint) is not tuple
+        or len(checkpoint) != 2
+        or checkpoint[0] is not phase
+        or checkpoint[1] != origin.witness
     ):
         raise PermissionGrantReadError(_UNAVAILABLE)
 
@@ -71,7 +75,8 @@ class _ReadLifetime:
     def finish(self):
         phase = self.phase
         if (
-            type(phase) is not StorageObservationPhase or phase.scope is not None
+            type(phase) is not StorageObservationPhase
+            or phase.scope is not None
             or self.facts.storage_observation is not phase.observation
             or phase.session.transactions._storage_phase is not phase
         ):
@@ -90,13 +95,15 @@ class _WriterLifetime:
 
     def finish(self):
         if (
-            self.closed or self.scope is None
+            self.closed
+            or self.scope is None
             or self.session.transactions is not self.transactions
             or self.session._connection is not self.connection
             or self.transactions._connection is not self.connection
             or type(self.phase) is not StorageObservationPhase
             or self.transactions._storage_phase is not self.phase
-            or self.phase.session is not self.session or self.phase.scope is not self.scope
+            or self.phase.session is not self.session
+            or self.phase.scope is not self.scope
             or self.phase.observation.history != self.observation.history
         ):
             raise PermissionGrantReadError(_UNAVAILABLE)

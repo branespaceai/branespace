@@ -45,7 +45,9 @@ class ContentBatchContract:
         cls._fixture_case_type.doClassCleanups()
         errors = cls._fixture_case_type.tearDown_exceptions
         if errors:
-            raise ExceptionGroup("Nested content fixture class cleanup failed", [error[1] for error in errors])
+            raise ExceptionGroup(
+                "Nested content fixture class cleanup failed", [error[1] for error in errors]
+            )
 
     def _cleanup_fixture_case(self):
         if self.case.doCleanups() is not True:
@@ -61,7 +63,9 @@ class ContentBatchContract:
     def publish(self, text="Exact 🌦️ message"):
         raw = message_content_bytes_from_text(text)
         identity, stored = self.case.publish(raw, MESSAGE_CONTENT_SCHEMA_ID)
-        return StructuredContentReadRequest(identity, MESSAGE_CONTENT_SCHEMA_ID, stored.object_id), raw
+        return StructuredContentReadRequest(
+            identity, MESSAGE_CONTENT_SCHEMA_ID, stored.object_id
+        ), raw
 
     def test_order_duplicates_reference_identity_and_oversized_probe(self):
         first, raw = self.publish()
@@ -77,22 +81,39 @@ class ContentBatchContract:
             self.assertEqual(results[2].resolve(), raw)
             with self.assertRaises(ObjectNotFoundError):
                 results[3].resolve()
-            with message_content_batch(session.structured_content, (
-                (large.brane_id, large.object_id.value), (first.brane_id, first.object_id.value),
-            )) as selected:
-                self.assertEqual(MessageContentReader(selected, large.brane_id).get_bounded(
-                    large.object_id, max_bytes=1_048_576), large_raw)
-                self.assertEqual(MessageContentReader(selected, first.brane_id).get_bounded(
-                    first.object_id, max_bytes=1_048_576), raw)
+            with message_content_batch(
+                session.structured_content,
+                (
+                    (large.brane_id, large.object_id.value),
+                    (first.brane_id, first.object_id.value),
+                ),
+            ) as selected:
+                self.assertEqual(
+                    MessageContentReader(selected, large.brane_id).get_bounded(
+                        large.object_id, max_bytes=1_048_576
+                    ),
+                    large_raw,
+                )
+                self.assertEqual(
+                    MessageContentReader(selected, first.brane_id).get_bounded(
+                        first.object_id, max_bytes=1_048_576
+                    ),
+                    raw,
+                )
 
     def test_original_snapshot_and_thread_are_required_for_each_result(self):
         request, _ = self.publish()
         with self.provider.session(readonly=True) as session:
             with session.read_snapshot():
-                results = session.structured_content.read_batch((request, request), max_bytes=65_536)
+                results = session.structured_content.read_batch(
+                    (request, request), max_bytes=65_536
+                )
                 self.assertIsNotNone(next(results).resolve())
                 other_thread = session.structured_content.read_batch((request,), max_bytes=65_536)
-                with ThreadPoolExecutor(max_workers=1) as workers, self.assertRaises(TransactionScopeError):
+                with (
+                    ThreadPoolExecutor(max_workers=1) as workers,
+                    self.assertRaises(TransactionScopeError),
+                ):
                     workers.submit(next, other_thread).result(timeout=5)
             with session.read_snapshot(), self.assertRaises(TransactionScopeError):
                 next(results)
@@ -101,8 +122,10 @@ class ContentBatchContract:
         schema = "🌦" * 256
         raw = message_content_bytes_from_text("Exact selector, including UTF-16 width")
         parent, stored = self.case.publish(raw, schema)
-        requests = tuple(StructuredContentReadRequest(parent, value, stored.object_id)
-                         for value in (schema + "🌦", schema, schema[:-1]))
+        requests = tuple(
+            StructuredContentReadRequest(parent, value, stored.object_id)
+            for value in (schema + "🌦", schema, schema[:-1])
+        )
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             results = tuple(session.structured_content.read_batch(requests, max_bytes=65_536))
             self.assertEqual(results[1].resolve(), raw)
@@ -110,14 +133,20 @@ class ContentBatchContract:
                 with self.assertRaises(ObjectNotFoundError):
                     results[index].resolve()
                 with self.assertRaises(ObjectNotFoundError):
-                    session.structured_content.read(brane_id=parent, schema_id=requests[index].schema_id,
-                                                    object_id=stored.object_id, max_bytes=65_536)
+                    session.structured_content.read(
+                        brane_id=parent,
+                        schema_id=requests[index].schema_id,
+                        object_id=stored.object_id,
+                        max_bytes=65_536,
+                    )
 
     def test_exact_probe_limit_retains_complete_multibyte_content_and_trailing_spaces(self):
-        for raw in (b'{}', '{"text":"🌦語"}'.encode()):
-            content = raw + b' ' * (65_536 - len(raw))
+        for raw in (b"{}", '{"text":"🌦語"}'.encode()):
+            content = raw + b" " * (65_536 - len(raw))
             parent, stored = self.case.publish(content, MESSAGE_CONTENT_SCHEMA_ID)
-            request = StructuredContentReadRequest(parent, MESSAGE_CONTENT_SCHEMA_ID, stored.object_id)
+            request = StructuredContentReadRequest(
+                parent, MESSAGE_CONTENT_SCHEMA_ID, stored.object_id
+            )
             with (
                 self.subTest(multibyte=len(raw) > 2),
                 self.provider.session(readonly=True) as session,
@@ -136,14 +165,22 @@ class ContentBatchContract:
                 self.assertIsNone(store.read_batch((request, request), max_bytes=65_536))
                 with message_content_batch(store, selectors) as selected:
                     for _ in range(2):
-                        self.assertEqual(MessageContentReader(selected, request.brane_id).get_bounded(
-                            request.object_id, max_bytes=1_048_576), raw)
+                        self.assertEqual(
+                            MessageContentReader(selected, request.brane_id).get_bounded(
+                                request.object_id, max_bytes=1_048_576
+                            ),
+                            raw,
+                        )
                 self.assertEqual(scalar.call_count, 2)
             read = MessageContentReader.get_bounded
-            with patch.object(MessageContentReader, "get_bounded", autospec=True, side_effect=read) as scalar:
+            with patch.object(
+                MessageContentReader, "get_bounded", autospec=True, side_effect=read
+            ) as scalar:
                 with message_content_batch(store, selectors) as selected:
                     self.assertIs(selected, store)
-                    MessageContentReader(selected, request.brane_id).get_bounded(request.object_id, max_bytes=1_048_576)
+                    MessageContentReader(selected, request.brane_id).get_bounded(
+                        request.object_id, max_bytes=1_048_576
+                    )
                 self.assertEqual(scalar.call_count, 1)
 
     def test_foreign_bound_original_scalar_keeps_its_owner_and_refusal(self):
@@ -156,13 +193,16 @@ class ContentBatchContract:
             patch.object(active.structured_content, "read", inactive.structured_content.read),
         ):
             self.assertIs(active.structured_content.read.__self__, inactive.structured_content)
-            self.assertIsNone(active.structured_content.read_batch((request, request), max_bytes=65_536))
+            self.assertIsNone(
+                active.structured_content.read_batch((request, request), max_bytes=65_536)
+            )
             with (
                 message_content_batch(active.structured_content, selectors) as selected,
                 self.assertRaises(TransactionScopeError),
             ):
                 MessageContentReader(selected, request.brane_id).get_bounded(
-                    request.object_id, max_bytes=1_048_576,
+                    request.object_id,
+                    max_bytes=1_048_576,
                 )
 
     def test_substitution_after_prefetch_discards_pending_results_and_closed_view_refuses(self):
@@ -174,7 +214,9 @@ class ContentBatchContract:
                 reader = MessageContentReader(selected, request.brane_id)
                 self.assertEqual(reader.get_bounded(request.object_id, max_bytes=1_048_576), raw)
                 with patch.object(store, "read", wraps=store.read) as changed:
-                    self.assertEqual(reader.get_bounded(request.object_id, max_bytes=1_048_576), raw)
+                    self.assertEqual(
+                        reader.get_bounded(request.object_id, max_bytes=1_048_576), raw
+                    )
                     self.assertEqual(changed.call_count, 1)
             with self.assertRaises(TransactionScopeError):
                 reader.get_bounded(request.object_id, max_bytes=1_048_576)
@@ -190,26 +232,51 @@ class ContentBatchContract:
                 calls.append((len(requests), max_bytes))
                 return original(requests, max_bytes=max_bytes)
 
-            with patch.object(store, "read_batch", bounded), message_content_batch(store, selectors) as selected:
-                values = tuple(MessageContentReader(selected, request.brane_id).get_bounded(
-                    request.object_id, max_bytes=1_048_576) for _ in selectors)
+            with (
+                patch.object(store, "read_batch", bounded),
+                message_content_batch(store, selectors) as selected,
+            ):
+                values = tuple(
+                    MessageContentReader(selected, request.brane_id).get_bounded(
+                        request.object_id, max_bytes=1_048_576
+                    )
+                    for _ in selectors
+                )
             self.assertEqual(values, (raw,) * 33)
             self.assertEqual(calls, [(16, 65_536), (16, 65_536)])
-            with patch.object(store, "read_batch", None), message_content_batch(store, selectors) as selected:
-                scalar = tuple(MessageContentReader(selected, request.brane_id).get_bounded(
-                    request.object_id, max_bytes=1_048_576) for _ in selectors)
+            with (
+                patch.object(store, "read_batch", None),
+                message_content_batch(store, selectors) as selected,
+            ):
+                scalar = tuple(
+                    MessageContentReader(selected, request.brane_id).get_bounded(
+                        request.object_id, max_bytes=1_048_576
+                    )
+                    for _ in selectors
+                )
             self.assertEqual(scalar, values)
 
     def test_batch_refuses_writer_and_invalid_bounds_without_changing_scalar_api(self):
         request, raw = self.publish()
         with self.provider.session() as session, session.transaction():
             self.assertIsNone(session.structured_content.read_batch((request,), max_bytes=65_536))
-            self.assertEqual(MessageContentReader(session.structured_content, request.brane_id).get_bounded(
-                request.object_id, max_bytes=1_048_576), raw)
+            self.assertEqual(
+                MessageContentReader(session.structured_content, request.brane_id).get_bounded(
+                    request.object_id, max_bytes=1_048_576
+                ),
+                raw,
+            )
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(tuple(session.structured_content.read_batch((), max_bytes=65_536)), ())
-            for requests, bound in (((request,) * 17, 65_536), ((request,), 65_537), ((request,), True)):
-                with self.subTest(size=len(requests), bound=bound), self.assertRaises(ObjectValidationError):
+            for requests, bound in (
+                ((request,) * 17, 65_536),
+                ((request,), 65_537),
+                ((request,), True),
+            ):
+                with (
+                    self.subTest(size=len(requests), bound=bound),
+                    self.assertRaises(ObjectValidationError),
+                ):
                     session.structured_content.read_batch(requests, max_bytes=bound)
 
 
@@ -219,7 +286,11 @@ class SQLiteContentBatchTests(ContentBatchContract, unittest.TestCase):
 
 @unittest.skipIf(
     getattr(fixtures.PostgreSQLStructuredContentTests, "__unittest_skip__", False),
-    getattr(fixtures.PostgreSQLStructuredContentTests, "__unittest_skip_why__", "native fixture unavailable"),
+    getattr(
+        fixtures.PostgreSQLStructuredContentTests,
+        "__unittest_skip_why__",
+        "native fixture unavailable",
+    ),
 )
 class PostgreSQLContentBatchTests(ContentBatchContract, unittest.TestCase):
     fixture_type = fixtures.PostgreSQLStructuredContentTests
@@ -229,27 +300,42 @@ class PostgreSQLContentBatchTests(ContentBatchContract, unittest.TestCase):
 
         super().setUp()
         self.case.provider = self.provider = select_initialized_native_provider(
-            self.case, self.provider, engine="postgresql", identity=self.case.identity,
+            self.case,
+            self.provider,
+            engine="postgresql",
+            identity=self.case.identity,
         )
         self.assertIsNotNone(self.provider.expected_revision)
         self.assertIsNotNone(self.provider.expected_history)
 
 
-@unittest.skipIf(getattr(fixtures.MySQLStructuredContentTests, "__unittest_skip__", False),
-                 getattr(fixtures.MySQLStructuredContentTests, "__unittest_skip_why__", "native fixture unavailable"))
+@unittest.skipIf(
+    getattr(fixtures.MySQLStructuredContentTests, "__unittest_skip__", False),
+    getattr(
+        fixtures.MySQLStructuredContentTests, "__unittest_skip_why__", "native fixture unavailable"
+    ),
+)
 class MySQLContentBatchTests(ContentBatchContract, unittest.TestCase):
     fixture_type = fixtures.MySQLStructuredContentTests
 
 
-@unittest.skipIf(getattr(fixtures.OracleStructuredContentTests, "__unittest_skip__", False),
-                 getattr(fixtures.OracleStructuredContentTests, "__unittest_skip_why__", "native fixture unavailable"))
+@unittest.skipIf(
+    getattr(fixtures.OracleStructuredContentTests, "__unittest_skip__", False),
+    getattr(
+        fixtures.OracleStructuredContentTests, "__unittest_skip_why__", "native fixture unavailable"
+    ),
+)
 class OracleContentBatchTests(ContentBatchContract, unittest.TestCase):
     fixture_type = fixtures.OracleStructuredContentTests
 
 
 @unittest.skipIf(
     getattr(fixtures.SQLServerStructuredContentTests, "__unittest_skip__", False),
-    getattr(fixtures.SQLServerStructuredContentTests, "__unittest_skip_why__", "native fixture unavailable"),
+    getattr(
+        fixtures.SQLServerStructuredContentTests,
+        "__unittest_skip_why__",
+        "native fixture unavailable",
+    ),
 )
 class SQLServerContentBatchTests(ContentBatchContract, unittest.TestCase):
     fixture_type = fixtures.SQLServerStructuredContentTests
@@ -288,9 +374,18 @@ class ContentBatchFixtureLifecycleTests(unittest.TestCase):
         result = unittest.TestResult()
         unittest.TestSuite((Wrapper("runTest"), Wrapper("runTest"))).run(result)
         self.assertTrue(result.wasSuccessful(), result.errors)
-        self.assertEqual(events, ["class.setup"] + [
-            "instance.setup", "body", "instance.teardown", "instance.cleanup",
-        ] * 2 + ["class.teardown", "class.cleanup"])
+        self.assertEqual(
+            events,
+            ["class.setup"]
+            + [
+                "instance.setup",
+                "body",
+                "instance.teardown",
+                "instance.cleanup",
+            ]
+            * 2
+            + ["class.teardown", "class.cleanup"],
+        )
         self.assertNotIn("initialization_identity", Fixture.__dict__)
 
     def test_failed_class_setup_still_runs_and_reports_class_cleanups(self):
@@ -330,49 +425,81 @@ class SQLiteContentFaultTests(unittest.TestCase):
 
     def setUp(self):
         self.db = self.enterContext(closing(sqlite3.connect(":memory:")))
-        self.db.execute("CREATE TABLE structured_content_objects("
-                        "object_id TEXT PRIMARY KEY,size_bytes INTEGER,payload_text TEXT)")
-        self.db.execute("CREATE TABLE structured_content_references(brane_id TEXT,schema_id TEXT,object_id TEXT)")
+        self.db.execute(
+            "CREATE TABLE structured_content_objects("
+            "object_id TEXT PRIMARY KEY,size_bytes INTEGER,payload_text TEXT)"
+        )
+        self.db.execute(
+            "CREATE TABLE structured_content_references(brane_id TEXT,schema_id TEXT,object_id TEXT)"
+        )
         self.db.execute("BEGIN")
         self.transactions = SimpleNamespace(
-            _connection=self.db, _scope=None, _read_token=object(), _storage_phase=None,
+            _connection=self.db,
+            _scope=None,
+            _read_token=object(),
+            _storage_phase=None,
         )
 
         def readable():
             if not self.db.in_transaction:
                 raise TransactionScopeError("Read snapshot ended")
 
-        self.store = SQLiteStructuredContentStore(self.db, self.transactions, require_readable=readable)
+        self.store = SQLiteStructuredContentStore(
+            self.db, self.transactions, require_readable=readable
+        )
 
     def put(self, name, raw, *, stored_text=None, size=None):
         identity = ObjectId.from_bytes(raw)
-        self.db.execute("INSERT OR IGNORE INTO structured_content_objects VALUES(?,?,?)", (
-            identity.value, len(raw) if size is None else size,
-            raw.decode() if stored_text is None else stored_text,
-        ))
-        self.db.execute("INSERT INTO structured_content_references VALUES(?,?,?)", (
-            name, MESSAGE_CONTENT_SCHEMA_ID, identity.value,
-        ))
+        self.db.execute(
+            "INSERT OR IGNORE INTO structured_content_objects VALUES(?,?,?)",
+            (
+                identity.value,
+                len(raw) if size is None else size,
+                raw.decode() if stored_text is None else stored_text,
+            ),
+        )
+        self.db.execute(
+            "INSERT INTO structured_content_references VALUES(?,?,?)",
+            (
+                name,
+                MESSAGE_CONTENT_SCHEMA_ID,
+                identity.value,
+            ),
+        )
         return StructuredContentReadRequest(name, MESSAGE_CONTENT_SCHEMA_ID, identity)
 
     def test_invalid_unconsumed_suffix_is_lazy_but_consumed_failure_matches_scalar(self):
         good = self.put("good", message_content_bytes_from_text("good"))
-        bad = self.put("bad", message_content_bytes_from_text("expected"), stored_text='{"wrong":true}')
+        bad = self.put(
+            "bad", message_content_bytes_from_text("expected"), stored_text='{"wrong":true}'
+        )
         selectors = ((good.brane_id, good.object_id.value), (bad.brane_id, bad.object_id.value))
         with message_content_batch(self.store, selectors) as selected:
-            self.assertEqual(MessageContentReader(selected, good.brane_id).get_bounded(
-                good.object_id, max_bytes=1_048_576), message_content_bytes_from_text("good"))
+            self.assertEqual(
+                MessageContentReader(selected, good.brane_id).get_bounded(
+                    good.object_id, max_bytes=1_048_576
+                ),
+                message_content_bytes_from_text("good"),
+            )
         with message_content_batch(self.store, selectors) as selected:
-            MessageContentReader(selected, good.brane_id).get_bounded(good.object_id, max_bytes=1_048_576)
+            MessageContentReader(selected, good.brane_id).get_bounded(
+                good.object_id, max_bytes=1_048_576
+            )
             with self.assertRaises(ObjectStoreIntegrityError):
-                MessageContentReader(selected, bad.brane_id).get_bounded(bad.object_id, max_bytes=1_048_576)
+                MessageContentReader(selected, bad.brane_id).get_bounded(
+                    bad.object_id, max_bytes=1_048_576
+                )
         with self.assertRaises(ObjectStoreIntegrityError):
-            MessageContentReader(self.store, bad.brane_id).get_bounded(bad.object_id, max_bytes=1_048_576)
+            MessageContentReader(self.store, bad.brane_id).get_bounded(
+                bad.object_id, max_bytes=1_048_576
+            )
 
     def test_corrupt_size_cannot_materialize_an_unbounded_payload(self):
         from branespace.data_layer.sqlite.substrate.content import store as adapter
 
-        request = self.put("corrupt", b'{"text":"expected"}', stored_text='{"text":"' + "🌦" * 70_000 + '"}', size=1)
+        request = self.put(
+            "corrupt", b'{"text":"expected"}', stored_text='{"text":"' + "🌦" * 70_000 + '"}', size=1
+        )
         observed = []
         convert = content_domain.structured_content_read_result
 
@@ -383,7 +510,9 @@ class SQLiteContentFaultTests(unittest.TestCase):
         with patch.object(adapter, "structured_content_read_result", bounded):
             results = tuple(self.store.read_batch((request,) * 16, max_bytes=65_536))
         self.assertEqual(observed, [65_536] * 16)
-        self.assertTrue(all(result.state is StructuredContentReadState.INVALID for result in results))
+        self.assertTrue(
+            all(result.state is StructuredContentReadState.INVALID for result in results)
+        )
 
     def test_exact_hash_does_not_admit_duplicate_json_or_wrong_size(self):
         duplicate = self.put("duplicate", b'{"a":1,"a":2}')
@@ -394,35 +523,56 @@ class SQLiteContentFaultTests(unittest.TestCase):
                 with self.assertRaises(ObjectStoreIntegrityError):
                     result.resolve()
                 with self.assertRaises(ObjectStoreIntegrityError):
-                    self.store.read(brane_id=request.brane_id, schema_id=request.schema_id,
-                                    object_id=request.object_id, max_bytes=65_536)
+                    self.store.read(
+                        brane_id=request.brane_id,
+                        schema_id=request.schema_id,
+                        object_id=request.object_id,
+                        max_bytes=65_536,
+                    )
 
     def test_valid_hashed_prefix_does_not_hide_a_corrupt_stored_suffix(self):
-        prefix = b'{}' + b' ' * (65_536 - 2)
-        request = self.put("forged-prefix", prefix, stored_text=(prefix + b' ').decode())
+        prefix = b"{}" + b" " * (65_536 - 2)
+        request = self.put("forged-prefix", prefix, stored_text=(prefix + b" ").decode())
         with self.assertRaises(ObjectStoreIntegrityError):
-            self.store.read(brane_id=request.brane_id, schema_id=request.schema_id,
-                            object_id=request.object_id, max_bytes=1_048_576)
+            self.store.read(
+                brane_id=request.brane_id,
+                schema_id=request.schema_id,
+                object_id=request.object_id,
+                max_bytes=1_048_576,
+            )
         result = next(self.store.read_batch((request,), max_bytes=65_536))
         with self.assertRaises(ObjectStoreIntegrityError):
             result.resolve()
 
     def test_duplicate_native_result_ordinal_is_not_silently_collapsed(self):
         request = self.put("duplicate", b'{"a":1}')
-        self.db.execute("INSERT INTO structured_content_references VALUES(?,?,?)", (
-            request.brane_id, request.schema_id, request.object_id.value,
-        ))
+        self.db.execute(
+            "INSERT INTO structured_content_references VALUES(?,?,?)",
+            (
+                request.brane_id,
+                request.schema_id,
+                request.object_id.value,
+            ),
+        )
         with self.assertRaises(ObjectStoreIntegrityError):
             self.store.read_batch((request,), max_bytes=65_536)
 
     def test_invalid_later_selector_keeps_original_scalar_failure_order(self):
         request = self.put("good", b'{"a":1}')
-        with message_content_batch(self.store, (
-            (request.brane_id, request.object_id.value), ("bad", "not-a-content-hash"),
-        )) as selected:
+        with message_content_batch(
+            self.store,
+            (
+                (request.brane_id, request.object_id.value),
+                ("bad", "not-a-content-hash"),
+            ),
+        ) as selected:
             self.assertIs(selected, self.store)
-            self.assertEqual(MessageContentReader(selected, request.brane_id).get_bounded(
-                request.object_id, max_bytes=1_048_576), b'{"a":1}')
+            self.assertEqual(
+                MessageContentReader(selected, request.brane_id).get_bounded(
+                    request.object_id, max_bytes=1_048_576
+                ),
+                b'{"a":1}',
+            )
 
     def test_oversized_suffix_uses_scalar_only_if_consumed(self):
         good = self.put("good", message_content_bytes_from_text("small"))
@@ -434,10 +584,16 @@ class SQLiteContentFaultTests(unittest.TestCase):
         for consume_large in (False, True):
             statements.clear()
             with message_content_batch(self.store, selectors) as selected:
-                MessageContentReader(selected, good.brane_id).get_bounded(good.object_id, max_bytes=1_048_576)
+                MessageContentReader(selected, good.brane_id).get_bounded(
+                    good.object_id, max_bytes=1_048_576
+                )
                 if consume_large:
-                    self.assertEqual(MessageContentReader(selected, large.brane_id).get_bounded(
-                        large.object_id, max_bytes=1_048_576), message_content_bytes_from_text("x" * 70_000))
+                    self.assertEqual(
+                        MessageContentReader(selected, large.brane_id).get_bounded(
+                            large.object_id, max_bytes=1_048_576
+                        ),
+                        message_content_bytes_from_text("x" * 70_000),
+                    )
             self.assertEqual(len(statements), 2 if consume_large else 1)
             self.assertTrue(statements[0].startswith("WITH requested"))
 
@@ -464,7 +620,9 @@ class SQLiteContentFaultTests(unittest.TestCase):
 
         failing = FailedConnection()
         self.transactions._connection = failing
-        store = SQLiteStructuredContentStore(failing, self.transactions, require_readable=self.store._require_readable)
+        store = SQLiteStructuredContentStore(
+            failing, self.transactions, require_readable=self.store._require_readable
+        )
         with self.assertRaisesRegex(RuntimeError, "cursor close failure"):
             store.read_batch((request, request), max_bytes=65_536)
         self.assertEqual(closed, [True])
@@ -476,8 +634,12 @@ class OracleContentLocatorTests(unittest.TestCase):
     def fixture(self, *, fail_close=False, fail_locator=False, actual_units=None, small=False):
         from branespace.data_layer.oracle.substrate.content import OracleStructuredContentStore
 
-        content = message_content_bytes_from_text("Exact 🌦️ locator content" + ("" if small else "x" * 1100))
-        request = StructuredContentReadRequest("message", MESSAGE_CONTENT_SCHEMA_ID, ObjectId.from_bytes(content))
+        content = message_content_bytes_from_text(
+            "Exact 🌦️ locator content" + ("" if small else "x" * 1100)
+        )
+        request = StructuredContentReadRequest(
+            "message", MESSAGE_CONTENT_SCHEMA_ID, ObjectId.from_bytes(content)
+        )
         calls = []
 
         class Locator:
@@ -497,11 +659,22 @@ class OracleContentLocatorTests(unittest.TestCase):
                 calls.append(("execute", values, fetch_lobs))
 
             def fetchall(self):
-                units = len(content.decode().encode("utf-16-le")) // 2 if actual_units is None else actual_units
-                return [(0, request.object_id.value, len(content),
-                         None if units <= 1000 else Locator(), units,
-                         content.decode() if units <= 1000 else None),
-                        (1, request.object_id.value, 70_000, Locator(), 70_000, None)]
+                units = (
+                    len(content.decode().encode("utf-16-le")) // 2
+                    if actual_units is None
+                    else actual_units
+                )
+                return [
+                    (
+                        0,
+                        request.object_id.value,
+                        len(content),
+                        None if units <= 1000 else Locator(),
+                        units,
+                        content.decode() if units <= 1000 else None,
+                    ),
+                    (1, request.object_id.value, 70_000, Locator(), 70_000, None),
+                ]
 
             def __exit__(self, *error):
                 calls.append(("close",))
@@ -510,18 +683,31 @@ class OracleContentLocatorTests(unittest.TestCase):
 
         connection = SimpleNamespace(cursor=Cursor)
         transactions = SimpleNamespace(
-            _connection=connection, _read_token=object(), _storage_phase=None, _scope=None,
+            _connection=connection,
+            _read_token=object(),
+            _storage_phase=None,
+            _scope=None,
         )
-        store = OracleStructuredContentStore(connection, transactions, require_readable=lambda: None)
+        store = OracleStructuredContentStore(
+            connection, transactions, require_readable=lambda: None
+        )
         return store, request, content, calls
 
     def test_only_bounded_locator_is_read_and_all_cursors_close_before_yield(self):
         store, request, content, calls = self.fixture()
         results = store.read_batch((request, request), max_bytes=65_536)
-        self.assertEqual(calls, [
-            ("execute", (request.brane_id, request.schema_id, request.object_id.value) * 2, True),
-            ("locator", 1, 65_536), ("close",),
-        ])
+        self.assertEqual(
+            calls,
+            [
+                (
+                    "execute",
+                    (request.brane_id, request.schema_id, request.object_id.value) * 2,
+                    True,
+                ),
+                ("locator", 1, 65_536),
+                ("close",),
+            ],
+        )
         self.assertEqual(next(results).resolve(), content)
         self.assertEqual(next(results).state, StructuredContentReadState.TOO_LARGE)
         self.assertEqual(len(calls), 3)

@@ -42,8 +42,11 @@ def identity_facts(connection, kinds, field, identity, *, first, limit=2):
     order = "ASC" if first else "DESC"
     # Nested paths keep their original typed predicate; execution keys use the
     # same indexed locator as the event-window reader.
-    match = (identity_match(field, "identity") if "." in field else
-             _correlation(field).replace(f"%({field})s", "%(identity)s"))
+    match = (
+        identity_match(field, "identity")
+        if "." in field
+        else _correlation(field).replace(f"%({field})s", "%(identity)s")
+    )
     return tuple(
         _event(record)
         for record in rows(

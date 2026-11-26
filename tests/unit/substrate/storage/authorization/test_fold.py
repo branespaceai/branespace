@@ -805,10 +805,24 @@ class CeremonyCurrentAcquisitionTests(
         head = encode_state(state)[schema.HEAD][auth]
         cases = (
             (schema.HEAD, auth, {"authorization_id": auth}),
-            (schema.HEAD, auth, {"connection_id": head["connection_id"],
-                                 "profile_id": head["authorization_profile_id"]}),
-            (schema.OPERATION, state.latest_operation_id, {"operation_id": state.latest_operation_id}),
-            (schema.EFFECT, next(iter(state.effects[0])), {"effect_id": next(iter(state.effects[0]))}),
+            (
+                schema.HEAD,
+                auth,
+                {
+                    "connection_id": head["connection_id"],
+                    "profile_id": head["authorization_profile_id"],
+                },
+            ),
+            (
+                schema.OPERATION,
+                state.latest_operation_id,
+                {"operation_id": state.latest_operation_id},
+            ),
+            (
+                schema.EFFECT,
+                next(iter(state.effects[0])),
+                {"effect_id": next(iter(state.effects[0]))},
+            ),
             (schema.CUSTODY, state.current_custody_id, {"custody_id": state.current_custody_id}),
         )
         for table, key, selector in cases:
@@ -842,6 +856,7 @@ class CeremonyCurrentAcquisitionTests(
         db = self._database()
         auth = state.authorization_event.payload["authorization_id"]
         before = self._load(db, authorization_id=auth)
+
         def work():
             steps = [0]
 

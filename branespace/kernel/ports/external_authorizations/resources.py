@@ -23,8 +23,10 @@ class OAuthResourceReadRequest:
 
     def __post_init__(self):
         values = (
-            self.connection_type_id, self.invocation_id,
-            self.caller_plugin_id, self.capability_name,
+            self.connection_type_id,
+            self.invocation_id,
+            self.caller_plugin_id,
+            self.capability_name,
         )
         if (
             any(type(value) is not str or not value for value in values)

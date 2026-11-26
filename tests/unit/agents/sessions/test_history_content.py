@@ -17,7 +17,11 @@ class HistoryContentTests(TestCase):
         raw = message_content_bytes_from_text_blocks(blocks)
         text = "\n\n".join(blocks)
         encoded = text.encode("utf-8")
-        expected = (blocks, (len(text), len(encoded), sha256(encoded).hexdigest()), sum(map(len, blocks)))
+        expected = (
+            blocks,
+            (len(text), len(encoded), sha256(encoded).hexdigest()),
+            sum(map(len, blocks)),
+        )
         decoder = content.MessageContentDecode()
         with patch.object(content, "sha256", wraps=sha256) as hashed:
             self.assertEqual(decoder.summary(raw), expected)

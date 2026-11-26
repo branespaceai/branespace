@@ -43,9 +43,7 @@ def _create_zero_move_lifecycle_in_current_transaction(
     if connection is not None or transactions is not None:
         raise TypeError("Selected sequential lifecycle cannot mix storage participants.")
     storage.require_participants(scope)
-    runtime = storage.sequential_initialization_commands(
-        scope=scope, job_id=job_id, run_id=run_id
-    )
+    runtime = storage.sequential_initialization_commands(scope=scope, job_id=job_id, run_id=run_id)
     delegation_store = storage.sequential_delegations
     exact_scope = seed.materialize(
         delegation_id=delegation_id,
@@ -54,7 +52,9 @@ def _create_zero_move_lifecycle_in_current_transaction(
     )
     delegation = new_active_sequential_run_delegation(exact_scope)
     options = dict(
-        scope=scope, job_type=SEQUENTIAL_AGENT_RUN_JOB_TYPE, job_actor=initiator.actor_id,
+        scope=scope,
+        job_type=SEQUENTIAL_AGENT_RUN_JOB_TYPE,
+        job_actor=initiator.actor_id,
         run_actor=binding.payload["agent_provider_plugin_id"],
         job_payload=sequential_agent_run_job_metadata(
             invocation_id=exact_scope.invocation_id,

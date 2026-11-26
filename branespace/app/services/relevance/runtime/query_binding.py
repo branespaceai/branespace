@@ -31,13 +31,24 @@ from .query_recovery import prepare_query_recovery_revalidation
 
 
 def revalidate_query_ranking(
-    resolver, *, sealed_route, source_coordinate, generation, expected_descriptor,
-    expected_target_digest, expected_binding_digest, reuse_record=None, configuration=None,
+    resolver,
+    *,
+    sealed_route,
+    source_coordinate,
+    generation,
+    expected_descriptor,
+    expected_target_digest,
+    expected_binding_digest,
+    reuse_record=None,
+    configuration=None,
 ):
     """Reuse exact pure ranking output only after fresh embedding selection."""
     selected = resolver._select_embedding(
-        sealed_route=sealed_route, source_coordinate=source_coordinate,
-        generation=generation, reuse_record=reuse_record, configuration=configuration,
+        sealed_route=sealed_route,
+        source_coordinate=source_coordinate,
+        generation=generation,
+        reuse_record=reuse_record,
+        configuration=configuration,
     )
     if selected is None:
         return None
@@ -45,7 +56,8 @@ def revalidate_query_ranking(
         selection_reuses_record(selected, reuse_record)
         and expected_descriptor == reuse_record.ranking_descriptor
         and expected_target_digest == reuse_record.authorization.payload["embedding_target_digest"]
-        and expected_binding_digest == reuse_record.authorization.payload["embedding_binding_digest"]
+        and expected_binding_digest
+        == reuse_record.authorization.payload["embedding_binding_digest"]
     )
     if (
         selected.target.digest != expected_target_digest
@@ -59,14 +71,22 @@ def revalidate_query_ranking(
         return selected
     request = resolver._ranking_request(
         phase=RelevanceHostProjectionPlannerPhase.REVALIDATE_RANKING,
-        sealed_route=sealed_route, source_coordinate=source_coordinate,
-        generation=generation, selected=selected, expected_descriptor=expected_descriptor,
+        sealed_route=sealed_route,
+        source_coordinate=source_coordinate,
+        generation=generation,
+        selected=selected,
+        expected_descriptor=expected_descriptor,
         storage=None if configuration is None else configuration.storage,
     )
-    describe = (resolver._embedding_bindings.describe_ranking if configuration is None else
-                resolver._embedding_bindings.retained_ranking)
+    describe = (
+        resolver._embedding_bindings.describe_ranking
+        if configuration is None
+        else resolver._embedding_bindings.retained_ranking
+    )
     descriptor = describe(
-        resolver=resolver, facts=selected.facts, request=request,
+        resolver=resolver,
+        facts=selected.facts,
+        request=request,
     )
     if descriptor is None and configuration is not None:
         return None
@@ -91,16 +111,22 @@ def resolve_query_binding(
         expected_target_digest = promoted_record.authorization.payload["embedding_target_digest"]
         expected_binding_digest = promoted_record.authorization.payload["embedding_binding_digest"]
         coordinates = dict(
-            sealed_route=sealed_route, source_coordinate=source_coordinate,
-            generation=generation, expected_descriptor=expected_descriptor,
+            sealed_route=sealed_route,
+            source_coordinate=source_coordinate,
+            generation=generation,
+            expected_descriptor=expected_descriptor,
             expected_target_digest=expected_target_digest,
-            expected_binding_digest=expected_binding_digest, reuse_record=promoted_record,
+            expected_binding_digest=expected_binding_digest,
+            reuse_record=promoted_record,
         )
         reads = RelevanceQueryStorageReads(
             lambda: resolver._storage.open(readonly=True),
             open_projection=resolver._storage.query_snapshot,
-            open_read=(resolver._storage.read
-                       if uses_original_projection_reader(resolver._storage) else None),
+            open_read=(
+                resolver._storage.read
+                if uses_original_projection_reader(resolver._storage)
+                else None
+            ),
         )
 
         def revalidate_selected_storage_authority(storage) -> None:
@@ -113,7 +139,8 @@ def resolve_query_binding(
             if uses_original_projection_reader(resolver._storage):
                 record = reads.grant_record(resolver._storage, maintenance_scope.grant)
                 require_relevance_host_projection_maintenance_grant_record(
-                    record=record, authority_scope=maintenance_scope,
+                    record=record,
+                    authority_scope=maintenance_scope,
                 )
                 return
             with reads.snapshot() as storage:
@@ -132,7 +159,8 @@ def resolve_query_binding(
 
         def prepare(selected, storage, configuration):
             maintenance_scope = build_relevance_host_projection_maintenance_authority_scope(
-                sealed_route=sealed_route, source_coordinate=source_coordinate,
+                sealed_route=sealed_route,
+                source_coordinate=source_coordinate,
                 provider_plan=resolver._embedding_preplan(selected),
             )
             coordinate = replace(
@@ -144,7 +172,8 @@ def resolve_query_binding(
                 ),
             )
             require_relevance_host_projection_maintenance_authorization(
-                authority_scope=maintenance_scope, storage=storage,
+                authority_scope=maintenance_scope,
+                storage=storage,
             )
             source = resolve_current_activated_relevance_source(
                 app_home=resolver._app_home,
@@ -154,42 +183,68 @@ def resolve_query_binding(
                 source_manifest_digest=sealed_route.source_manifest_digest,
                 source_runtime_artifact_revision=sealed_route.source_runtime_artifact_revision,
                 storage_session=storage.source.session,
-                _activation_candidates=(None if selected.facts.runtime_snapshot._publication_metadata is None else
-                    selected.facts.runtime_snapshot._publication_metadata.materialize_activation_candidates()),
+                _activation_candidates=(
+                    None
+                    if selected.facts.runtime_snapshot._publication_metadata is None
+                    else selected.facts.runtime_snapshot._publication_metadata.materialize_activation_candidates()
+                ),
             )
             revalidate = prepare_query_recovery_revalidation(
-                resolver=resolver, sealed_route=sealed_route, selected=selected,
-                maintenance_scope=maintenance_scope, configuration=configuration,
+                resolver=resolver,
+                sealed_route=sealed_route,
+                selected=selected,
+                maintenance_scope=maintenance_scope,
+                configuration=configuration,
             )
             request = resolver._ranking_request(
                 phase=RelevanceHostProjectionPlannerPhase.REVALIDATE_RANKING,
-                sealed_route=sealed_route, source_coordinate=coordinate, generation=generation,
-                selected=selected, expected_descriptor=expected_descriptor, storage=storage,
+                sealed_route=sealed_route,
+                source_coordinate=coordinate,
+                generation=generation,
+                selected=selected,
+                expected_descriptor=expected_descriptor,
+                storage=storage,
             )
             return coordinate, maintenance_scope, source, revalidate, request
 
         prepared = None
         if resolver._embedding_bindings.has_retained_binding(include_prepared=True):
             with (
-                reads.snapshot() if selected_storage is None else nullcontext(selected_storage)
-            ) as storage, planner_configuration(resolver, selected_storage=storage) as configuration:
+                (
+                    reads.snapshot() if selected_storage is None else nullcontext(selected_storage)
+                ) as storage,
+                planner_configuration(resolver, selected_storage=storage) as configuration,
+            ):
                 # This path reuses only exact pure output. A miss releases the
                 # native snapshot before any planner or model provider callback.
-                selected = revalidate_query_ranking(resolver, **coordinates, configuration=configuration)
+                selected = revalidate_query_ranking(
+                    resolver, **coordinates, configuration=configuration
+                )
                 if selected is not None:
                     prepared = prepare(selected, storage, configuration)
         if prepared is None:
             if selected_storage is not None:
                 return None  # The caller must close before any provider fallback.
             selected = resolver._revalidate_ranking(**coordinates)
-            with reads.snapshot() as storage, planner_configuration(
-                resolver, selected_storage=storage,
-            ) as configuration:
+            with (
+                reads.snapshot() as storage,
+                planner_configuration(
+                    resolver,
+                    selected_storage=storage,
+                ) as configuration,
+            ):
                 prepared = prepare(selected, storage, configuration)
-        (source_coordinate, maintenance_scope, source,
-         revalidate_local_dependencies, prepared_request) = prepared
+        (
+            source_coordinate,
+            maintenance_scope,
+            source,
+            revalidate_local_dependencies,
+            prepared_request,
+        ) = prepared
         retained_descriptor = resolver._embedding_bindings.retained_ranking(
-            resolver=resolver, facts=selected.facts, request=prepared_request,
+            resolver=resolver,
+            facts=selected.facts,
+            request=prepared_request,
         )
         query_child = _PresealedModelEmbeddingChild(
             binding=selected.binding,
@@ -203,7 +258,8 @@ def resolve_query_binding(
 
         def revalidate_selected_currentness(storage) -> None:
             request = revalidate_local_dependencies(
-                prepare=ranking_request, selected_storage=storage,
+                prepare=ranking_request,
+                selected_storage=storage,
             )
             if retained_descriptor != expected_descriptor or request != prepared_request:
                 raise RelevanceHostLocalExecutionUnavailable("query plan dependencies changed")

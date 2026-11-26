@@ -393,7 +393,8 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
 
                 meter = SQLiteMeter()
                 with (
-                    meter.enabled(), meter.measure(method),
+                    meter.enabled(),
+                    meter.measure(method),
                     patch.object(SQLiteRelevanceHostProjectionCoordinationStore, "get", get),
                 ):
                     getattr(context.projection_storage, method)(lambda _database: None)

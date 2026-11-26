@@ -155,10 +155,19 @@ def single_move_window_selectors(locator):
         child_event_types,
     )
 
-    roots, _ = agent_root_windows(_MODEL_ONLY_AGENT_FACT_EVENT_TYPES, invocation=locator.agent_run_invocation_id,
-        job_id=locator.job_id, run_id=locator.run_id, move_id=locator.move_id, relation_locators=True)
-    return roots, _runtime_windows(locator.job_id, locator.run_id, locator.move_id), child_event_types(
-        _MODEL_ONLY_AGENT_FACT_EVENT_TYPES)
+    roots, _ = agent_root_windows(
+        _MODEL_ONLY_AGENT_FACT_EVENT_TYPES,
+        invocation=locator.agent_run_invocation_id,
+        job_id=locator.job_id,
+        run_id=locator.run_id,
+        move_id=locator.move_id,
+        relation_locators=True,
+    )
+    return (
+        roots,
+        _runtime_windows(locator.job_id, locator.run_id, locator.move_id),
+        child_event_types(_MODEL_ONLY_AGENT_FACT_EVENT_TYPES),
+    )
 
 
 def classify_single_move_evidence(locator, evidence):
@@ -166,17 +175,29 @@ def classify_single_move_evidence(locator, evidence):
     from branespace.kernel.ports.extensions.runtime import SingleMoveRows
 
     parent, candidates = evidence
-    if (type(locator) is not AgentRunLifecycleIdentity or type(parent) is not SingleMoveRows
-            or parent.job is None or parent.run is None or parent.move is None
-            or (parent.job.id, parent.run.id, parent.move.id) != (locator.job_id, locator.run_id, locator.move_id)
-            or parent.unique_invocation_id != locator.agent_run_invocation_id
-            or parent.job.payload.get("agent_run_invocation_id") != parent.unique_invocation_id
-            or parent.job.payload.get("execution_profile") == AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE
-            or candidates is NotImplemented):
+    if (
+        type(locator) is not AgentRunLifecycleIdentity
+        or type(parent) is not SingleMoveRows
+        or parent.job is None
+        or parent.run is None
+        or parent.move is None
+        or (parent.job.id, parent.run.id, parent.move.id)
+        != (locator.job_id, locator.run_id, locator.move_id)
+        or parent.unique_invocation_id != locator.agent_run_invocation_id
+        or parent.job.payload.get("agent_run_invocation_id") != parent.unique_invocation_id
+        or parent.job.payload.get("execution_profile") == AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE
+        or candidates is NotImplemented
+    ):
         return NotImplemented
     try:
-        return _classify_agent_run_facts(runtime=None, events=None, relations=None, job_id=locator.job_id,
-                                         locator=locator, acquired=evidence)
+        return _classify_agent_run_facts(
+            runtime=None,
+            events=None,
+            relations=None,
+            job_id=locator.job_id,
+            locator=locator,
+            acquired=evidence,
+        )
     except _AgentRunFactReadUnavailable:
         return NotImplemented
 
@@ -192,14 +213,22 @@ def _classify_agent_run_facts(
 ) -> AgentRunFactValidationResult:
 
     parent, parent_errors = _read_parent_facts(
-        runtime=runtime, events=events, job_id=job_id, relations=relations,
-        model_event_types=_MODEL_ONLY_AGENT_FACT_EVENT_TYPES, locator=locator, acquired=acquired,
+        runtime=runtime,
+        events=events,
+        job_id=job_id,
+        relations=relations,
+        model_event_types=_MODEL_ONLY_AGENT_FACT_EVENT_TYPES,
+        locator=locator,
+        acquired=acquired,
     )
     if parent is None:
         return _invalid_result(reason_code=AGENT_RUN_LIFECYCLE_INVALID_REASON, errors=parent_errors)
 
-    all_events = (parent.agent_events if parent.agent_events is not None
-                  else _read_agent_events(events, parent=parent))
+    all_events = (
+        parent.agent_events
+        if parent.agent_events is not None
+        else _read_agent_events(events, parent=parent)
+    )
 
     memory_prefix = _read_memory_aware_prefix_facts(parent=parent, all_events=all_events)
     child = _read_child_facts(

@@ -128,7 +128,9 @@ async def wait_for_agent_session_corpus_revision(
 
     try:
         projection = await wait_for_corpus_revision(
-            request=request, endpoint=endpoint, after_revision=after_revision,
+            request=request,
+            endpoint=endpoint,
+            after_revision=after_revision,
             wait_milliseconds=wait_milliseconds,
             request_drain_signal=services.request_drain_signal,
             poll_seconds=CORPUS_REVISION_POLL_SECONDS,

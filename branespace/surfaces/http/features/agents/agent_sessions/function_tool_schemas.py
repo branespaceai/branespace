@@ -251,9 +251,7 @@ class FunctionToolApprovalResponse(StrictSchema):
     approval_revision: NonnegativeSigned64
     approval_id: CanonicalUuid | None
     approval: dict[str, Any] | None
-    rendering: str | None = Field(
-        min_length=1, max_length=393_216, pattern=r"^[\t\n\r\x20-\x7e]+$"
-    )
+    rendering: str | None = Field(min_length=1, max_length=393_216, pattern=r"^[\t\n\r\x20-\x7e]+$")
 
     @model_validator(mode="after")
     def exact_operation_review(self):

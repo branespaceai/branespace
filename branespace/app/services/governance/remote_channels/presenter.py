@@ -161,18 +161,21 @@ class _RemoteRunPresenter:
                 raise RemoteChannelUnavailable("remote_review_delivery_unknown")
             self.require_current()
             holder.delivered(action)
-            cutoff = time.monotonic() + max(0, min(
-                remaining,
-                (datetime.fromisoformat(deadline) - datetime.now(UTC)).total_seconds(),
-                holder._pending.deadline - holder._clock(),
-            ))
+            cutoff = time.monotonic() + max(
+                0,
+                min(
+                    remaining,
+                    (datetime.fromisoformat(deadline) - datetime.now(UTC)).total_seconds(),
+                    holder._pending.deadline - holder._clock(),
+                ),
+            )
             while True:
                 observed = self._wake.checkpoint()
                 if time.monotonic() >= cutoff:
                     raise RemoteChannelUnavailable("remote_approval_expired")
                 try:
                     self.require_current()
-                except (CoreStorageUnavailable, TransactionScopeError):
+                except CoreStorageUnavailable, TransactionScopeError:
                     self._wake.failed()
                     self._wake.wait(observed, cutoff)
                     continue

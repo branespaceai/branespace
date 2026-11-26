@@ -260,9 +260,12 @@ def _initialize_approved_sequential_response_construction_agent_session(
 
         # Resolve plugin-owned resources before opening the consumption writer.
         # Its fresh phase repeats the authority checks without plugin callbacks.
-        with closing(RunStorage(
-            storage_inputs["storage_provider"], storage_inputs["expected_history"],
-        )) as owner:
+        with closing(
+            RunStorage(
+                storage_inputs["storage_provider"],
+                storage_inputs["expected_history"],
+            )
+        ) as owner:
             with owner.read("response_construction.resolve_inputs") as phase:
                 resolver_cursor = phase.session.preparation_changes.read().cursor
             inspection = currentness.prepare_computer_for_consumption(challenge=approved_challenge)
@@ -272,7 +275,8 @@ def _initialize_approved_sequential_response_construction_agent_session(
                 transaction_now = storage.transaction_utc_timestamp(scope)
                 if inspection is CURRENT_RESPONSE_CONSTRUCTION_INITIAL_RUN:
                     inspection = currentness.inspect_before_consumption(
-                        challenge=approved_challenge, storage_phase=phase,
+                        challenge=approved_challenge,
+                        storage_phase=phase,
                         resolver_cursor=resolver_cursor,
                     )
                 if inspection.state == "drift":
@@ -402,11 +406,18 @@ def _initialize_approved_sequential_response_construction_agent_session(
 
     if invalidated is not None:
         try:
-            with (closing(RunStorage(
-                storage_inputs["storage_provider"], storage_inputs["expected_history"],
-            )) as owner, owner.read("response_construction.initialize_confirmation") as phase):
+            with (
+                closing(
+                    RunStorage(
+                        storage_inputs["storage_provider"],
+                        storage_inputs["expected_history"],
+                    )
+                ) as owner,
+                owner.read("response_construction.initialize_confirmation") as phase,
+            ):
                 durable_invalidated = _strict_v2_challenge_readback(
-                    expected=invalidated, storage_phase=phase,
+                    expected=invalidated,
+                    storage_phase=phase,
                 )
         except Exception:
             return _failed_result("outcome_unknown")
@@ -433,9 +444,15 @@ def _initialize_approved_sequential_response_construction_agent_session(
             or delegation is None
         ):
             raise RuntimeError(_INITIALIZATION_OUTCOME_UNKNOWN)
-        with (closing(RunStorage(
-            storage_inputs["storage_provider"], storage_inputs["expected_history"],
-        )) as owner, owner.read("response_construction.initialize_confirmation") as phase):
+        with (
+            closing(
+                RunStorage(
+                    storage_inputs["storage_provider"],
+                    storage_inputs["expected_history"],
+                )
+            ) as owner,
+            owner.read("response_construction.initialize_confirmation") as phase,
+        ):
             readback = _strict_session_initialization_readback(
                 storage_phase=phase,
                 expected_job=job,
@@ -664,7 +681,9 @@ def _require_exact_consumption_receipt(
 
 
 def _strict_v2_challenge_readback(
-    *, expected: SequentialRunResponseConstructionSupervisedChallenge, storage_phase,
+    *,
+    expected: SequentialRunResponseConstructionSupervisedChallenge,
+    storage_phase,
 ) -> SequentialRunResponseConstructionSupervisedChallenge:
     storage_phase.require(scope=None)
     current = revalidate_sequential_run_response_construction_supervised_challenge(

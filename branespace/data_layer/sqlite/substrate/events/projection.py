@@ -20,5 +20,7 @@ def event_projection_boundary(connection):
             connection.execute("RELEASE SAVEPOINT recipient_rejection_append")
         except BaseException:
             discard_after_unconfirmed_rollback(connection)
-            raise TransactionRollbackOutcomeUnknownError("recipient_rejection_append_rollback_unknown") from None
+            raise TransactionRollbackOutcomeUnknownError(
+                "recipient_rejection_append_rollback_unknown"
+            ) from None
         raise

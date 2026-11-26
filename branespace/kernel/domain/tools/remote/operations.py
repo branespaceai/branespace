@@ -245,12 +245,17 @@ def catalog_observed_fact(
         "expires_at_epoch_ms": observed_at_epoch_ms + 300_000,
         "response_admission_digest": response_admission_digest,
     }
-    inventory = catalog_inventory(parse_bounded_json(
-        response.payload["catalog_canonical_json"], maximum_bytes=MAX_CATALOG_BYTES,
-        require_canonical=True,
-    ))
+    inventory = catalog_inventory(
+        parse_bounded_json(
+            response.payload["catalog_canonical_json"],
+            maximum_bytes=MAX_CATALOG_BYTES,
+            require_canonical=True,
+        )
+    )
     fact["tool_definition_digests"] = inventory
-    fact["tool_inventory_digest"] = tool_value_digest("agent.tool.remote_catalog_inventory.v1", inventory)
+    fact["tool_inventory_digest"] = tool_value_digest(
+        "agent.tool.remote_catalog_inventory.v1", inventory
+    )
     replay_catalog_event(current, CATALOG_EVENTS[2], fact)
     return fact
 
@@ -323,16 +328,25 @@ def replay_catalog_event(
             _invalid()
         return CatalogOperation(record, 2, "dispatch_started", value)
     if event_type == CATALOG_EVENTS[2]:
-        inventory_fields = ({"tool_definition_digests", "tool_inventory_digest"}
-                            if value["schema_version"] == 2 else set())
-        if current.state != "dispatch_started" or set(value) != _BASE | {
-            "catalog_digest",
-            "accepted_count",
-            "rejected_count",
-            "observed_at_epoch_ms",
-            "expires_at_epoch_ms",
-            "response_admission_digest",
-        } | inventory_fields:
+        inventory_fields = (
+            {"tool_definition_digests", "tool_inventory_digest"}
+            if value["schema_version"] == 2
+            else set()
+        )
+        if (
+            current.state != "dispatch_started"
+            or set(value)
+            != _BASE
+            | {
+                "catalog_digest",
+                "accepted_count",
+                "rejected_count",
+                "observed_at_epoch_ms",
+                "expires_at_epoch_ms",
+                "response_admission_digest",
+            }
+            | inventory_fields
+        ):
             _invalid()
         require_digest(value["catalog_digest"])
         if (

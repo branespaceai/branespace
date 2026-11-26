@@ -620,8 +620,11 @@ class _MemoryRecallContextController:
                     else self._revalidate_before_embedding_provider
                 ),
                 _mounted_runtime=self._mounted_runtime,
-                _operation_inputs=(None if self._embedding_inputs is None else
-                    replace(self._embedding_inputs, inspect_local=self._embedding_local_state)),
+                _operation_inputs=(
+                    None
+                    if self._embedding_inputs is None
+                    else replace(self._embedding_inputs, inspect_local=self._embedding_local_state)
+                ),
             )
         except BaseException as exc:
             with self._lock:
@@ -650,10 +653,17 @@ class _MemoryRecallContextController:
         try:
             self._runtime_scope.ensure_active()
             with self._lock:
-                if (self._active and get_ident() == self._owner_thread_id
-                        and self._failure_state is None and not self._database_in_flight
-                        and self._embedding_in_flight and (self._active_generation_pin is None
-                        or self._active_generation_confirmation_bound_to_embedding)):
+                if (
+                    self._active
+                    and get_ident() == self._owner_thread_id
+                    and self._failure_state is None
+                    and not self._database_in_flight
+                    and self._embedding_in_flight
+                    and (
+                        self._active_generation_pin is None
+                        or self._active_generation_confirmation_bound_to_embedding
+                    )
+                ):
                     return None
                 self._mark_failure_locked("unavailable")
         except Exception:

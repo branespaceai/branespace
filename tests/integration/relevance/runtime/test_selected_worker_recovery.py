@@ -51,38 +51,62 @@ class SelectedWorkerRecoveryContract:
         ):
             runtime, graph = session.runtime_commands, session.brane_commands
             job = runtime.create_job_in_current_transaction(
-                scope=scope, job_type="synthetic.workflow", payload={}, actor_id=None,
+                scope=scope,
+                job_type="synthetic.workflow",
+                payload={},
+                actor_id=None,
             )
             run = runtime.create_run_in_current_transaction(
-                scope=scope, job_id=job.id, actor_id=None,
+                scope=scope,
+                job_id=job.id,
+                actor_id=None,
             )
             runtime.transition_run_in_current_transaction(
-                scope=scope, run_id=run.id, state=RunState.RUNNING, actor_id=None,
+                scope=scope,
+                run_id=run.id,
+                state=RunState.RUNNING,
+                actor_id=None,
             )
             move = runtime.create_move_in_current_transaction(
-                scope=scope, run_id=run.id, move_type="synthetic.effect", payload=payload,
+                scope=scope,
+                run_id=run.id,
+                move_type="synthetic.effect",
+                payload=payload,
                 actor_id=None,
             )
             payload["inputs"].append("later")
             for state in (MoveState.RUNNING, MoveState.COMPLETED):
                 runtime.transition_move_in_current_transaction(
-                    scope=scope, move_id=move.id, state=state, actor_id=None,
+                    scope=scope,
+                    move_id=move.id,
+                    state=state,
+                    actor_id=None,
                 )
             brane = graph.create_brane_in_current_transaction(
-                scope=scope, brane_type="synthetic.result", actor_id=None,
+                scope=scope,
+                brane_type="synthetic.result",
+                actor_id=None,
             )
             relation = graph.create_relation_in_current_transaction(
-                scope=scope, relation_type="synthetic.result_of", actor_id=None,
+                scope=scope,
+                relation_type="synthetic.result_of",
+                actor_id=None,
                 participants=(
                     RelationParticipant("result", RelationTargetType.BRANE, brane.id, 1),
                     RelationParticipant("move", RelationTargetType.MOVE, move.id, 2),
                 ),
             )
             stored = session.structured_content.publish(
-                scope=scope, brane_id=brane.id, schema_id="synthetic.result.v1", content=content,
+                scope=scope,
+                brane_id=brane.id,
+                schema_id="synthetic.result.v1",
+                content=content,
             )
             runtime.transition_run_in_current_transaction(
-                scope=scope, run_id=run.id, state=RunState.COMPLETED, actor_id=None,
+                scope=scope,
+                run_id=run.id,
+                state=RunState.COMPLETED,
+                actor_id=None,
             )
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.runtime.get_run(run.id).state, RunState.COMPLETED)
@@ -92,10 +116,15 @@ class SelectedWorkerRecoveryContract:
             self.assertEqual(session.branes.get_brane(brane.id), brane)
             self.assertEqual(session.relations.get_relation(relation.id), relation)
             self.assertIsNotNone(session.events.get_event(relation.source_event_id))
-            self.assertEqual(session.structured_content.read(
-                brane_id=brane.id, schema_id="synthetic.result.v1", object_id=stored.object_id,
-                max_bytes=len(content),
-            ), content)
+            self.assertEqual(
+                session.structured_content.read(
+                    brane_id=brane.id,
+                    schema_id="synthetic.result.v1",
+                    object_id=stored.object_id,
+                    max_bytes=len(content),
+                ),
+                content,
+            )
 
     def test_caught_runtime_or_graph_failure_cannot_be_accepted_by_the_next_command(self):
         with (
@@ -103,13 +132,22 @@ class SelectedWorkerRecoveryContract:
             owner.admitted_transaction() as (session, scope, _),
         ):
             job = session.runtime_commands.create_job_in_current_transaction(
-                scope=scope, job_type="synthetic.workflow", payload={}, actor_id=None,
+                scope=scope,
+                job_type="synthetic.workflow",
+                payload={},
+                actor_id=None,
             )
             run = session.runtime_commands.create_run_in_current_transaction(
-                scope=scope, job_id=job.id, actor_id=None,
+                scope=scope,
+                job_id=job.id,
+                actor_id=None,
             )
             move = session.runtime_commands.create_move_in_current_transaction(
-                scope=scope, run_id=run.id, move_type="synthetic.effect", payload={}, actor_id=None,
+                scope=scope,
+                run_id=run.id,
+                move_type="synthetic.effect",
+                payload={},
+                actor_id=None,
             )
         for operation, values in (
             ("create_run", dict(job_id=job.id)),
@@ -117,10 +155,16 @@ class SelectedWorkerRecoveryContract:
             ("create_move", dict(run_id=run.id, move_type="synthetic.effect", payload={})),
             ("transition_move", dict(move_id=move.id, state=MoveState.RUNNING)),
             ("create_brane", dict(brane_type="synthetic.result")),
-            ("create_relation", dict(relation_type="synthetic.result_of", participants=(
-                RelationParticipant("run", RelationTargetType.RUN, run.id, 1),
-                RelationParticipant("move", RelationTargetType.MOVE, move.id, 2),
-            ))),
+            (
+                "create_relation",
+                dict(
+                    relation_type="synthetic.result_of",
+                    participants=(
+                        RelationParticipant("run", RelationTargetType.RUN, run.id, 1),
+                        RelationParticipant("move", RelationTargetType.MOVE, move.id, 2),
+                    ),
+                ),
+            ),
         ):
             with self.subTest(operation=operation):
                 recorded = []
@@ -135,17 +179,25 @@ class SelectedWorkerRecoveryContract:
                         recorded.append(append(**fields))
                         raise RuntimeError("synthetic partial canonical command")
 
-                    commands = (session.brane_commands if operation in
-                                ("create_brane", "create_relation") else session.runtime_commands)
+                    commands = (
+                        session.brane_commands
+                        if operation in ("create_brane", "create_relation")
+                        else session.runtime_commands
+                    )
                     with (
                         patch.object(session.events, "append", fail_after_event),
                         self.assertRaisesRegex(RuntimeError, "synthetic partial canonical"),
                     ):
                         getattr(commands, operation + "_in_current_transaction")(
-                            scope=scope, actor_id=None, **values,
+                            scope=scope,
+                            actor_id=None,
+                            **values,
                         )
                     session.runtime_commands.transition_job_in_current_transaction(
-                        scope=scope, job_id=job.id, state=JobState.RUNNING, actor_id=None,
+                        scope=scope,
+                        job_id=job.id,
+                        state=JobState.RUNNING,
+                        actor_id=None,
                     )
                 self.assertEqual(len(recorded), 1)
                 with self.storage.session(readonly=True) as session, session.read_snapshot():
@@ -155,11 +207,18 @@ class SelectedWorkerRecoveryContract:
                     self.assertEqual(session.runtime.get_move(move.id).state, MoveState.PENDING)
                     for entity in ("run", "move", "brane", "relation"):
                         if operation == "create_" + entity:
-                            store = (session.runtime if entity in ("run", "move") else
-                                     session.branes if entity == "brane" else session.relations)
-                            self.assertIsNone(getattr(store, "get_" + entity)(
-                                recorded[0].payload[entity + "_id"],
-                            ))
+                            store = (
+                                session.runtime
+                                if entity in ("run", "move")
+                                else session.branes
+                                if entity == "brane"
+                                else session.relations
+                            )
+                            self.assertIsNone(
+                                getattr(store, "get_" + entity)(
+                                    recorded[0].payload[entity + "_id"],
+                                )
+                            )
 
     def test_relation_input_callback_cannot_hide_its_own_write(self):
         recorded = []
@@ -168,16 +227,23 @@ class SelectedWorkerRecoveryContract:
             self.storage.phase_session(expected_history=self.history) as owner,
             owner.admitted_transaction() as (session, scope, _),
         ):
+
             def participants():
-                recorded.append(session.events.append(
-                    event_type="synthetic.unowned", source="synthetic.test", actor_id=None,
-                    payload={},
-                ))
+                recorded.append(
+                    session.events.append(
+                        event_type="synthetic.unowned",
+                        source="synthetic.test",
+                        actor_id=None,
+                        payload={},
+                    )
+                )
                 yield RelationParticipant("first", RelationTargetType.EVENT, recorded[0].id, 1)
                 yield RelationParticipant("second", RelationTargetType.PLUGIN, "synthetic", 2)
 
             session.brane_commands.create_relation_in_current_transaction(
-                scope=scope, relation_type="synthetic.result_of", participants=participants(),
+                scope=scope,
+                relation_type="synthetic.result_of",
+                participants=participants(),
                 actor_id=None,
             )
         self.assertEqual(len(recorded), 1)
@@ -370,7 +436,9 @@ class SelectedWorkerRecoveryContract:
 
     def test_http_retry_of_known_failure_finishes_only_the_existing_job(self):
         service, _authorization = self.start()
-        with patch.object(service, "_drive_acquired", side_effect=RuntimeError("Synthetic no effect")):
+        with patch.object(
+            service, "_drive_acquired", side_effect=RuntimeError("Synthetic no effect")
+        ):
             attempt = service.run_once()
         self.assertEqual(str(attempt.state), "retry")
         self.assertFalse(self.call_log.exists())

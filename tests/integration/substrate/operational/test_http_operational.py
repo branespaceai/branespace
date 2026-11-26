@@ -38,8 +38,11 @@ class HttpOperationalTests(unittest.TestCase):
             response = client.post(ACKNOWLEDGE, headers=AUTHORIZATION, json=command)
             self.assertEqual(response.status_code, status)
             self.assertNotIn("private-sentinel", response.text)
-        for payload in ({**command, "extra": True}, {**command, "gap_id": "private"},
-                        {**command, "history_digest": []}):
+        for payload in (
+            {**command, "extra": True},
+            {**command, "gap_id": "private"},
+            {**command, "history_digest": []},
+        ):
             response = client.post(ACKNOWLEDGE, headers=AUTHORIZATION, json=payload)
             self.assertEqual(response.status_code, 422)
         self.assertEqual(endpoint.acknowledge_reporting_gap.call_count, 3)
@@ -81,7 +84,12 @@ class HttpOperationalTests(unittest.TestCase):
 
     def test_all_routes_require_exactly_one_authorization_header_before_parsing(self):
         for headers in ({}, [("Authorization", "one"), ("Authorization", "two")]):
-            for method, path in (("GET", STATUS), ("GET", HISTORY), ("POST", ACTION), ("POST", ACKNOWLEDGE)):
+            for method, path in (
+                ("GET", STATUS),
+                ("GET", HISTORY),
+                ("POST", ACTION),
+                ("POST", ACKNOWLEDGE),
+            ):
                 with self.subTest(method=method, path=path, headers=headers):
                     endpoint = _endpoint()
                     response = _client(endpoint).request(
@@ -98,7 +106,12 @@ class HttpOperationalTests(unittest.TestCase):
             (None, 503),
             (FakeAuthorityVerifier(authority_scope=None), 503),
         ):
-            for method, path in (("GET", STATUS), ("GET", HISTORY), ("POST", ACTION), ("POST", ACKNOWLEDGE)):
+            for method, path in (
+                ("GET", STATUS),
+                ("GET", HISTORY),
+                ("POST", ACTION),
+                ("POST", ACKNOWLEDGE),
+            ):
                 with self.subTest(method=method, path=path, verifier=verifier):
                     endpoint = _endpoint()
                     response = _client(endpoint, verifier=verifier).request(

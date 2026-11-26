@@ -67,7 +67,8 @@ async def get_sequential_agent_run_composition_presets(
         raise_http_error(503, "Sequential composition preset registry is unavailable.")
     return no_store_model(
         SequentialAgentRunCompositionPresetListResponse.from_projection(
-            projection, include_input_support=wants_input_support(request),
+            projection,
+            include_input_support=wants_input_support(request),
         )
     )
 

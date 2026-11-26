@@ -180,6 +180,7 @@ class ResourceCustodyContract(CallbackRecoveryFixture):
         from tests.contract.tools.agent.test_binding_authority import remote_binding_payload
         from tests.contract.tools.agent.test_invocation_records import reservation_payload
         from tests.contract.tools.agent.test_run_approvals import NOW
+
         binding = dict(
             remote_binding_payload("oauth_bearer"), authorization_binding_digest=binding_digest
         )
@@ -202,7 +203,9 @@ class ResourceCustodyContract(CallbackRecoveryFixture):
             "approved", expected_revision=1, now=NOW, presenter_decision_proof_digest=DIGEST
         )
         consumed = approved.transition("consumed", expected_revision=2, now=NOW)
-        runtime = RuntimeService(runtime=session.runtime, events=session.events, transactions=session)
+        runtime = RuntimeService(
+            runtime=session.runtime, events=session.events, transactions=session
+        )
         identity = str(uuid4())
         with session.transaction() as scope:
             previous = None

@@ -112,8 +112,13 @@ def setup_context_worker(owner, setup, *, expand_tool_result=True, context_limit
     case = FunctionToolProfilePreparationTests
     with (
         patch.object(test_model_moves, "WORKER_SOURCE", test_remote_worker.WORKER_SOURCE),
-        patch.object(options, "_install", with_context_install(
-            options._install, expand_tool_result=expand_tool_result, context_limit=context_limit)),
+        patch.object(
+            options,
+            "_install",
+            with_context_install(
+                options._install, expand_tool_result=expand_tool_result, context_limit=context_limit
+            ),
+        ),
         patch.object(case, "harness", with_context_profile(case.harness)),
     ):
         return setup(owner)

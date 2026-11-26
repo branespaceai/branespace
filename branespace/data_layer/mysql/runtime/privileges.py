@@ -24,7 +24,8 @@ CORE_PROTECTED_TABLES = (
     "input_projection_changes",
     "event_type_heads",
     "job_event_heads",
-    "agent_relation_targets", "agent_job_invocations",
+    "agent_relation_targets",
+    "agent_job_invocations",
     "scheduled_current_events",
     "conversation_relevance_state",
     "local_identity_fact_state",
@@ -47,9 +48,13 @@ CORE_PROTECTED_TABLES = (
     "mysql_storage_changes",
 )
 MANAGED_PROTECTED_TABLES = CORE_PROTECTED_TABLES
-RUNTIME_ROUTINES = frozenset({
-    "core_acquire_writer", "core_trigger_inventory", *COMMAND_PROCEDURES.values(),
-})
+RUNTIME_ROUTINES = frozenset(
+    {
+        "core_acquire_writer",
+        "core_trigger_inventory",
+        *COMMAND_PROCEDURES.values(),
+    }
+)
 
 
 def _account(destination):
@@ -263,6 +268,4 @@ def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED
         require_runtime_privileges(check, runtime, protected_tables=protected_tables)
     transactions = MySQLUnitOfWork(connection)
     with transactions.transaction() as scope:
-        complete_profile_change(
-            connection, "mysql", change, transactions=transactions, scope=scope
-        )
+        complete_profile_change(connection, "mysql", change, transactions=transactions, scope=scope)

@@ -56,5 +56,6 @@ class PostgreSQLSequentialInitializationRuntimeStore(PostgreSQLRuntimeStore):
 
 
 _PINNED_RUNTIME_IMPLEMENTATIONS = (
-    PostgreSQLSequentialInitializationRuntimeStore, capture_command_implementations({"runtime": PostgreSQLSequentialInitializationRuntimeStore})
+    PostgreSQLSequentialInitializationRuntimeStore,
+    capture_command_implementations({"runtime": PostgreSQLSequentialInitializationRuntimeStore}),
 )

@@ -78,7 +78,8 @@ class ReindexTests(unittest.TestCase):
             _authorization_from_inputs=lambda **values: values["inputs"],
             prepare_authorization_route=self.prepare,
             complete_authorization_route=lambda authorization, require_maintenance_authorization: (
-                require_maintenance_authorization(self.scope), authorization
+                require_maintenance_authorization(self.scope),
+                authorization,
             )[1],
         )
         self.runtime = SimpleNamespace(service=self.service, wake=MagicMock())
@@ -107,7 +108,9 @@ class ReindexTests(unittest.TestCase):
 
     def prepare(self, *, storage=None, **_):
         if storage is not None:
-            previous = storage.projections.get_latest_for_source(source_plugin_id=self.source.source_plugin_id)
+            previous = storage.projections.get_latest_for_source(
+                source_plugin_id=self.source.source_plugin_id
+            )
         else:
             with self.service._database_sessions.readonly() as connection:
                 previous = SQLiteRelevanceHostProjectionCoordinationStore(
@@ -283,7 +286,10 @@ class ReindexTests(unittest.TestCase):
         started = self.client.post(ROOT + "/reindex", headers=AUTHORIZATION, json=request)
         self.assertEqual(started.status_code, 200, started.text)
         self.assertNotEqual(started.json()["job_id"], promoted.job_id)
-        self.assertEqual(self.client.post(ROOT + "/reindex", headers=AUTHORIZATION, json=request).status_code, 409)
+        self.assertEqual(
+            self.client.post(ROOT + "/reindex", headers=AUTHORIZATION, json=request).status_code,
+            409,
+        )
 
     def test_compatible_upgrade_skips_unchanged_corpus_and_seeds_only_new_work(self):
         promoted = self._promote()

@@ -70,7 +70,9 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
             completed, claimed, generation_id = _completed_turn_and_claimed_successor(
-                service, preset_id=preset_id, preset_revision=preset_revision,
+                service,
+                preset_id=preset_id,
+                preset_revision=preset_revision,
                 suffix="changed-participant",
             )
             with closing(connect_database(database_path(service.app_home))) as connection:
@@ -83,7 +85,8 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 connection.commit()
             with self.assertRaisesRegex(AgentSessionUnavailable, "history graph is incomplete"):
                 service.read_bounded_conversation_history(
-                    claimed=claimed, generation_id=generation_id,
+                    claimed=claimed,
+                    generation_id=generation_id,
                     authority_revalidator=lambda _connection, _scope: None,
                 )
 
@@ -186,8 +189,10 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 context_events = SQLiteEventStore(connection).list_events_by_type(
                     event_types=(AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,)
                 )
-                context_payloads = tuple(read_context_selection(SQLiteEventStore(connection), event)
-                                         for event in context_events)
+                context_payloads = tuple(
+                    read_context_selection(SQLiteEventStore(connection), event)
+                    for event in context_events
+                )
                 provenance_relation_count = connection.execute(
                     "SELECT COUNT(*) AS count FROM relations WHERE relation_type = ?",
                     (CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,),
@@ -370,7 +375,9 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 selections = SQLiteEventStore(connection).list_events_by_type(
                     event_types=(AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,),
                 )
-                last = read_context_selection(SQLiteEventStore(connection), selections[-1])["selected_turns"]
+                last = read_context_selection(SQLiteEventStore(connection), selections[-1])[
+                    "selected_turns"
+                ]
                 self.assertEqual(
                     [turn["state"] for turn in last], ["completed", "failed", "cancelled"]
                 )
@@ -529,8 +536,10 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
         self.assertEqual(reopened.state, AgentSessionTurnState.COMPLETED.value)
         self.assertEqual(command.invocation_count, 1)
         self.assertEqual(len(command.run_results), 1)
-        self.assertEqual(tuple(message.text_blocks for message in command.history_sources[0].messages),
-                         (("u" * 6_000,), ("a" * 6_001,)))
+        self.assertEqual(
+            tuple(message.text_blocks for message in command.history_sources[0].messages),
+            (("u" * 6_000,), ("a" * 6_001,)),
+        )
         self.assertEqual(
             tuple(event.payload["turn_id"] for event in context_events),
             (first.turn.turn_id, current.turn.turn_id),

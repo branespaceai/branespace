@@ -22,7 +22,8 @@ class ImageFallbackTests(unittest.TestCase):
         self.text = {"model": "fixture", "prompt": "Build a table"}
         self.core = {"input": "table request"}
         self.context = SimpleNamespace(
-            model_request_prepared=True, consume_prepared_image_fallback=Mock(return_value=self.text),
+            model_request_prepared=True,
+            consume_prepared_image_fallback=Mock(return_value=self.text),
         )
         self.send = Mock(side_effect=[ImageUnsupported(), "table"])
         self.measure = Mock(return_value=11)
@@ -30,9 +31,17 @@ class ImageFallbackTests(unittest.TestCase):
 
     def dispatch(self):
         return send_with_image_fallback(
-            self.context, self.core, self.full, alternative=self.text, image_supported=None,
-            rejection=ImageUnsupported, send=self.send, measure=self.measure,
-            revalidate=self.revalidate, timeout=30, model_revision="revision",
+            self.context,
+            self.core,
+            self.full,
+            alternative=self.text,
+            image_supported=None,
+            rejection=ImageUnsupported,
+            send=self.send,
+            measure=self.measure,
+            revalidate=self.revalidate,
+            timeout=30,
+            model_revision="revision",
         )
 
     def test_explicit_refusal_uses_the_measured_alternative_on_the_remaining_deadline(self):
@@ -41,9 +50,14 @@ class ImageFallbackTests(unittest.TestCase):
         self.revalidate.assert_called_once_with(27)
         self.measure.assert_called_once_with(self.text, 23)
         self.context.consume_prepared_image_fallback.assert_called_once_with(
-            self.core, self.text, 11, model_revision="revision",
+            self.core,
+            self.text,
+            11,
+            model_revision="revision",
         )
-        self.assertEqual([args.args for args in self.send.call_args_list], [(self.full, 30), (self.text, 20)])
+        self.assertEqual(
+            [args.args for args in self.send.call_args_list], [(self.full, 30), (self.text, 20)]
+        )
 
     def test_uncertain_rejection_or_deadline_expiry_sends_no_second_request(self):
         for error in (TimeoutError(), PermissionError(), ValueError()):

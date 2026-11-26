@@ -54,5 +54,9 @@ def report_invocation_failure(*, invocation_id, phase, outcome, code=None, error
             _LOGGER.warning(
                 "provider_invocation_host_failure invocation=%s phase=%s "
                 "exception_families=%s host_sites=%s database_errors=%s",
-                correlation, phase, families, sites, database_errors,
+                correlation,
+                phase,
+                families,
+                sites,
+                database_errors,
             )

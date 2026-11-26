@@ -55,7 +55,9 @@ def execute_projection_command(provider, command, *, dialect):
         raise
     except Exception as error:
         if committed:
-            raise TransactionOutcomeUnknownError("Projection command cleanup is uncertain.") from error
+            raise TransactionOutcomeUnknownError(
+                "Projection command cleanup is uncertain."
+            ) from error
         raise
 
 
@@ -66,8 +68,9 @@ def _execute(owner, command, *, dialect):
         if dialect == "sqlite":
             from branespace.data_layer.sqlite.transactions.snapshots import _admitted_writer
 
-            boundary = _admitted_writer(session.transactions,
-                defer_unstarted=type(command) is ProjectionJobAcquisition)
+            boundary = _admitted_writer(
+                session.transactions, defer_unstarted=type(command) is ProjectionJobAcquisition
+            )
         else:
             boundary = session.transactions.transaction(
                 defer_unstarted=type(command) is ProjectionJobAcquisition
@@ -106,21 +109,29 @@ def _execute(owner, command, *, dialect):
 
 
 def _require_facts(command, facts):
-    if facts.identity is None or PrincipalScope(
-        facts.identity.principal_id, facts.identity.private_space_id
-    ) != command.principal:
+    if (
+        facts.identity is None
+        or PrincipalScope(facts.identity.principal_id, facts.identity.private_space_id)
+        != command.principal
+    ):
         raise TransactionScopeError("Projection command private owner changed.")
     current = facts.durable
     if current is None or current.authorization != command.record.authorization:
-        raise RelevanceHostProjectionValidationError("Projection command lost its Job authorization.")
+        raise RelevanceHostProjectionValidationError(
+            "Projection command lost its Job authorization."
+        )
     require_projection_job_authorization(current.authorization, facts.job)
     if command.authority_scope is not None:
         if facts.grant is None:
-            raise RelevanceHostProjectionValidationError("Projection maintenance permission is needed.")
+            raise RelevanceHostProjectionValidationError(
+                "Projection maintenance permission is needed."
+            )
         try:
             require_projection_maintenance_grant(facts.grant, command.authority_scope)
         except ValueError as error:
-            raise ProjectionCommandPermissionDenied("Projection maintenance permission is unavailable.") from error
+            raise ProjectionCommandPermissionDenied(
+                "Projection maintenance permission is unavailable."
+            ) from error
     if type(command) is ProjectionJobAcquisition and current != command.record:
         raise RelevanceHostProjectionValidationError("Projection acquisition lost its exact fence.")
 
@@ -129,13 +140,19 @@ def _apply(session, scope, command, facts, *, dialect):
     if type(command) is ProjectionReceiptSettlement:
         return settle_checkpoint(session, command, facts, dialect=dialect)
     if facts.job.state is JobState.QUEUED:
-        RuntimeService(runtime=session.runtime, events=session.events,
-            transactions=session.transactions).transition_job_in_current_transaction(
-                scope=scope, job_id=command.record.job_id, state=JobState.RUNNING, actor_id=_ACTOR,
-            )
+        RuntimeService(
+            runtime=session.runtime, events=session.events, transactions=session.transactions
+        ).transition_job_in_current_transaction(
+            scope=scope,
+            job_id=command.record.job_id,
+            state=JobState.RUNNING,
+            actor_id=_ACTOR,
+        )
     record = command.record
     return session.relevance_projections.acquire(
-        job_id=record.job_id, authorization_digest=record.authorization_digest,
+        job_id=record.job_id,
+        authorization_digest=record.authorization_digest,
         expected_lifecycle_state=record.lifecycle_state,
-        expected_acquisition_generation=record.acquisition_generation, now=command.now,
+        expected_acquisition_generation=record.acquisition_generation,
+        now=command.now,
     )

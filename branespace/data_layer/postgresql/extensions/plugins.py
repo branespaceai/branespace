@@ -130,8 +130,13 @@ class PostgreSQLPluginLifecycleStore:
         return _required_record(row, plugin_id)
 
     def observed_activation_facts(self, *, storage_session, plugin_ids):
-        return read_activation_configuration(self, storage_session, plugin_ids=plugin_ids,
-            dependencies=_ACTIVATION_READERS, dialect="postgresql")
+        return read_activation_configuration(
+            self,
+            storage_session,
+            plugin_ids=plugin_ids,
+            dependencies=_ACTIVATION_READERS,
+            dialect="postgresql",
+        )
 
     def current_activation_facts(self, *, plugin_ids=None):
         query, parameters = activation_facts_query(plugin_ids=plugin_ids)

@@ -460,7 +460,9 @@ def _callbacks(
         if live._turn != expected_turn:
             raise RuntimeError(_UNAVAILABLE)
         require_function_tool_initial_input(
-            consent=prepared, turn=live._turn, storage=phase.session,
+            consent=prepared,
+            turn=live._turn,
+            storage=phase.session,
         )
         admission = FunctionToolRunAdmission(
             **persistence,
@@ -479,7 +481,9 @@ def _callbacks(
         resources.callback(admission.close)
         admission._prompt_observations = storage._prompt_observations
         admission._history_observations = getattr(
-            getattr(prepared.conversation_source, "context_owner", None), "prompt_observations", None,
+            getattr(prepared.conversation_source, "context_owner", None),
+            "prompt_observations",
+            None,
         )
         requirements = admission.derive_requirements(scope=phase.scope, phase=phase)
         deadline = claim.delegation.scope.expires_at
@@ -530,14 +534,19 @@ def _callbacks(
                 "branespace.conversation_turn.v1"
             ]
             principal = live._principal
-            if phase.session.conversations.get_private_session(turn["conversation_id"], principal) is None:
+            if (
+                phase.session.conversations.get_private_session(turn["conversation_id"], principal)
+                is None
+            ):
                 raise RuntimeError(_UNAVAILABLE)
             remember_context = {
                 "profile_id": profile.record.preset_id,
                 "conversation_id": turn["conversation_id"],
                 "principal_scope": principal,
             }
-        skills = installed_skills_in_session(profile.home, profile.source_roots, storage=phase.session)
+        skills = installed_skills_in_session(
+            profile.home, profile.source_roots, storage=phase.session
+        )
     journal = FunctionToolInvocationJournal(
         **persistence,
         bindings=bindings,
@@ -586,11 +595,14 @@ def _callbacks(
         with storage.read("run.initial_disclosure") as phase:
             admission.require_initial_disclosure(phase=phase, scope=phase.scope)
             require_function_tool_initial_input(
-                consent=prepared, turn=live._turn, storage=phase.session,
+                consent=prepared,
+                turn=live._turn,
+                storage=phase.session,
             )
         from branespace.app.services.agents.tools.authority.binding_observation import (
             discard_admission_observations,
         )
+
         # The request build verifies content again; unchanged connection facts keep their proof.
         discard_admission_observations(admission, changed_domains=frozenset({"history"}))
 
@@ -598,7 +610,15 @@ def _callbacks(
 
 
 def _operation_presenter(
-    *, resources, prepared, claim, admission, journal, values, presenter_ready, delegations,
+    *,
+    resources,
+    prepared,
+    claim,
+    admission,
+    journal,
+    values,
+    presenter_ready,
+    delegations,
     remember_context,
 ):
     from functools import partial
@@ -687,7 +707,15 @@ def _operation_presenter(
 
 
 def _semantic(
-    prepared, claim, computer_plan, request, custody, session_id, *, acquisition_available=False, app_definitions=()
+    prepared,
+    claim,
+    computer_plan,
+    request,
+    custody,
+    session_id,
+    *,
+    acquisition_available=False,
+    app_definitions=(),
 ):
     definitions = [item.definition.payload for item in custody.worker_definitions()]
     definitions.extend(app_definitions)
@@ -768,7 +796,9 @@ def _execute(
                     )
                 )
             provider_result = worker.execute(
-                semantic_input=semantic, host_callbacks=host, before_disclosure=before_disclosure,
+                semantic_input=semantic,
+                host_callbacks=host,
+                before_disclosure=before_disclosure,
             )
         except AgentRunSequentialWorkerAgentResultInvalidError:
             failure = "agent_result_invalid"
@@ -841,7 +871,11 @@ def _execute(
             return result
         if host.terminal_cancellation_requested(terminal):
             cancellation = _begin_requested_cancellation(
-                host, claim, live, terminalizer, after_worker_return=True,
+                host,
+                claim,
+                live,
+                terminalizer,
+                after_worker_return=True,
             )
             result = _finish_requested_cancellation(host, claim, cancellation)
             if result is not None:
@@ -865,18 +899,24 @@ def _execute(
         host.finish_execution_ownership_after_failed_handoff()
         continuation = None
     if continuation is not None and (
-        continuation.custody is not None or terminal.state not in {"succeeded", "failed", "cancelled"}
+        continuation.custody is not None
+        or terminal.state not in {"succeeded", "failed", "cancelled"}
     ):
         return SequentialAgentRunExecutionResult(
-            state="outcome_unknown", reason_code="function_tool_cancellation_unknown",
-            job_id=claim.job.id, run_id=claim.run.id, terminalization=terminal,
+            state="outcome_unknown",
+            reason_code="function_tool_cancellation_unknown",
+            job_id=claim.job.id,
+            run_id=claim.run.id,
+            terminalization=terminal,
         )
     if terminal.state == "succeeded" and provisional_response_ready is not None:
         # A transient observer cannot alter known Run truth or skip Memory.
         with suppress(BaseException):
             provisional_response_ready(terminal.response)
     return _terminal_result(
-        terminal, claim, native=host._native,
+        terminal,
+        claim,
+        native=host._native,
         reported_tool_error_invocation_id=callbacks._executor.reported_tool_error_invocation_id,
     )
 
@@ -884,8 +924,11 @@ def _execute(
 def _begin_requested_cancellation(host, claim, live, terminalizer, *, after_worker_return=False):
     # The reaped worker has no remaining callbacks. External attempts close at
     # return; only its original owner can finish the observed durable request.
-    reservation = (host._reserve_terminal_cancellation_attempt() if after_worker_return
-                   else host.reserve_cancellation_attempt())
+    reservation = (
+        host._reserve_terminal_cancellation_attempt()
+        if after_worker_return
+        else host.reserve_cancellation_attempt()
+    )
     if reservation is None:
         if host.cancellation_requested():
             return _compose_sequential_agent_run_cancellation(

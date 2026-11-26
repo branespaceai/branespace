@@ -17,7 +17,12 @@ from .planner_facts import planner_configuration
 
 
 def prepare_query_recovery_revalidation(
-    *, resolver, sealed_route, selected, maintenance_scope, configuration=None,
+    *,
+    resolver,
+    sealed_route,
+    selected,
+    maintenance_scope,
+    configuration=None,
 ) -> Callable[..., object] | None:
     """Capture local dependencies without planning or invoking a provider.
 
@@ -25,7 +30,9 @@ def prepare_query_recovery_revalidation(
     absence as proof of current query authority or incident recovery.
     """
     try:
-        captured = _embedding_provider_state(resolver, selected.binding, configuration=configuration)
+        captured = _embedding_provider_state(
+            resolver, selected.binding, configuration=configuration
+        )
     except Exception:
         return None
 

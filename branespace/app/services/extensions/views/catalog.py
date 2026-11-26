@@ -533,7 +533,8 @@ def _bounded_projection_text(
 def _view_runtime_facts(storage_provider, expected_history):
     try:
         _, records, statuses, history = selected_runtime_facts(
-            storage_provider, expected_history=expected_history,
+            storage_provider,
+            expected_history=expected_history,
         )
         if expected_history is not None and history != expected_history:
             raise PluginViewCatalogUnavailable("Plugin view history changed.")

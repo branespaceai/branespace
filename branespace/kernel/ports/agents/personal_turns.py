@@ -53,12 +53,21 @@ class PersonalConversationRead:
             validate_uuid("input_id", self.input_id)
         if self.routing_attempt_id is not None:
             validate_uuid("routing_attempt_id", self.routing_attempt_id)
-        if (type(self.selection_history) is not bool or self.selection_history and self.turn_id is None
-                or self.queue not in (None, "inventory", "claim", "submission", "preparation")
-                or self.turn_id is not None and self.queue is not None
-                or self.queue == "claim" and self.input_id is not None
-                or self.input_id is not None and self.queue is None and self.turn_id is None
-                or self.routing_attempt_id is not None and self.queue != "preparation"):
+        if (
+            type(self.selection_history) is not bool
+            or self.selection_history
+            and self.turn_id is None
+            or self.queue not in (None, "inventory", "claim", "submission", "preparation")
+            or self.turn_id is not None
+            and self.queue is not None
+            or self.queue == "claim"
+            and self.input_id is not None
+            or self.input_id is not None
+            and self.queue is None
+            and self.turn_id is None
+            or self.routing_attempt_id is not None
+            and self.queue != "preparation"
+        ):
             raise ValueError("Private conversation read has incompatible selectors.")
 
 
@@ -80,6 +89,7 @@ class PersonalTurnMessage:
 @dataclass(frozen=True, slots=True, repr=False)
 class PersonalTurnViewFacts:
     """Private transcript facts acquired together for one local turn inspection."""
+
     turn: AgentSessionTurnRecord
     session: AgentSessionRecord
     principal: PrincipalScope
@@ -199,7 +209,9 @@ class ConversationMetadataStore(Protocol):
         """The next turn getter may use the facts read under this conversation's owner."""
         return self.get_private_session(conversation_id, principal_scope)
 
-    def get_private_terminal_notice(self, conversation_id, principal_scope, turn_id, *, turns, events):
+    def get_private_terminal_notice(
+        self, conversation_id, principal_scope, turn_id, *, turns, events
+    ):
         """Return the private turn and its current event in the publishing transaction."""
         return NotImplemented
 
@@ -230,11 +242,19 @@ class AgentWorkAvailability:
     pending_session: str | None = None
 
     def __post_init__(self):
-        if (type(self.pending_inputs) is not bool or type(self.queued_turns) is not bool
-                or type(self.schedules) is not ScheduleWorkAvailability
-                or (self.change_clock is not None and (type(self.change_clock) is not tuple
-                    or not self.change_clock or any(type(v) is not int or v < 0
-                                                   for v in self.change_clock)))):
+        if (
+            type(self.pending_inputs) is not bool
+            or type(self.queued_turns) is not bool
+            or type(self.schedules) is not ScheduleWorkAvailability
+            or (
+                self.change_clock is not None
+                and (
+                    type(self.change_clock) is not tuple
+                    or not self.change_clock
+                    or any(type(v) is not int or v < 0 for v in self.change_clock)
+                )
+            )
+        ):
             raise CoreStorageUnavailable("Agent work availability is malformed.")
         if self.next_due_at is not None:
             from branespace.kernel.domain.agents.scheduling.contract import utc_time
@@ -255,11 +275,11 @@ class AgentWorkAvailability:
         ):
             raise CoreStorageUnavailable("Queued work revision is malformed.")
         if self.relevance_revision is not None and (
-            type(self.relevance_revision) is not tuple or len(self.relevance_revision) != 3
+            type(self.relevance_revision) is not tuple
+            or len(self.relevance_revision) != 3
             or any(type(value) is not int or value < 0 for value in self.relevance_revision)
         ):
             raise CoreStorageUnavailable("Relevance work revision is malformed.")
-
 
 
 class PersonalTurnStore(Protocol):
@@ -280,8 +300,12 @@ class PersonalTurnStore(Protocol):
     ) -> AgentSessionTurnRecord | None: ...
 
     def get_many(
-        self, turn_ids: tuple[str, ...], *, conversation_id: str,
-        principal_scope: PrincipalScope, allowed_profiles: tuple[str, ...],
+        self,
+        turn_ids: tuple[str, ...],
+        *,
+        conversation_id: str,
+        principal_scope: PrincipalScope,
+        allowed_profiles: tuple[str, ...],
         scope: TransactionScope | None = None,
     ) -> tuple[AgentSessionTurnRecord | None, ...]:
         """At most 101 exact turns under one fresh private-conversation proof.
@@ -398,7 +422,16 @@ class PersonalTurnStore(Protocol):
         ...
 
     def append_transition(
-        self, events, previous, fields, timestamp, *, reason, principal_scope, allowed_profiles, scope
+        self,
+        events,
+        previous,
+        fields,
+        timestamp,
+        *,
+        reason,
+        principal_scope,
+        allowed_profiles,
+        scope,
     ):
         """Advance an exact owned revision with its canonical event and return the persisted turn."""
         ...
@@ -486,12 +519,17 @@ class FunctionToolTurnStore(Protocol):
         """Return the current operation's selection events and checkpoint ancestry when already acquired."""
         return NotImplemented
 
-    def consent_facts_for_claim(self, turn_id: str, *, caller_session, claimed: AgentSessionTurnRecord, grants=()):
+    def consent_facts_for_claim(
+        self, turn_id: str, *, caller_session, claimed: AgentSessionTurnRecord, grants=()
+    ):
         """Use the claimed turn as query selectors and validate the fresh turn in the same acquisition."""
         return NotImplemented
 
     def consent_facts(
-        self, turn_id: str, *, caller_session: object,
+        self,
+        turn_id: str,
+        *,
+        caller_session: object,
     ) -> FunctionToolTurnConsentFacts | None | NotImplementedType:
         """Optional complete facts in this store's already active selected owner.
 
@@ -542,20 +580,32 @@ class PersonalSubmissionRequest:
     graph_kinds: tuple[str, ...]
 
     def __post_init__(self):
-        if (type(self.history) is not CoreHistoryAdmission or type(self.principal) is not PrincipalScope
-                or type(self.selection) is not AgentSessionTurnSelection
-                or type(self.receipt_scope) is not CommandIdempotencyScope
-                or type(self.content) is not bytes or type(self.content_object_id) is not ObjectId
-                or type(self.graph_kinds) is not tuple or len(self.graph_kinds) != 7
-                or any(type(value) is not str or not value for value in self.graph_kinds)
-                or self.receipt_scope.command_origin != "local.cli"):
+        if (
+            type(self.history) is not CoreHistoryAdmission
+            or type(self.principal) is not PrincipalScope
+            or type(self.selection) is not AgentSessionTurnSelection
+            or type(self.receipt_scope) is not CommandIdempotencyScope
+            or type(self.content) is not bytes
+            or type(self.content_object_id) is not ObjectId
+            or type(self.graph_kinds) is not tuple
+            or len(self.graph_kinds) != 7
+            or any(type(value) is not str or not value for value in self.graph_kinds)
+            or self.receipt_scope.command_origin != "local.cli"
+        ):
             raise ValueError("Personal submission requires exact detached inputs.")
         for name in ("conversation_id", "generation_id"):
             value = getattr(self, name)
             if type(value) is not str or validate_uuid(name, value) != value:
                 raise ValueError("Personal submission identifier is invalid.")
-        for name in ("execution_profile", "actor_id", "timestamp", "idempotency_key",
-                     "request_digest", "receipt_now", "expires_at"):
+        for name in (
+            "execution_profile",
+            "actor_id",
+            "timestamp",
+            "idempotency_key",
+            "request_digest",
+            "receipt_now",
+            "expires_at",
+        ):
             if type(getattr(self, name)) is not str:
                 raise ValueError("Personal submission scalar is not detached.")
         validate_timestamp(self.timestamp)
@@ -587,8 +637,10 @@ class PersonalSubmissionResult:
 class PersonalSubmissionWriter(Protocol):
     """One fresh submission on its original admitted writer, never later authority."""
 
-    def prepare(self, request: PersonalSubmissionRequest, *, scope: TransactionScope
-                ) -> PersonalSubmissionFacts | NotImplementedType: ...
+    def prepare(
+        self, request: PersonalSubmissionRequest, *, scope: TransactionScope
+    ) -> PersonalSubmissionFacts | NotImplementedType: ...
 
-    def apply(self, command: PersonalSubmissionCommand, *, scope: TransactionScope
-              ) -> PersonalSubmissionResult: ...
+    def apply(
+        self, command: PersonalSubmissionCommand, *, scope: TransactionScope
+    ) -> PersonalSubmissionResult: ...

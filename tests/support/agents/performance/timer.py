@@ -53,14 +53,25 @@ class StageTimer:
     separately and are not incorrectly summed into elapsed latency.
     """
 
-    def __init__(self, *, maximum_intervals=500_000, clock=perf_counter_ns, observe_statement=None,
-                 thread_clock=thread_time_ns, process_clock=process_time_ns,
-                 capture_statement_callsites=False, maximum_statement_callsite_frames=64,
-                 statement_check_classifier=None, statement_check_labels=()):
+    def __init__(
+        self,
+        *,
+        maximum_intervals=500_000,
+        clock=perf_counter_ns,
+        observe_statement=None,
+        thread_clock=thread_time_ns,
+        process_clock=process_time_ns,
+        capture_statement_callsites=False,
+        maximum_statement_callsite_frames=64,
+        statement_check_classifier=None,
+        statement_check_labels=(),
+    ):
         if type(capture_statement_callsites) is not bool:
             raise ValueError("Statement callsite capture must be explicitly enabled.")
-        if (type(maximum_statement_callsite_frames) is not int
-                or not 16 <= maximum_statement_callsite_frames <= 256):
+        if (
+            type(maximum_statement_callsite_frames) is not int
+            or not 16 <= maximum_statement_callsite_frames <= 256
+        ):
             raise ValueError("Statement callsite depth must be bounded between 16 and 256.")
         self._capture_statement_callsites = capture_statement_callsites
         self._maximum_statement_callsite_frames = maximum_statement_callsite_frames
@@ -94,10 +105,15 @@ class StageTimer:
         self._failures = []
         self._observe_statement = observe_statement
         self._native_statement_methods = {}
-        if (type(statement_check_labels) is not tuple
-                or any(label not in {"native_structure", "native_session_custody", "native_schema_currentness"}
-                       for label in statement_check_labels)
-                or bool(statement_check_labels) != (statement_check_classifier is not None)):
+        if (
+            type(statement_check_labels) is not tuple
+            or any(
+                label
+                not in {"native_structure", "native_session_custody", "native_schema_currentness"}
+                for label in statement_check_labels
+            )
+            or bool(statement_check_labels) != (statement_check_classifier is not None)
+        ):
             raise ValueError("Statement check classification requires explicit registered labels.")
         self._statement_check_classifier = statement_check_classifier
         self._statement_check_labels = frozenset(statement_check_labels)
@@ -129,8 +145,21 @@ class StageTimer:
     def watch(self, function, *, kind, label):
         if self._tool is not None:
             raise RuntimeError("Register timer boundaries before starting it.")
-        if kind not in {"stage", "decode", "statement", "native_statement", "cursor_next", "child",
-                        "send", "network", "marker", "count", "wait", "storage_visit", "storage_check"}:
+        if kind not in {
+            "stage",
+            "decode",
+            "statement",
+            "native_statement",
+            "cursor_next",
+            "child",
+            "send",
+            "network",
+            "marker",
+            "count",
+            "wait",
+            "storage_visit",
+            "storage_check",
+        }:
             raise ValueError("Unknown diagnostic interval kind.")
         if re.fullmatch(r"[a-z][a-z0-9_.-]{0,99}", label) is None:
             raise ValueError("Diagnostic labels must be fixed content-free names.")
@@ -145,17 +174,32 @@ class StageTimer:
         self._model_ports = frozenset(ports)
 
     def mark(self, name):
-        if name not in {"request_received", "model_claim", "provider_request_sent", "classifier_request_sent",
-                        "job_terminal", "turn_completed", "send_preparation_started",
-                        "send_preparation_completed", "approval_requested", "approval_received",
-                        "approval_submitted", "final_answer"}:
+        if name not in {
+            "request_received",
+            "model_claim",
+            "provider_request_sent",
+            "classifier_request_sent",
+            "job_terminal",
+            "turn_completed",
+            "send_preparation_started",
+            "send_preparation_completed",
+            "approval_requested",
+            "approval_received",
+            "approval_submitted",
+            "final_answer",
+        }:
             raise ValueError("Unknown timing marker.")
         with self._lock:
             if self._stop is not None:
                 raise RuntimeError("A closed timer cannot record a marker.")
             self._marks.setdefault(name, self._clock())
             self._cpu_marks.setdefault(name, self._process_clock())
-            if name in {"approval_requested", "approval_received", "approval_submitted", "final_answer"}:
+            if name in {
+                "approval_requested",
+                "approval_received",
+                "approval_submitted",
+                "final_answer",
+            }:
                 self._event_marks.append((self._clock(), get_ident(), name))
 
     def _enter(self, code, offset):
@@ -197,8 +241,16 @@ class StageTimer:
             if label == "fact_acquisition":
                 participant = frame.f_locals.get("participant")
                 # Registered repository names only; selectors and keys are never recorded.
-                if participant in {"personal_turns", "history", "scoped_permissions", "events",
-                                   "connections", "runtime", "relations", "context_sources"}:
+                if participant in {
+                    "personal_turns",
+                    "history",
+                    "scoped_permissions",
+                    "events",
+                    "connections",
+                    "runtime",
+                    "relations",
+                    "context_sources",
+                }:
                     self._fact_acquisitions[participant] += 1
             return
         if kind == "wait":
@@ -222,8 +274,10 @@ class StageTimer:
             # Oracle admission/cleanup also execute on the private native
             # connection before/after a repository lease. Observe those calls
             # without counting a leased call twice or replacing driver methods.
-            if any(self._active[item][1] in {"statement", "cursor_next"}
-                   for item in self._stacks[get_ident()]):
+            if any(
+                self._active[item][1] in {"statement", "cursor_next"}
+                for item in self._stacks[get_ident()]
+            ):
                 return
             if label == "native_cursor":
                 label = self._native_statement_methods.get(id(frame.f_locals.get("f")))
@@ -245,9 +299,11 @@ class StageTimer:
             if method not in {"execute", "executemany", "fetchone", "fetchmany", "fetchall"}:
                 return
             label = method
-            arguments = (frame.f_locals.get("args", ()) if watch.label == "native_cursor"
-                         or native_cursor is None else
-                         (frame.f_locals.get("statement"), frame.f_locals.get("parameters")))
+            arguments = (
+                frame.f_locals.get("args", ())
+                if watch.label == "native_cursor" or native_cursor is None
+                else (frame.f_locals.get("statement"), frame.f_locals.get("parameters"))
+            )
             cursor = native_cursor if native_cursor is not None else getattr(call, "__self__", None)
             if method in {"execute", "executemany"} and arguments and type(arguments[0]) is str:
                 statement = sha256(arguments[0].encode()).hexdigest()
@@ -273,15 +329,21 @@ class StageTimer:
                 label = "classifier_request"
         thread, identity, now = get_ident(), id(frame), self._clock()
         stack = self._stacks[thread]
-        parents = tuple(dict.fromkeys(self._active[item][2] for item in stack
-                                      if self._active[item][1] == "stage"))
+        parents = tuple(
+            dict.fromkeys(
+                self._active[item][2] for item in stack if self._active[item][1] == "stage"
+            )
+        )
         if kind == "stage":
             parents = (*parents, label)
         parents = tuple(dict.fromkeys(parents)) or ("unattributed",)
         stage = parents[-1]
         acquisition_sites = None
-        if (self._capture_statement_callsites and statement is not None
-                and label in {"execute", "executemany"}):
+        if (
+            self._capture_statement_callsites
+            and statement is not None
+            and label in {"execute", "executemany"}
+        ):
             # Opt-in focused diagnostics only. Ordinary acceptance timing
             # keeps its original cost and aggregate statement inventory.
             sites, caller = [], frame.f_back
@@ -302,8 +364,17 @@ class StageTimer:
                     sites.append(f"{module}:{caller.f_code.co_name}:{caller.f_lineno}")
                 caller = caller.f_back
             self._statement_sites[(stage, statement)] = sites
-        self._active[identity] = (now, kind, label, stage, statement, thread, parents,
-                                  self._thread_clock(), acquisition_sites)
+        self._active[identity] = (
+            now,
+            kind,
+            label,
+            stage,
+            statement,
+            thread,
+            parents,
+            self._thread_clock(),
+            acquisition_sites,
+        )
         stack.append(identity)
         self._calls[(stage, kind, label)] += 1
 
@@ -358,8 +429,13 @@ class StageTimer:
                         if module.startswith("branespace."):
                             frames.append(f"{module}:{frame.f_code.co_name}:{current.tb_lineno}")
                         current = current.tb_next
-                    self._failures.append(dict(stage=watch.label,
-                        error_type=type(error).__name__, source_sites=frames[-12:]))
+                    self._failures.append(
+                        dict(
+                            stage=watch.label,
+                            error_type=type(error).__name__,
+                            source_sites=frames[-12:],
+                        )
+                    )
                 self._finish(identity, None, failed=True)
 
     def _finish(self, identity, result, *, failed):
@@ -367,7 +443,9 @@ class StageTimer:
         current = self._active.pop(identity, None)
         if current is None:
             return
-        start, kind, label, stage, statement, thread, parents, cpu_start, acquisition_sites = current
+        start, kind, label, stage, statement, thread, parents, cpu_start, acquisition_sites = (
+            current
+        )
         self._storage_reasons.pop(identity, None)
         cpu_stop, process_cpu = self._thread_clock(), self._process_clock()
         self._stacks[thread].remove(identity)
@@ -375,7 +453,9 @@ class StageTimer:
             self._overflow = True
         else:
             self._intervals.append((start, now, stage, kind, parents))
-            self._cpu_intervals.append((thread, cpu_start, cpu_stop, stage, kind, parents, start, now))
+            self._cpu_intervals.append(
+                (thread, cpu_start, cpu_stop, stage, kind, parents, start, now)
+            )
             self._cpu_samples.append((now, process_cpu))
         if statement is not None:
             if not self._overflow:
@@ -388,14 +468,29 @@ class StageTimer:
             if label in {"execute", "executemany"} and not self._overflow:
                 self._execution_receipts.append((start, stage, statement))
                 self._thread_executions.append((start, thread, stage, statement))
-                checks = tuple(sorted(self._statement_checks.pop(identity, frozenset()) | {
-                    self._active[item][2] for item in self._stacks[thread]
-                    if self._active[item][1] == "storage_check"}))
+                checks = tuple(
+                    sorted(
+                        self._statement_checks.pop(identity, frozenset())
+                        | {
+                            self._active[item][2]
+                            for item in self._stacks[thread]
+                            if self._active[item][1] == "storage_check"
+                        }
+                    )
+                )
                 if checks:
-                    reasons = tuple(sorted({self._storage_reasons.get(item, "internal")
-                                            for item in self._stacks[thread]
-                                            if self._active[item][1] == "storage_check"}))
-                    self._storage_check_executions.append((start, stage, statement, checks, reasons))
+                    reasons = tuple(
+                        sorted(
+                            {
+                                self._storage_reasons.get(item, "internal")
+                                for item in self._stacks[thread]
+                                if self._active[item][1] == "storage_check"
+                            }
+                        )
+                    )
+                    self._storage_check_executions.append(
+                        (start, stage, statement, checks, reasons)
+                    )
             if not failed and label == "execute" and result is not None:
                 self._cursor_statements[id(result)] = statement
         if not failed:
@@ -417,7 +512,11 @@ class StageTimer:
                 if statement is not None:
                     self._statement_rows[(stage, statement)] += count
             if kind == "send":
-                marker = "classifier_request_sent" if label == "classifier_request" else "provider_request_sent"
+                marker = (
+                    "classifier_request_sent"
+                    if label == "classifier_request"
+                    else "provider_request_sent"
+                )
                 self._marks.setdefault(marker, now)
                 self._cpu_marks.setdefault(marker, process_cpu)
                 self._event_marks.append((now, thread, marker))
@@ -446,8 +545,11 @@ class StageTimer:
             monitor.register_callback(tool, events.PY_UNWIND, self._unwind)
             monitor.set_events(tool, events.PY_UNWIND)
             for code in self._watches:
-                monitor.set_local_events(tool, code,
-                    events.PY_START | events.PY_RESUME | events.PY_RETURN | events.PY_YIELD)
+                monitor.set_local_events(
+                    tool,
+                    code,
+                    events.PY_START | events.PY_RESUME | events.PY_RETURN | events.PY_YIELD,
+                )
         except BaseException:
             with self._lock:
                 self._freeze_locked()
@@ -509,13 +611,31 @@ class StageTimer:
                 tool = self._freeze_locked()
             if unfinished and self._unfinished is None:
                 self._unfinished = dict(
-                    operation_count=len(self._active), storage_visit_count=len(self._storage_visits),
-                    operations=[dict(kind=kind, label=label, stage=stage, thread=thread,
-                        age_ms=round((self._stop-start)/1e6, 3))
-                        for start, kind, label, stage, _, thread, *_ in list(self._active.values())[:32]],
-                    storage_visits=[dict(label=label, thread=thread, yielded=yielded,
-                        age_ms=round((self._stop-start)/1e6, 3))
-                        for start, thread, label, yielded in list(self._storage_visits.values())[:32]],
+                    operation_count=len(self._active),
+                    storage_visit_count=len(self._storage_visits),
+                    operations=[
+                        dict(
+                            kind=kind,
+                            label=label,
+                            stage=stage,
+                            thread=thread,
+                            age_ms=round((self._stop - start) / 1e6, 3),
+                        )
+                        for start, kind, label, stage, _, thread, *_ in list(self._active.values())[
+                            :32
+                        ]
+                    ],
+                    storage_visits=[
+                        dict(
+                            label=label,
+                            thread=thread,
+                            yielded=yielded,
+                            age_ms=round((self._stop - start) / 1e6, 3),
+                        )
+                        for start, thread, label, yielded in list(self._storage_visits.values())[
+                            :32
+                        ]
+                    ],
                 )
         self._release_monitoring(tool)
         if unfinished:
@@ -529,93 +649,163 @@ class StageTimer:
         stages = []
         for stage in sorted({row[2] for row in self._intervals}):
             rows = [row for row in self._intervals if stage in row[4]]
-            wall = [(start, stop) for start, stop, label, kind, _ in rows
-                    if kind == "stage" and label == stage]
+            wall = [
+                (start, stop)
+                for start, stop, label, kind, _ in rows
+                if kind == "stage" and label == stage
+            ]
             if not wall:
                 wall = [(start, stop) for start, stop, *_ in rows]
-            components = {kind: [(start, stop) for start, stop, _, k, _ in rows if k in kinds]
-                          for kind, kinds in {"statement": {"statement", "cursor_next"},
-                                              "decode": {"decode"}, "child": {"child"},
-                                              "network": {"network"}}.items()}
+            components = {
+                kind: [(start, stop) for start, stop, _, k, _ in rows if k in kinds]
+                for kind, kinds in {
+                    "statement": {"statement", "cursor_next"},
+                    "decode": {"decode"},
+                    "child": {"child"},
+                    "network": {"network"},
+                }.items()
+            }
             accounted = _duration([interval for group in components.values() for interval in group])
             wall_ns = _duration(wall)
             cpu_rows = [row for row in self._cpu_intervals if stage in row[5]]
             cpu_ns = _cpu_duration(cpu_rows)
-            component_rows = [row for row in cpu_rows
-                              if row[4] in {"statement", "cursor_next", "decode", "child", "network"}]
+            component_rows = [
+                row
+                for row in cpu_rows
+                if row[4] in {"statement", "cursor_next", "decode", "child", "network"}
+            ]
             component_cpu = _cpu_duration(component_rows)
             thread_wall = _cpu_duration(cpu_rows, wall=True)
             component_wall = _cpu_duration(component_rows, wall=True)
             remainder_cpu = max(0, cpu_ns - component_cpu)
-            stages.append(dict(stage=stage, wall_ms=round(wall_ns / 1e6, 3),
-                **{kind + "_ms": round(_duration(intervals) / 1e6, 3)
-                   for kind, intervals in components.items()},
-                computing_ms=round(cpu_ns / 1e6, 3),
-                thread_wall_ms=round(thread_wall / 1e6, 3),
-                waiting_ms=round(max(0, thread_wall - cpu_ns) / 1e6, 3),
-                remainder_computing_ms=round(remainder_cpu / 1e6, 3),
-                remainder_waiting_ms=round(max(0, thread_wall - component_wall - remainder_cpu) / 1e6, 3),
-                remainder_ms=round(max(0, wall_ns - accounted) / 1e6, 3), rows_fetched=self._rows[stage]))
-        result = dict(schema_version=1, unfinished=self._unfinished,
-            timer_scope_complete=self._unfinished is None, elapsed_ms=round((self._stop - self._start) / 1e6, 3),
-            wall_started_at=self._wall_start.isoformat(), failures=list(self._failures),
-            event_markers=[dict(at_ms=round((point-self._start)/1e6, 3), thread=thread, event=name)
-                           for point, thread, name in self._event_marks],
-            wakes=[dict(at_ms=round((point-self._start)/1e6, 3), thread=thread, owner=owner, cause=cause)
-                   for point, thread, owner, cause in self._wait_wakes],
+            stages.append(
+                dict(
+                    stage=stage,
+                    wall_ms=round(wall_ns / 1e6, 3),
+                    **{
+                        kind + "_ms": round(_duration(intervals) / 1e6, 3)
+                        for kind, intervals in components.items()
+                    },
+                    computing_ms=round(cpu_ns / 1e6, 3),
+                    thread_wall_ms=round(thread_wall / 1e6, 3),
+                    waiting_ms=round(max(0, thread_wall - cpu_ns) / 1e6, 3),
+                    remainder_computing_ms=round(remainder_cpu / 1e6, 3),
+                    remainder_waiting_ms=round(
+                        max(0, thread_wall - component_wall - remainder_cpu) / 1e6, 3
+                    ),
+                    remainder_ms=round(max(0, wall_ns - accounted) / 1e6, 3),
+                    rows_fetched=self._rows[stage],
+                )
+            )
+        result = dict(
+            schema_version=1,
+            unfinished=self._unfinished,
+            timer_scope_complete=self._unfinished is None,
+            elapsed_ms=round((self._stop - self._start) / 1e6, 3),
+            wall_started_at=self._wall_start.isoformat(),
+            failures=list(self._failures),
+            event_markers=[
+                dict(at_ms=round((point - self._start) / 1e6, 3), thread=thread, event=name)
+                for point, thread, name in self._event_marks
+            ],
+            wakes=[
+                dict(
+                    at_ms=round((point - self._start) / 1e6, 3),
+                    thread=thread,
+                    owner=owner,
+                    cause=cause,
+                )
+                for point, thread, owner, cause in self._wait_wakes
+            ],
             fact_acquisitions=dict(self._fact_acquisitions),
             computing_ms=round((self._cpu_stop - self._cpu_start) / 1e6, 3),
-            waiting_lower_bound_ms=round(max(0, self._stop - self._start - self._cpu_stop + self._cpu_start) / 1e6, 3),
-            cpu_attribution=("Stage computing/waiting sum per-thread interval unions and may exceed elapsed "
-                             "wall time when threads overlap. Windows interpolate process CPU; elapsed minus "
-                             "process CPU is only a waiting lower bound, never a complete wait attribution. "
-                             "Child CPU is excluded; child transport remains wall time."),
-            markers_computing_ms={name: round((value - self._cpu_start) / 1e6, 3)
-                                  for name, value in sorted(self._cpu_marks.items())},
-            markers_ms={name: round((value - self._start) / 1e6, 3)
-                        for name, value in sorted(self._marks.items())}, stages=stages,
-            calls=[dict(stage=s, kind=k, boundary=b, calls=n)
-                   for (s, k, b), n in sorted(self._calls.items())],
-            stage_callers=[dict(stage=s, source_sites=sites, calls=n)
-                           for (s, sites), n in sorted(self._stage_sites.items())],
-            statements=[dict(stage=s, statement_sha256=d, executions=n,
-                        source_sites=self._statement_sites.get((s, d), []),
-                        statement_ms=round(self._statement_time[(s, d)] / 1e6, 3),
-                        rows_fetched=self._statement_rows[(s, d)])
-                        for (s, d), n in sorted(self._statements.items())])
+            waiting_lower_bound_ms=round(
+                max(0, self._stop - self._start - self._cpu_stop + self._cpu_start) / 1e6, 3
+            ),
+            cpu_attribution=(
+                "Stage computing/waiting sum per-thread interval unions and may exceed elapsed "
+                "wall time when threads overlap. Windows interpolate process CPU; elapsed minus "
+                "process CPU is only a waiting lower bound, never a complete wait attribution. "
+                "Child CPU is excluded; child transport remains wall time."
+            ),
+            markers_computing_ms={
+                name: round((value - self._cpu_start) / 1e6, 3)
+                for name, value in sorted(self._cpu_marks.items())
+            },
+            markers_ms={
+                name: round((value - self._start) / 1e6, 3)
+                for name, value in sorted(self._marks.items())
+            },
+            stages=stages,
+            calls=[
+                dict(stage=s, kind=k, boundary=b, calls=n)
+                for (s, k, b), n in sorted(self._calls.items())
+            ],
+            stage_callers=[
+                dict(stage=s, source_sites=sites, calls=n)
+                for (s, sites), n in sorted(self._stage_sites.items())
+            ],
+            statements=[
+                dict(
+                    stage=s,
+                    statement_sha256=d,
+                    executions=n,
+                    source_sites=self._statement_sites.get((s, d), []),
+                    statement_ms=round(self._statement_time[(s, d)] / 1e6, 3),
+                    rows_fetched=self._statement_rows[(s, d)],
+                )
+                for (s, d), n in sorted(self._statements.items())
+            ],
+        )
         if self._capture_statement_callsites:
             result["statement_callsites"] = [
                 dict(stage=stage, statement_sha256=digest, source_sites=sites, executions=count)
                 for (stage, digest, sites), count in sorted(self._statement_callsites.items())
             ]
         result["storage_check_coverage"] = {
-            "visits": sorted({watch.label for watch in self._watches.values()
-                              if watch.kind == "storage_visit"}),
-            "checks": sorted(self._statement_check_labels | {
-                watch.label for watch in self._watches.values() if watch.kind == "storage_check"}),
+            "visits": sorted(
+                {watch.label for watch in self._watches.values() if watch.kind == "storage_visit"}
+            ),
+            "checks": sorted(
+                self._statement_check_labels
+                | {watch.label for watch in self._watches.values() if watch.kind == "storage_check"}
+            ),
             "scope": "SQL executions inside registered checks; closed native transaction/read visits",
         }
         if include_timeline:
             # Explicit live diagnostics can join durable milestones afterwards.
             # Retain only fixed labels, offsets and counts, never arguments/SQL.
             result["timeline"] = dict(
-                intervals_ns=[(low - self._start, high - self._start, stage, kind, parents)
-                              for low, high, stage, kind, parents in self._intervals],
+                intervals_ns=[
+                    (low - self._start, high - self._start, stage, kind, parents)
+                    for low, high, stage, kind, parents in self._intervals
+                ],
                 rows_ns=[(point - self._start, count) for point, count in self._row_receipts],
                 markers_ns={name: value - self._start for name, value in self._marks.items()},
-                statements_ns=[(low - self._start, high - self._start, stage, digest)
-                               for low, high, stage, digest in self._statement_intervals],
-                executions_ns=[(point - self._start, stage, digest)
-                               for point, stage, digest in self._execution_receipts],
-                thread_executions_ns=[(point-self._start, thread, stage, digest)
-                                     for point, thread, stage, digest in self._thread_executions],
-                thread_statements_ns=[(low-self._start, high-self._start, thread, stage, digest, label)
-                                      for low, high, thread, stage, digest, label in self._thread_statements],
-                storage_visits_ns=[(low-self._start, high-self._start, thread, label, failed)
-                                   for low, high, thread, label, failed in self._storage_visit_receipts],
-                storage_check_executions_ns=[(point-self._start, stage, digest, checks, reasons)
-                                            for point, stage, digest, checks, reasons
-                                            in self._storage_check_executions],
+                statements_ns=[
+                    (low - self._start, high - self._start, stage, digest)
+                    for low, high, stage, digest in self._statement_intervals
+                ],
+                executions_ns=[
+                    (point - self._start, stage, digest)
+                    for point, stage, digest in self._execution_receipts
+                ],
+                thread_executions_ns=[
+                    (point - self._start, thread, stage, digest)
+                    for point, thread, stage, digest in self._thread_executions
+                ],
+                thread_statements_ns=[
+                    (low - self._start, high - self._start, thread, stage, digest, label)
+                    for low, high, thread, stage, digest, label in self._thread_statements
+                ],
+                storage_visits_ns=[
+                    (low - self._start, high - self._start, thread, label, failed)
+                    for low, high, thread, label, failed in self._storage_visit_receipts
+                ],
+                storage_check_executions_ns=[
+                    (point - self._start, stage, digest, checks, reasons)
+                    for point, stage, digest, checks, reasons in self._storage_check_executions
+                ],
             )
         return result
 
@@ -643,29 +833,38 @@ class StageTimer:
         points = [(self._start, "send_preparation_started" if preparation else "request_received")]
         seen = set()
         for event in milestones:
-            name = ("job_terminal" if event.get("job_terminal") is True
-                    and event["event_type"] == "kernel.job.state_changed"
-                    else names.get(event["event_type"]))
+            name = (
+                "job_terminal"
+                if event.get("job_terminal") is True
+                and event["event_type"] == "kernel.job.state_changed"
+                else names.get(event["event_type"])
+            )
             if name is not None and name not in seen:
                 delta = datetime.fromisoformat(event["created_at"]) - self._wall_start
                 point = self._start + int(delta.total_seconds() * 1e9)
                 points.append((min(self._stop, max(self._start, point)), name))
                 seen.add(name)
-        points.extend((value, name) for name, value in self._marks.items()
-                      if name in {"provider_request_sent", "classifier_request_sent", "turn_completed"}
-                      or preparation and name in {"send_preparation_completed", "request_received"})
+        points.extend(
+            (value, name)
+            for name, value in self._marks.items()
+            if name in {"provider_request_sent", "classifier_request_sent", "turn_completed"}
+            or preparation
+            and name in {"send_preparation_completed", "request_received"}
+        )
         points.append((self._stop, "finished"))
         points.sort()
         samples = sorted(self._cpu_samples)
         stamps = [point for point, _ in samples]
+
         def cpu_at(point):
             index = bisect_left(stamps, point)
             if index == 0:
                 return samples[0][1]
             if index == len(samples):
                 return samples[-1][1]
-            (low, before), (high, after) = samples[index - 1:index + 1]
+            (low, before), (high, after) = samples[index - 1 : index + 1]
             return before + (after - before) * (point - low) / max(1, high - low)
+
         rows = []
         for (start, name), (stop, next_name) in zip(points, points[1:], strict=False):
             groups = {"statement": [], "decode": [], "child": [], "network": []}
@@ -675,13 +874,20 @@ class StageTimer:
                     groups[kind].append((max(low, start), min(high, stop)))
             accounted = _duration([span for spans in groups.values() for span in spans])
             cpu_ns = max(0, cpu_at(stop) - cpu_at(start))
-            rows.append(dict(stage=name + "_to_" + next_name,
-                wall_ms=round((stop - start) / 1e6, 3),
-                computing_ms=round(cpu_ns / 1e6, 3),
-                waiting_lower_bound_ms=round(max(0, stop - start - cpu_ns) / 1e6, 3),
-                **{kind + "_ms": round(_duration(spans) / 1e6, 3) for kind, spans in groups.items()},
-                remainder_ms=round(max(0, stop - start - accounted) / 1e6, 3),
-                rows_fetched=sum(n for point, n in self._row_receipts if start < point <= stop)))
+            rows.append(
+                dict(
+                    stage=name + "_to_" + next_name,
+                    wall_ms=round((stop - start) / 1e6, 3),
+                    computing_ms=round(cpu_ns / 1e6, 3),
+                    waiting_lower_bound_ms=round(max(0, stop - start - cpu_ns) / 1e6, 3),
+                    **{
+                        kind + "_ms": round(_duration(spans) / 1e6, 3)
+                        for kind, spans in groups.items()
+                    },
+                    remainder_ms=round(max(0, stop - start - accounted) / 1e6, 3),
+                    rows_fetched=sum(n for point, n in self._row_receipts if start < point <= stop),
+                )
+            )
         return rows
 
     def tool_cycles(self, milestones):
@@ -697,8 +903,10 @@ class StageTimer:
             if name:
                 delta = datetime.fromisoformat(event["created_at"]) - self._wall_start
                 points.append((self._start + int(delta.total_seconds() * 1e9), None, name))
-        return [dict(at_ms=round((point-self._start)/1e6, 3), thread=thread, event=name)
-                for point, thread, name in sorted(points, key=lambda value: value[0])]
+        return [
+            dict(at_ms=round((point - self._start) / 1e6, 3), thread=thread, event=name)
+            for point, thread, name in sorted(points, key=lambda value: value[0])
+        ]
 
     def approval_waits(self):
         """Per-thread executions between delivery and the synthetic decision."""
@@ -708,13 +916,18 @@ class StageTimer:
                 requested = (point, thread)
             elif name == "approval_submitted" and requested is not None:
                 start, owner = requested
-                counts = Counter(t for at, t, *_ in self._thread_executions
-                                 if start <= at < point)
-                waits.append(dict(wall_ms=(point-start)/1e6, waiting_thread=owner,
-                                  executions_by_thread=dict(counts),
-                                  waiting_thread_executions=counts[owner]))
+                counts = Counter(t for at, t, *_ in self._thread_executions if start <= at < point)
+                waits.append(
+                    dict(
+                        wall_ms=(point - start) / 1e6,
+                        waiting_thread=owner,
+                        executions_by_thread=dict(counts),
+                        waiting_thread_executions=counts[owner],
+                    )
+                )
                 requested = None
         return waits
+
 
 def retained_mcp_modules():
     """One diagnostic discovery, including private modules absent from sys.modules.
@@ -722,7 +935,11 @@ def retained_mcp_modules():
     Private runtime owners retain these module objects between callbacks. No
     plugin is imported or invoked, and no discovery runs during the sample.
     """
-    return tuple(module for module in gc.get_objects()
-                 if issubclass(type(module), ModuleType)
-                 and str(ModuleType.__getattribute__(module, "__dict__").get("__file__", ""))
-                 .endswith("/branespace_mcp_http.py"))
+    return tuple(
+        module
+        for module in gc.get_objects()
+        if issubclass(type(module), ModuleType)
+        and str(ModuleType.__getattribute__(module, "__dict__").get("__file__", "")).endswith(
+            "/branespace_mcp_http.py"
+        )
+    )

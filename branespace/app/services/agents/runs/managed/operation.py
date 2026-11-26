@@ -212,10 +212,16 @@ class ManagedModelAttemptOwner(ManagedAgentAttemptOwner):
         operation = read_managed_operation(self.session, scope, job_id=self.job_id)
         intents = tuple(
             event
-            for event in read_windows(self.session.events.read_event_windows, (
-                EventReadWindow((AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,), 256,
-                               agent_run_invocation_id=operation.origin.operation_id),
-            ))
+            for event in read_windows(
+                self.session.events.read_event_windows,
+                (
+                    EventReadWindow(
+                        (AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,),
+                        256,
+                        agent_run_invocation_id=operation.origin.operation_id,
+                    ),
+                ),
+            )
             if event.payload.get("agent_run_invocation_id") == operation.origin.operation_id
         )
         if len(intents) != 1:
@@ -231,7 +237,8 @@ class ManagedModelAttemptOwner(ManagedAgentAttemptOwner):
         started = tuple(
             event
             for event in self.session.events.list_events_by_type(
-                event_types=(MODEL_INVOCATION_STARTED_EVENT_TYPE,), invocation_id=child_id,
+                event_types=(MODEL_INVOCATION_STARTED_EVENT_TYPE,),
+                invocation_id=child_id,
             )
             if event.payload.get("invocation_id") == child_id
         )

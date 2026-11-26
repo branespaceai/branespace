@@ -106,8 +106,11 @@ class DeclaredCatalogMemoTests(unittest.TestCase):
 
         current = records()
         expected = values(memo.declared_contract_catalog(current))
-        with patch.object(capability_contract_catalog, "_freeze_json_object",
-                          side_effect=AssertionError("already validated private schema")):
+        with patch.object(
+            capability_contract_catalog,
+            "_freeze_json_object",
+            side_effect=AssertionError("already validated private schema"),
+        ):
             actual = memo.declared_contract_catalog(current)
         self.assertEqual(values(actual), expected)
         object.__setattr__(actual.packages()[0].request_schema["required"], "_values", ("changed",))
@@ -294,7 +297,9 @@ class DeclaredCatalogMemoTests(unittest.TestCase):
         finally:
             sys.setprofile(previous)
         self.assertEqual(len(calls), 1)
-        self.assertEqual(values(first), values(DeclaredCapabilityContractCatalog.from_source_records(current)))
+        self.assertEqual(
+            values(first), values(DeclaredCapabilityContractCatalog.from_source_records(current))
+        )
 
     def test_mapping_callback_mutation_uses_the_complete_second_snapshot(self):
         current = records()
@@ -320,7 +325,9 @@ class DeclaredCatalogMemoTests(unittest.TestCase):
         previous = sys.getprofile()
         try:
             sys.setprofile(observe)
-            with patch.object(DeclaredCapabilityContractCatalog, "from_source_records", side_effect=compile):
+            with patch.object(
+                DeclaredCapabilityContractCatalog, "from_source_records", side_effect=compile
+            ):
                 actual = memo.declared_contract_catalog(current)
         finally:
             sys.setprofile(previous)
@@ -359,7 +366,9 @@ class DeclaredCatalogMemoTests(unittest.TestCase):
             return factory(captured, **kwargs)
 
         try:
-            with patch.object(DeclaredCapabilityContractCatalog, "from_source_records", side_effect=compile):
+            with patch.object(
+                DeclaredCapabilityContractCatalog, "from_source_records", side_effect=compile
+            ):
                 memo.declared_contract_catalog(current)
         finally:
             memo._snapshot = original

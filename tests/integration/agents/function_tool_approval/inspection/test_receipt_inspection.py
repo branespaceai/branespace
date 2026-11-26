@@ -162,11 +162,15 @@ print(json.dumps({'known_attempt_count': page.known_attempt_count,
                         )
                         # These disposable copies model corruption already on disk.
                         # Exercise the reader independently of the normal append guard.
-                        with patch("branespace.data_layer.sqlite.substrate.events.store.project_resource_event"):
+                        with patch(
+                            "branespace.data_layer.sqlite.substrate.events.store.project_resource_event"
+                        ):
                             events.append(
                                 event_type=event.event_type,
                                 actor_id=event.actor_id,
-                                source="synthetic.foreign" if kind == "foreign_root" else event.source,
+                                source="synthetic.foreign"
+                                if kind == "foreign_root"
+                                else event.source,
                                 payload=dict(event.payload)
                                 | (
                                     {"invocation_id": str(uuid4())}

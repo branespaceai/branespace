@@ -112,11 +112,14 @@ class FunctionToolStartDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("secret", message)
         with self.assertLogs(subject._LOGGER, level="WARNING") as captured:
             subject.report_run_failure(
-                stage="execution", tool_phase="private secret phase", elapsed_seconds=float("nan"),
+                stage="execution",
+                tool_phase="private secret phase",
+                elapsed_seconds=float("nan"),
                 tool_response_code="private response detail",
             )
             subject.report_run_failure(
-                stage="execution", tool_phase="response_validation",
+                stage="execution",
+                tool_phase="response_validation",
                 tool_response_code="private response detail",
             )
         self.assertNotIn("private", "\n".join(captured.output))

@@ -21,8 +21,10 @@ def _base(value):
 
 
 def _events(value):
-    if type(value) is not tuple or not 1 <= len(value) <= 2 or any(
-        type(event) is not Event for event in value
+    if (
+        type(value) is not tuple
+        or not 1 <= len(value) <= 2
+        or any(type(event) is not Event for event in value)
     ):
         raise ValueError("oauth_direct_expected_prefix_invalid")
     return value
@@ -35,9 +37,17 @@ class ReserveDirectResource:
 
     def __post_init__(self):
         object.__setattr__(self, "base", _base(self.base))
-        object.__setattr__(self, "reservation_fields", bounded_value(record(
-            self.reservation_fields, RESERVATION_FIELDS - {"oauth_fences"},
-        ), maximum_bytes=16384))
+        object.__setattr__(
+            self,
+            "reservation_fields",
+            bounded_value(
+                record(
+                    self.reservation_fields,
+                    RESERVATION_FIELDS - {"oauth_fences"},
+                ),
+                maximum_bytes=16384,
+            ),
+        )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -49,9 +59,14 @@ class DispatchDirectResource:
     def __post_init__(self):
         object.__setattr__(self, "base", _base(self.base))
         object.__setattr__(self, "expected_events", _events(self.expected_events))
-        object.__setattr__(self, "protected_resource_dispatch", bounded_value(
-            self.protected_resource_dispatch, maximum_bytes=16384,
-        ))
+        object.__setattr__(
+            self,
+            "protected_resource_dispatch",
+            bounded_value(
+                self.protected_resource_dispatch,
+                maximum_bytes=16384,
+            ),
+        )
 
 
 @dataclass(frozen=True, slots=True, repr=False)

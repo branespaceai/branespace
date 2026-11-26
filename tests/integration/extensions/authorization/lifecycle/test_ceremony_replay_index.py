@@ -472,21 +472,38 @@ class CeremonyGraphReplayTests(unittest.TestCase):
             finally:
                 self.f.database.set_progress_handler(None, 0)
             operation = next(item for item in acquired if "oauth_ceremony_subject_id AS" in item[0])
-            plan = tuple(row[3] for row in self.f.database.execute(
-                "EXPLAIN QUERY PLAN " + operation[0] + " LIMIT 128", operation[1]
-            ))
-            self.assertTrue(any("SEARCH" in item and "oauth_ceremony_subject_idx" in item for item in plan))
+            plan = tuple(
+                row[3]
+                for row in self.f.database.execute(
+                    "EXPLAIN QUERY PLAN " + operation[0] + " LIMIT 128", operation[1]
+                )
+            )
+            self.assertTrue(
+                any("SEARCH" in item and "oauth_ceremony_subject_idx" in item for item in plan)
+            )
             return operation[2], batch_steps, point_steps
 
         with self.f.transactions.transaction():
             before = measure()
             self.f.database.executemany(
                 "INSERT INTO events(id,event_type,actor_id,source,payload_json) VALUES (?,?,?,?,?)",
-                ((uid(1000 + number), OPERATION_RESERVED_EVENT if number % 2 else EFFECT_RESERVED_EVENT,
-                  "local.node.operator", OPERATION_EVENT_SOURCE, json.dumps({
-                      "operation_id": uid(20000 + number), "effect_id": uid(30000 + number),
-                      "subject_id": uid(40000 + number), "connection_id": uid(50000 + number),
-                  })) for number in range(10000)),
+                (
+                    (
+                        uid(1000 + number),
+                        OPERATION_RESERVED_EVENT if number % 2 else EFFECT_RESERVED_EVENT,
+                        "local.node.operator",
+                        OPERATION_EVENT_SOURCE,
+                        json.dumps(
+                            {
+                                "operation_id": uid(20000 + number),
+                                "effect_id": uid(30000 + number),
+                                "subject_id": uid(40000 + number),
+                                "connection_id": uid(50000 + number),
+                            }
+                        ),
+                    )
+                    for number in range(10000)
+                ),
             )
             after = measure()
         self.assertLessEqual(after[0], before[0] + 100)
@@ -642,7 +659,9 @@ class CeremonyGraphReplayTests(unittest.TestCase):
                 self.assertEqual(
                     batch.get_relation(target), batch._ordinary_relations.get_relation(target)
                 )
-        self.assertEqual(tuple(self.f.database.execute("SELECT * FROM relations ORDER BY id")), before)
+        self.assertEqual(
+            tuple(self.f.database.execute("SELECT * FROM relations ORDER BY id")), before
+        )
         self.assertEqual(self.f.events.list_events(), events)
         with self.assertRaises(AuthorizationCeremonyUnavailable):
             self.f.store.get_authorization(uid(2))

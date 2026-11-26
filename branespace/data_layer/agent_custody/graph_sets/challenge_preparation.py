@@ -20,10 +20,14 @@ from .observations import quarantine_predicate
 def preparation_program(namespace, dialect, store_type, driver_error, records):
     if dialect == "sqlite":
         quarantine = import_module("branespace.data_layer.sqlite.computer_executions.store")
-        coordination = import_module("branespace.data_layer.sqlite.computer_executions.challenge_coordination")
+        coordination = import_module(
+            "branespace.data_layer.sqlite.computer_executions.challenge_coordination"
+        )
     else:
         quarantine = import_module(f"branespace.data_layer.{dialect}.computer.quarantine")
-        coordination = import_module(f"branespace.data_layer.{dialect}.computer.challenge_coordination")
+        coordination = import_module(
+            f"branespace.data_layer.{dialect}.computer.challenge_coordination"
+        )
     programs = (
         capture_command_implementations(namespace),
         capture_command_implementations(vars(coordination)),
@@ -46,7 +50,9 @@ def prepare_unopposed(store, scope, challenge, *, dialect, implementations, reco
         or phase.session.sequential_challenges is not store
         or phase.session._connection is not store._connection
         or phase.session.transactions is not transactions
-        or not all(command_implementations_current(program, participants=(store,)) for program in programs)
+        or not all(
+            command_implementations_current(program, participants=(store,)) for program in programs
+        )
     ):
         return NotImplemented
     try:
@@ -63,11 +69,18 @@ def _prepare_empty(store, scope, challenge, phase, dialect, records):
     native = _Native(dialect)
     active = " WHERE state IN ('prepared','approved')"
     tables = ("computer_supervised_challenges", "agent_run_sequential_supervised_challenges")
-    present = " OR ".join("EXISTS (SELECT 1 FROM " + native.table(table) + active + ")" for table in tables)
+    present = " OR ".join(
+        "EXISTS (SELECT 1 FROM " + native.table(table) + active + ")" for table in tables
+    )
     present += " OR " + quarantine_predicate(native)
     source = " FROM dual" if dialect == "oracle" else ""
-    rows = _read(store._connection, "SELECT CASE WHEN " + present + " THEN 1 ELSE 0 END AS occupied" + source,
-                 {}, dialect=dialect, bound=1)
+    rows = _read(
+        store._connection,
+        "SELECT CASE WHEN " + present + " THEN 1 ELSE 0 END AS occupied" + source,
+        {},
+        dialect=dialect,
+        bound=1,
+    )
     if len(rows) != 1 or rows[0]["occupied"] not in (0, 1):
         raise SequentialRunChallengePersistenceError("The challenge inventory is unavailable.")
     if rows[0]["occupied"]:
@@ -82,22 +95,42 @@ def _prepare_empty(store, scope, challenge, phase, dialect, records):
         bindings = tuple(native.bind(str(i)) for i in range(1, len(columns) + 1))
         projection = ",".join(columns)
         table = native.table("agent_run_sequential_supervised_challenges")
-        statement = (f"INSERT INTO {table} ({projection}) SELECT " + ",".join(bindings)
-                     + source + " WHERE NOT (" + present + ")")
+        statement = (
+            f"INSERT INTO {table} ({projection}) SELECT "
+            + ",".join(bindings)
+            + source
+            + " WHERE NOT ("
+            + present
+            + ")"
+        )
         values = records.payload_values(challenge.payload)
         if dialect == "postgresql":
-            parameters = dict(zip((str(i) for i in range(1, len(columns) + 1)), values, strict=True))
-            with store._connection.execute(statement + " RETURNING " + projection, parameters) as cursor:
+            parameters = dict(
+                zip((str(i) for i in range(1, len(columns) + 1)), values, strict=True)
+            )
+            with store._connection.execute(
+                statement + " RETURNING " + projection, parameters
+            ) as cursor:
                 row = cursor.fetchone()
         else:
-            mutate = import_module(f"branespace.data_layer.{dialect}.database.mutations").mutate_returning
-            row = mutate(store._connection, transactions, statement, values,
-                         select=f"SELECT {projection} FROM {table} WHERE challenge_id=" + bindings[2],
-                         select_bindings=("3",))
+            mutate = import_module(
+                f"branespace.data_layer.{dialect}.database.mutations"
+            ).mutate_returning
+            row = mutate(
+                store._connection,
+                transactions,
+                statement,
+                values,
+                select=f"SELECT {projection} FROM {table} WHERE challenge_id=" + bindings[2],
+                select_bindings=("3",),
+            )
         if row is None:
             return NotImplemented
         persisted = records._challenge_from_row_or_none(row)
         if persisted != challenge:
-            raise SequentialRunChallengePersistenceError("Prepared challenge differs from its write.")
-    return SequentialRunChallengePreparationResult(state=SequentialRunChallengePreparationState.PREPARED,
-                                                   challenge=persisted)
+            raise SequentialRunChallengePersistenceError(
+                "Prepared challenge differs from its write."
+            )
+    return SequentialRunChallengePreparationResult(
+        state=SequentialRunChallengePreparationState.PREPARED, challenge=persisted
+    )

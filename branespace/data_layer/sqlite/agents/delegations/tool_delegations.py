@@ -38,8 +38,11 @@ class SQLiteToolDelegationStore:
         self._branes = SQLiteBraneStore(connection)
 
     def _snapshot(self):
-        return (nullcontext() if self._db.in_transaction
-                else sqlite_read_snapshot(self._db, transactions=self._transactions))
+        return (
+            nullcontext()
+            if self._db.in_transaction
+            else sqlite_read_snapshot(self._db, transactions=self._transactions)
+        )
 
     def get(self, allowance_id):
         require_correlation_id(allowance_id)
@@ -155,9 +158,9 @@ class SQLiteToolDelegationStore:
 
     def _require_parent(self, publication):
         value, allowance = publication.payload, publication.allowance.payload
-        challenge = SQLiteSequentialRunChallengeStore(self._db, transactions=self._transactions).get(
-            value["initial_challenge_id"]
-        )
+        challenge = SQLiteSequentialRunChallengeStore(
+            self._db, transactions=self._transactions
+        ).get(value["initial_challenge_id"])
         if challenge is None:
             raise ToolDelegationPersistenceError("tool_allowance_challenge_missing")
         parent = challenge.payload
@@ -191,5 +194,7 @@ class SQLiteToolDelegationStore:
                     self._db.execute("ROLLBACK TO SAVEPOINT agent_tool_delegation")
                     self._db.execute("RELEASE SAVEPOINT agent_tool_delegation")
                 except sqlite3.Error:
-                    raise ToolDelegationPersistenceError("tool_allowance_rollback_uncertain") from None
+                    raise ToolDelegationPersistenceError(
+                        "tool_allowance_rollback_uncertain"
+                    ) from None
                 raise

@@ -37,10 +37,26 @@ EXECUTION_LOOKUPS = {
         f"COALESCE(JSON_VALUE(payload_json, '$.{field}.stringOnly()' "
         "RETURNING VARCHAR2(512) NULL ON ERROR), '?') END ELSE '?' END"
     )
-    for field in ("job_id", "run_id", "move_id", "invocation_id", "operation_id",
-                  "parent_operation_id", "capability_name", "agent_run_invocation_id",
-                  "child_model_invocation_id", "turn_id", "conversation_id", "source_id", "failure_id",
-                  "session_id", "input_id", "attempt_id", "generation_id", "request_key_digest")
+    for field in (
+        "job_id",
+        "run_id",
+        "move_id",
+        "invocation_id",
+        "operation_id",
+        "parent_operation_id",
+        "capability_name",
+        "agent_run_invocation_id",
+        "child_model_invocation_id",
+        "turn_id",
+        "conversation_id",
+        "source_id",
+        "failure_id",
+        "session_id",
+        "input_id",
+        "attempt_id",
+        "generation_id",
+        "request_key_digest",
+    )
 }
 
 
@@ -100,7 +116,11 @@ def identity_facts(connection, kinds, field, identity, *, first, limit=2):
         "kernel." + field.removesuffix("_id") + ".created",
     ):
         match = creation_identity_match(field, "identity")
-    elif field in EXECUTION_LOOKUPS and isinstance(identity, str) and len(identity.encode("utf-8")) <= 512:
+    elif (
+        field in EXECUTION_LOOKUPS
+        and isinstance(identity, str)
+        and len(identity.encode("utf-8")) <= 512
+    ):
         match = execution_identity_match(field, "identity")
     return tuple(
         _event(record)

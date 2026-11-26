@@ -133,7 +133,9 @@ class PendingSnapshotTests(unittest.TestCase):
     def test_exact_terminal_offer_requires_current_input_revision_and_receipt(self):
         facts = self.facts()
         item = facts.inputs[0]
-        facts = replace(facts, turns=((item.turn_id, SimpleNamespace(turn_id=item.turn_id, state="completed")),))
+        facts = replace(
+            facts, turns=((item.turn_id, SimpleNamespace(turn_id=item.turn_id, state="completed")),)
+        )
         service = object.__new__(PendingInputs)
         store = SimpleNamespace(snapshot_facts=lambda _: facts, advance=Mock(return_value=item))
         offer = item.input_id, item.revision, item.turn_id
@@ -184,19 +186,46 @@ class AcquiredInputFactsTests(unittest.TestCase):
 
         session = str(uuid4())
         for position in range(1, 11):
-            record = PendingInput(str(uuid4()), session, "queue", 1, "pending", position, "a" * 64, "b" * 64)
-            event = Event(position, str(uuid4()), INPUT_EVENT, "local.node.operator", INPUT_SOURCE,
-                          record.payload(), "2026-11-20T12:00:00Z")
+            record = PendingInput(
+                str(uuid4()), session, "queue", 1, "pending", position, "a" * 64, "b" * 64
+            )
+            event = Event(
+                position,
+                str(uuid4()),
+                INPUT_EVENT,
+                "local.node.operator",
+                INPUT_SOURCE,
+                record.payload(),
+                "2026-11-20T12:00:00Z",
+            )
             projection = {"input_" + k: v for k, v in record.payload().items()}
-            row = dict(projection, input_latest_event_id=event.id, brane_id=record.input_id,
-                       brane_brane_type=INPUT_BRANE, brane_source_event_id=event.id)
+            row = dict(
+                projection,
+                input_latest_event_id=event.id,
+                brane_id=record.input_id,
+                brane_brane_type=INPUT_BRANE,
+                brane_source_event_id=event.id,
+            )
             actual = decode_input(row, event, iter(()), self.fail)
-            self.assertEqual(actual, (record, position, position, [
-                relation_fields(record.input_id, "conversation", session, event.id),
-                relation_fields(record.input_id, "content:1", record.command_object_id, event.id),
-            ], None))
+            self.assertEqual(
+                actual,
+                (
+                    record,
+                    position,
+                    position,
+                    [
+                        relation_fields(record.input_id, "conversation", session, event.id),
+                        relation_fields(
+                            record.input_id, "content:1", record.command_object_id, event.id
+                        ),
+                    ],
+                    None,
+                ),
+            )
             with self.assertRaises(PendingInputConflict):
-                decode_input(dict(row, input_latest_event_id=str(uuid4())), event, iter(()), self.fail)
+                decode_input(
+                    dict(row, input_latest_event_id=str(uuid4())), event, iter(()), self.fail
+                )
 
     def test_terminal_offer_only_wakes_its_acknowledged_session_and_turn_once(self):
         from threading import Condition, Event
@@ -215,8 +244,9 @@ class AcquiredInputFactsTests(unittest.TestCase):
         owner._wake_after_command.assert_not_called()
         owner.offer_terminal_turn(*key)
         owner.offer_terminal_turn(*key)
-        owner._wake_after_command.assert_called_once_with(claim=True, session_id=key[0],
-                                                         terminal=(identity, 3, key[1]))
+        owner._wake_after_command.assert_called_once_with(
+            claim=True, session_id=key[0], terminal=(identity, 3, key[1])
+        )
         self.assertEqual(owner._terminal_inputs, {key[0]: (identity, 3, key[1])})
 
     def test_terminal_commit_arriving_before_local_acknowledgement_wakes_the_exact_link(self):
@@ -232,9 +262,13 @@ class AcquiredInputFactsTests(unittest.TestCase):
         owner.offer_terminal_turn(session, turn)
         owner._wake_after_command.assert_not_called()
         with patch.object(pending_inputs, "acknowledge_submission", return_value=True):
-            owner._acknowledge(SimpleNamespace(session_id=session, input_id=identity, revision=2),
-                               SimpleNamespace(turn=SimpleNamespace(turn_id=turn, state="queued")))
-        owner._wake_after_command.assert_called_once_with(claim=True, session_id=session, terminal=(identity, 3, turn))
+            owner._acknowledge(
+                SimpleNamespace(session_id=session, input_id=identity, revision=2),
+                SimpleNamespace(turn=SimpleNamespace(turn_id=turn, state="queued")),
+            )
+        owner._wake_after_command.assert_called_once_with(
+            claim=True, session_id=session, terminal=(identity, 3, turn)
+        )
         self.assertEqual(owner._terminal_inputs, {session: (identity, 3, turn)})
 
     def test_early_committed_answer_retires_the_link_when_dispatch_acknowledges(self):
@@ -249,18 +283,26 @@ class AcquiredInputFactsTests(unittest.TestCase):
         owner._signal, owner._wake_after_command = Mock(), Mock()
         session, turn, identity = str(uuid4()), str(uuid4()), str(uuid4())
         owner._owned_sessions, owner._linked_turns, owner._terminal_inputs = {session}, {}, {}
-        owner._early_terminals, owner._offered_sessions, owner._work_poll, owner.service = {}, {}, object(), object()
-        settled = PendingInput(identity, session, "queue", 4, "completed", 1, "a" * 64, "b" * 64, turn_id=turn)
+        owner._early_terminals, owner._offered_sessions, owner._work_poll, owner.service = (
+            {},
+            {},
+            object(),
+            object(),
+        )
+        settled = PendingInput(
+            identity, session, "queue", 4, "completed", 1, "a" * 64, "b" * 64, turn_id=turn
+        )
         owner.offer_terminal_turn(session, turn, settled=settled)
         owner.offer_terminal_turn(session, turn)
         with patch.object(pending_inputs, "acknowledge_submission", return_value=True):
-            owner._acknowledge(SimpleNamespace(session_id=session, input_id=identity, revision=2),
-                               SimpleNamespace(turn=SimpleNamespace(turn_id=turn, state="queued")))
+            owner._acknowledge(
+                SimpleNamespace(session_id=session, input_id=identity, revision=2),
+                SimpleNamespace(turn=SimpleNamespace(turn_id=turn, state="queued")),
+            )
         self.assertFalse(owner._linked_turns)
         self.assertFalse(owner._early_terminals)
         owner._signal.assert_called_once_with()
         owner._wake_after_command.assert_not_called()
-
 
 
 class RoutingReadSetTests(unittest.TestCase):

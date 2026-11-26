@@ -46,7 +46,8 @@ class ImportReferenceTests(unittest.TestCase):
         self.assertEqual(len(prompt_decode_composition_imports(source)), 5)
         rejected = (
             source.replace("StoredEventDecodeMemo,", "StoredEventDecodeMemo as substituted,"),
-            source + "from branespace.data_layer.transactions.phase import StorageObservationPhase\n",
+            source
+            + "from branespace.data_layer.transactions.phase import StorageObservationPhase\n",
             source + "import branespace.data_layer.transactions.event_commands\n",
             source.replace("StoredEventDecodeMemo, bind_stored_event_decoding", "*"),
             source.replace("StoredEventDecodeMemo,", "read_stored_event, StoredEventDecodeMemo,"),
@@ -54,8 +55,21 @@ class ImportReferenceTests(unittest.TestCase):
             source + "query = 'SELECT * FROM events'\n",
             source + "cursor.execute(statement)\n",
         )
-        for candidate in (*rejected, *(source + f"import {driver}\n" for driver in (
-                "sqlite3", "psycopg", "psycopg2", "oracledb", "pymysql", "mysql.connector", "pyodbc"))):
+        for candidate in (
+            *rejected,
+            *(
+                source + f"import {driver}\n"
+                for driver in (
+                    "sqlite3",
+                    "psycopg",
+                    "psycopg2",
+                    "oracledb",
+                    "pymysql",
+                    "mysql.connector",
+                    "pyodbc",
+                )
+            ),
+        ):
             with self.subTest(source=candidate):
                 self.assertEqual(prompt_decode_composition_imports(candidate), frozenset())
 
@@ -812,7 +826,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 # ADR-175/AGENTS permit app composition of these exact pure
                 # adapter helpers; the selected provider still owns every row.
                 composition_imports = prompt_decode_composition_imports(path.read_text())
-                self.assertTrue(composition_imports, "Prompt decoder composition escaped its inert imports")
+                self.assertTrue(
+                    composition_imports, "Prompt decoder composition escaped its inert imports"
+                )
             for name in imported_module_names(path):
                 if name in composition_imports:
                     continue

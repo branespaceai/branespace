@@ -162,7 +162,8 @@ class MySQLDirectIntakeGuard:
             lambda sql, params: native_rows(self._connection, sql, params),
             conversation_id,
             dialect="mysql",
-            claims=claims, command=command,
+            claims=claims,
+            command=command,
         )
         events = [_event(row) for row in raw_events]
         for row in rows[0]:

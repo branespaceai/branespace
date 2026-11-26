@@ -50,8 +50,12 @@ class SelectedModelChildContract:
         leaf.write_leaf_model_provider(self.root, call_log_path=self.call_log, mode="success")
         leaf.write_agent_model_caller(self.root)
         for plugin in (leaf.MODEL_PROVIDER_PLUGIN_ID, leaf.AGENT_PROVIDER_PLUGIN_ID):
-            values = dict(home=self.home, plugin_id=plugin, command_origin="local.cli",
-                          storage_provider=self.provider)
+            values = dict(
+                home=self.home,
+                plugin_id=plugin,
+                command_origin="local.cli",
+                storage_provider=self.provider,
+            )
             install_plugin(plugin_source_roots=(self.root,), **values)
             enable_plugin(**values)
             result = activate_plugin(plugin_source_roots=(self.root,), **values)
@@ -62,13 +66,18 @@ class SelectedModelChildContract:
         authority = leaf.model_authority_scope()
         with self.provider.session() as session:
             service = ScopedPermissionGrantService(
-                grants=session.scoped_permissions, events=session.events,
+                grants=session.scoped_permissions,
+                events=session.events,
                 transactions=session.transactions,
             )
-            values = dict(caller_plugin_id=leaf.AGENT_PROVIDER_PLUGIN_ID,
-                          capability_name="model.infer", risk_class="high",
-                          authority_scope_schema_id=authority.schema_id,
-                          authority_scope_digest=authority.digest, actor_id="test-user")
+            values = dict(
+                caller_plugin_id=leaf.AGENT_PROVIDER_PLUGIN_ID,
+                capability_name="model.infer",
+                risk_class="high",
+                authority_scope_schema_id=authority.schema_id,
+                authority_scope_digest=authority.digest,
+                actor_id="test-user",
+            )
             if revoke:
                 service.revoke(**values)
             else:
@@ -76,9 +85,12 @@ class SelectedModelChildContract:
 
     def prepare(self):
         prepared = prepare_model_inference_provider_invocation(
-            home=self.home, caller_plugin_id=leaf.AGENT_PROVIDER_PLUGIN_ID,
-            command_origin="local.cli", payload=leaf.model_request("owned model fixture"),
-            provider_id=leaf.MODEL_PROVIDER_ID, plugin_source_roots=(self.root,),
+            home=self.home,
+            caller_plugin_id=leaf.AGENT_PROVIDER_PLUGIN_ID,
+            command_origin="local.cli",
+            payload=leaf.model_request("owned model fixture"),
+            provider_id=leaf.MODEL_PROVIDER_ID,
+            plugin_source_roots=(self.root,),
             storage_provider=self.provider,
         )
         self.assertEqual(prepared.preparation.preparation_state, "ready")
@@ -87,10 +99,14 @@ class SelectedModelChildContract:
 
     def public_arguments(self, prepared):
         return dict(
-            home=self.home, caller_plugin_id=leaf.AGENT_PROVIDER_PLUGIN_ID,
-            command_origin="local.cli", payload=leaf.model_request("owned model fixture"),
-            provider_id=leaf.MODEL_PROVIDER_ID, plugin_source_roots=(self.root,),
-            storage_provider=self.provider, runtime_loading_result=prepared.runtime_loading_result,
+            home=self.home,
+            caller_plugin_id=leaf.AGENT_PROVIDER_PLUGIN_ID,
+            command_origin="local.cli",
+            payload=leaf.model_request("owned model fixture"),
+            provider_id=leaf.MODEL_PROVIDER_ID,
+            plugin_source_roots=(self.root,),
+            storage_provider=self.provider,
+            runtime_loading_result=prepared.runtime_loading_result,
         )
 
     def test_public_model_admission_owns_one_read_and_closes_before_dispatch(self):
@@ -121,9 +137,13 @@ class SelectedModelChildContract:
 
         with (
             patch.object(type(self.provider), "phase_session", counted),
-            patch.object(type(self.provider), "session", side_effect=AssertionError("helper session")),
+            patch.object(
+                type(self.provider), "session", side_effect=AssertionError("helper session")
+            ),
         ):
-            prepared = prepare_model_inference_provider_invocation(**self.public_arguments(prepared))
+            prepared = prepare_model_inference_provider_invocation(
+                **self.public_arguments(prepared)
+            )
             self.assertEqual(prepared.preparation.preparation_state, "ready")
             self.assertEqual(cuts, [True])
         with (
@@ -186,18 +206,29 @@ class SelectedModelChildContract:
             raise TransactionCommitOutcomeUnknownError("controlled read cleanup failure")
 
         with patch.object(type(self.provider), "phase_session", lost):
-            unavailable = prepare_model_inference_provider_invocation(**self.public_arguments(prepared))
+            unavailable = prepare_model_inference_provider_invocation(
+                **self.public_arguments(prepared)
+            )
         self.assertEqual(unavailable.preparation.preparation_state, "unavailable")
         self.assertIsNone(unavailable.request_envelope)
         self.assertEqual(self.calls(), 0)
 
     def events(self, prepared):
-        with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+        with (
+            self.provider.phase_session(readonly=True) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             events = session.events.list_events_by_type(event_types=leaf.STRICT_CHILD_EVENT_TYPES)
         invocation = prepared.request_envelope.invocation_id
-        return tuple(event for event in events if invocation in (
-            event.payload.get("invocation_id"), event.payload.get("child_model_invocation_id"),
-        ))
+        return tuple(
+            event
+            for event in events
+            if invocation
+            in (
+                event.payload.get("invocation_id"),
+                event.payload.get("child_model_invocation_id"),
+            )
+        )
 
     def calls(self):
         return len(self.call_log.read_text().splitlines()) if self.call_log.exists() else 0
@@ -216,14 +247,22 @@ class SelectedModelChildContract:
 
         with (
             patch.object(type(self.provider), "phase_session", counted),
-            patch.object(type(self.provider), "session", side_effect=AssertionError("unowned acquisition")),
+            patch.object(
+                type(self.provider), "session", side_effect=AssertionError("unowned acquisition")
+            ),
         ):
             attempt = leaf.execute_child(prepared)
         self.assertEqual(attempt.attempt_state, "succeeded")
         self.assertEqual(cuts, [False, True, False])
-        self.assertEqual(self.events(prepared), (
-            attempt.intent_event, attempt.started_event, attempt.terminal_event, attempt.trace_event,
-        ))
+        self.assertEqual(
+            self.events(prepared),
+            (
+                attempt.intent_event,
+                attempt.started_event,
+                attempt.terminal_event,
+                attempt.trace_event,
+            ),
+        )
         self.assertEqual(self.calls(), 1)
 
     def test_either_append_failure_rolls_back_its_entire_pair(self):
@@ -233,9 +272,13 @@ class SelectedModelChildContract:
                 with leaf.strict_stage_failure(stage, RuntimeError("controlled rollback")):
                     attempt = leaf.execute_child(prepared)
                 claimed = stage in {"terminal", "trace"}
-                self.assertEqual(attempt.attempt_state, "provenance_invalid" if claimed else "unavailable")
-                self.assertEqual(self.events(prepared),
-                                 (attempt.intent_event, attempt.started_event) if claimed else ())
+                self.assertEqual(
+                    attempt.attempt_state, "provenance_invalid" if claimed else "unavailable"
+                )
+                self.assertEqual(
+                    self.events(prepared),
+                    (attempt.intent_event, attempt.started_event) if claimed else (),
+                )
                 self.assertEqual(self.calls() - before, int(claimed))
 
     def test_lost_commit_acknowledgement_never_dispatches_or_replays(self):
@@ -243,7 +286,8 @@ class SelectedModelChildContract:
             with self.subTest(stage=stage):
                 prepared, before = self.prepare(), self.calls()
                 with leaf.strict_stage_failure(
-                    stage, TransactionCommitOutcomeUnknownError("controlled lost acknowledgement"),
+                    stage,
+                    TransactionCommitOutcomeUnknownError("controlled lost acknowledgement"),
                     persist_target=True,
                 ):
                     attempt = leaf.execute_child(prepared)
@@ -293,7 +337,8 @@ class SelectedModelChildContract:
                     return value
 
                 attempt = model_child.execute_strict_model_child(
-                    prepared=prepared, intent_actor_id=leaf.AGENT_PROVIDER_PLUGIN_ID,
+                    prepared=prepared,
+                    intent_actor_id=leaf.AGENT_PROVIDER_PLUGIN_ID,
                     intent_payload_factory=intent,
                 )
                 self.assertEqual(attempt.attempt_state, "unavailable" if invalid else "succeeded")
@@ -302,31 +347,51 @@ class SelectedModelChildContract:
 
     def arrange_run(self, *, behavior="success"):
         source = self.home / "run-plugins"
-        self.agent_counter, self.model_counter = self.home / "agent-count", self.home / "model-count"
+        self.agent_counter, self.model_counter = (
+            self.home / "agent-count",
+            self.home / "model-count",
+        )
         write_counting_fixture_plugins(
-            source, behavior=behavior, agent_counter=self.agent_counter,
+            source,
+            behavior=behavior,
+            agent_counter=self.agent_counter,
             model_counter=self.model_counter,
         )
-        for plugin in (run_fixture.MODEL_PLUGIN_ID, run_fixture.AGENT_PLUGIN_ID,
-                       run_fixture.CALLER_PLUGIN_ID):
-            values = dict(home=self.home, plugin_id=plugin, command_origin="local.cli",
-                          storage_provider=self.provider)
+        for plugin in (
+            run_fixture.MODEL_PLUGIN_ID,
+            run_fixture.AGENT_PLUGIN_ID,
+            run_fixture.CALLER_PLUGIN_ID,
+        ):
+            values = dict(
+                home=self.home,
+                plugin_id=plugin,
+                command_origin="local.cli",
+                storage_provider=self.provider,
+            )
             install_plugin(plugin_source_roots=(source,), **values)
             enable_plugin(**values)
             self.assertTrue(activate_plugin(plugin_source_roots=(source,), **values).activated)
-        authority = dict(home=self.home, plugin_source_roots=(source,), command_origin="local.cli",
-                         storage_provider=self.provider, model_id=run_fixture.MODEL_ID)
+        authority = dict(
+            home=self.home,
+            plugin_source_roots=(source,),
+            command_origin="local.cli",
+            storage_provider=self.provider,
+            model_id=run_fixture.MODEL_ID,
+        )
         grant_model_inference_authority(
-            **authority, caller_plugin_id=run_fixture.AGENT_PLUGIN_ID,
+            **authority,
+            caller_plugin_id=run_fixture.AGENT_PLUGIN_ID,
             provider_id=run_fixture.MODEL_PROVIDER_ID,
         )
         grant_agent_run_authority(
-            **authority, caller_plugin_id=run_fixture.CALLER_PLUGIN_ID,
+            **authority,
+            caller_plugin_id=run_fixture.CALLER_PLUGIN_ID,
             agent_provider_id=run_fixture.AGENT_PROVIDER_ID,
             model_provider_id=run_fixture.MODEL_PROVIDER_ID,
         )
         return dict(
-            **authority, caller_plugin_id=run_fixture.CALLER_PLUGIN_ID,
+            **authority,
+            caller_plugin_id=run_fixture.CALLER_PLUGIN_ID,
             agent_provider_id=run_fixture.AGENT_PROVIDER_ID,
             model_provider_id=run_fixture.MODEL_PROVIDER_ID,
             request_payload={"schema_version": 1, "goal": [{"type": "text", "text": "owned Run"}]},
@@ -336,7 +401,9 @@ class SelectedModelChildContract:
         self.assertEqual(read_counter(self.agent_counter), 1)
         self.assertEqual(read_counter(self.model_counter), 1)
         facts = terminalization.read_agent_run_facts(
-            app_home=self.home, storage_provider=self.provider, job_id=result.job_id,
+            app_home=self.home,
+            storage_provider=self.provider,
+            job_id=result.job_id,
         )
         self.assertEqual(facts.validation_state, expected_state, facts.errors)
         return facts
@@ -358,21 +425,36 @@ class SelectedModelChildContract:
 
                 with (
                     patch.object(type(self.provider), "phase_session", phase),
-                    patch.object(type(self.provider), "session", side_effect=AssertionError("unowned acquisition")),
+                    patch.object(
+                        type(self.provider),
+                        "session",
+                        side_effect=AssertionError("unowned acquisition"),
+                    ),
                 ):
                     result = original(**kwargs)
                 observed.append((name, cuts))
                 return result
+
             return invoke
 
         with ExitStack() as patches:
-            for name in ("initialize_agent_run_lifecycle", "write_success_terminal", "write_failure_terminal"):
-                patches.enter_context(patch.object(commands, name, wrapped(getattr(commands, name), name)))
+            for name in (
+                "initialize_agent_run_lifecycle",
+                "write_success_terminal",
+                "write_failure_terminal",
+            ):
+                patches.enter_context(
+                    patch.object(commands, name, wrapped(getattr(commands, name), name))
+                )
             result = commands.invoke_agent_run(**arguments)
         self.assertEqual(result.invocation_state, "succeeded", result.invocation_reason)
-        self.assertEqual(observed, [
-            ("initialize_agent_run_lifecycle", [False]), ("write_success_terminal", [False]),
-        ])
+        self.assertEqual(
+            observed,
+            [
+                ("initialize_agent_run_lifecycle", [False]),
+                ("write_success_terminal", [False]),
+            ],
+        )
         self.assert_run(result, "completed")
 
     def test_public_run_terminal_validation_failure_rolls_back_before_failure_closure(self):
@@ -404,11 +486,15 @@ class SelectedModelChildContract:
             def mutate(*args, **options):
                 if options["expected_state"] == "completed":
                     kwargs["session"].events.append_in_current_transaction(
-                        scope=kwargs["scope"], event_type="test.validator_write", actor_id=None,
-                        source="test", payload={},
+                        scope=kwargs["scope"],
+                        event_type="test.validator_write",
+                        actor_id=None,
+                        source="test",
+                        payload={},
                     )
                     mutated.append(True)
                 return matches(*args, **options)
+
             with patch.object(terminalization, "agent_run_terminal_readback_matches", mutate):
                 return original(**kwargs)
 
@@ -417,8 +503,13 @@ class SelectedModelChildContract:
         self.assertEqual(result.invocation_state, "failed", result.invocation_reason)
         self.assertEqual(mutated, [True])
         self.assert_run(result, "failed")
-        with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
-            self.assertEqual(session.events.list_events_by_type(event_types=("test.validator_write",)), ())
+        with (
+            self.provider.phase_session(readonly=True) as owner,
+            owner.admitted_read() as (session, _),
+        ):
+            self.assertEqual(
+                session.events.list_events_by_type(event_types=("test.validator_write",)), ()
+            )
 
     def test_public_run_lost_terminal_commit_acknowledgement_never_replays(self):
         arguments = self.arrange_run()
@@ -436,7 +527,9 @@ class SelectedModelChildContract:
             with original(owner, **kwargs) as values:
                 yield values
             if any(values[1] is scope for scope in scopes):
-                raise TransactionCommitOutcomeUnknownError("controlled lost terminal acknowledgement")
+                raise TransactionCommitOutcomeUnknownError(
+                    "controlled lost terminal acknowledgement"
+                )
 
         with (
             patch.object(terminalization, "_validate_terminal_receipt", receipt),
@@ -485,7 +578,9 @@ class SQLiteSelectedModelChildTests(SelectedModelChildContract, unittest.TestCas
         self.arrange()
 
 
-@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required")
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
 class PostgreSQLSelectedModelChildTests(SelectedModelChildContract, unittest.TestCase):
     reopen = runtime_fixture.PostgreSQLRuntimeStorageTests.reopen
 
@@ -511,18 +606,24 @@ class _NativeSelectedModelChildFixture:
 
 
 class MySQLSelectedModelChildTests(
-    SelectedModelChildContract, _NativeSelectedModelChildFixture, MySQLRestoreFixture,
+    SelectedModelChildContract,
+    _NativeSelectedModelChildFixture,
+    MySQLRestoreFixture,
 ):
     fixture_type = MySQLRestoreFixture
 
 
 class OracleSelectedModelChildTests(
-    SelectedModelChildContract, _NativeSelectedModelChildFixture, OracleRestoreFixture,
+    SelectedModelChildContract,
+    _NativeSelectedModelChildFixture,
+    OracleRestoreFixture,
 ):
     fixture_type = OracleRestoreFixture
 
 
 class SQLServerSelectedModelChildTests(
-    SelectedModelChildContract, _NativeSelectedModelChildFixture, SQLServerRestoreFixture,
+    SelectedModelChildContract,
+    _NativeSelectedModelChildFixture,
+    SQLServerRestoreFixture,
 ):
     fixture_type = SQLServerRestoreFixture

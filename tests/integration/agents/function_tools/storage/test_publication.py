@@ -190,8 +190,11 @@ class SelectedPublicationContract(SelectedWorkerFixture):
         self.assertEqual(len(self.source.requests()), 1)
 
     def test_publication_receipt_requires_no_independent_terminal_readback(self):
-        with patch.object(execution, "inspect_function_tool_run",
-                          side_effect=AssertionError("Published turn opened a second Run inspection")):
+        with patch.object(
+            execution,
+            "inspect_function_tool_run",
+            side_effect=AssertionError("Published turn opened a second Run inspection"),
+        ):
             result = execute_function_tool_cli_turn(self.consume())
         terminal = self.read_turn(self.turn.turn_id)
         self.assertEqual(result, terminal)
@@ -253,7 +256,10 @@ class SelectedPublicationContract(SelectedWorkerFixture):
     def test_publication_proves_completion_once_inside_its_only_writer(self):
         values = self.completed_run()
         opened, proven = [], []
-        enter, proof = completion.sequential_turn_session, completion._require_proven_sequential_completion
+        enter, proof = (
+            completion.sequential_turn_session,
+            completion._require_proven_sequential_completion,
+        )
 
         @contextmanager
         def writer(provider, **arguments):
@@ -262,7 +268,8 @@ class SelectedPublicationContract(SelectedWorkerFixture):
             with enter(provider, **arguments) as context:
                 self.assertEqual(context.current.turn_id, values["claimed"].turn_id)
                 with patch.object(
-                    context.turns, "get",
+                    context.turns,
+                    "get",
                     side_effect=AssertionError("Publication reacquired its admitted turn"),
                 ):
                     yield context
@@ -274,8 +281,10 @@ class SelectedPublicationContract(SelectedWorkerFixture):
             proven.append(True)
             return proof(**arguments)
 
-        with (patch.object(completion, "sequential_turn_session", writer),
-              patch.object(completion, "_require_proven_sequential_completion", validate)):
+        with (
+            patch.object(completion, "sequential_turn_session", writer),
+            patch.object(completion, "_require_proven_sequential_completion", validate),
+        ):
             terminal = self.sessions.complete_sequential_turn(**values)
         self.assertIs(terminal.state, AgentSessionTurnState.COMPLETED)
         self.assertEqual((opened, proven), ([True], [True]))

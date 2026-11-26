@@ -109,7 +109,9 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
                 )
             ),
             patch.object(
-                refresh_attempt._RefreshAttempt, "_transition", interrupt_publication,
+                refresh_attempt._RefreshAttempt,
+                "_transition",
+                interrupt_publication,
             ),
             self.assertRaises(SimulatedProcessExit),
         ):

@@ -29,8 +29,9 @@ def inspect_model_receipt(session, request, *, scope, dialect):
     if request.history != session.admitted_history:
         raise TransactionScopeError("Model receipt belongs to another admitted history.")
     bound = len(request.expected_moves) + 110
-    sql, parameters = statement(receipt_parts(request, dialect=dialect),
-                                dialect=dialect, maximum_rows=bound)
+    sql, parameters = statement(
+        receipt_parts(request, dialect=dialect), dialect=dialect, maximum_rows=bound
+    )
     records = _read(session._connection, sql, parameters, dialect=dialect, bound=bound)
     result = _decode(records, request, dialect=dialect)
     session.require_participants(scope)
@@ -49,7 +50,10 @@ def _decode(records, request, *, dialect):
         runtime = import_module(f"branespace.data_layer.{dialect}.extensions.runtime")
         job_from_row, move_from_row, run_from_row = runtime._job, runtime._move, runtime._run
         event_from_row = import_module(f"branespace.data_layer.{dialect}.substrate.events")._event
-    grouped = {role: [] for role in ("job", "run", "move", *EVENT_GROUPS, "link", "relation", "participant")}
+    grouped = {
+        role: []
+        for role in ("job", "run", "move", *EVENT_GROUPS, "link", "relation", "participant")
+    }
     for row in records:
         if row["record_role"] not in grouped:
             raise TransactionScopeError("Model receipt contains an unexpected owner.")
@@ -64,33 +68,55 @@ def _decode(records, request, *, dialect):
         if len(rows) > 1:
             raise TransactionScopeError("Model receipt has ambiguous parents.")
         parents.append(None if not rows else decode(fields(rows[0], role, _FIELDS[role])))
-    moves = tuple(move_from_row(fields(row, "move", _FIELDS["move"]))
-                  for row in sorted(grouped["move"], key=lambda row: row["record_position"]))
-    events = tuple(tuple(event_from_row(fields(row, role, _EVENT_FIELDS))
-                         for row in sorted(grouped[role], key=lambda row: row["record_position"]))
-                   for role in EVENT_GROUPS)
+    moves = tuple(
+        move_from_row(fields(row, "move", _FIELDS["move"]))
+        for row in sorted(grouped["move"], key=lambda row: row["record_position"])
+    )
+    events = tuple(
+        tuple(
+            event_from_row(fields(row, role, _EVENT_FIELDS))
+            for row in sorted(grouped[role], key=lambda row: row["record_position"])
+        )
+        for role in EVENT_GROUPS
+    )
     members = {}
-    for row in sorted(grouped["participant"], key=lambda row: (row["record_key"], row["record_position"])):
+    for row in sorted(
+        grouped["participant"], key=lambda row: (row["record_key"], row["record_position"])
+    ):
         members.setdefault(row["record_key"], []).append(
-            RelationParticipant(**fields(row, "participant", _PARTICIPANT_FIELDS)))
+            RelationParticipant(**fields(row, "participant", _PARTICIPANT_FIELDS))
+        )
     relations = {}
     for row in grouped["relation"]:
         key = row["record_key"]
         participants = tuple(members.pop(key, ()))
         if key in relations or len(participants) > 5:
             raise TransactionScopeError("Model receipt has ambiguous relation evidence.")
-        relations[key] = Relation(**fields(row, "relation", _RELATION_FIELDS), participants=participants)
+        relations[key] = Relation(
+            **fields(row, "relation", _RELATION_FIELDS), participants=participants
+        )
     if members:
         raise TransactionScopeError("Model receipt has orphan participants.")
     links = {index: [] for index in range(len(request.targets))}
     for row in grouped["link"]:
         index, key = row["mr_link_target_position"], row["mr_link_id"]
-        if type(index) is not int or index not in links or key not in relations or key in links[index]:
+        if (
+            type(index) is not int
+            or index not in links
+            or key not in relations
+            or key in links[index]
+        ):
             raise TransactionScopeError("Model receipt has invalid reverse relations.")
         links[index].append(key)
     if set(relations) != {key for values in links.values() for key in values}:
         raise TransactionScopeError("Model receipt has uncorrelated relations.")
-    return ModelMoveReceiptFacts(request, *parents, moves, *events, tuple(
-        (*target, tuple(relations[key] for key in sorted(links[index])))
-        for index, target in enumerate(request.targets)
-    ))
+    return ModelMoveReceiptFacts(
+        request,
+        *parents,
+        moves,
+        *events,
+        tuple(
+            (*target, tuple(relations[key] for key in sorted(links[index])))
+            for index, target in enumerate(request.targets)
+        ),
+    )

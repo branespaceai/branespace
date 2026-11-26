@@ -54,9 +54,13 @@ def _inert(value, budget, depth=0):
 
 
 def _key(rows, events, authorization_id):
-    if (type(rows) is not dict or type(events) is not dict
-            or type(authorization_id) is not str or len(events) > 512
-            or any(vars(decode).get(name) is not value for name, value in _DECODERS)):
+    if (
+        type(rows) is not dict
+        or type(events) is not dict
+        or type(authorization_id) is not str
+        or len(events) > 512
+        or any(vars(decode).get(name) is not value for name, value in _DECODERS)
+    ):
         return None
     try:
         budget = [65536]
@@ -77,7 +81,7 @@ def _key(rows, events, authorization_id):
             if size > _MAX_ENTRY_BYTES:
                 return None
         return tuple(result)
-    except (_Unretained, ValueError, TypeError, AttributeError, RecursionError):
+    except _Unretained, ValueError, TypeError, AttributeError, RecursionError:
         return None
 
 
@@ -100,9 +104,11 @@ def decode_entities(rows, events, authorization_id):
                 with _lock:
                     _entries[key] = private, size
                     _entries.move_to_end(key)
-                    while (len(_entries) > _MAX_ENTRIES
-                           or sum(item[1] for item in _entries.values()) > _MAX_TOTAL_BYTES):
+                    while (
+                        len(_entries) > _MAX_ENTRIES
+                        or sum(item[1] for item in _entries.values()) > _MAX_TOTAL_BYTES
+                    ):
                         _entries.popitem(last=False)
-        except (ValueDetachmentError, RecursionError):
+        except ValueDetachmentError, RecursionError:
             pass
     return value

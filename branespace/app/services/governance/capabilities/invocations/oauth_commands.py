@@ -17,8 +17,10 @@ def execute_direct_command(owner, operation, *, normalized, values):
     owner._require_open()
     environment = owner._direct_environment
     if (
-        environment is None or owner._pre_handler_check is not None
-        or time.monotonic_ns() >= owner.deadline_ns or values["base"] != owner.base
+        environment is None
+        or owner._pre_handler_check is not None
+        or time.monotonic_ns() >= owner.deadline_ns
+        or values["base"] != owner.base
     ):
         raise ValueError("oauth_direct_fixed_command_unavailable")
     if operation == "reserve":
@@ -29,14 +31,21 @@ def execute_direct_command(owner, operation, *, normalized, values):
         if values["expected"] != owner.record or owner.record is None:
             raise ValueError("oauth_direct_fixed_receipt_changed")
         if operation == "mark_dispatch":
-            if set(values) != {"base", "expected", "protected_resource_dispatch"} or normalized is not None:
+            if (
+                set(values) != {"base", "expected", "protected_resource_dispatch"}
+                or normalized is not None
+            ):
                 raise ValueError("oauth_direct_fixed_dispatch_invalid")
             command = DispatchDirectResource(
-                values["base"], owner.record.events, values["protected_resource_dispatch"],
+                values["base"],
+                owner.record.events,
+                values["protected_resource_dispatch"],
             )
         elif operation == "settle":
             if set(values) != {"base", "expected", "settlement"} or values["settlement"] != {
-                "state": "succeeded", "diagnostic_code": None, "response_admission_digest": None,
+                "state": "succeeded",
+                "diagnostic_code": None,
+                "response_admission_digest": None,
             }:
                 raise ValueError("oauth_direct_fixed_settlement_invalid")
             command = SettleDirectResource(values["base"], owner.record.events, normalized)
@@ -46,7 +55,8 @@ def execute_direct_command(owner, operation, *, normalized, values):
     with _borrow_observed_runtime_sources(
         home=owner.prepared.preparation.app_home,
         plugin_source_roots=owner.prepared.plugin_source_roots,
-        mounted_runtime=owner.mounted, runtime=owner.runtime,
+        mounted_runtime=owner.mounted,
+        runtime=owner.runtime,
     ) as borrowed:
         if (
             borrowed.history != environment.source.runtime_history

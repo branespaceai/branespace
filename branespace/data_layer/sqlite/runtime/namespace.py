@@ -224,12 +224,19 @@ def _require_runtime_guard(connection, *, transactions=None):
     from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 
     if transactions is not None:
-        if (type(transactions) is not SQLiteUnitOfWork
-                or transactions._connection is not connection or transactions._retired):
-            raise NamespaceAdmissionError("Managed admission requires its native transaction owner.")
+        if (
+            type(transactions) is not SQLiteUnitOfWork
+            or transactions._connection is not connection
+            or transactions._retired
+        ):
+            raise NamespaceAdmissionError(
+                "Managed admission requires its native transaction owner."
+            )
         if transactions._phase_guard is not None:
-            if (not transactions._phase_guard_active
-                    or transactions._phase_guard_thread != get_ident()):
+            if (
+                not transactions._phase_guard_active
+                or transactions._phase_guard_thread != get_ident()
+            ):
                 raise NamespaceAdmissionError("Managed admission lost its native phase guard.")
             if type(connection) is _SQLiteRuntimeLease:
                 connection.require_runtime_profile()
@@ -341,7 +348,9 @@ class SQLiteManagedService:
             session.require_participants(scope)
         else:
             session._require_read_participants()
-            session.transactions.require_active_for_connection(scope, connection=session._connection)
+            session.transactions.require_active_for_connection(
+                scope, connection=session._connection
+            )
         self._owner.require_active()
         current, phase = self._admission_state(session, acquisition)
         require_admission(current=current, expected=self.stamp, phase=phase)

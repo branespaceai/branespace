@@ -77,6 +77,7 @@ class TransactionCeremonyReads:
                     self._read_scope, connection=self._db
                 )
             if not repair and self._ordinary_reader():
+
                 def replay():
                     from branespace.data_layer.agent_custody.graph_sets.observations import (
                         fixed_graph_reads,
@@ -87,9 +88,8 @@ class TransactionCeremonyReads:
                         return self._replay(authorization_id)
                     with fixed_graph_reads(phase.session):
                         return self._replay(authorization_id)
-                return self._transactions.observations.read(
-                    (type(self), authorization_id), replay
-                )
+
+                return self._transactions.observations.read((type(self), authorization_id), replay)
             self._transactions.observations.invalidate()
             return self._replay(authorization_id, repair=repair)
         except BaseException:

@@ -52,13 +52,19 @@ class SQLiteRemoteClientSelectionStore:
         require_correlation_id(selection_id)
         with self._read_snapshot():
             return read_graph_observation(
-                self, selection_id, lambda: self._get_snapshot(selection_id),
-                participant="remote_client_selections", implementations=_GRAPH_READERS,
+                self,
+                selection_id,
+                lambda: self._get_snapshot(selection_id),
+                participant="remote_client_selections",
+                implementations=_GRAPH_READERS,
             )
 
     def _get_snapshot(self, selection_id):
         selected = read_selection_snapshot(
-            self, selection_id, dialect="sqlite", implementations=_GRAPH_READERS,
+            self,
+            selection_id,
+            dialect="sqlite",
+            implementations=_GRAPH_READERS,
         )
         if selected is not NotImplemented:
             return selected
@@ -223,7 +229,9 @@ class SQLiteRemoteClientSelectionStore:
             relation = self._relations.get_relation(record.relation_id)
         else:
             related, relation, _ = _graph
-            relations = tuple(item for item in related if item.relation_type == REMOTE_CLIENT_SELECTION_RELATION)
+            relations = tuple(
+                item for item in related if item.relation_type == REMOTE_CLIENT_SELECTION_RELATION
+            )
         if (
             len(relations) != 1
             or relation is None
@@ -254,9 +262,13 @@ class SQLiteRemoteClientSelectionStore:
             )
             for a, b in (record.relation_participants, record.relation_participants[::-1])
         )
-        actual = _adjacency if _adjacency is not None else self._connection.execute(
-            "SELECT * FROM relation_adjacency WHERE relation_id = ?", (relation.id,)
-        ).fetchall()
+        actual = (
+            _adjacency
+            if _adjacency is not None
+            else self._connection.execute(
+                "SELECT * FROM relation_adjacency WHERE relation_id = ?", (relation.id,)
+            ).fetchall()
+        )
         if sorted(tuple(row) for row in actual) != expected:
             raise RemoteClientSelectionPersistenceError(
                 "remote_client_selection_adjacency_mismatch"
@@ -316,7 +328,9 @@ class SQLiteRemoteClientSelectionStore:
                         discard_after_unconfirmed_rollback,
                     )
 
-                    discard_after_unconfirmed_rollback(self._connection, transactions=self._transactions)
+                    discard_after_unconfirmed_rollback(
+                        self._connection, transactions=self._transactions
+                    )
                     raise TransactionRollbackOutcomeUnknownError(
                         "remote_client_selection_rollback_unknown"
                     ) from None
@@ -324,5 +338,8 @@ class SQLiteRemoteClientSelectionStore:
 
 
 _GRAPH_READERS = graph_reader_implementations(
-    SQLiteRemoteClientSelectionStore, SQLiteEventStore, SQLiteBraneStore, SQLiteRelationStore,
+    SQLiteRemoteClientSelectionStore,
+    SQLiteEventStore,
+    SQLiteBraneStore,
+    SQLiteRelationStore,
 )

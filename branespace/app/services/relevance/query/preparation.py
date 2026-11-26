@@ -214,21 +214,26 @@ class ProductionRelevanceQueryService(
         )
 
     def inspect_source(self, source_plugin_id: str, *, storage=None):
-        discover = (self._discover_routes if storage is None else
-                    partial(self._discover_routes_in_snapshot, storage=storage))
+        discover = (
+            self._discover_routes
+            if storage is None
+            else partial(self._discover_routes_in_snapshot, storage=storage)
+        )
         return next(
             (
                 route
-                for route in discover(
-                    resolve_grants=True, source_plugin_ids=(source_plugin_id,)
-                )
+                for route in discover(resolve_grants=True, source_plugin_ids=(source_plugin_id,))
                 if route.source.source_plugin_id == source_plugin_id
             ),
             None,
         )
 
     def presentation_coordinate(
-        self, source_plugin_id: str, *, discovered=None, selected_storage=None,
+        self,
+        source_plugin_id: str,
+        *,
+        discovered=None,
+        selected_storage=None,
     ) -> str | None:
         """Validate presentation after the caller's fresh source observation has closed."""
         if discovered is None:
@@ -330,9 +335,14 @@ class ProductionRelevanceQueryService(
                 )
                 continue
             preparation, operation = self._prepare_query_lane(
-                route, focus=focus, deadline_ceiling_unix_ms=deadline_ceiling_unix_ms,
-                **({"prepared_projection": projections[route.source.source_plugin_id]}
-                   if route.source.source_plugin_id in projections else {}),
+                route,
+                focus=focus,
+                deadline_ceiling_unix_ms=deadline_ceiling_unix_ms,
+                **(
+                    {"prepared_projection": projections[route.source.source_plugin_id]}
+                    if route.source.source_plugin_id in projections
+                    else {}
+                ),
             )
             if operation is not None:
                 operations[operation.operation_id] = operation
@@ -407,8 +417,9 @@ class ProductionRelevanceQueryService(
                 # Recovery proof can only resolve an episode captured before
                 # this attempt. A healthy query needs no second availability
                 # inspection merely to produce proof that nobody can consume.
-                availability_is_current=None if captured is None else
-                lambda lane=lane, facts=facts, sealed=sealed, grant=grant: (
+                availability_is_current=None
+                if captured is None
+                else lambda lane=lane, facts=facts, sealed=sealed, grant=grant: (
                     lane is not None
                     and lane.request is not None
                     and facts.route_is_current(lane.request, sealed)
@@ -434,21 +445,30 @@ class ProductionRelevanceQueryService(
         """
         focus_values = dict(focus_session_id=focus_session_id, focus_turn_id=focus_turn_id)
         if self._resolve_selected_query_binding is None:
-            return (self._read_completed_focus(**focus_values),
-                    self._discover_routes(resolve_grants=True, source_plugin_ids=source_plugin_ids), {})
+            return (
+                self._read_completed_focus(**focus_values),
+                self._discover_routes(resolve_grants=True, source_plugin_ids=source_plugin_ids),
+                {},
+            )
         projections = {}
         with query_storage_read(self) as storage:
             focus = self._read_completed_focus(**focus_values, source_storage=storage.source)
             discovered = self._discover_routes_in_snapshot(
-                resolve_grants=True, source_plugin_ids=source_plugin_ids, storage=storage,
+                resolve_grants=True,
+                source_plugin_ids=source_plugin_ids,
+                storage=storage,
             )
             for route in discovered:
                 sealed = None if route.resolution is None else route.resolution.sealed_route
-                if (sealed is not None and route.active_grant is not None
-                        and sealed.provider.route_kind is RelevanceRouteKind.HOST_LOCAL_PROJECTION):
+                if (
+                    sealed is not None
+                    and route.active_grant is not None
+                    and sealed.provider.route_kind is RelevanceRouteKind.HOST_LOCAL_PROJECTION
+                ):
                     try:
                         projection = self._resolve_host_local_projection(
-                            route, sealed_route=sealed,
+                            route,
+                            sealed_route=sealed,
                             selected_storage=ProjectionStorageSession(storage.source),
                         )
                     except _LaneUnavailable as error:
@@ -532,8 +552,11 @@ class ProductionRelevanceQueryService(
                 for facet in discovered.source.semantic_facets
             )
             grant_reads = RelevanceQueryGrantReads(self)
-            validation = (RelevanceQueryValidation(self, discovered, focus, host_projection)
-                          if host_projection is not None else None)
+            validation = (
+                RelevanceQueryValidation(self, discovered, focus, host_projection)
+                if host_projection is not None
+                else None
+            )
             facts = PreparedRelevanceLaneFacts(
                 query=focus.authority_query,
                 target_classes=target_classes,
@@ -552,7 +575,8 @@ class ProductionRelevanceQueryService(
                 # their closed validation phase, before any provider effect.
                 resolve_scoped_grant=(
                     (lambda candidate: discovered.active_grant if candidate == scope else None)
-                    if validation is not None else self._matching_active_grant
+                    if validation is not None
+                    else self._matching_active_grant
                 ),
                 grant_is_current=lambda grant: self._grant_is_current(
                     grant,
@@ -796,8 +820,11 @@ class ProductionRelevanceQueryService(
     ) -> bool:
         if getattr(self, "_storage_provider", None) is not None:
             try:
-                discover = (self._discover_routes if storage is None else
-                            partial(self._discover_routes_in_snapshot, storage=storage))
+                discover = (
+                    self._discover_routes
+                    if storage is None
+                    else partial(self._discover_routes_in_snapshot, storage=storage)
+                )
                 return any(
                     current.source == discovered.source
                     and current.resolution is not None
@@ -870,10 +897,14 @@ class ProductionRelevanceQueryService(
             with query_storage_read(self) if storage is None else nullcontext(storage) as storage:
                 if not self._route_scope_is_current(discovered, route=route, storage=storage):
                     return False
-                if self._read_completed_focus(
-                    focus_session_id=focus.focus_session_id, focus_turn_id=focus.focus_turn_id,
-                    source_storage=storage.source,
-                ) != focus:
+                if (
+                    self._read_completed_focus(
+                        focus_session_id=focus.focus_session_id,
+                        focus_turn_id=focus.focus_turn_id,
+                        source_storage=storage.source,
+                    )
+                    != focus
+                ):
                     return False
                 if host_projection is None:
                     return True

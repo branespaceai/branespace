@@ -41,14 +41,21 @@ def require_embedding_grant(
             authority_scope_digest=grant.authority_scope_digest,
         )
     return require_embedding_grant_record(
-        record=record, grant=grant, authority_scope=authority_scope,
+        record=record,
+        grant=grant,
+        authority_scope=authority_scope,
         binding_digest=binding_digest,
         compatible_promoted_generation=compatible_promoted_generation,
     )
 
 
 def require_embedding_grant_record(
-    *, record, grant, authority_scope, binding_digest, compatible_promoted_generation=None,
+    *,
+    record,
+    grant,
+    authority_scope,
+    binding_digest,
+    compatible_promoted_generation=None,
 ):
     """Apply the same policy to exact raw facts acquired by a closed owner."""
     caller_plugin_id = grant.caller_plugin_id

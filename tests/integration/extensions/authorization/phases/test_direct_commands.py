@@ -24,19 +24,28 @@ class ClosedDirectCommandTests(unittest.TestCase):
     setUp = test_direct_environment.DirectEnvironmentTests.setUp
 
     def command(self):
-        return ReserveDirectResource(self.base, {
-            name: value for name, value in self.reservation.items() if name != "oauth_fences"
-        })
+        return ReserveDirectResource(
+            self.base,
+            {name: value for name, value in self.reservation.items() if name != "oauth_fences"},
+        )
 
     def test_reservation_commits_without_generic_callback_and_is_independently_read(self):
         old_facts = self.facts
         with (
-            patch.object(DeferredStorageSession, "admitted_transaction",
-                         side_effect=AssertionError("Fixed write used callback admission")),
-            patch("branespace.data_layer.authorization_journal.resource.projection_query."
-                  "resource_projection_inputs", side_effect=AssertionError("Repeated projection read")),
+            patch.object(
+                DeferredStorageSession,
+                "admitted_transaction",
+                side_effect=AssertionError("Fixed write used callback admission"),
+            ),
+            patch(
+                "branespace.data_layer.authorization_journal.resource.projection_query."
+                "resource_projection_inputs",
+                side_effect=AssertionError("Repeated projection read"),
+            ),
         ):
-            result = self.logical_owner.execute_command(self.command(), environment=self.environment)
+            result = self.logical_owner.execute_command(
+                self.command(), environment=self.environment
+            )
         self.assertEqual(result.reservation.payload, self.reservation)
         self.assertEqual(len(result.events), 1)
         self.assertIsNone(result.dispatch)
@@ -52,17 +61,24 @@ class ClosedDirectCommandTests(unittest.TestCase):
             replace(self.environment, invocation_id=str(uuid4())),
             replace(self.environment, command_origin="local.http"),
         ):
-            with self.subTest(environment=environment), self.assertRaises(
-                (TransactionScopeError, ValueError),
+            with (
+                self.subTest(environment=environment),
+                self.assertRaises(
+                    (TransactionScopeError, ValueError),
+                ),
             ):
                 self.logical_owner.execute_command(self.command(), environment=environment)
         with self.fixture.reopen().session(readonly=True) as session, session.read_snapshot():
-            self.assertIsNone(session.direct_resource_invocations.get(self.read_request.invocation_id))
+            self.assertIsNone(
+                session.direct_resource_invocations.get(self.read_request.invocation_id)
+            )
 
     def test_dispatch_requires_exact_canonical_event_identity(self):
         result = self.logical_owner.execute_command(self.command(), environment=self.environment)
         command = DispatchDirectResource(
-            self.base, (replace(result.events[0], id=str(uuid4())),), {},
+            self.base,
+            (replace(result.events[0], id=str(uuid4())),),
+            {},
         )
         with self.assertRaisesRegex(ValueError, "current_receipt_changed"):
             self.logical_owner.execute_command(command, environment=self.environment)
@@ -79,9 +95,16 @@ class ClosedDirectCommandTests(unittest.TestCase):
 
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
         with meter.enabled(), meter.measure("reserve"):
-            reserved = self.logical_owner.execute_command(self.command(), environment=self.environment)
-        writes = [call for call in meter.calls if call["method"] == "execute" and not call["driver_internal"]
-                  and any(site.endswith(":persist_resource_event") for site in call["sites"])]
+            reserved = self.logical_owner.execute_command(
+                self.command(), environment=self.environment
+            )
+        writes = [
+            call
+            for call in meter.calls
+            if call["method"] == "execute"
+            and not call["driver_internal"]
+            and any(site.endswith(":persist_resource_event") for site in call["sites"])
+        ]
         self.assertEqual(len(writes), 1)
         self.assertEqual(self.logical_owner.read_current(self.read_request).invocation, reserved)
 
@@ -98,18 +121,32 @@ class ClosedDirectCommandTests(unittest.TestCase):
             stale = {**before, "last_sequence": before["last_sequence"] + 1}
             return write(access, (current, binding, (table, stale, after)))
 
-        with (patch.object(projection_batch, "persist_resource_event", change_frontier),
-              self.assertRaises(OAuthResourceUseUnavailable)):
+        with (
+            patch.object(projection_batch, "persist_resource_event", change_frontier),
+            self.assertRaises(OAuthResourceUseUnavailable),
+        ):
             self.logical_owner.execute_command(self.command(), environment=self.environment)
         with self.fixture.reopen().session(readonly=True) as session, session.read_snapshot():
-            self.assertIsNone(session.direct_resource_invocations.get(self.read_request.invocation_id))
+            self.assertIsNone(
+                session.direct_resource_invocations.get(self.read_request.invocation_id)
+            )
             db = session._connection
-            count = db.execute("SELECT COUNT(*) FROM oauth_resource_use_global WHERE singleton=1").fetchone()
+            count = db.execute(
+                "SELECT COUNT(*) FROM oauth_resource_use_global WHERE singleton=1"
+            ).fetchone()
             self.assertEqual(count[0], 1)
-            self.assertIsNone(db.execute("SELECT 1 FROM oauth_resource_use_current WHERE resource_id=?",
-                                         (self.read_request.invocation_id,)).fetchone())
-            self.assertIsNone(db.execute("SELECT 1 FROM oauth_resource_use_bindings WHERE last_resource_id=?",
-                                         (self.read_request.invocation_id,)).fetchone())
+            self.assertIsNone(
+                db.execute(
+                    "SELECT 1 FROM oauth_resource_use_current WHERE resource_id=?",
+                    (self.read_request.invocation_id,),
+                ).fetchone()
+            )
+            self.assertIsNone(
+                db.execute(
+                    "SELECT 1 FROM oauth_resource_use_bindings WHERE last_resource_id=?",
+                    (self.read_request.invocation_id,),
+                ).fetchone()
+            )
 
     def test_postcommit_cleanup_failure_withholds_result_and_retires_owner(self):
         from branespace.data_layer.sqlite.transactions import fixed_refresh
@@ -152,17 +189,28 @@ class ClosedDirectCommandTests(unittest.TestCase):
             ("projection_current_resource_kind", "capability"),
             ("projection_first_id", str(uuid4())),
         ):
+
             def corrupt(access, *args, field=field, value=value, **kwargs):
                 records = original(access, *args, **kwargs)
-                return tuple(dict(row, **{field: value}) if row.get("record_role") == "projection_state"
-                             else row for row in records)
+                return tuple(
+                    dict(row, **{field: value})
+                    if row.get("record_role") == "projection_state"
+                    else row
+                    for row in records
+                )
 
-            with self.subTest(field=field), patch.object(ProjectionAccess, "read", corrupt), self.assertRaises(
-                OAuthResourceUseUnavailable,
+            with (
+                self.subTest(field=field),
+                patch.object(ProjectionAccess, "read", corrupt),
+                self.assertRaises(
+                    OAuthResourceUseUnavailable,
+                ),
             ):
                 self.logical_owner.execute_command(self.command(), environment=self.environment)
         with self.fixture.reopen().session(readonly=True) as session, session.read_snapshot():
-            self.assertIsNone(session.direct_resource_invocations.get(self.read_request.invocation_id))
+            self.assertIsNone(
+                session.direct_resource_invocations.get(self.read_request.invocation_id)
+            )
 
     def test_projection_witness_is_one_use_and_failed_reuse_rolls_back_append(self):
         from branespace.data_layer.authorization_journal.resource import current_projection
@@ -178,13 +226,18 @@ class ClosedDirectCommandTests(unittest.TestCase):
             original(connection, event, **values)
             original(connection, event, **values)
 
-        with patch.object(store, "project_resource_event", twice), self.assertRaises(OAuthResourceUseUnavailable):
+        with (
+            patch.object(store, "project_resource_event", twice),
+            self.assertRaises(OAuthResourceUseUnavailable),
+        ):
             self.logical_owner.execute_command(self.command(), environment=self.environment)
         self.assertEqual(len(captured), 1)
         with self.assertRaises(TransactionScopeError):
             captured[0].phase.require_scope(captured[0].phase.scope)
         with self.fixture.reopen().session(readonly=True) as session, session.read_snapshot():
-            self.assertIsNone(session.direct_resource_invocations.get(self.read_request.invocation_id))
+            self.assertIsNone(
+                session.direct_resource_invocations.get(self.read_request.invocation_id)
+            )
 
     def test_existing_binding_requires_its_canonical_first_event_and_valid_counts(self):
         from branespace.data_layer.authorization_journal.ceremony.projection.access import (
@@ -202,17 +255,28 @@ class ClosedDirectCommandTests(unittest.TestCase):
             ("projection_binding_held_replacement_count", 2),
             ("projection_first_id", None),
         ):
+
             def corrupt(access, *args, field=field, value=value, **kwargs):
                 rows = original(access, *args, **kwargs)
-                return tuple(dict(row, **{field: value}) if row.get("record_role") == "projection_state"
-                             else row for row in rows)
+                return tuple(
+                    dict(row, **{field: value})
+                    if row.get("record_role") == "projection_state"
+                    else row
+                    for row in rows
+                )
 
-            with self.subTest(field=field), patch.object(ProjectionAccess, "read", corrupt), self.assertRaises(
-                OAuthResourceUseUnavailable,
+            with (
+                self.subTest(field=field),
+                patch.object(ProjectionAccess, "read", corrupt),
+                self.assertRaises(
+                    OAuthResourceUseUnavailable,
+                ),
             ):
                 self.logical_owner.execute_command(self.command(), environment=self.environment)
         with self.fixture.reopen().session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(session.direct_resource_invocations.get(self.read_request.invocation_id), committed)
+            self.assertEqual(
+                session.direct_resource_invocations.get(self.read_request.invocation_id), committed
+            )
 
     def test_missing_projection_consumption_cannot_commit_canonical_event(self):
         from branespace.data_layer.authorization_journal.resource.resource_custody import (
@@ -220,10 +284,15 @@ class ClosedDirectCommandTests(unittest.TestCase):
         )
         from branespace.data_layer.sqlite.substrate.events import store
 
-        with patch.object(store, "project_resource_event"), self.assertRaises(OAuthResourceUseUnavailable):
+        with (
+            patch.object(store, "project_resource_event"),
+            self.assertRaises(OAuthResourceUseUnavailable),
+        ):
             self.logical_owner.execute_command(self.command(), environment=self.environment)
         with self.fixture.reopen().session(readonly=True) as session, session.read_snapshot():
-            self.assertIsNone(session.direct_resource_invocations.get(self.read_request.invocation_id))
+            self.assertIsNone(
+                session.direct_resource_invocations.get(self.read_request.invocation_id)
+            )
 
     def test_fixed_append_omits_savepoints_and_caught_failure_cannot_commit(self):
         from branespace.data_layer.authorization_journal.resource import current_projection
@@ -259,10 +328,12 @@ class ClosedDirectCommandTests(unittest.TestCase):
             except RuntimeError:
                 return projected[-1]
 
-        with (patch.object(LeaseConnection, "__getattr__", observe),
-              patch.object(store, "project_resource_event", fail_after_projection),
-              patch.object(SQLiteDirectResourceInvocationStore, "_append", swallow),
-              self.assertRaises(TransactionScopeError)):
+        with (
+            patch.object(LeaseConnection, "__getattr__", observe),
+            patch.object(store, "project_resource_event", fail_after_projection),
+            patch.object(SQLiteDirectResourceInvocationStore, "_append", swallow),
+            self.assertRaises(TransactionScopeError),
+        ):
             self.logical_owner.execute_command(self.command(), environment=self.environment)
         self.assertEqual(len(projected), 1)
         self.assertNotIn("SAVEPOINT", statements)
@@ -270,13 +341,17 @@ class ClosedDirectCommandTests(unittest.TestCase):
         self.assertIn("ROLLBACK", statements)
         self.assertNotIn("COMMIT", statements)
         with self.fixture.reopen().session(readonly=True) as session, session.read_snapshot():
-            self.assertIsNone(session.direct_resource_invocations.get(self.read_request.invocation_id))
+            self.assertIsNone(
+                session.direct_resource_invocations.get(self.read_request.invocation_id)
+            )
 
     def _prompt_domains(self):
         provider = self.fixture.runtime._publication_metadata.storage_provider
         with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
-            result = {kind: session.observe_prompt_reads(dependency=kind)
-                      for kind in ("history", "catalog", "authorization")}
+            result = {
+                kind: session.observe_prompt_reads(dependency=kind)
+                for kind in ("history", "catalog", "authorization")
+            }
         self.assertTrue(all(value is not None for value in result.values()))
         return result
 
@@ -305,20 +380,29 @@ class ClosedDirectCommandTests(unittest.TestCase):
         )
 
         before = self._track_prompt_domains()
-        with (patch.object(_DirectProjectionWitness, "require_consumed",
-                           side_effect=RuntimeError("synthetic append acknowledgement failure")),
-              self.assertRaises(RuntimeError)):
+        with (
+            patch.object(
+                _DirectProjectionWitness,
+                "require_consumed",
+                side_effect=RuntimeError("synthetic append acknowledgement failure"),
+            ),
+            self.assertRaises(RuntimeError),
+        ):
             self.logical_owner.execute_command(self.command(), environment=self.environment)
         after = self._prompt_domains()
         self.assertTrue(all(after[kind] != before[kind] for kind in before))
         with self.fixture.reopen().session(readonly=True) as session, session.read_snapshot():
-            self.assertIsNone(session.direct_resource_invocations.get(self.read_request.invocation_id))
+            self.assertIsNone(
+                session.direct_resource_invocations.get(self.read_request.invocation_id)
+            )
 
     def test_generic_resource_journal_still_invalidates_all_domains(self):
         before = self._track_prompt_domains()
         with self.fixture.reopen().session() as session:
             result = session.direct_resource_invocations.reserve(
-                base=self.base, reservation=self.reservation, require_current=lambda: None,
+                base=self.base,
+                reservation=self.reservation,
+                require_current=lambda: None,
             )
         after = self._prompt_domains()
         self.assertTrue(all(after[kind] != before[kind] for kind in before))
@@ -330,23 +414,35 @@ class ClosedDirectCommandTests(unittest.TestCase):
         )
 
         provider = self.fixture.runtime._publication_metadata.storage_provider
-        observed = self.enterContext(PreparationObservations(
-            provider=provider, history=self.fixture.runtime._publication_metadata.history,
-            require_local=lambda: None,
-        ))
+        observed = self.enterContext(
+            PreparationObservations(
+                provider=provider,
+                history=self.fixture.runtime._publication_metadata.history,
+                require_local=lambda: None,
+            )
+        )
         reads = []
 
         def checked_connections():
-            with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            with (
+                provider.phase_session(readonly=True) as owner,
+                owner.admitted_read() as (session, _),
+            ):
+
                 def read():
                     reads.append(True)
                     return session.connections.list_records()
-                return observed.read_in_session(session, "direct-connections", read, dependency="catalog")
+
+                return observed.read_in_session(
+                    session, "direct-connections", read, dependency="catalog"
+                )
 
         before = checked_connections()
         domains = self._track_prompt_domains()
         with patch.object(target, name, mutation):
-            result = self.logical_owner.execute_command(self.command(), environment=self.environment)
+            result = self.logical_owner.execute_command(
+                self.command(), environment=self.environment
+            )
         self.assertEqual(len(result.events), 1)
         after = self._prompt_domains()
         self.assertNotEqual(after["catalog"], domains["catalog"])
@@ -363,11 +459,15 @@ class ClosedDirectCommandTests(unittest.TestCase):
 
         def changed(journal, *args, **kwargs):
             result = original(journal, *args, **kwargs)
-            journal._connection.execute("UPDATE connections SET display_name='changed by custom append'")
+            journal._connection.execute(
+                "UPDATE connections SET display_name='changed by custom append'"
+            )
             return result
 
         self._assert_substituted_append_invalidates(
-            DirectResourceInvocationJournal, "_append_owned", changed,
+            DirectResourceInvocationJournal,
+            "_append_owned",
+            changed,
         )
 
     def test_substituted_event_projection_does_not_preserve_old_connection_facts(self):

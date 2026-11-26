@@ -93,9 +93,14 @@ class SelectedConstructionFixture(SelectedWorkerFixture):
             profile = test_preparation.FunctionToolProfilePreparationTests
             options = test_preparation.options_fixture
             with (
-                patch.object(existing, "WORKER_SOURCE", existing.WORKER_SOURCE.replace(
-                    "layout=base", "layout=(*context.conversation_history_handles, *base)",
-                )),
+                patch.object(
+                    existing,
+                    "WORKER_SOURCE",
+                    existing.WORKER_SOURCE.replace(
+                        "layout=base",
+                        "layout=(*context.conversation_history_handles, *base)",
+                    ),
+                ),
                 patch.object(options, "_install", with_context_install(options._install)),
                 patch.object(profile, "harness", with_context_profile(profile.harness)),
             ):
@@ -414,12 +419,14 @@ class SelectedConstructionContract(SelectedConstructionFixture):
         self.assert_changed_before_commit(change)
 
     def test_bound_memory_filter_revocation_before_publication_blocks_output(self):
-        self.assert_changed_before_commit(lambda turn: disable_plugin(
-            home=self.home,
-            plugin_id=RESPONSE_CONSTRUCTION_PLUGIN_ID,
-            command_origin="local.cli",
-            storage_provider=self.reopen(),
-        ))
+        self.assert_changed_before_commit(
+            lambda turn: disable_plugin(
+                home=self.home,
+                plugin_id=RESPONSE_CONSTRUCTION_PLUGIN_ID,
+                command_origin="local.cli",
+                storage_provider=self.reopen(),
+            )
+        )
 
     def assert_changed_before_commit(self, change):
         custody = self.consume()

@@ -682,14 +682,16 @@ class SQLiteSelectedProjectionTests(SelectedProjectionContract, unittest.TestCas
                 owner = SQLiteConnectionOwner(self.storage.path)
                 provider = replace(self.storage, connection_owner=owner)
                 storage = RelevanceProjectionStorage(
-                    self.projection_home, storage_provider=provider,
+                    self.projection_home,
+                    storage_provider=provider,
                     expected_history=initial.history,
                 )
                 try:
                     expected = ConversationStorageError if body_error is None else LookupError
                     with (
                         patch.object(
-                            SQLiteUnitOfWork, "retire",
+                            SQLiteUnitOfWork,
+                            "retire",
                             side_effect=RuntimeError("synthetic logical cleanup failure"),
                         ),
                         self.assertRaises(expected) as caught,

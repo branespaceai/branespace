@@ -180,9 +180,13 @@ def _prepare_function_tool_turn(
         # the exact input and private turn, then revalidates the live roles
         # before it releases any history, creates a workspace, or opens consent.
         owned = (
-            web_roles is not None and web_roles._surface.remote is None
-            and web_roles._observations is not None and not claimed.attachments
-            and has_native_phase_reader(runtime_storage_provider(profile.home, profile.agent.generation))
+            web_roles is not None
+            and web_roles._surface.remote is None
+            and web_roles._observations is not None
+            and not claimed.attachments
+            and has_native_phase_reader(
+                runtime_storage_provider(profile.home, profile.agent.generation)
+            )
             and runtime_currentness_transaction is _SELECTION_TRANSACTION
             and all(globals()[name] is method for name, method in _LOCAL_SELECTION)
         )
@@ -191,12 +195,16 @@ def _prepare_function_tool_turn(
             if observations is None:
                 web_roles.require_current()
             else:
+
                 def require_cancellation(session):
                     rows = session.function_tool_turns.by_id(claimed.turn_id)
                     if rows is None or require_function_tool_turn(rows) != claimed:
                         raise ValueError("function_tool_turn_changed")
-                with observations.stage(read_cancellation=require_cancellation,
-                                        host_only=web_roles._surface.remote is None) as stage:
+
+                with observations.stage(
+                    read_cancellation=require_cancellation,
+                    host_only=web_roles._surface.remote is None,
+                ) as stage:
                     stage.roles(web_roles)
         with profile.mounted_runtime.open_operation_scope() as operation:
             return operation._run_while_active(
@@ -261,13 +269,18 @@ def _prepare(
         prepare_function_tool_remote_initial_consent,
         prepare_function_tool_web_initial_consent,
     )
+
     selection_owner = prepare_context_selection_owner(
-        profile=profile, computer=computer, memory=memory, web_roles=web_roles,
+        profile=profile,
+        computer=computer,
+        memory=memory,
+        web_roles=web_roles,
     )
     if web_roles is None:
         binding = (
             profile.bind(computer=computer, memory=memory)
-            if selection_owner is None else selection_owner.binding
+            if selection_owner is None
+            else selection_owner.binding
         )
     else:
         # Entry checked these exact roles. No callback or transaction separates
@@ -309,7 +322,11 @@ def _prepare(
         web_roles=web_roles,
     )
     blocks, artifact_inputs, source = _select_personal_context(
-        **arguments, actor=actor, remote=remote, selection_owner=selection_owner, owned_input=owned_input,
+        **arguments,
+        actor=actor,
+        remote=remote,
+        selection_owner=selection_owner,
+        owned_input=owned_input,
     )
     workspace = AgentSessionOperationWorkspace.prepare(
         home=profile.home, turn_id=claimed.turn_id, attachments=claimed.attachments
@@ -374,15 +391,21 @@ def _select_personal_context(
             # Waiting for a callback must not occupy the storage roots needed
             # by the callback's own admission and cleanup.
             resources.enter_context(plugin_runtime_callback_gate())
-            if (has_native_phase_reader(provider)
-                    and runtime_currentness_transaction is _SELECTION_TRANSACTION):
-                owner = resources.enter_context(provider.phase_session(
-                    expected_history=computer._storage_history))
+            if (
+                has_native_phase_reader(provider)
+                and runtime_currentness_transaction is _SELECTION_TRANSACTION
+            ):
+                owner = resources.enter_context(
+                    provider.phase_session(expected_history=computer._storage_history)
+                )
                 select = getattr(type(owner), "select_context_selection_window", None)
                 if select is not None:
                     select(owner, claimed.conversation_id)
-                admission = (web_roles._observations.admission(owner, writer=True) if owned_input
-                             else owner.admitted_transaction())
+                admission = (
+                    web_roles._observations.admission(owner, writer=True)
+                    if owned_input
+                    else owner.admitted_transaction()
+                )
                 storage, scope, _ = resources.enter_context(admission)
             else:
                 storage = resources.enter_context(provider.session())
@@ -402,17 +425,29 @@ def _select_personal_context(
             observations.require_input_current(storage)
         if remote is not None and remote.require_in_session(storage) != claimed:
             raise ValueError
-        facts = (claimed_consent_facts(storage, claimed.turn_id, claimed, profile, binding, memory)
-                 if owned_input else NotImplemented)
+        facts = (
+            claimed_consent_facts(storage, claimed.turn_id, claimed, profile, binding, memory)
+            if owned_input
+            else NotImplemented
+        )
         context_inputs = {} if facts is NotImplemented else {"facts": facts}
-        _require_selection(None, profile, binding, claimed, origin, presenter_id, storage=storage, **context_inputs)
+        _require_selection(
+            None, profile, binding, claimed, origin, presenter_id, storage=storage, **context_inputs
+        )
         if storage.function_tool_turns.context_events(claimed.turn_id):
             raise ValueError
         require_function_tool_context_authority(
             None, profile=profile, binding=binding, memory=memory, storage=storage
         )
-        blocks = _require_submitted_input(None, home=profile.home, turn=claimed, text_blocks=None,
-                                          actor=actor, storage=storage, **context_inputs)
+        blocks = _require_submitted_input(
+            None,
+            home=profile.home,
+            turn=claimed,
+            text_blocks=None,
+            actor=actor,
+            storage=storage,
+            **context_inputs,
+        )
         artifact_inputs = read_private_attachment_blocks(
             home=profile.home,
             storage=storage,
@@ -420,7 +455,9 @@ def _select_personal_context(
             record=claimed,
         )
         observations = None if web_roles is None else web_roles._observations
-        source, pairs = _history(None, profile.home, claimed, storage=storage, observations=observations)
+        source, pairs = _history(
+            None, profile.home, claimed, storage=storage, observations=observations
+        )
         from branespace.app.services.models.context.sources import ConversationContextOwner
 
         source = replace(
@@ -444,7 +481,9 @@ def _select_personal_context(
         )
         if web_roles is not None:
             web_roles.require_current(
-                _storage_session=storage, _transaction_scope=scope, _readiness=readiness,
+                _storage_session=storage,
+                _transaction_scope=scope,
+                _readiness=readiness,
             )
         elif selection_owner is None:
             profile.require_current()
@@ -459,11 +498,16 @@ def context_grant_selectors(profile, binding, memory):
     from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 
     scopes = (model.authority_scope, function_tool_context_scope(binding, memory=memory))
-    selectors = tuple(ScopedPermissionGrant(
-        caller_plugin_id=binding.payload["agent_provider_plugin_id"],
-        capability_name="model.infer", risk_class=model.provider.risk_class,
-        authority_scope_schema_id=scope.schema_id, authority_scope_digest=scope.digest,
-    ) for scope in scopes)
+    selectors = tuple(
+        ScopedPermissionGrant(
+            caller_plugin_id=binding.payload["agent_provider_plugin_id"],
+            capability_name="model.infer",
+            risk_class=model.provider.risk_class,
+            authority_scope_schema_id=scope.schema_id,
+            authority_scope_digest=scope.digest,
+        )
+        for scope in scopes
+    )
     return scopes, selectors
 
 
@@ -508,7 +552,9 @@ def require_function_tool_turn_context(connection, *, consent, rows, storage):
     event = events[0]
     context_owner = getattr(consent.conversation_source, "context_owner", None)
     observations = getattr(context_owner, "prompt_observations", None)
-    source, pairs = _history(connection, profile.home, turn, storage=storage, observations=observations)
+    source, pairs = _history(
+        connection, profile.home, turn, storage=storage, observations=observations
+    )
     window = None
     if selection is not NotImplemented and "record" in event.payload:
         current = observe(turn.turn_id, caller_session=storage)
@@ -518,8 +564,11 @@ def require_function_tool_turn_context(connection, *, consent, rows, storage):
         event.source != AGENT_SESSION_TURN_EVENT_SOURCE
         or event.actor_id != consent.prepare_result.plan.payload["actor_id"]
         or event.event_type != AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE
-        or (read_context_selection(storage.events, event) if window is None
-            else read_context_selection(storage.events, event, _window=window))
+        or (
+            read_context_selection(storage.events, event)
+            if window is None
+            else read_context_selection(storage.events, event, _window=window)
+        )
         != _selection_payload(turn, source, pairs)
         or event.sequence <= rows.lifecycle[1].sequence
         or len(rows.lifecycle) > 2
@@ -595,7 +644,9 @@ def _require_input_files(directory, attachments, artifacts):
             os.close(descriptor)
 
 
-def _require_selection(connection, profile, binding, claimed, origin, presenter_id, *, storage, facts=NotImplemented):
+def _require_selection(
+    connection, profile, binding, claimed, origin, presenter_id, *, storage, facts=NotImplemented
+):
     from branespace.kernel.ports.agents.personal_turns import FunctionToolTurnConsentFacts
 
     if facts is NotImplemented:
@@ -637,17 +688,31 @@ def _history(connection, home, turn, *, storage, observations=None):
     principal = require_personal_scope(storage)
 
     def read():
-        return materialize_turn_history(storage, turn, principal, defer_bodies=True, observations=observations)
+        return materialize_turn_history(
+            storage, turn, principal, defer_bodies=True, observations=observations
+        )
 
     # The remote-channel caller closes preparation before its consent owner
     # starts. An optional retired cache cannot retire that independent owner;
     # its ordinary reader still validates current history and exit authority.
     if observations is None or observations._closed:
         return read()
-    key = ("history", turn.conversation_id, turn.accepted_event_sequence, principal, turn.execution_profile,
-           turn.conversation_authority_agent_provider_id, turn.conversation_authority_agent_provider_plugin_id)
-    return observations.read_in_session(storage, key, read, dependency="history",
-        retain=lambda value: len(value[0].messages) <= 4096 and len(value[1]) <= 2048)
+    key = (
+        "history",
+        turn.conversation_id,
+        turn.accepted_event_sequence,
+        principal,
+        turn.execution_profile,
+        turn.conversation_authority_agent_provider_id,
+        turn.conversation_authority_agent_provider_plugin_id,
+    )
+    return observations.read_in_session(
+        storage,
+        key,
+        read,
+        dependency="history",
+        retain=lambda value: len(value[0].messages) <= 4096 and len(value[1]) <= 2048,
+    )
 
 
 def _selection_payload(turn, source, pairs):
@@ -666,9 +731,18 @@ def _selection_payload(turn, source, pairs):
     )
 
 
-_LOCAL_SELECTION = tuple((name, globals()[name]) for name in (
-    "_prepare", "prepare_context_selection_owner", "_select_personal_context", "_require_selection",
-    "require_function_tool_context_authority", "require_private_turn_in_session", "_history",
-    "materialize_turn_history",
-    "read_private_attachment_blocks", "record_context_selection",
-))
+_LOCAL_SELECTION = tuple(
+    (name, globals()[name])
+    for name in (
+        "_prepare",
+        "prepare_context_selection_owner",
+        "_select_personal_context",
+        "_require_selection",
+        "require_function_tool_context_authority",
+        "require_private_turn_in_session",
+        "_history",
+        "materialize_turn_history",
+        "read_private_attachment_blocks",
+        "record_context_selection",
+    )
+)

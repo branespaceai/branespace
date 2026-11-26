@@ -69,10 +69,21 @@ class MySQLResourceTests(unittest.TestCase):
         from branespace.data_layer.mysql.database.change_tracking import MutationProfile
         from branespace.data_layer.transactions import schema_maintenance
 
-        self.enterContext(patch.object(locks, "session_lock", side_effect=lambda *a, **k: nullcontext()))
-        self.enterContext(patch.object(schema_maintenance, "_head", return_value={"complete": 1, "revision": 1}))
-        self.enterContext(patch.object(connections, "capture_mutation_profile", return_value=MutationProfile(
-            ("test_owned", "test_runtime", "NONE"), 1, "a" * 64, "b" * 64, "c" * 64)))
+        self.enterContext(
+            patch.object(locks, "session_lock", side_effect=lambda *a, **k: nullcontext())
+        )
+        self.enterContext(
+            patch.object(schema_maintenance, "_head", return_value={"complete": 1, "revision": 1})
+        )
+        self.enterContext(
+            patch.object(
+                connections,
+                "capture_mutation_profile",
+                return_value=MutationProfile(
+                    ("test_owned", "test_runtime", "NONE"), 1, "a" * 64, "b" * 64, "c" * 64
+                ),
+            )
+        )
         self.password = "disposable-first"
         self.password_reads = 0
 
@@ -130,7 +141,9 @@ class MySQLResourceTests(unittest.TestCase):
             )
             try:
                 with (
-                    patch.object(composition, "require_current_session_admission", return_value=history),
+                    patch.object(
+                        composition, "require_current_session_admission", return_value=history
+                    ),
                     getattr(provider, entry)(readonly=readonly) as yielded,
                 ):
                     session = getattr(yielded, "_session", yielded)
@@ -516,8 +529,10 @@ class MySQLResourceTests(unittest.TestCase):
             original(lease)
 
         self.reset.side_effect = reset
-        with (patch.object(ConnectionLease, "mark_reusable", acknowledge),
-              self.resources.session() as (_, unit)):
+        with (
+            patch.object(ConnectionLease, "mark_reusable", acknowledge),
+            self.resources.session() as (_, unit),
+        ):
             unit._structural_profile_candidate = key, profile
             self.assertIsNone(self.resources._structural_profile)
         self.assertEqual(stages, ["reset", "acknowledged"])
@@ -532,8 +547,21 @@ class MySQLResourceTests(unittest.TestCase):
 
         key = ("revision", "history", ("core", "runtime", "NONE"), (("revision", 1),))
         profile = MutationProfile(key[2], 1, "grants", "layouts", "triggers")
-        for cause in ("body", "driver", "close", "discard", "uncertain", "retired", "scope",
-                      "reading", "native_writer", "autocommit", "cursor", "reset", "ack"):
+        for cause in (
+            "body",
+            "driver",
+            "close",
+            "discard",
+            "uncertain",
+            "retired",
+            "scope",
+            "reading",
+            "native_writer",
+            "autocommit",
+            "cursor",
+            "reset",
+            "ack",
+        ):
             resources = connections.MySQLRuntimeConnections(self.destination)
             resources._structural_profile = key, profile
             self.reset.side_effect = None
@@ -546,9 +574,11 @@ class MySQLResourceTests(unittest.TestCase):
                             raise OSError("synthetic reusable acknowledgement failure")
                         original(lease)
 
-                    with (patch.object(ConnectionLease, "mark_reusable", acknowledge),
-                          suppress(ValueError, ConversationStorageError),
-                          resources.session() as (connection, unit)):
+                    with (
+                        patch.object(ConnectionLease, "mark_reusable", acknowledge),
+                        suppress(ValueError, ConversationStorageError),
+                        resources.session() as (connection, unit),
+                    ):
                         native = connection.native_for_validation()
                         unit._structural_profile_candidate = key, profile
                         if cause == "body":
@@ -603,11 +633,19 @@ class MySQLNativeResetTests(unittest.TestCase):
             with (
                 patch.object(native.pymysql, "connect", return_value=connection),
                 patch.object(native, "execute"),
-                patch.object(native, "row", return_value=dict(
-                    version="8.4.0", db=destination.database, engine="InnoDB",
-                    principal=destination.user + "@" + destination.account_host,
-                )),
-                native.open_connection(destination, namespace_required=False, cleanup_receipt=receipt),
+                patch.object(
+                    native,
+                    "row",
+                    return_value=dict(
+                        version="8.4.0",
+                        db=destination.database,
+                        engine="InnoDB",
+                        principal=destination.user + "@" + destination.account_host,
+                    ),
+                ),
+                native.open_connection(
+                    destination, namespace_required=False, cleanup_receipt=receipt
+                ),
             ):
                 yield receipt, connection.close_calls
 
@@ -645,13 +683,16 @@ class MySQLNativeResetTests(unittest.TestCase):
             ],
         )
         self.assertEqual(len(calls), 6)
-        self.assertEqual(calls[-1], (
-            "sql",
-            "SET SESSION sql_mode = %s, time_zone = '+00:00', "
-            "transaction_isolation = 'REPEATABLE-READ', innodb_lock_wait_timeout = 5, "
-            "lock_wait_timeout = 5, max_execution_time = 5000, @branespace_mutation_count = 0",
-            ((native.SESSION_SQL_MODE,),),
-        ))
+        self.assertEqual(
+            calls[-1],
+            (
+                "sql",
+                "SET SESSION sql_mode = %s, time_zone = '+00:00', "
+                "transaction_isolation = 'REPEATABLE-READ', innodb_lock_wait_timeout = 5, "
+                "lock_wait_timeout = 5, max_execution_time = 5000, @branespace_mutation_count = 0",
+                ((native.SESSION_SQL_MODE,),),
+            ),
+        )
 
     def test_failed_open_with_unconfirmed_close_uses_owner_failure_signal(self):
         destination = native.MySQLDestination(
@@ -679,21 +720,44 @@ class MySQLNativeCustodyTests(unittest.TestCase):
         self.observations = observations
         self.native = pymysql.Connection(defer_connect=True)
         self.native.server_status = 3
-        self.record = dict(connection_id=17, custody=str(uuid4()), mutations=0,
-                           isolation_level="REPEATABLE-READ", database_name="core",
-                           principal="runtime@localhost", roles="NONE")
+        self.record = dict(
+            connection_id=17,
+            custody=str(uuid4()),
+            mutations=0,
+            isolation_level="REPEATABLE-READ",
+            database_name="core",
+            principal="runtime@localhost",
+            roles="NONE",
+        )
         self.counters = {name: "0" for name in observations._BOUNDARIES + observations._MUTATIONS}
         self.execute = self.enterContext(patch.object(observations, "execute"))
-        self.rows = self.enterContext(patch.object(observations, "rows", side_effect=lambda *args: [
-            {"Variable_name": key, "Value": value} for key, value in self.counters.items()
-        ]))
-        self.row = self.enterContext(patch.object(observations, "row", side_effect=lambda *args: dict(self.record)))
+        self.rows = self.enterContext(
+            patch.object(
+                observations,
+                "rows",
+                side_effect=lambda *args: [
+                    {"Variable_name": key, "Value": value} for key, value in self.counters.items()
+                ],
+            )
+        )
+        self.row = self.enterContext(
+            patch.object(observations, "row", side_effect=lambda *args: dict(self.record))
+        )
         # The wire-free fixture pins its two exact row providers before use;
         # production pins the native implementations at module import.
-        self.enterContext(patch.object(observations, "_NATIVE_READERS", (
-            observations.begin_custody, observations.observe, observations.execute,
-            observations.row, observations.rows,
-        )))
+        self.enterContext(
+            patch.object(
+                observations,
+                "_NATIVE_READERS",
+                (
+                    observations.begin_custody,
+                    observations.observe,
+                    observations.execute,
+                    observations.row,
+                    observations.rows,
+                ),
+            )
+        )
 
         @contextmanager
         def open_handle(profile, binding):
@@ -886,8 +950,9 @@ class MySQLNativeCustodyTests(unittest.TestCase):
         for value in (False, OSError("custom getter failed")):
             unleased = FakeConnection()
             unleased.server_status = 3
-            unleased.get_autocommit = Mock(side_effect=value if isinstance(value, BaseException) else None,
-                                            return_value=value)
+            unleased.get_autocommit = Mock(
+                side_effect=value if isinstance(value, BaseException) else None, return_value=value
+            )
             other = MySQLUnitOfWork(unleased)
             other._scope = _MySQLScope(other)
             with self.assertRaises((TransactionScopeError, OSError)):
@@ -925,7 +990,9 @@ class MySQLNativeCustodyTests(unittest.TestCase):
                 raise OSError("synthetic lost rollback acknowledgement")
 
         self.native._sock = SimpleNamespace(
-            settimeout=lambda _: None, sendall=fail_if_dead, close=lambda: None,
+            settimeout=lambda _: None,
+            sendall=fail_if_dead,
+            close=lambda: None,
         )
 
         def start(connection, statement, *args):

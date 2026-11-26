@@ -568,7 +568,8 @@ def prepare_replacement(
 
 def _grant_footer(catalog, runtime):
     procedures = {
-        item["name"] for item in catalog["routines"]
+        item["name"]
+        for item in catalog["routines"]
         if item["kind"] == "PROCEDURE" and item["name"] in RUNTIME_ROUTINES
     }
     statements = [

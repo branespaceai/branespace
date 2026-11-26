@@ -96,21 +96,30 @@ class MySQLScopedPermissionGrantStore:
     def get_projection_set(self, *, grants):
         from branespace.data_layer.transactions.admission_rows import read_projected_grant_set
 
-        native = (type(self) is MySQLScopedPermissionGrantStore
+        native = (
+            type(self) is MySQLScopedPermissionGrantStore
             and getattr(self.get, "__self__", None) is self
             and getattr(self.get, "__func__", None) is _PROJECTED_GET
             and ScopedPermissionGrant is _PROJECTED_SELECTOR
             and _record_from_row is _PROJECTED_DECODER
             and type(self._rows) is PermissionRows
-            and self._rows.connection is self._connection and self._rows.transactions is self._transactions
-            and self._rows.keys == SCOPED_KEYS and self._rows.table == "scoped_permission_grants"
-            and all(getattr(reader := getattr(self._rows, name), "__self__", None) is self._rows
-                    and getattr(reader, "__func__", None) is original
-                    for name, original in _PROJECTED_ROW_READERS)
-            and all(PermissionRows.get.__globals__.get(name) is original
-                    for name, original in _PROJECTED_ROW_HELPERS))
-        return read_projected_grant_set(self, grants, dialect="mysql",
-                                       decode=_record_from_row, native_reader=native)
+            and self._rows.connection is self._connection
+            and self._rows.transactions is self._transactions
+            and self._rows.keys == SCOPED_KEYS
+            and self._rows.table == "scoped_permission_grants"
+            and all(
+                getattr(reader := getattr(self._rows, name), "__self__", None) is self._rows
+                and getattr(reader, "__func__", None) is original
+                for name, original in _PROJECTED_ROW_READERS
+            )
+            and all(
+                PermissionRows.get.__globals__.get(name) is original
+                for name, original in _PROJECTED_ROW_HELPERS
+            )
+        )
+        return read_projected_grant_set(
+            self, grants, dialect="mysql", decode=_record_from_row, native_reader=native
+        )
 
     def get_current_set_with_event_revisions(self, *, grants):
         from branespace.data_layer.transactions.admission_rows import read_current_grant_set
@@ -120,9 +129,11 @@ class MySQLScopedPermissionGrantStore:
         try:
             native_reader = (
                 type(self) is MySQLScopedPermissionGrantStore
-                and all(getattr(reader := getattr(self, method), "__self__", None) is self
-                        and getattr(reader, "__func__", None) is original
-                        for method, original in _CURRENT_SET_READERS)
+                and all(
+                    getattr(reader := getattr(self, method), "__self__", None) is self
+                    and getattr(reader, "__func__", None) is original
+                    for method, original in _CURRENT_SET_READERS
+                )
                 and type(self._rows) is PermissionRows
                 and getattr(validate := self._rows.validate, "__self__", None) is self._rows
                 and getattr(validate, "__func__", None) is _SET_ROWS_VALIDATE
@@ -133,7 +144,10 @@ class MySQLScopedPermissionGrantStore:
             )
             with authority_snapshot(self._connection, self._transactions):
                 return read_current_grant_set(
-                    self, grants, dialect="mysql", native_reader=native_reader,
+                    self,
+                    grants,
+                    dialect="mysql",
+                    native_reader=native_reader,
                 )
         except ValueError, TypeError, KeyError, pymysql.Error:
             raise ScopedPermissionGrantReadError(
@@ -344,7 +358,8 @@ def current_grant_query_parts(grant, *, known_head=None):
     ctes = [
         "operation_grant_event AS (SELECT sequence,event_type,source,payload_json FROM events "
         "WHERE event_type IN (%(operation_granted)s,%(operation_revoked)s) AND "
-        + _event_coordinate_match(GRANT_KEY, prefix="operation_grant_") + " AND "
+        + _event_coordinate_match(GRANT_KEY, prefix="operation_grant_")
+        + " AND "
         + " AND ".join(
             "STRCMP(" + _field(name) + ",%(operation_grant_" + name + ")s)=0" for name in GRANT_KEY
         )
@@ -402,9 +417,15 @@ _PROJECTED_GET = MySQLScopedPermissionGrantStore.get
 _PROJECTED_DECODER = _record_from_row
 _PROJECTED_SELECTOR = ScopedPermissionGrant
 _PROJECTED_ROW_READERS = (("get", PermissionRows.get), ("validate", PermissionRows.validate))
-_PROJECTED_ROW_HELPERS = tuple((name, PermissionRows.get.__globals__[name]) for name in ("row", "coordinate_key"))
+_PROJECTED_ROW_HELPERS = tuple(
+    (name, PermissionRows.get.__globals__[name]) for name in ("row", "coordinate_key")
+)
 
-_CURRENT_SET_READERS = tuple((method, getattr(MySQLScopedPermissionGrantStore, method)) for method in (
-    "get_current_with_event_revision", "_read_current_with_event_revision",
-))
+_CURRENT_SET_READERS = tuple(
+    (method, getattr(MySQLScopedPermissionGrantStore, method))
+    for method in (
+        "get_current_with_event_revision",
+        "_read_current_with_event_revision",
+    )
+)
 _SET_ROWS_VALIDATE = PermissionRows.validate

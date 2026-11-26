@@ -168,7 +168,9 @@ class OracleRoutingAttemptStore:
         from branespace.data_layer.agent_custody.inputs.routing_reads import observed_active_route
 
         if _ROUTING_READS.eligible(self):
-            record = observed_active_route(self, session_id, lambda: self._active_for_conversation(session_id))
+            record = observed_active_route(
+                self, session_id, lambda: self._active_for_conversation(session_id)
+            )
         else:
             record = self._active_for_conversation(session_id)
         if record is not None and (
@@ -226,7 +228,9 @@ class OracleRoutingAttemptStore:
         with repository_write(self, scope):
             event = self._append(record)
             self._branes.create_brane(
-                brane_id=record.attempt_id, brane_type=ROUTING_ATTEMPT_BRANE, source_event_id=event.id
+                brane_id=record.attempt_id,
+                brane_type=ROUTING_ATTEMPT_BRANE,
+                source_event_id=event.id,
             )
             native_execute(
                 self._connection,
@@ -345,8 +349,8 @@ class OracleRoutingAttemptStore:
             raise RoutingAttemptConflict("routing_attempt_relation_invalid")
 
 
-
 _ROUTING_READS = RoutingReadAdapter(
-    OracleRoutingAttemptStore, "oracle",
+    OracleRoutingAttemptStore,
+    "oracle",
     write_stores=(OracleEventStore, OracleBraneStore, OracleRelationStore),
 )

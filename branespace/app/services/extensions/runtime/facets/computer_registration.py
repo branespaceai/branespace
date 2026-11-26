@@ -147,5 +147,7 @@ class ComputerRuntimeRegistration:
             contract_digest=contract_digest,
         )
         self._computer_artifact_acquisitions.append(
-            ComputerArtifactAcquisitionDeclaration(provider_id, acquisition_provider_id, confined_posix_folder_reads)
+            ComputerArtifactAcquisitionDeclaration(
+                provider_id, acquisition_provider_id, confined_posix_folder_reads
+            )
         )

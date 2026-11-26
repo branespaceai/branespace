@@ -306,7 +306,8 @@ class SequentialAgentInitialLiveCustodyTests(unittest.TestCase):
         ):
             before = _lifecycle_counts(arranged.base.app_home)
             with patch.object(
-                SQLitePluginSettingsStore, "get",
+                SQLitePluginSettingsStore,
+                "get",
                 side_effect=PluginSettingsReadError("injected read failure"),
             ):
                 result = _present(arranged)

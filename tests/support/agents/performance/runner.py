@@ -26,8 +26,15 @@ def measurement_recipe_sha256():
 
 
 def measure_child(
-    root, *, scenario="fixed_basic", entrypoint="queued", catalog_state="fresh", role_set="tools",
-    prompts=1, approval_delay=0, timer_mode="full",
+    root,
+    *,
+    scenario="fixed_basic",
+    entrypoint="queued",
+    catalog_state="fresh",
+    role_set="tools",
+    prompts=1,
+    approval_delay=0,
+    timer_mode="full",
 ):
     if prompts not in (1, 2) or approval_delay not in (0, 10):
         raise ValueError("Unknown fixed prompt recipe.")
@@ -132,18 +139,44 @@ def measure_child(
             server.paths.clear()
             mcp_calls.clear()
             with ExitStack() as sample_stack:
-                results.append(_measure_turn(
-                    homes, metadata, fixture, server, mcp_calls, mcp_http, sample_stack,
-                    scenario=scenario, entrypoint=entrypoint, role_set=role_set,
-                    catalog_state=catalog_state if ordinal == 0 else "fresh",
-                    prompt_ordinal=ordinal, approval_delay=approval_delay, timer_mode=timer_mode,
-                ))
+                results.append(
+                    _measure_turn(
+                        homes,
+                        metadata,
+                        fixture,
+                        server,
+                        mcp_calls,
+                        mcp_http,
+                        sample_stack,
+                        scenario=scenario,
+                        entrypoint=entrypoint,
+                        role_set=role_set,
+                        catalog_state=catalog_state if ordinal == 0 else "fresh",
+                        prompt_ordinal=ordinal,
+                        approval_delay=approval_delay,
+                        timer_mode=timer_mode,
+                    )
+                )
         return results[0] if prompts == 1 else {**results[0], "second_prompt": results[1]}
 
 
-def _measure_turn(homes, metadata, fixture, server, mcp_calls, mcp_http, stack, *,
-                  scenario, entrypoint, role_set, catalog_state, prompt_ordinal,
-                  approval_delay, timer_mode):
+def _measure_turn(
+    homes,
+    metadata,
+    fixture,
+    server,
+    mcp_calls,
+    mcp_http,
+    stack,
+    *,
+    scenario,
+    entrypoint,
+    role_set,
+    catalog_state,
+    prompt_ordinal,
+    approval_delay,
+    timer_mode,
+):
     from tests.support.agents.performance.hosted import execute as execute_hosted
 
     home = fixture.home
@@ -159,9 +192,9 @@ def _measure_turn(homes, metadata, fixture, server, mcp_calls, mcp_http, stack, 
         before = ledger(home)
     else:
         with closing(connect_readonly_database(database_path(home))) as connection:
-            before = connection.execute(
-                "SELECT COALESCE(MAX(sequence),0) FROM events"
-            ).fetchone()[0]
+            before = connection.execute("SELECT COALESCE(MAX(sequence),0) FROM events").fetchone()[
+                0
+            ]
     network_counter = None
     if metadata.get("engine", "sqlite") == "oracle":
         from .oracle import NetworkRoundTrips
@@ -169,16 +202,24 @@ def _measure_turn(homes, metadata, fixture, server, mcp_calls, mcp_http, stack, 
         network_counter = stack.enter_context(NetworkRoundTrips(metadata["oracle_container"]))
     plans = ReadPlans()
     timer = create_timer(
-        model_port=metadata["model_port"], observe_statement=plans.observe, mcp_http=mcp_http,
-        mode=timer_mode
+        model_port=metadata["model_port"],
+        observe_statement=plans.observe,
+        mcp_http=mcp_http,
+        mode=timer_mode,
     )
     try:
         if network_counter is not None:
             network_counter.begin()
         with timer:
             timer.mark("send_preparation_started")
-            execute_hosted(fixture, metadata, scenario=scenario, timer=timer,
-                           prompt_ordinal=prompt_ordinal, approval_delay=approval_delay)
+            execute_hosted(
+                fixture,
+                metadata,
+                scenario=scenario,
+                timer=timer,
+                prompt_ordinal=prompt_ordinal,
+                approval_delay=approval_delay,
+            )
             # Let already-running owners finish their callbacks, without closing
             # the mounted runtime between the cold and warm prompt. The user-
             # visible final_answer marker precedes this diagnostic quiet point.
@@ -192,7 +233,9 @@ def _measure_turn(homes, metadata, fixture, server, mcp_calls, mcp_http, stack, 
             network_counter.finish()
     mcp_methods = [call[2]["method"] for call in mcp_calls]
     expected_mcp = (
-        ["tools/list"] if catalog_state == "restored" and scenario in ("fixed_tools", "routed_mcp") else []
+        ["tools/list"]
+        if catalog_state == "restored" and scenario in ("fixed_tools", "routed_mcp")
+        else []
     ) + (["tools/call"] if scenario == "routed_mcp" else [])
     if server.paths != expected_paths or mcp_methods != expected_mcp:
         (homes.root / "last-request-sequence.json").write_text(
@@ -205,9 +248,7 @@ def _measure_turn(homes, metadata, fixture, server, mcp_calls, mcp_http, stack, 
                 )
             )
         )
-        raise RuntimeError(
-            "The fixed case did not make its exact provider/MCP request sequence."
-        )
+        raise RuntimeError("The fixed case did not make its exact provider/MCP request sequence.")
     result = timer.snapshot(include_timeline=True)
     if (
         "provider_request_sent" not in result["markers_ms"]
@@ -240,7 +281,9 @@ def _measure_turn(homes, metadata, fixture, server, mcp_calls, mcp_http, stack, 
         entrypoint="asgi_queued_submission" if entrypoint == "queued" else "asgi_submission",
         catalog_state=catalog_state,
         scenario=scenario,
-        role_set=role_set, prompt_ordinal=prompt_ordinal, approval_delay_seconds=approval_delay,
+        role_set=role_set,
+        prompt_ordinal=prompt_ordinal,
+        approval_delay_seconds=approval_delay,
         timer_mode=timer_mode,
         measurement_recipe_sha256=measurement_recipe_sha256(),
         send_preparation="shell_http_no_recent_ui_hint",
@@ -253,8 +296,11 @@ def _measure_turn(homes, metadata, fixture, server, mcp_calls, mcp_http, stack, 
         state="completed",
         query_plans=query_plans,
         native_network=None if network_counter is None else network_counter.report(),
-        native_network_window=(None if network_counter is None else
-                               "before Send preparation through diagnostic callback drain"),
+        native_network_window=(
+            None
+            if network_counter is None
+            else "before Send preparation through diagnostic callback drain"
+        ),
         statement_coverage=(
             "leased repository statements; Oracle cursor admission and cleanup "
             "also observed when the optional driver is installed"
@@ -266,6 +312,7 @@ def _measure_turn(homes, metadata, fixture, server, mcp_calls, mcp_http, stack, 
         ),
     )
 
+
 def measure(
     root,
     *,
@@ -275,7 +322,9 @@ def measure(
     entrypoint="queued",
     catalog_state="fresh",
     role_set="tools",
-    prompts=1, approval_delay=0, timer_mode="full",
+    prompts=1,
+    approval_delay=0,
+    timer_mode="full",
 ):
     from branespace.app.runtime.storage.selection import admitted_provider
 
@@ -302,9 +351,12 @@ def measure(
                     catalog_state,
                     "--role-set",
                     role_set,
-                    "--prompts", str(prompts),
-                    "--approval-delay", str(approval_delay),
-                    "--timer-mode", timer_mode,
+                    "--prompts",
+                    str(prompts),
+                    "--approval-delay",
+                    str(approval_delay),
+                    "--timer-mode",
+                    timer_mode,
                 ],
                 capture_output=True,
                 text=True,
@@ -334,7 +386,9 @@ def await_catalog_expiry(work, catalog_state):
 
     if catalog_state != "restored":
         return
-    expiry = json.loads((work / "case.json").read_text()).get("catalog_fixture_expires_at_epoch_ms", 0)
+    expiry = json.loads((work / "case.json").read_text()).get(
+        "catalog_fixture_expires_at_epoch_ms", 0
+    )
     if type(expiry) is not int or expiry > time_ns() // 1_000_000 + 301_000:
         raise RuntimeError("Catalog fixture age exceeds its five-minute evidence lifetime.")
     while (remaining := (expiry + 1 - time_ns() // 1_000_000) / 1000) > 0:
@@ -360,8 +414,11 @@ def measure_matrix(root, output):
                     samples=3,
                     scenario=scenario,
                     entrypoint="queued",
-                    catalog_state="restored" if scenario in ("fixed_tools", "routed_mcp") else "fresh",
-                    role_set="full", prompts=2,
+                    catalog_state="restored"
+                    if scenario in ("fixed_tools", "routed_mcp")
+                    else "fresh",
+                    role_set="full",
+                    prompts=2,
                 )
                 matrix[key] = samples
                 (output / (key + ".json")).write_text(json.dumps(samples, indent=2) + "\n")
@@ -388,14 +445,24 @@ def measure_oracle_reference(root, output):
     for scenario in SCENARIOS:
         key = "small-" + scenario
         try:
-            samples = measure(root, scale="small", samples=3, scenario=scenario,
-                              entrypoint="queued", role_set="full", prompts=2,
-                              catalog_state="restored" if scenario in {"fixed_tools", "routed_mcp"} else "fresh")
+            samples = measure(
+                root,
+                scale="small",
+                samples=3,
+                scenario=scenario,
+                entrypoint="queued",
+                role_set="full",
+                prompts=2,
+                catalog_state="restored" if scenario in {"fixed_tools", "routed_mcp"} else "fresh",
+            )
             (output / (key + ".json")).write_text(json.dumps(samples, indent=2) + "\n")
             completed.append(key)
         except Exception as error:
             failures.append(f"{key}: {type(error).__name__}: {error}")
-    result = dict(completed=completed, failures=failures,
-                  scope="same-build SQLite references; not acceptance by themselves")
+    result = dict(
+        completed=completed,
+        failures=failures,
+        scope="same-build SQLite references; not acceptance by themselves",
+    )
     (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     return result

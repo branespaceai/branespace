@@ -309,15 +309,21 @@ class RuntimeRegistrationContext(
         if handler_ref is not None:
             self._provider_handlers.append(handler_ref)
 
-    def declare_static_model_context(self, *, provider_id: str, facts: ModelContextFacts, accounting_method: str):
+    def declare_static_model_context(
+        self, *, provider_id: str, facts: ModelContextFacts, accounting_method: str
+    ):
         """Declare accounting metadata shared by every target of this exact provider release."""
         for index, ref in enumerate(self._provider_handlers):
             if ref.provider_id == provider_id and ref.model_request_preparer is not None:
                 if ref.static_model_context is not None:
                     raise CapabilityRegistrationError("Static model context already declared.")
-                self._provider_handlers[index] = replace(ref, static_model_context=(facts, accounting_method))
+                self._provider_handlers[index] = replace(
+                    ref, static_model_context=(facts, accounting_method)
+                )
                 return
-        raise CapabilityRegistrationError("Static model context requires a registered model request preparer.")
+        raise CapabilityRegistrationError(
+            "Static model context requires a registered model request preparer."
+        )
 
     def provide_construction_operator(
         self,

@@ -82,12 +82,17 @@ class CatalogReadMemoTests(unittest.TestCase):
         expected = self.observed()
         provider = self.selected_provider()
         with (
-            self.assertRaises(TransactionScopeError), provider.phase_session() as owner,
+            self.assertRaises(TransactionScopeError),
+            provider.phase_session() as owner,
             owner.admitted_transaction() as (session, _, _),
         ):
             self.assertEqual(session.catalog_operations.get(self.identity), expected)
-            session.events.append(event_type="fixture.graph_observation.changed",
-                                  source="fixture", actor_id=None, payload={})
+            session.events.append(
+                event_type="fixture.graph_observation.changed",
+                source="fixture",
+                actor_id=None,
+                payload={},
+            )
             native = native_sqlite_connection(session._connection)
             statements = []
             native.set_trace_callback(statements.append)
@@ -102,14 +107,21 @@ class CatalogReadMemoTests(unittest.TestCase):
         revision = last_event_sequence(self.home)
         provider = self.selected_provider()
         for _ in range(2):
-            with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            with (
+                provider.phase_session(readonly=True) as owner,
+                owner.admitted_read() as (session, _),
+            ):
                 native = native_sqlite_connection(session._connection)
                 statements = []
                 native.set_trace_callback(statements.append)
                 try:
                     first = session.catalog_operations.historical_observation_at(revision)
                     self.assertEqual(first, expected)
-                    reads = [sql for sql in statements if sql.lstrip().upper().startswith(("SELECT", "WITH"))]
+                    reads = [
+                        sql
+                        for sql in statements
+                        if sql.lstrip().upper().startswith(("SELECT", "WITH"))
+                    ]
                     self.assertEqual(len(reads), 1)
                     statements.clear()
                     second = session.catalog_operations.historical_observation_at(revision)
@@ -117,7 +129,9 @@ class CatalogReadMemoTests(unittest.TestCase):
                     self.assertIsNot(second, first)
                     self.assertEqual(statements, [])
                     plan = tuple(native.execute("EXPLAIN QUERY PLAN " + reads[0]))
-                    self.assertTrue(any("agent_tool_catalog_operation_lineage" in row[3] for row in plan))
+                    self.assertTrue(
+                        any("agent_tool_catalog_operation_lineage" in row[3] for row in plan)
+                    )
                 finally:
                     native.set_trace_callback(None)
 
@@ -130,20 +144,28 @@ class CatalogReadMemoTests(unittest.TestCase):
             statements = []
             native.set_trace_callback(statements.append)
             try:
-                result = session.catalog_operations.saved_observation_with_readiness_and_authorization(
-                    revision, readiness_revision=revision
+                result = (
+                    session.catalog_operations.saved_observation_with_readiness_and_authorization(
+                        revision, readiness_revision=revision
+                    )
                 )
             finally:
                 native.set_trace_callback(None)
             self.assertEqual(result, (expected, revision, expected, None))
-            reads = [sql for sql in statements if sql.lstrip().upper().startswith(("SELECT", "WITH"))]
+            reads = [
+                sql for sql in statements if sql.lstrip().upper().startswith(("SELECT", "WITH"))
+            ]
             self.assertEqual(len(reads), 2)  # Complete graph, then fresh currentness facts.
             plan = tuple(native.execute("EXPLAIN QUERY PLAN " + reads[-1]))
             self.assertTrue(any("agent_tool_catalog_operation_lineage" in row[3] for row in plan))
-            self.assertTrue(any(
-                "SEARCH later USING INDEX events_event_type_idx (event_type=? AND rowid>?)"
-                in row[3] for row in plan
-            ), plan)
+            self.assertTrue(
+                any(
+                    "SEARCH later USING INDEX events_event_type_idx (event_type=? AND rowid>?)"
+                    in row[3]
+                    for row in plan
+                ),
+                plan,
+            )
 
     @classmethod
     def setUpClass(cls):
@@ -553,10 +575,16 @@ class CatalogReadMemoTests(unittest.TestCase):
                     self.assertEqual(store.get_many(chosen), expected[:size])
                 finally:
                     database.set_trace_callback(None)
-                selects = [sql for sql in statements if sql.lstrip().upper().startswith(("SELECT ", "WITH "))]
+                selects = [
+                    sql
+                    for sql in statements
+                    if sql.lstrip().upper().startswith(("SELECT ", "WITH "))
+                ]
                 self.assertEqual(len(selects), 1)
                 plan = tuple(database.execute("EXPLAIN QUERY PLAN " + selects[0]))
-                self.assertTrue(any("agent_tool_catalog_operation_lineage" in row[3] for row in plan))
+                self.assertTrue(
+                    any("agent_tool_catalog_operation_lineage" in row[3] for row in plan)
+                )
                 self.assertFalse(database.in_transaction)
 
     def test_batch_graph_overflow_uses_the_complete_reader(self):
@@ -636,7 +664,8 @@ class CatalogReadMemoTests(unittest.TestCase):
         broken_id = broken.record.payload["operation_id"]
         with self.store() as (database, _, _):
             source_id = database.execute(
-                "SELECT source_event_id FROM branes WHERE id=?", (broken_id,),
+                "SELECT source_event_id FROM branes WHERE id=?",
+                (broken_id,),
             ).fetchone()[0]
             # Corruption fixture: the normal event writer now rejects a repeated
             # reservation before it can enter canonical history.
@@ -644,7 +673,8 @@ class CatalogReadMemoTests(unittest.TestCase):
                 database.execute(
                     "INSERT INTO events(id,event_type,actor_id,source,payload_json,created_at) "
                     "SELECT ?,event_type,actor_id,source,payload_json,created_at FROM events "
-                    "WHERE id=?", (str(uuid.uuid4()), source_id),
+                    "WHERE id=?",
+                    (str(uuid.uuid4()), source_id),
                 )
         later_id, missing = later.record.payload["operation_id"], str(uuid.uuid4())
         with self.store() as (_, _, store):

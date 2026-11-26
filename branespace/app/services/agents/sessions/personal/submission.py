@@ -124,18 +124,33 @@ def submit_turn(
     now = service._clock()
     timestamp = _timestamp_milliseconds(now)
     receipt_now, expires = _idempotency_timestamps(now)
-    presenter_gate = plugin_runtime_callback_gate() if pending_input_admission is not None else nullcontext()
-    with presenter_gate, personal_turn_session(
-        service._execution, profiles=SELECTED_SINGLE_MOVE_PROFILES, atomic=True, reservation_time=receipt_now,
-        private_read=PersonalConversationRead(
-            session_id, queue="submission" if pending_input_admission else None, model_preset_id=preset_id,
-            input_id=(pending_input_admission.record.input_id
-                      if type(pending_input_admission) is PersonalPendingInputAdmission
-                      and pending_input_admission.record.session_id == session_id else None),
-        ),
-    ) as context:
+    presenter_gate = (
+        plugin_runtime_callback_gate() if pending_input_admission is not None else nullcontext()
+    )
+    with (
+        presenter_gate,
+        personal_turn_session(
+            service._execution,
+            profiles=SELECTED_SINGLE_MOVE_PROFILES,
+            atomic=True,
+            reservation_time=receipt_now,
+            private_read=PersonalConversationRead(
+                session_id,
+                queue="submission" if pending_input_admission else None,
+                model_preset_id=preset_id,
+                input_id=(
+                    pending_input_admission.record.input_id
+                    if type(pending_input_admission) is PersonalPendingInputAdmission
+                    and pending_input_admission.record.session_id == session_id
+                    else None
+                ),
+            ),
+        ) as context,
+    ):
         session, transaction_scope = context.session, context.scope
-        conversation = require_session(context, session_id, queued_submission=pending_input_admission is not None)
+        conversation = require_session(
+            context, session_id, queued_submission=pending_input_admission is not None
+        )
         selection = current_selection(
             session, preset_id=preset_id, preset_revision=preset_revision, model_id=model_id
         )
@@ -173,8 +188,12 @@ def submit_turn(
             if type(pending_input_admission) is not PersonalPendingInputAdmission:
                 raise AgentSessionConflict("Pending input admission is invalid.")
             presenter = pending_input_admission.require_submission_presenter(
-                service, context, session_id=session_id, idempotency_key=idempotency_key,
-                origin=origin, attachments=attachments,
+                service,
+                context,
+                session_id=session_id,
+                idempotency_key=idempotency_key,
+                origin=origin,
+                attachments=attachments,
                 attachment_egress_confirmed=attachment_egress_confirmed,
             )
         scope = CommandIdempotencyScope(
@@ -218,8 +237,13 @@ def submit_turn(
             # after the reservation write, before interpreting even a duplicate.
             # A rejected handoff rolls the reservation back with the whole command.
             queue_store, queue_record = pending_input_admission.require_submission_claim(
-                context, presenter, preset_id=preset_id, preset_revision=preset_revision,
-                model_id=model_id, text_blocks=text_blocks, authority_scope=authority_scope,
+                context,
+                presenter,
+                preset_id=preset_id,
+                preset_revision=preset_revision,
+                model_id=model_id,
+                text_blocks=text_blocks,
+                authority_scope=authority_scope,
             )
         duplicate_id = _duplicate_invocation_id(reservation)
         if duplicate_id is not None:
@@ -263,7 +287,9 @@ def submit_turn(
                 scheduled, route=route, scope=transaction_scope
             )
         elif route is not None:
-            queue_store, queue_record = require_routing_admission(context, route, parent_key=routing_parent_key)
+            queue_store, queue_record = require_routing_admission(
+                context, route, parent_key=routing_parent_key
+            )
         # All profiles participate in the busy fence, independently of whether
         # this personal composition could ever execute the conflicting profile.
         if session.turns.active_for_conversation(session_id) is not None:
@@ -271,8 +297,14 @@ def submit_turn(
         require_attachments(service, context, attachments)
         stored_input = PreparedMessageContent(raw_input)
         claim = (queue_store, queue_record) if queue_store is not None else None
-        receipt_command = TurnSubmissionReceipt(session.idempotency, reservation.record, scope,
-                                              idempotency_key, selection.agent_provider_id, receipt_now)
+        receipt_command = TurnSubmissionReceipt(
+            session.idempotency,
+            reservation.record,
+            scope,
+            idempotency_key,
+            selection.agent_provider_id,
+            receipt_now,
+        )
         accepted = record_queued_turn(
             content_store=session.structured_content,
             registry=context.registry,
@@ -289,7 +321,8 @@ def submit_turn(
             timestamp=timestamp,
             normalized_attachments=attachments,
             attachment_egress_confirmed=attachment_egress_confirmed,
-            queued_claim=claim, submission_receipt=receipt_command,
+            queued_claim=claim,
+            submission_receipt=receipt_command,
         )
         record, linked = (accepted, None) if claim is None else accepted
         receipt_command.complete(record)
@@ -298,8 +331,10 @@ def submit_turn(
             route = session.routing_attempts.advance(
                 route, state="submitted", turn_id=record.turn_id, scope=transaction_scope
             )
-        view = (new_text_turn_view(record, raw_input)
-                if not record.attachments and record.submitted_content_object_id == content_id.value
-                else turn_view(service, context, record))
+        view = (
+            new_text_turn_view(record, raw_input)
+            if not record.attachments and record.submitted_content_object_id == content_id.value
+            else turn_view(service, context, record)
+        )
         result = AgentSessionTurnSubmissionResult(turn=view, duplicate=False)
     return accepted_submission(result, queue_record, linked, route=route), None

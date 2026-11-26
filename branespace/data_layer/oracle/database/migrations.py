@@ -226,7 +226,9 @@ def _materialize_core_segments(connection, *, require_custody):
 
     require_custody()
     if connection.transaction_in_progress:
-        raise CoreStorageUnavailable("Oracle segment allocation requires an idle maintenance owner.")
+        raise CoreStorageUnavailable(
+            "Oracle segment allocation requires an idle maintenance owner."
+        )
     # Capture the owned names before the first implicit DDL commit. A later
     # maintenance visit skips every allocation Oracle has already acknowledged.
     names = tuple(sorted(_SUBSTRATE_TABLES))

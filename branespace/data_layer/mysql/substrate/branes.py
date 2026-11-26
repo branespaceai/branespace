@@ -55,8 +55,9 @@ class MySQLBraneStore:
 
         if getattr(self.get_brane, "__func__", None) is not _SCALAR_BRANE_READ:
             return tuple(self.get_brane(identity) for identity in brane_ids)
-        return read_exact_branes(self._connection, brane_ids, dialect="mysql",
-                                decode=lambda row: Brane(**row))
+        return read_exact_branes(
+            self._connection, brane_ids, dialect="mysql", decode=lambda row: Brane(**row)
+        )
 
     def get_brane(self, brane_id: str) -> Brane | None:
         record = row(

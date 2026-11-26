@@ -150,7 +150,10 @@ class SQLServerRestoreFixture(unittest.TestCase):
         # published restore is still closed until normal maintenance settles it.
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
-        with self.assertRaises(TransactionScopeError), self.provider(current).session(readonly=True):
+        with (
+            self.assertRaises(TransactionScopeError),
+            self.provider(current).session(readonly=True),
+        ):
             self.fail("A recovery namespace admitted an ordinary runtime reader.")
         with self.bound_namespace(current).maintenance(repair=True):
             pass

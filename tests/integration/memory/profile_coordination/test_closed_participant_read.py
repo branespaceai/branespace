@@ -63,10 +63,14 @@ class ClosedParticipantReadTests(SQLiteVectorFixture, TestCase):
         from branespace.app.services.memory.operation_databases.database_facets import (
             _prepare_memory_operation_database_facet,
         )
+
         return _prepare_memory_operation_database_facet(
-            home=self.home, plugin_source_roots=self.mounted.runtime_inspection.source_roots,
-            mounted_runtime=self.mounted, participant=prepared.participant,
-            participant_type=type(prepared.participant), input_owner=owner,
+            home=self.home,
+            plugin_source_roots=self.mounted.runtime_inspection.source_roots,
+            mounted_runtime=self.mounted,
+            participant=prepared.participant,
+            participant_type=type(prepared.participant),
+            input_owner=owner,
         )
 
     def test_facet_inspection_consumes_exact_activation_once_then_closes_observation(self):
@@ -74,24 +78,29 @@ class ClosedParticipantReadTests(SQLiteVectorFixture, TestCase):
         from branespace.app.services.memory.operation_databases.database_facets import (
             _revalidate_database_facet_participant,
         )
+
         self.initialize_plugin()
         prepared, owner = self.prepare_owner()
         self.assertIsNone(self.inspect(prepared, owner))
         observed = []
         consume = participant_facts._MemoryParticipantObservation.database_configuration
+
         def capture(observation, **kwargs):
             observed.append(observation)
             return consume(observation, **kwargs)
+
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
         with (
-            patch.object(owner, 'acquire', side_effect=AssertionError('Unexpected generic read')),
-            patch.object(participant_facts._MemoryParticipantObservation,
-                         'database_configuration', capture),
-            meter.enabled(), meter.measure('facet'),
+            patch.object(owner, "acquire", side_effect=AssertionError("Unexpected generic read")),
+            patch.object(
+                participant_facts._MemoryParticipantObservation, "database_configuration", capture
+            ),
+            meter.enabled(),
+            meter.measure("facet"),
         ):
             facet = self.prepare_facet(prepared, owner)
             self.assertEqual(_revalidate_database_facet_participant(facet), prepared.participant)
-        self.assertEqual(meter.report()['windows']['facet']['product']['execute'], 2)
+        self.assertEqual(meter.report()["windows"]["facet"]["product"]["execute"], 2)
         self.assertEqual(len(observed), 2)
         for observation in observed:
             self.assertIsNone(observation._facts)
@@ -100,18 +109,21 @@ class ClosedParticipantReadTests(SQLiteVectorFixture, TestCase):
 
     def test_facet_initial_frontier_uses_original_read_without_adopting_partial_facts(self):
         from branespace.app.services.memory.operation_coordination.plans import participant_facts
+
         self.initialize_plugin()
         prepared, owner = self.prepare_owner()
         select = participant_facts._participant_request
         calls = 0
+
         def absent(owner, publications):
             nonlocal calls
             calls += 1
             request, authority = select(owner, publications)
             return None if calls == 1 else (request, authority)
+
         with (
-            patch.object(participant_facts, '_participant_request', absent),
-            patch.object(owner, 'acquire', wraps=owner.acquire) as ordinary,
+            patch.object(participant_facts, "_participant_request", absent),
+            patch.object(owner, "acquire", wraps=owner.acquire) as ordinary,
         ):
             self.prepare_facet(prepared, owner)
         self.assertEqual(ordinary.call_count, 1)
@@ -121,16 +133,19 @@ class ClosedParticipantReadTests(SQLiteVectorFixture, TestCase):
         from branespace.app.services.memory.operation_databases.database_facets import (
             _MemoryOperationDatabaseFacetUnavailable,
         )
+
         self.initialize_plugin()
         prepared, owner = self.prepare_owner()
         provider_type = type(owner._storage.storage_provider)
         acquire = provider_type.memory_participant_facts
         before = owner.publication._state.cursor
+
         def malformed(provider, request):
             return replace(acquire(provider, request), activation_facts=())
+
         with (
-            patch.object(provider_type, 'memory_participant_facts', malformed),
-            patch.object(owner, 'acquire', side_effect=AssertionError('Malformed fallback')),
+            patch.object(provider_type, "memory_participant_facts", malformed),
+            patch.object(owner, "acquire", side_effect=AssertionError("Malformed fallback")),
             self.assertRaises(_MemoryOperationDatabaseFacetUnavailable),
         ):
             self.prepare_facet(prepared, owner)
@@ -139,41 +154,59 @@ class ClosedParticipantReadTests(SQLiteVectorFixture, TestCase):
 
     def test_recall_facet_uses_selected_activation_without_a_settings_dependency(self):
         from branespace.app.services.memory.operation_coordination.plans import participant_facts
+
         self.initialize_plugin()
-        observed = self.materialize('observe')
-        self.grant(observed, 'observe')
-        result, _ = self.invoke(observed, 'observe')
-        self.assertEqual(result.invocation_state, 'succeeded')
-        prepared, owner = self.prepare_owner('recall')
-        self.assertIsNone(owner.participant.selection.dependency.desired_embedding_settings_revision)
+        observed = self.materialize("observe")
+        self.grant(observed, "observe")
+        result, _ = self.invoke(observed, "observe")
+        self.assertEqual(result.invocation_state, "succeeded")
+        prepared, owner = self.prepare_owner("recall")
+        self.assertIsNone(
+            owner.participant.selection.dependency.desired_embedding_settings_revision
+        )
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
         with (
-            patch.object(owner, 'acquire', side_effect=AssertionError('Generic Recall read')),
-            patch.object(participant_facts, '_resolve_activated_plugin_settings_schema_from_facts',
-                         side_effect=AssertionError('Recall acquired a settings requirement')),
-            meter.enabled(), meter.measure('facet'),
+            patch.object(owner, "acquire", side_effect=AssertionError("Generic Recall read")),
+            patch.object(
+                participant_facts,
+                "_resolve_activated_plugin_settings_schema_from_facts",
+                side_effect=AssertionError("Recall acquired a settings requirement"),
+            ),
+            meter.enabled(),
+            meter.measure("facet"),
         ):
             self.prepare_facet(prepared, owner)
             provider_type = type(owner._storage.storage_provider)
             acquire = provider_type.memory_participant_facts
+
             def absent_settings(provider, request):
                 facts = acquire(provider, request)
-                return replace(facts, authority=replace(facts.authority,
-                    settings=((request.authority.settings_plugin_ids[0], None),)))
-            with patch.object(provider_type, 'memory_participant_facts', absent_settings):
+                return replace(
+                    facts,
+                    authority=replace(
+                        facts.authority,
+                        settings=((request.authority.settings_plugin_ids[0], None),),
+                    ),
+                )
+
+            with patch.object(provider_type, "memory_participant_facts", absent_settings):
                 self.prepare_facet(prepared, owner)
-        self.assertEqual(meter.report()['windows']['facet']['product']['execute'], 2)
+        self.assertEqual(meter.report()["windows"]["facet"]["product"]["execute"], 2)
 
     def test_facet_changed_frontier_uses_full_fallback_then_current_activation(self):
         self.initialize_plugin()
-        observed = self.materialize('observe')
-        self.grant(observed, 'observe')
-        result, _ = self.invoke(observed, 'observe')
-        self.assertEqual(result.invocation_state, 'succeeded')
-        prepared, owner = self.prepare_owner('recall')
-        disable_plugin(storage_provider=self.provider, home=self.home,
-            plugin_id=source.MODEL_PROVIDER_PLUGIN_ID, command_origin=LOCAL_CLI_COMMAND_ORIGIN)
-        with patch.object(owner, 'acquire', wraps=owner.acquire) as ordinary:
+        observed = self.materialize("observe")
+        self.grant(observed, "observe")
+        result, _ = self.invoke(observed, "observe")
+        self.assertEqual(result.invocation_state, "succeeded")
+        prepared, owner = self.prepare_owner("recall")
+        disable_plugin(
+            storage_provider=self.provider,
+            home=self.home,
+            plugin_id=source.MODEL_PROVIDER_PLUGIN_ID,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
+        with patch.object(owner, "acquire", wraps=owner.acquire) as ordinary:
             self.prepare_facet(prepared, owner)
             self.assertEqual(ordinary.call_count, 1)
             self.prepare_facet(prepared, owner)
@@ -183,24 +216,34 @@ class ClosedParticipantReadTests(SQLiteVectorFixture, TestCase):
         from branespace.app.services.memory.operation_databases.database_facets import (
             _MemoryOperationDatabaseFacetUnavailable,
         )
+
         self.initialize_plugin()
         prepared, owner = self.prepare_owner()
         provider_type = type(owner._storage.storage_provider)
         acquire = provider_type.memory_participant_facts
         before = owner.publication._state.cursor
+
         def contradictory(provider, request):
             facts = acquire(provider, request)
             item = facts.activation_facts[0]
-            return replace(facts, activation_facts=(replace(item,
-                lifecycle=replace(item.lifecycle, plugin_id='unrequested.plugin')),))
+            return replace(
+                facts,
+                activation_facts=(
+                    replace(
+                        item, lifecycle=replace(item.lifecycle, plugin_id="unrequested.plugin")
+                    ),
+                ),
+            )
+
         with (
-            patch.object(provider_type, 'memory_participant_facts', contradictory),
-            patch.object(owner, 'acquire', side_effect=AssertionError('Contradiction fallback')),
+            patch.object(provider_type, "memory_participant_facts", contradictory),
+            patch.object(owner, "acquire", side_effect=AssertionError("Contradiction fallback")),
             self.assertRaises(_MemoryOperationDatabaseFacetUnavailable),
         ):
             self.prepare_facet(prepared, owner)
         self.assertEqual(owner.publication._state.cursor, before)
         original_phase = provider_type._resource_read_phase
+
         @contextmanager
         def unconfirmed(provider, **kwargs):
             with original_phase(provider, **kwargs) as native:
@@ -208,8 +251,9 @@ class ClosedParticipantReadTests(SQLiteVectorFixture, TestCase):
                 yield native
             self.assertIs(session._fact_cleanup_receipt.confirmed, True)
             session._fact_cleanup_receipt.confirmed = False
+
         with (
-            patch.object(provider_type, '_resource_read_phase', unconfirmed),
+            patch.object(provider_type, "_resource_read_phase", unconfirmed),
             self.assertRaises(_MemoryOperationDatabaseFacetUnavailable),
         ):
             self.prepare_facet(prepared, owner)
@@ -218,23 +262,40 @@ class ClosedParticipantReadTests(SQLiteVectorFixture, TestCase):
 
     def test_observe_prehandler_keeps_postcallback_authority_without_duplicate_grant_read(self):
         from branespace.app.services.memory.operation_invocations import observe_outcomes
+
         self.initialize_plugin()
         prepared, owner = self.prepare_owner()
-        kwargs = dict(app_home=self.home,
+        kwargs = dict(
+            app_home=self.home,
             plugin_source_roots=self.mounted.runtime_inspection.source_roots,
-            mounted_runtime=self.mounted, participant=prepared.participant,
-            operation_participant=prepared.participant, input_owner=owner)
+            mounted_runtime=self.mounted,
+            participant=prepared.participant,
+            operation_participant=prepared.participant,
+            input_owner=owner,
+        )
+
         def revoke():
-            revoke_memory_observe_authority(storage_provider=self.provider, home=self.home,
-                caller_plugin_id=source.CALLER_PLUGIN_ID, selection=prepared.participant.selection,
+            revoke_memory_observe_authority(
+                storage_provider=self.provider,
+                home=self.home,
+                caller_plugin_id=source.CALLER_PLUGIN_ID,
+                selection=prepared.participant.selection,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=self.mounted.runtime_inspection.source_roots)
-        with patch.object(observe_outcomes, '_inspect_current_memory_observe_authority',
-                          side_effect=AssertionError('Duplicate grant read')):
-            self.assertIsNone(observe_outcomes._pre_handler_gate(**kwargs,
-                revalidate_outer_flow=lambda: None))
-            self.assertEqual(observe_outcomes._pre_handler_gate(**kwargs,
-                revalidate_outer_flow=revoke), 'authority_denied')
+                plugin_source_roots=self.mounted.runtime_inspection.source_roots,
+            )
+
+        with patch.object(
+            observe_outcomes,
+            "_inspect_current_memory_observe_authority",
+            side_effect=AssertionError("Duplicate grant read"),
+        ):
+            self.assertIsNone(
+                observe_outcomes._pre_handler_gate(**kwargs, revalidate_outer_flow=lambda: None)
+            )
+            self.assertEqual(
+                observe_outcomes._pre_handler_gate(**kwargs, revalidate_outer_flow=revoke),
+                "authority_denied",
+            )
 
     def test_closed_inspection_reads_once_and_rechecks_revocation_and_regrant(self):
         self.initialize_plugin()
@@ -465,8 +526,12 @@ class ClosedParticipantReadTests(SQLiteVectorFixture, TestCase):
         _, owner = self.prepare_owner("recall")
         metadata = owner.embedding._route._metadata_observation
         before = (owner.publication._state.cursor, metadata.cursor)
-        disable_plugin(storage_provider=self.provider, home=self.home,
-            plugin_id=source.MODEL_PROVIDER_PLUGIN_ID, command_origin=LOCAL_CLI_COMMAND_ORIGIN)
+        disable_plugin(
+            storage_provider=self.provider,
+            home=self.home,
+            plugin_id=source.MODEL_PROVIDER_PLUGIN_ID,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
         read = participant_read.permission_read_session
 
         @contextmanager
@@ -475,7 +540,10 @@ class ClosedParticipantReadTests(SQLiteVectorFixture, TestCase):
                 yield session
             raise RuntimeError("Read cleanup acknowledgement lost")
 
-        with (patch.object(participant_read, "permission_read_session", failed_cleanup),
-              self.assertRaises(RuntimeError), owner.acquire() as (_, state)):
+        with (
+            patch.object(participant_read, "permission_read_session", failed_cleanup),
+            self.assertRaises(RuntimeError),
+            owner.acquire() as (_, state),
+        ):
             self.assertIsNone(state)
         self.assertEqual((owner.publication._state.cursor, metadata.cursor), before)

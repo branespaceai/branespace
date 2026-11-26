@@ -659,10 +659,13 @@ class DomainRecordAuthorityCeremony:
             publication = None
             if type(self._mounted_runtime) is MountedPluginRuntime:
                 publication = self._mounted_runtime.loading_result_for_host(
-                    app_home=self._app_home, source_roots=self._plugin_source_roots,
+                    app_home=self._app_home,
+                    source_roots=self._plugin_source_roots,
                 )._publication_metadata
-                if (publication is not None
-                        and publication.storage_provider is not self._storage().provider):
+                if (
+                    publication is not None
+                    and publication.storage_provider is not self._storage().provider
+                ):
                     raise DomainRecordCatalogUnavailable("Record storage owner changed.")
             catalog = list_activated_domain_record_types(
                 app_home=self._app_home,
@@ -769,8 +772,10 @@ class DomainRecordAuthorityCeremony:
 
             selected = (
                 {"storage_session": storage_session, "_record_storage": self._storage()}
-                if (storage_session is not None
-                    and self._route_inspector is inspect_external_domain_record_route)
+                if (
+                    storage_session is not None
+                    and self._route_inspector is inspect_external_domain_record_route
+                )
                 else {}
             )
             return self._route_inspector(

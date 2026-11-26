@@ -52,9 +52,15 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
             # A failed rotation must stop: the next requires its accepted state.
             for _ in range(3):
                 client.read_secret.reset_mock()
-                with self.network((dict(
-                    access_token="disposable-selected-refreshed", token_type="Bearer", expires_in=110,
-                ),)):
+                with self.network(
+                    (
+                        dict(
+                            access_token="disposable-selected-refreshed",
+                            token_type="Bearer",
+                            expires_in=110,
+                        ),
+                    )
+                ):
                     current = self.refresh(previous, vault)
                 self.assertEqual(current.lifecycle.state, "ready")
                 self.assertEqual(current.binding, previous.binding)
@@ -101,9 +107,15 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
 
         with self.client_vault(), self.initial() as (previous, vault):
             for _ in range(4):
-                with self.network((dict(
-                    access_token="disposable-old-custody", token_type="Bearer", expires_in=110,
-                ),)):
+                with self.network(
+                    (
+                        dict(
+                            access_token="disposable-old-custody",
+                            token_type="Bearer",
+                            expires_in=110,
+                        ),
+                    )
+                ):
                     previous = self.refresh(previous, vault)
             complete = self.inspect()
             inventory = {item.record["subject_id"] for item in complete.custody}
@@ -116,7 +128,8 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
                 patch.object(credentials, "default_secret_vault_registry", return_value=vault),
             ):
                 current = disconnect.disconnect_oauth_authorization(
-                    home=self.home, connection_id=self.connection.connection_id,
+                    home=self.home,
+                    connection_id=self.connection.connection_id,
                     storage_provider=self.reopen(),
                 )
             self.assertEqual(current.lifecycle.state, "disconnected")
@@ -127,14 +140,18 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
 
     def test_revoked_maintenance_grant_during_client_read_prevents_dispatch(self):
         with self.client_vault() as client, self.initial() as (previous, vault):
-            authority = maintenance_scope(binding=previous.binding, approval=self.binding_approval(previous))
+            authority = maintenance_scope(
+                binding=previous.binding, approval=self.binding_approval(previous)
+            )
             client.read_secret.reset_mock()
 
             def revoke(ref):
                 self.assertEqual(ref, SecretRef.parse(self.client_secret_ref))
                 with self.reopen().session() as session:
                     ScopedPermissionGrantService(
-                        grants=session.scoped_permissions, events=session.events, transactions=session,
+                        grants=session.scoped_permissions,
+                        events=session.events,
+                        transactions=session,
                     ).revoke(**refresh_grant_key(authority), actor_id="local.node.operator")
                 return SecretValue("disposable-selected-client-secret")
 
@@ -159,7 +176,9 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
         )
 
         with self.client_vault(), self.initial() as (previous, vault):
-            authority = maintenance_scope(binding=previous.binding, approval=self.binding_approval(previous))
+            authority = maintenance_scope(
+                binding=previous.binding, approval=self.binding_approval(previous)
+            )
             adopted, original = [], refresh_receipts._adopt
 
             def revoke_after_adoption(attempt, command, result):
@@ -168,11 +187,15 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
                     adopted.append(attempt._effect)
                     with self.reopen().session() as session:
                         ScopedPermissionGrantService(
-                            grants=session.scoped_permissions, events=session.events, transactions=session,
+                            grants=session.scoped_permissions,
+                            events=session.events,
+                            transactions=session,
                         ).revoke(**refresh_grant_key(authority), actor_id="local.node.operator")
 
             with (
-                patch.object(refresh._RefreshAttempt, "_transition", refresh_receipts.execute_transition),
+                patch.object(
+                    refresh._RefreshAttempt, "_transition", refresh_receipts.execute_transition
+                ),
                 patch.object(refresh_receipts, "_adopt", revoke_after_adoption),
                 self.network(()),
             ):
@@ -209,16 +232,27 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
                 return result
 
             with (
-                patch.object(refresh._RefreshAttempt, "_transition", refresh_receipts.execute_transition),
+                patch.object(
+                    refresh._RefreshAttempt, "_transition", refresh_receipts.execute_transition
+                ),
                 patch.object(LogicalRefreshSession, "read_oauth_refresh_current", read_receipt),
-                self.network((dict(access_token="disposable-fixed-receipt-success",
-                                   token_type="Bearer", expires_in=110),)),
+                self.network(
+                    (
+                        dict(
+                            access_token="disposable-fixed-receipt-success",
+                            token_type="Bearer",
+                            expires_in=110,
+                        ),
+                    )
+                ),
             ):
                 current = self.refresh(previous, vault)
             self.assertEqual(len(acknowledged), 5)
             self.assertEqual(len({event.id for event in acknowledged}), 5)
-            self.assertEqual([event.sequence for event in acknowledged],
-                             sorted(event.sequence for event in acknowledged))
+            self.assertEqual(
+                [event.sequence for event in acknowledged],
+                sorted(event.sequence for event in acknowledged),
+            )
             self.assertEqual(current.binding, previous.binding)
             self.assertEqual(current.pointer_revision, previous.pointer_revision + 1)
             self.assertEqual(self.latest_operation(current).state.outcome, "succeeded")
@@ -247,10 +281,14 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
             audited = self.inspect()
             with self.reopen().session(readonly=True) as session, session.read_snapshot():
                 before = session.events.list_events()
-            with (patch.object(refresh._RefreshAttempt, "_transition", refresh_receipts.execute_transition),
-                  patch.object(fixed_writes, "_insert_rows", fail_after_branes),
-                  self.network(()),
-                  self.assertRaises(InterruptedCommand)):
+            with (
+                patch.object(
+                    refresh._RefreshAttempt, "_transition", refresh_receipts.execute_transition
+                ),
+                patch.object(fixed_writes, "_insert_rows", fail_after_branes),
+                self.network(()),
+                self.assertRaises(InterruptedCommand),
+            ):
                 self.refresh(previous, vault)
             self.assertEqual(interrupted, [True])
             with self.reopen().session(readonly=True) as session, session.read_snapshot():
@@ -294,7 +332,7 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
                 self.network(()),
             ):
                 current = self.refresh(previous, vault)
-            result, = results
+            (result,) = results
             self.assertIsNone(result.reservation)
             self.assertIsNone(result.receipt)
             self.assertEqual(result.value, result.before)
@@ -316,16 +354,23 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
             def acquired(reader, session, **values):
                 result = original(reader, session, **values)
                 if session.transactions._scope is not None and not changed:
-                    changed.append(session.events.append(
-                        event_type="fixture.refresh.receipt_unowned_probe.v1",
-                        source="fixture", actor_id=None, payload={},
-                    ))
+                    changed.append(
+                        session.events.append(
+                            event_type="fixture.refresh.receipt_unowned_probe.v1",
+                            source="fixture",
+                            actor_id=None,
+                            payload={},
+                        )
+                    )
                 return result
 
             with (
-                patch.object(refresh._RefreshAttempt, "_transition", refresh_receipts.execute_transition),
+                patch.object(
+                    refresh._RefreshAttempt, "_transition", refresh_receipts.execute_transition
+                ),
                 patch.object(RefreshPhaseReader, "acquire", acquired),
-                self.network(()), self.assertRaises(refresh.OAuthRefreshUnavailable),
+                self.network(()),
+                self.assertRaises(refresh.OAuthRefreshUnavailable),
             ):
                 self.refresh(previous, vault)
             self.assertEqual(len(changed), 1)
@@ -344,7 +389,9 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
         )
 
         with self.client_vault(), self.initial() as (previous, vault):
-            authority = maintenance_scope(binding=previous.binding, approval=self.binding_approval(previous))
+            authority = maintenance_scope(
+                binding=previous.binding, approval=self.binding_approval(previous)
+            )
             published, original = [], refresh_receipts._adopt
 
             def deny_after_publication(attempt, command, result):
@@ -353,15 +400,26 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
                     published.append(result.value)
                     with self.reopen().session() as session:
                         ScopedPermissionGrantService(
-                            grants=session.scoped_permissions, events=session.events, transactions=session,
+                            grants=session.scoped_permissions,
+                            events=session.events,
+                            transactions=session,
                         ).revoke(**refresh_grant_key(authority), actor_id="local.node.operator")
                     raise refresh.OAuthRefreshUnavailable
 
             with (
-                patch.object(refresh._RefreshAttempt, "_transition", refresh_receipts.execute_transition),
+                patch.object(
+                    refresh._RefreshAttempt, "_transition", refresh_receipts.execute_transition
+                ),
                 patch.object(refresh_receipts, "_adopt", deny_after_publication),
-                self.network((dict(access_token="disposable-receipt-publication",
-                                   token_type="Bearer", expires_in=110),)),
+                self.network(
+                    (
+                        dict(
+                            access_token="disposable-receipt-publication",
+                            token_type="Bearer",
+                            expires_in=110,
+                        ),
+                    )
+                ),
                 self.assertRaises(refresh.OAuthRefreshUnavailable),
             ):
                 self.refresh(previous, vault)
@@ -396,7 +454,9 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
                 return original(owner, request)
 
             with (
-                patch.object(refresh._RefreshAttempt, "_transition", refresh_receipts.execute_transition),
+                patch.object(
+                    refresh._RefreshAttempt, "_transition", refresh_receipts.execute_transition
+                ),
                 patch.object(LogicalRefreshSession, "read_oauth_refresh_current", lose_receipt),
                 self.network(()),
                 self.assertRaises(refresh.OAuthRefreshOutcomeUnknown),
@@ -405,16 +465,23 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
             current = self.inspect()
             self.assertEqual(len(attempts), 1)
             self.assertEqual(current.lifecycle.state, "refreshing")
-            effect, = (e for e in current.effects
-                       if e.record.payload["operation_id"] == attempts[0].payload["operation_id"])
+            (effect,) = (
+                e
+                for e in current.effects
+                if e.record.payload["operation_id"] == attempts[0].payload["operation_id"]
+            )
             self.assertEqual(effect.state.stage, "reserved")
             self.assertEqual(current.pointer, previous.pointer)
             self.assertEqual(self.sockets, [])
             with self.reopen().session(readonly=True) as session, session.read_snapshot():
                 actual = session.authorization_ceremony_store(
                     require_parents_current=lambda *args: self.fail("Readback attempted authority"),
-                    require_presenter_decision=lambda *args: self.fail("Readback attempted authority"),
-                    require_coordinator_start=lambda *args: self.fail("Readback attempted authority"),
+                    require_presenter_decision=lambda *args: self.fail(
+                        "Readback attempted authority"
+                    ),
+                    require_coordinator_start=lambda *args: self.fail(
+                        "Readback attempted authority"
+                    ),
                 ).get_current_operation(attempts[0].payload["operation_id"])
             self.assertIsNotNone(actual)
             self.assertEqual(actual.pointer, previous.pointer)
@@ -425,14 +492,18 @@ class SQLiteConfidentialRefreshTests(ConfidentialRefreshContract, unittest.TestC
     reopen = selected.storage.SQLiteConversationStorageTests.reopen
 
 
-@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required")
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
 class PostgreSQLConfidentialRefreshTests(ConfidentialRefreshContract, unittest.TestCase):
     setUp = selection_fixture.SelectionFixture.postgres_setup
     reopen = selected.storage.PostgreSQLConversationStorageTests.reopen
 
 
 @unittest.skipUnless(os.environ.get("BRANESPACE_TEST_ORACLE_FIXTURE"), "disposable Oracle required")
-class OracleConfidentialRefreshTests(ConfidentialRefreshContract, oracle._OracleAuthorizationFixture):
+class OracleConfidentialRefreshTests(
+    ConfidentialRefreshContract, oracle._OracleAuthorizationFixture
+):
     pass
 
 
@@ -441,6 +512,10 @@ class MySQLConfidentialRefreshTests(ConfidentialRefreshContract, mysql._MySQLAut
     pass
 
 
-@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_SQLSERVER_FIXTURE"), "disposable SQL Server required")
-class SQLServerConfidentialRefreshTests(ConfidentialRefreshContract, sqlserver._SQLServerAuthorizationFixture):
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_SQLSERVER_FIXTURE"), "disposable SQL Server required"
+)
+class SQLServerConfidentialRefreshTests(
+    ConfidentialRefreshContract, sqlserver._SQLServerAuthorizationFixture
+):
     pass

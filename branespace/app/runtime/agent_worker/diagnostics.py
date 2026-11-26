@@ -47,7 +47,9 @@ def capture_host_exception_families(error):
         if not isinstance(current, BaseException) or id(current) in seen:
             break
         seen.add(id(current))
-        families.append(next(kind.__name__ for kind in _EXCEPTION_TYPES if isinstance(current, kind)))
+        families.append(
+            next(kind.__name__ for kind in _EXCEPTION_TYPES if isinstance(current, kind))
+        )
         current = current.__cause__ or current.__context__
     return ",".join(families) or "unavailable"
 
@@ -111,8 +113,12 @@ def report_host_failure(*, run_id, error, worker_operation=None):
             database_errors,
             operation,
             extra=failure_diagnostic_extra(
-                "worker_host", run_id=run_id, host_sites=sites, database_errors=database_errors,
-                worker_operation=operation, exception_families=capture_host_exception_families(error),
+                "worker_host",
+                run_id=run_id,
+                host_sites=sites,
+                database_errors=database_errors,
+                worker_operation=operation,
+                exception_families=capture_host_exception_families(error),
             ),
         )
 
@@ -190,7 +196,9 @@ def report_worker_failure(*, identity, affinity, reason, diagnostics):
             ",".join(exceptions),
             ",".join(locations) or "unavailable",
             extra=failure_diagnostic_extra(
-                "worker", run_id=affinity.run_id, reason=reason,
+                "worker",
+                run_id=affinity.run_id,
+                reason=reason,
                 exception_families=",".join(exceptions),
                 worker_sites=",".join(locations) or "unavailable",
             ),

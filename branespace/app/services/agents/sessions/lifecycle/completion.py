@@ -181,9 +181,14 @@ def complete_sequential_turn(
             transactions, scope = context.session.transactions, context.scope
             checkpoint = transactions.phase_checkpoint(scope)
             run_rows = _require_proven_sequential_completion(
-                app_home=app_home, response=response, invocation_id=invocation_id,
-                execution_profile=claimed.execution_profile, bound_turn_id=claimed.turn_id,
-                storage=context.session, expected_history=context.history, scope=context.scope,
+                app_home=app_home,
+                response=response,
+                invocation_id=invocation_id,
+                execution_profile=claimed.execution_profile,
+                bound_turn_id=claimed.turn_id,
+                storage=context.session,
+                expected_history=context.history,
+                scope=context.scope,
             )
             if claimed.execution_profile in {
                 AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
@@ -195,7 +200,9 @@ def complete_sequential_turn(
                 if (selected.response_operators is not None) != (
                     type(_constructed_output) is ConstructedConversationOutput
                 ):
-                    raise AgentSessionConflict("Selected response filters require admitted output custody.")
+                    raise AgentSessionConflict(
+                        "Selected response filters require admitted output custody."
+                    )
             if type(_constructed_output) is ConstructedFunctionToolOutput:
                 try:
                     output_blocks, construction_provenance = _constructed_output.claim(
@@ -225,7 +232,10 @@ def complete_sequential_turn(
             if claimed.execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES:
                 checkpoint = transactions.phase_checkpoint(scope)
                 require_function_tool_publication_receipt(
-                    context, run_rows=run_rows, claimed=claimed, terminal=terminal,
+                    context,
+                    run_rows=run_rows,
+                    claimed=claimed,
+                    terminal=terminal,
                 )
                 transactions.require_phase_unchanged(scope, checkpoint)
             return terminal

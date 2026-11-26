@@ -31,8 +31,16 @@ from . import current_slot, input_query, selection_history
 
 def selection_readers(store):
     registrations = store._registrations
-    return (store, store._events, store._branes, store._relations, registrations,
-            registrations._events, registrations._branes, registrations._relations)
+    return (
+        store,
+        store._events,
+        store._branes,
+        store._relations,
+        registrations,
+        registrations._events,
+        registrations._branes,
+        registrations._relations,
+    )
 
 
 def resource_binding(journal, binding_digest):
@@ -48,8 +56,11 @@ def selection_readers_current(store, owners, implementations, dependencies):
     return (
         provenance_readers_match(dependencies)
         and native_readers_match(owners, implementations, store._connection)
-        and all(getattr(owner, "_transactions", None) is None
-                or owner._transactions is store._transactions for owner in owners)
+        and all(
+            getattr(owner, "_transactions", None) is None
+            or owner._transactions is store._transactions
+            for owner in owners
+        )
     )
 
 
@@ -61,8 +72,13 @@ def selection_for_approval(store, journal, approval, implementations, dependenci
     """
     parents = approval.payload["parents"]
     selection_id = parents["registration_selection_id"]
-    if (journal._db is store._connection and journal._transactions is store._transactions
-            and selection_readers_current(store, selection_readers(store), implementations, dependencies)):
+    if (
+        journal._db is store._connection
+        and journal._transactions is store._transactions
+        and selection_readers_current(
+            store, selection_readers(store), implementations, dependencies
+        )
+    ):
         registration = parents["registration_record"]
         try:
             current = journal.get_catalog_source_inputs(
@@ -73,7 +89,7 @@ def selection_for_approval(store, journal, approval, implementations, dependenci
                 expected_authorization_id=approval.payload["authorization_id"],
                 authorization_profile_id=parents["authorization_profile_id"],
             )
-        except (ValueError, KeyError, RuntimeError):
+        except ValueError, KeyError, RuntimeError:
             pass
         else:
             if current.selection.digest == parents["registration_selection_digest"]:
@@ -96,8 +112,14 @@ def registration_for_pair(store, registration):
 
 def provenance_dependencies(implementations, graph_reader):
     """Capture native and shared validator implementations once at adapter import."""
-    names = {__name__, selection_history.__name__, current_slot.__name__, input_query.__name__,
-             ceremony_graph_reads.__name__, graph_reader.__module__}
+    names = {
+        __name__,
+        selection_history.__name__,
+        current_slot.__name__,
+        input_query.__name__,
+        ceremony_graph_reads.__name__,
+        graph_reader.__module__,
+    }
     names.update(cls.__module__ for cls, _ in implementations)
     bindings = []
     for name in sorted(names):
@@ -109,8 +131,11 @@ def provenance_dependencies(implementations, graph_reader):
             bindings.append((namespace, key, value))
             if isinstance(value, type) and value.__module__ == module.__name__:
                 members = vars(value)
-                bindings.extend((members, key, member) for key, member in members.items()
-                                if type(member) in (FunctionType, staticmethod, classmethod))
+                bindings.extend(
+                    (members, key, member)
+                    for key, member in members.items()
+                    if type(member) in (FunctionType, staticmethod, classmethod)
+                )
     return ImplementationBindings(bindings)
 
 
@@ -121,8 +146,16 @@ def provenance_readers_match(dependencies):
     return all(namespace.get(name) is original for namespace, name, original in dependencies)
 
 
-def read_provenance(store, key, read, *, implementations, dependencies, additional_readers=(),
-                    current_configuration=False):
+def read_provenance(
+    store,
+    key,
+    read,
+    *,
+    implementations,
+    dependencies,
+    additional_readers=(),
+    current_configuration=False,
+):
     """Retain only under the explicitly bound prompt owner's complete change proof."""
     # A substituted helper must also bypass the older phase memo: its prior
     # answer cannot stand in for running a newly supplied validator.
@@ -130,31 +163,50 @@ def read_provenance(store, key, read, *, implementations, dependencies, addition
         return read()
 
     def acquire():
-        return read_graph_observation(store, key, read, participant=None,
-            implementations=implementations, additional_readers=additional_readers)
+        return read_graph_observation(
+            store,
+            key,
+            read,
+            participant=None,
+            implementations=implementations,
+            additional_readers=additional_readers,
+        )
 
     transactions = store._transactions
     phase = transactions._storage_phase
-    if type(phase) is not StorageObservationPhase and eligible_fixed_observation(transactions) is None:
+    if (
+        type(phase) is not StorageObservationPhase
+        and eligible_fixed_observation(transactions) is None
+    ):
         return acquire()
     owners = (store, store._events, store._branes, store._relations, *additional_readers)
     if not native_readers_match(owners, implementations, store._connection):
         return read()
     session = phase.session
-    if (session.transactions is not transactions or session._connection is not store._connection
-            or any(getattr(owner, '_transactions', None) is not None
-                   and owner._transactions is not transactions for owner in owners)):
-        raise TransactionScopeError('OAuth provenance belongs to another native owner.')
+    if (
+        session.transactions is not transactions
+        or session._connection is not store._connection
+        or any(
+            getattr(owner, "_transactions", None) is not None
+            and owner._transactions is not transactions
+            for owner in owners
+        )
+    ):
+        raise TransactionScopeError("OAuth provenance belongs to another native owner.")
     phase.require_scope(phase.scope)
     if current_configuration and phase.scope is not None:
         records = _writer_configuration_records(phase)
-        return (read() if records is None else records.read(
-            ('oauth_current_configuration', type(store), phase, key), read))
-    observation = getattr(session, '_prompt_observations', None)
+        return (
+            read()
+            if records is None
+            else records.read(("oauth_current_configuration", type(store), phase, key), read)
+        )
+    observation = getattr(session, "_prompt_observations", None)
     if observation is None:
         return acquire()
-    result = read_prompt_authorization(session, observation, ('oauth_provenance', type(store), key),
-        acquire, skip_result=None)
+    result = read_prompt_authorization(
+        session, observation, ("oauth_provenance", type(store), key), acquire, skip_result=None
+    )
     # Neither caller mutations nor a later factory instance may change the
     # private record retained by the prompt owner.
     return detached(result)
@@ -182,22 +234,45 @@ def activation_dependencies(store_type):
     from branespace.kernel.services.extensions.plugins import activation, activation_current
 
     bindings = []
-    for module in (modules[store_type.__module__], modules[__name__], activation, activation_current):
+    for module in (
+        modules[store_type.__module__],
+        modules[__name__],
+        activation,
+        activation_current,
+    ):
         namespace = vars(module)
-        bindings.extend((namespace, key, value) for key, value in tuple(namespace.items())
-                        if callable(value) or key.startswith(("ACTIVATION_", "_EVENT_FIELDS")))
-    for cls in (plugins.PluginLifecycleRecord, PluginActivationCurrentFacts,
-                activation.PluginActivationStatus):
+        bindings.extend(
+            (namespace, key, value)
+            for key, value in tuple(namespace.items())
+            if callable(value) or key.startswith(("ACTIVATION_", "_EVENT_FIELDS"))
+        )
+    for cls in (
+        plugins.PluginLifecycleRecord,
+        PluginActivationCurrentFacts,
+        activation.PluginActivationStatus,
+    ):
         members = vars(cls)
-        bindings.extend((members, key, value) for key, value in members.items()
-                        if type(value) in (FunctionType, staticmethod, classmethod))
+        bindings.extend(
+            (members, key, value)
+            for key, value in members.items()
+            if type(value) in (FunctionType, staticmethod, classmethod)
+        )
     namespace = vars(plugins)
-    bindings.extend((namespace, key, namespace[key]) for key in (
-        'validate_lifecycle_identifier', 'validate_lifecycle_string', 'validate_lifecycle_version',
-        'validate_plugin_lifecycle_state', 'validate_durable_plugin_lifecycle_state',
-        'PluginLifecycleState', 'PluginLifecycleValidationError', 'IDENTIFIER_PATTERN',
-        'VERSION_PATTERN', 'DURABLE_PLUGIN_LIFECYCLE_STATES',
-    ))
+    bindings.extend(
+        (namespace, key, namespace[key])
+        for key in (
+            "validate_lifecycle_identifier",
+            "validate_lifecycle_string",
+            "validate_lifecycle_version",
+            "validate_plugin_lifecycle_state",
+            "validate_durable_plugin_lifecycle_state",
+            "PluginLifecycleState",
+            "PluginLifecycleValidationError",
+            "IDENTIFIER_PATTERN",
+            "VERSION_PATTERN",
+            "DURABLE_PLUGIN_LIFECYCLE_STATES",
+        )
+    )
     return graph_reader_implementations(store_type), ImplementationBindings(bindings)
 
 
@@ -217,9 +292,12 @@ def _activation_event_readers(dialect):
     else:
         raise ValueError("Unrecognized native storage engine.")
     namespace = vars(module)
-    return tuple(binding for binding in module._EVENT_COMMAND_IMPLEMENTATIONS
-                 if binding[0] is namespace
-                 and binding[1] in ("_event", "event_from_row", "read_stored_event"))
+    return tuple(
+        binding
+        for binding in module._EVENT_COMMAND_IMPLEMENTATIONS
+        if binding[0] is namespace
+        and binding[1] in ("_event", "event_from_row", "read_stored_event")
+    )
 
 
 @contextmanager
@@ -228,11 +306,16 @@ def catalog_activation_selectors(catalog, plugin_ids):
     from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
 
     phase = getattr(catalog._transactions, "_storage_phase", None)
-    if (type(phase) is not StorageObservationPhase or phase.session.catalog_operations is not catalog
-            or phase.session._connection is not catalog._connection
-            or phase.scope is not None and not fixed_writer_reads_excluded(phase.session)
-            or type(plugin_ids) is not tuple or not 0 < len(plugin_ids) <= 512
-            or any(type(key) is not str for key in plugin_ids)):
+    if (
+        type(phase) is not StorageObservationPhase
+        or phase.session.catalog_operations is not catalog
+        or phase.session._connection is not catalog._connection
+        or phase.scope is not None
+        and not fixed_writer_reads_excluded(phase.session)
+        or type(plugin_ids) is not tuple
+        or not 0 < len(plugin_ids) <= 512
+        or any(type(key) is not str for key in plugin_ids)
+    ):
         yield
         return
     previous = getattr(phase, "_catalog_activation_selectors", None)
@@ -251,19 +334,28 @@ def read_activation_configuration(store, session, *, plugin_ids, dependencies, d
         return store.current_activation_facts(plugin_ids=plugin_ids)
 
     implementations, bindings = dependencies
-    if (type(plugin_ids) is not tuple or any(type(value) is not str for value in plugin_ids)
-            or not native_readers_match((store,), implementations, session._connection)
-            or not provenance_readers_match(bindings)
-            or not provenance_readers_match(_activation_event_readers(dialect))
-            or not _original_stored_event_decoder()):
+    if (
+        type(plugin_ids) is not tuple
+        or any(type(value) is not str for value in plugin_ids)
+        or not native_readers_match((store,), implementations, session._connection)
+        or not provenance_readers_match(bindings)
+        or not provenance_readers_match(_activation_event_readers(dialect))
+        or not _original_stored_event_decoder()
+    ):
         return read()
     transactions = session.transactions
     phase = transactions._storage_phase
-    if type(phase) is not StorageObservationPhase and eligible_fixed_observation(transactions) is None:
+    if (
+        type(phase) is not StorageObservationPhase
+        and eligible_fixed_observation(transactions) is None
+    ):
         return read()
-    if (phase.session is not session or transactions._connection is not store._connection
-            or getattr(store, '_transactions', transactions) is not transactions):
-        raise TransactionScopeError('Activation facts belong to another native owner.')
+    if (
+        phase.session is not session
+        or transactions._connection is not store._connection
+        or getattr(store, "_transactions", transactions) is not transactions
+    ):
+        raise TransactionScopeError("Activation facts belong to another native owner.")
     phase.require_scope(phase.scope)
     borrowed = getattr(phase, "_catalog_activation_rows", None)
     if borrowed is not None:
@@ -272,19 +364,34 @@ def read_activation_configuration(store, session, *, plugin_ids, dependencies, d
 
         phase._catalog_activation_rows = None
         selected_store, selected_ids, checkpoint, rows = borrowed
-        if (selected_store is store and plugin_ids == selected_ids and type(phase) is StorageObservationPhase
-                and (phase.scope is None or fixed_writer_reads_excluded(session))
-                and activation.catalog_program_current() and checkpoint == phase.read_checkpoint(phase.scope)):
+        if (
+            selected_store is store
+            and plugin_ids == selected_ids
+            and type(phase) is StorageObservationPhase
+            and (phase.scope is None or fixed_writer_reads_excluded(session))
+            and activation.catalog_program_current()
+            and checkpoint == phase.read_checkpoint(phase.scope)
+        ):
             # The source catalog can declare plugins this node has never installed.
             # Its native lifecycle reader returns just the present canonical rows.
-            return activation.decode_records(rows, plugin_ids=plugin_ids, dialect=dialect, require_all=False)
+            return activation.decode_records(
+                rows, plugin_ids=plugin_ids, dialect=dialect, require_all=False
+            )
     if phase.scope is not None:
         records = _writer_configuration_records(phase)
-        return (read() if records is None else records.read(
-            ('oauth_activation', type(store), phase, plugin_ids), read))
-    observation = getattr(session, '_prompt_observations', None)
+        return (
+            read()
+            if records is None
+            else records.read(("oauth_activation", type(store), phase, plugin_ids), read)
+        )
+    observation = getattr(session, "_prompt_observations", None)
     if observation is None:
         return read()
-    result = observation.read_in_session(session,
-        ('oauth_activation', type(store), plugin_ids), read, dependency='authorization', allow_snapshot_result=True)
+    result = observation.read_in_session(
+        session,
+        ("oauth_activation", type(store), plugin_ids),
+        read,
+        dependency="authorization",
+        allow_snapshot_result=True,
+    )
     return detached(result)

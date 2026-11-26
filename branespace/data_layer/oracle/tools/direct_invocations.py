@@ -67,12 +67,17 @@ class OracleDirectResourceInvocationStore(
 
     def _append(self, trace, *, _resource_projection=None):
         return OracleEventStore(self.connection, self.transactions).append(
-            event_type=EVENT, source=SOURCE, actor_id=trace["caller_plugin_id"], payload=trace,
+            event_type=EVENT,
+            source=SOURCE,
+            actor_id=trace["caller_plugin_id"],
+            payload=trace,
             _resource_projection=_resource_projection,
         )
 
 
 _DIRECT_APPEND_IMPLEMENTATIONS = capture_direct_append_implementations(
-    globals(), OracleDirectResourceInvocationStore, OracleEventStore,
+    globals(),
+    OracleDirectResourceInvocationStore,
+    OracleEventStore,
     dialect="oracle",
 )

@@ -80,8 +80,13 @@ def read_domain_record_semantic_snapshot(
             store = session.domain_records
             rows = store.list_semantic_snapshot(limit=limit)
             corpus_revision, latest_event_sequence = store.corpus_revision()
-            verified_rows = _verify_semantic_rows(session, rows, selected_by_key=active_by_key,
-                active_by_key=active_by_key, principal=storage.principal)
+            verified_rows = _verify_semantic_rows(
+                session,
+                rows,
+                selected_by_key=active_by_key,
+                active_by_key=active_by_key,
+                principal=storage.principal,
+            )
         projected: list[DomainRecordSemanticRow] = []
         for row, _declaration in verified_rows:
             projected.append(
@@ -325,8 +330,13 @@ def _read_local_partition(
             limit=limit,
         )
         local_store_revision, latest_event_sequence = store.corpus_revision()
-        verified = _verify_semantic_rows(session, rows, selected_by_key=selected_by_key,
-            active_by_key=active_by_key, principal=storage.principal)
+        verified = _verify_semantic_rows(
+            session,
+            rows,
+            selected_by_key=selected_by_key,
+            active_by_key=active_by_key,
+            principal=storage.principal,
+        )
     coordinate = local_domain_record_authority_coordinate_digest(records, selected=selected)
     return DomainRecordSemanticAuthorityPartition(
         authority_id=_authority_id(plugin_id, selected.mode.id),

@@ -83,7 +83,8 @@ class SelectedRemoteContract(fixture.RemoteExecutionFixture):
         self.assertEqual(record.settlement["effect_certainty"], "confirmed")
         with self.run_storage.write("fixture_model_release") as phase:
             self.gate.require_model_release(
-                phase=phase, scope=phase.scope,
+                phase=phase,
+                scope=phase.scope,
                 source_binding_digests=self.custody.result_source_binding_digests(),
             )
         exchange = self.custody.release_for_model(
@@ -101,7 +102,8 @@ class SelectedRemoteContract(fixture.RemoteExecutionFixture):
             self.assertRaises(FunctionToolAdmissionError),
         ):
             self.gate.require_model_release(
-                phase=phase, scope=phase.scope,
+                phase=phase,
+                scope=phase.scope,
                 source_binding_digests=self.custody.result_source_binding_digests(),
             )
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
@@ -235,11 +237,7 @@ class SelectedRemoteContract(fixture.RemoteExecutionFixture):
 
                 def lose_readback(identity):
                     result = get(identity)
-                    if (
-                        not lost
-                        and result is not None
-                        and result.payload["state"] == "invalidated"
-                    ):
+                    if not lost and result is not None and result.payload["state"] == "invalidated":
                         lost.append(True)
                         raise ValueError("synthetic lost invalidation readback")
                     return result
@@ -270,7 +268,8 @@ class SelectedRemoteContract(fixture.RemoteExecutionFixture):
             phase.session.recipient_acceptance.invalidate(scope=phase.scope, expected=accepted)
             with self.assertRaises(FunctionToolAdmissionError):
                 self.gate.require_model_release(
-                    phase=phase, scope=phase.scope,
+                    phase=phase,
+                    scope=phase.scope,
                     source_binding_digests=(self.bindings.bindings[0].digest,),
                 )
         self.assertEqual(self.records(), ())
@@ -410,7 +409,8 @@ class SelectedRemoteContract(fixture.RemoteExecutionFixture):
                 self.assertRaisesRegex(FunctionToolAdmissionError, "tool_remote_storage_mismatch"),
             ):
                 self.gate.require_model_release(
-                    phase=phase, scope=phase.scope,
+                    phase=phase,
+                    scope=phase.scope,
                     source_binding_digests=(self.bindings.bindings[0].digest,),
                 )
         finally:

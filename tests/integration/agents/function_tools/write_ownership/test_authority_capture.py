@@ -41,9 +41,14 @@ class InitialAuthorityCaptureTests(unittest.TestCase):
     def test_inert_owner_defers_live_authority_to_challenge_preparation(self):
         from branespace.app.services.agents.runs.function_tools.preparation import owner
 
-        with patch.object(initial.PreparedFunctionToolInitialConsent, "require_current",
-                          side_effect=initial.FunctionToolInitialConsentUnavailable("stale")) as current:
-            inert = owner.FunctionToolInitialRunOwner(guard=owner._GUARD, prepared=self.case.prepared)
+        with patch.object(
+            initial.PreparedFunctionToolInitialConsent,
+            "require_current",
+            side_effect=initial.FunctionToolInitialConsentUnavailable("stale"),
+        ) as current:
+            inert = owner.FunctionToolInitialRunOwner(
+                guard=owner._GUARD, prepared=self.case.prepared
+            )
             self.addCleanup(inert.close)
             current.assert_not_called()
             with self.assertRaises(initial.FunctionToolInitialConsentUnavailable):
@@ -53,8 +58,11 @@ class InitialAuthorityCaptureTests(unittest.TestCase):
         self.assert_no_execution()
 
     def test_grant_derivation_defers_consent_admission_to_its_capture_owner(self):
-        with patch.object(initial.PreparedFunctionToolInitialConsent, "require_current",
-                          side_effect=initial.FunctionToolInitialConsentUnavailable("stale")) as current:
+        with patch.object(
+            initial.PreparedFunctionToolInitialConsent,
+            "require_current",
+            side_effect=initial.FunctionToolInitialConsentUnavailable("stale"),
+        ) as current:
             derived = FunctionToolProfileAuthority.from_initial_consent(self.case.prepared)
             self.addCleanup(derived.close)
             self.assertIs(derived._binding, self.case.prepared.binding)
@@ -84,7 +92,9 @@ class InitialAuthorityCaptureTests(unittest.TestCase):
             self.assertEqual(arguments, {})
             return factory.__func__(kind, prepared)
 
-        with patch.object(FunctionToolProfileAuthority, "from_initial_consent", classmethod(ordinary)):
+        with patch.object(
+            FunctionToolProfileAuthority, "from_initial_consent", classmethod(ordinary)
+        ):
             expected = self.capture()
         with self.acquisitions() as acquired:
             observed = self.capture()
@@ -97,6 +107,7 @@ class InitialAuthorityCaptureTests(unittest.TestCase):
         kind = FunctionToolProfileAuthority
         original, reached = kind.__dict__[name], []
         with active_read(RunStorage, "read") as active:
+
             def custom(receiver, *args, **arguments):
                 reached.append(bool(active))
                 self.assertEqual(arguments, {})
@@ -129,6 +140,7 @@ class InitialAuthorityCaptureTests(unittest.TestCase):
         kind, reached = FunctionToolProfileAuthority, []
         original = kind.__dict__["_derive"]
         with active_read(RunStorage, "read") as active:
+
             def supplied(owner):
                 reached.append(bool(active))
                 kind._derive = original
@@ -144,12 +156,15 @@ class InitialAuthorityCaptureTests(unittest.TestCase):
     def test_supplied_options_clock_keeps_ordinary_capture(self):
         options, reached = self.case.catalog_authority._options, []
         with active_read(RunStorage, "read") as active:
+
             def clock():
                 reached.append(bool(active))
                 raise RuntimeError("Synthetic supplied clock refusal.")
 
-            with (patch.object(options, "_clock", clock),
-                  self.assertRaises(initial.FunctionToolInitialConsentUnavailable)):
+            with (
+                patch.object(options, "_clock", clock),
+                self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
+            ):
                 self.capture()
         self.assertEqual(reached, [False])
         self.assert_no_execution()
@@ -163,6 +178,7 @@ class InitialAuthorityCaptureTests(unittest.TestCase):
             return factory.__func__(kind, prepared)
 
         with active_read(RunStorage, "read") as active:
+
             def revoke(prepared, **arguments):
                 self.assertEqual(arguments, {})
                 reached.append(bool(active))
@@ -170,9 +186,13 @@ class InitialAuthorityCaptureTests(unittest.TestCase):
                 self._revoke_mcp()
                 return result
 
-            with (patch.object(FunctionToolProfileAuthority, "from_initial_consent", classmethod(ordinary)),
-                  patch.object(authority, "_participants", revoke),
-                  self.assertRaises(initial.FunctionToolInitialConsentUnavailable)):
+            with (
+                patch.object(
+                    FunctionToolProfileAuthority, "from_initial_consent", classmethod(ordinary)
+                ),
+                patch.object(authority, "_participants", revoke),
+                self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
+            ):
                 self.capture()
         self.assertEqual(reached, [False])
         self.assert_no_execution()
@@ -194,16 +214,22 @@ class InitialAuthorityCaptureTests(unittest.TestCase):
 
     def test_inherited_catalog_refusals_keep_ordinary_capture(self):
         catalog = self.case.prepared.computer._catalog
-        for name in ("_require_live_preparation_locked", "_require_current_challenge_runtime_identity_locked"):
+        for name in (
+            "_require_live_preparation_locked",
+            "_require_current_challenge_runtime_identity_locked",
+        ):
             with self.subTest(name=name):
                 reached = []
                 with active_read(RunStorage, "read") as active:
+
                     def refuse(owner, *args, reached=reached, active=active):
                         reached.append((owner is catalog, bool(active)))
                         raise ValueError("Synthetic inherited custody refusal.")
 
-                    with (patch.object(type(catalog), name, refuse),
-                          self.assertRaises(initial.FunctionToolInitialConsentUnavailable)):
+                    with (
+                        patch.object(type(catalog), name, refuse),
+                        self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
+                    ):
                         self.capture()
                 self.assertEqual(reached, [(True, False)])
         self.assert_no_execution()
@@ -233,8 +259,10 @@ class InitialAuthorityCaptureTests(unittest.TestCase):
             reached.append(True)
             raise OSError("synthetic release acknowledgement lost")
 
-        with (patch.object(ConnectionOwner, "lease", lose_cleanup),
-              self.assertRaises(initial.FunctionToolInitialConsentUnavailable)):
+        with (
+            patch.object(ConnectionOwner, "lease", lose_cleanup),
+            self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
+        ):
             self.capture()
         self.assertEqual(reached, [True])
         self.assert_no_execution()
@@ -244,6 +272,7 @@ class InitialAuthorityCaptureTests(unittest.TestCase):
         kind, reached = type(provider), []
         original = kind.phase_session
         with active_read(RunStorage, "read") as active:
+
             def refuse(receiver, *args, **arguments):
                 if receiver is provider and arguments.get("readonly") is True:
                     reached.append(bool(active))
@@ -251,8 +280,10 @@ class InitialAuthorityCaptureTests(unittest.TestCase):
                     raise RuntimeError("synthetic selected readonly refusal")
                 return original(receiver, *args, **arguments)
 
-            with (patch.object(kind, "phase_session", refuse),
-                  self.assertRaises(initial.FunctionToolInitialConsentUnavailable)):
+            with (
+                patch.object(kind, "phase_session", refuse),
+                self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
+            ):
                 self.capture()
         self.assertEqual(reached, [False])
         self.assert_no_execution()
@@ -263,7 +294,8 @@ class InitialAuthorityCaptureTests(unittest.TestCase):
         with self.case.reopen().session() as writer, writer.transaction():
             head = writer.events.head_sequence()
             cursor = writer._connection.execute(
-                "DELETE FROM relation_adjacency WHERE relation_id = ?", (identity,),
+                "DELETE FROM relation_adjacency WHERE relation_id = ?",
+                (identity,),
             )
             try:
                 self.assertGreater(cursor.rowcount, 0)
@@ -276,20 +308,28 @@ class InitialAuthorityCaptureTests(unittest.TestCase):
             self.assert_no_execution()
         finally:
             with self.case.reopen().session() as writer, writer.transaction() as scope:
-                self.assertEqual(writer.catalog_operations.rebuild(
-                    scope=scope, operation_id=identity,
-                ), journal)
+                self.assertEqual(
+                    writer.catalog_operations.rebuild(
+                        scope=scope,
+                        operation_id=identity,
+                    ),
+                    journal,
+                )
 
     def _revoke_mcp(self):
         scope = self.case.profile.remote_tools[0].authority_scope
         with self.case.reopen().session() as writer:
             result = ScopedPermissionGrantService(
-                grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+                grants=writer.scoped_permissions,
+                events=writer.events,
+                transactions=writer,
             ).revoke(
                 caller_plugin_id=self.case.profile.agent.caller_activation.plugin_id,
-                capability_name="mcp.tool.invoke", risk_class=RiskClass.CRITICAL,
+                capability_name="mcp.tool.invoke",
+                risk_class=RiskClass.CRITICAL,
                 authority_scope_schema_id=scope.schema_id,
-                authority_scope_digest=scope.digest, actor_id="fixture.operator",
+                authority_scope_digest=scope.digest,
+                actor_id="fixture.operator",
             )
         self.assertTrue(result.grant_found)
         self.assertFalse(result.already_revoked)
@@ -320,8 +360,12 @@ class InitialAuthorityCaptureTests(unittest.TestCase):
             reached.append(True)
             return snapshot
 
-        with (patch(test_live_owner._PRESENTER, return_value=True),
-              patch.object(test_live_owner.owners, "capture_function_tool_initial_authority", revoked)):
+        with (
+            patch(test_live_owner._PRESENTER, return_value=True),
+            patch.object(
+                test_live_owner.owners, "capture_function_tool_initial_authority", revoked
+            ),
+        ):
             result = self.owner.present_and_consume()
         self.assertEqual(reached, [True])
         self.assertEqual(result.state.value, "denied")

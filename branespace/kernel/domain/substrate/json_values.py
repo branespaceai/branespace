@@ -54,8 +54,7 @@ _FROZEN_JSON_PROTOCOL = tuple(vars(FrozenJsonArray).items())
 def _original_array_protocol():
     namespace = vars(FrozenJsonArray)
     return len(namespace) == len(_FROZEN_JSON_PROTOCOL) and all(
-        name in namespace and namespace[name] is member
-        for name, member in _FROZEN_JSON_PROTOCOL
+        name in namespace and namespace[name] is member for name, member in _FROZEN_JSON_PROTOCOL
     )
 
 
@@ -97,9 +96,10 @@ def owned_json_unchanged(witness, value):
     if not _original_array_protocol():
         return False
     try:
-        return all(type(array) is FrozenJsonArray
-                   and object.__getattribute__(array, "_values") is backing
-                   for array, backing in witness[1]) and owned_mapping_bindings_unchanged(witness[2])
+        return all(
+            type(array) is FrozenJsonArray and object.__getattribute__(array, "_values") is backing
+            for array, backing in witness[1]
+        ) and owned_mapping_bindings_unchanged(witness[2])
     except AttributeError:
         return False
 
@@ -108,9 +108,13 @@ def owned_mapping_bindings_unchanged(mappings):
     """Exact binding identities in captured private mapping proxies; never equality."""
     try:
         return all(
-            type(mapping) is MappingProxyType and len(mapping) == len(bindings) and all(
+            type(mapping) is MappingProxyType
+            and len(mapping) == len(bindings)
+            and all(
                 name is original_name and item is original
-                for (name, item), (original_name, original) in zip(mapping.items(), bindings, strict=True)
+                for (name, item), (original_name, original) in zip(
+                    mapping.items(), bindings, strict=True
+                )
             )
             for mapping, bindings in mappings
         )
@@ -140,8 +144,10 @@ def detached_value(value, memo=None):
     elif type(value) is FrozenJsonArray:
         # Preserve aliases to owned backing tuples, including a DTO's captured
         # freeze witness; the tuple and every mutable descendant are still new.
-        result = FrozenJsonArray(detached_value(value._values, memo)) if type(value._values) is tuple else (
-            FrozenJsonArray(detached_value(item, memo) for item in value)
+        result = (
+            FrozenJsonArray(detached_value(value._values, memo))
+            if type(value._values) is tuple
+            else (FrozenJsonArray(detached_value(item, memo) for item in value))
         )
     elif is_dataclass(value) and not isinstance(value, type):
         result = object.__new__(type(value))

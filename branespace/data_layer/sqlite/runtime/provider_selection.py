@@ -145,8 +145,12 @@ def require_current_selection(
 
     with (
         ordinary_connection(
-            path, owner=connection_owner, readonly=True, expected_identity=revision.identity,
-            expected_revision=revision, expected_history=expected_history,
+            path,
+            owner=connection_owner,
+            readonly=True,
+            expected_identity=revision.identity,
+            expected_revision=revision,
+            expected_history=expected_history,
         ) as connection,
         sqlite_read_snapshot(connection),
     ):
@@ -258,7 +262,9 @@ def maintain_personal_selection(
             or after.revision != before.revision + 1
             or migration_digest != migration_manifest_digest()
         ):
-            raise CoreStorageUnavailable("Core maintenance target does not match its admitted intent.")
+            raise CoreStorageUnavailable(
+                "Core maintenance target does not match its admitted intent."
+            )
         _require_target_file(path)
         _require_maintenance_write_access(path)
         with closing(connect_existing_database(path)) as connection:
@@ -284,7 +290,9 @@ def maintain_personal_selection(
                 if migration_compatibility_problem(
                     applied=applied_migrations(connection), expected=load_migrations()
                 ):
-                    raise CoreStorageUnavailable("Core maintenance receipt has incompatible schema.")
+                    raise CoreStorageUnavailable(
+                        "Core maintenance receipt has incompatible schema."
+                    )
                 connection.execute("COMMIT")
                 return 0
             require_selected_revision(connection, before, expected_history=expected_history)

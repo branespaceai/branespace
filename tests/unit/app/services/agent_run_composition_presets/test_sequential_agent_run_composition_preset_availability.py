@@ -38,10 +38,12 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
         self.storage = SequentialProfileStorage(
             Mock(spec_set=ConversationStorageProvider), _legacy_local_reads_allowed=True
         )
-        self.enterContext(patch(
-            "branespace.app.services.agents.sequential_presets.availability.select_sequential_profile_storage",
-            return_value=self.storage,
-        ))
+        self.enterContext(
+            patch(
+                "branespace.app.services.agents.sequential_presets.availability.select_sequential_profile_storage",
+                return_value=self.storage,
+            )
+        )
 
     def test_retained_family_is_inspectable_but_unavailable_for_live_selection(self) -> None:
         preset = _preset()

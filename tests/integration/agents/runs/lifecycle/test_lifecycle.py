@@ -228,12 +228,19 @@ class AgentInvocationStorageOwnershipTests(unittest.TestCase):
                     return runtime
 
                 def close(
-                    runtime, loaded=loaded, home=home, closed=closed,
-                    original_close=original_close, close_fails=close_fails,
+                    runtime,
+                    loaded=loaded,
+                    home=home,
+                    closed=closed,
+                    original_close=original_close,
+                    close_fails=close_fails,
                 ):
                     if any(runtime is current for current in loaded):
                         with closing(connect_database(database_path(home))) as connection:
-                            types = [event.event_type for event in SQLiteEventStore(connection).list_events()]
+                            types = [
+                                event.event_type
+                                for event in SQLiteEventStore(connection).list_events()
+                            ]
                         self.assertIn("kernel.capability.invocation.traced", types)
                         closed.append(runtime)
                     original_close(runtime)
@@ -282,16 +289,24 @@ class AgentInvocationStorageOwnershipTests(unittest.TestCase):
 
                 with patch.object(PluginRuntimeLoadingResult, "close", new=close):
                     result = invoke_agent_run(
-                        home=home, caller_plugin_id=fixture.CALLER_PLUGIN_ID,
-                        request_payload={"schema_version": 1, "goal": [{"type": "text", "text": "fixture"}]},
+                        home=home,
+                        caller_plugin_id=fixture.CALLER_PLUGIN_ID,
+                        request_payload={
+                            "schema_version": 1,
+                            "goal": [{"type": "text", "text": "fixture"}],
+                        },
                         agent_provider_id=fixture.AGENT_PROVIDER_ID,
-                        model_provider_id=fixture.MODEL_PROVIDER_ID, model_id=fixture.MODEL_ID,
+                        model_provider_id=fixture.MODEL_PROVIDER_ID,
+                        model_id=fixture.MODEL_ID,
                         command_origin=fixture.LOCAL_CLI_COMMAND_ORIGIN,
-                        plugin_source_roots=(source,), runtime_loading_result=runtime,
+                        plugin_source_roots=(source,),
+                        runtime_loading_result=runtime,
                     )
                 self.assertEqual(result.invocation_state, "succeeded", result)
                 self.assertFalse(any(current is runtime for current in closed))
-                with runtime._publication_metadata.storage_provider.session(readonly=True) as session:
+                with runtime._publication_metadata.storage_provider.session(
+                    readonly=True
+                ) as session:
                     self.assertTrue(session.events.list_events())
 
 
@@ -308,34 +323,60 @@ class SingleMoveAdmissionClosureContract:
         self.source = fixture_root / "plugins"
         self.calls = fixture_root / "provider-calls"
         fixture.write_fixture_plugins(self.source, behavior="success")
-        for path in (self.source / "leaf_model/leaf_model_runtime.py",
-                     self.source / "agent_success/agent_runtime_success.py"):
+        for path in (
+            self.source / "leaf_model/leaf_model_runtime.py",
+            self.source / "agent_success/agent_runtime_success.py",
+        ):
             text = path.read_text()
-            text = text.replace("def handle(request, context):\n", "def handle(request, context):\n"
-                                f"    with open({str(self.calls)!r}, 'a') as calls:\n"
-                                "        calls.write('called\\n')\n")
+            text = text.replace(
+                "def handle(request, context):\n",
+                "def handle(request, context):\n"
+                f"    with open({str(self.calls)!r}, 'a') as calls:\n"
+                "        calls.write('called\\n')\n",
+            )
             path.write_text(text)
         self.bystander = "ai.example.unrelated_bystander"
         other = self.source / "bystander"
-        fixture.write_manifest(other, plugin_id=self.bystander,
-                               entrypoint="bystander_runtime:register", provides=[], requires=[])
+        fixture.write_manifest(
+            other,
+            plugin_id=self.bystander,
+            entrypoint="bystander_runtime:register",
+            provides=[],
+            requires=[],
+        )
         (other / "bystander_runtime.py").write_text("def register(registration):\n    pass\n")
         values = dict(home=self.home, storage_provider=self.provider, command_origin="local.cli")
-        for plugin_id in (fixture.MODEL_PLUGIN_ID, fixture.AGENT_PLUGIN_ID,
-                          fixture.CALLER_PLUGIN_ID, self.bystander):
-            plugins.install_plugin(plugin_id=plugin_id, plugin_source_roots=(self.source,), **values)
+        for plugin_id in (
+            fixture.MODEL_PLUGIN_ID,
+            fixture.AGENT_PLUGIN_ID,
+            fixture.CALLER_PLUGIN_ID,
+            self.bystander,
+        ):
+            plugins.install_plugin(
+                plugin_id=plugin_id, plugin_source_roots=(self.source,), **values
+            )
             plugins.enable_plugin(plugin_id=plugin_id, **values)
-            self.assertTrue(plugins.activate_plugin(
-                plugin_id=plugin_id, plugin_source_roots=(self.source,), **values,
-            ).activated)
+            self.assertTrue(
+                plugins.activate_plugin(
+                    plugin_id=plugin_id,
+                    plugin_source_roots=(self.source,),
+                    **values,
+                ).activated
+            )
         grant_model_inference_authority(
-            caller_plugin_id=fixture.AGENT_PLUGIN_ID, provider_id=fixture.MODEL_PROVIDER_ID,
-            model_id=fixture.MODEL_ID, plugin_source_roots=(self.source,), **values,
+            caller_plugin_id=fixture.AGENT_PLUGIN_ID,
+            provider_id=fixture.MODEL_PROVIDER_ID,
+            model_id=fixture.MODEL_ID,
+            plugin_source_roots=(self.source,),
+            **values,
         )
         grant_agent_run_authority(
-            caller_plugin_id=fixture.CALLER_PLUGIN_ID, agent_provider_id=fixture.AGENT_PROVIDER_ID,
-            model_provider_id=fixture.MODEL_PROVIDER_ID, model_id=fixture.MODEL_ID,
-            plugin_source_roots=(self.source,), **values,
+            caller_plugin_id=fixture.CALLER_PLUGIN_ID,
+            agent_provider_id=fixture.AGENT_PROVIDER_ID,
+            model_provider_id=fixture.MODEL_PROVIDER_ID,
+            model_id=fixture.MODEL_ID,
+            plugin_source_roots=(self.source,),
+            **values,
         )
 
     def invoke_admission(self):
@@ -343,10 +384,15 @@ class SingleMoveAdmissionClosureContract:
         from tests.support.plugins import lifecycle as fixture
 
         return invoke_agent_run(
-            home=self.home, storage_provider=self.provider, caller_plugin_id=fixture.CALLER_PLUGIN_ID,
+            home=self.home,
+            storage_provider=self.provider,
+            caller_plugin_id=fixture.CALLER_PLUGIN_ID,
             request_payload={"schema_version": 1, "goal": [{"type": "text", "text": "fixture"}]},
-            agent_provider_id=fixture.AGENT_PROVIDER_ID, model_provider_id=fixture.MODEL_PROVIDER_ID,
-            model_id=fixture.MODEL_ID, command_origin="local.cli", plugin_source_roots=(self.source,),
+            agent_provider_id=fixture.AGENT_PROVIDER_ID,
+            model_provider_id=fixture.MODEL_PROVIDER_ID,
+            model_id=fixture.MODEL_ID,
+            command_origin="local.cli",
+            plugin_source_roots=(self.source,),
         )
 
     def admission_failure(self, *, model=False, corrupt=False, lose_ack=False):
@@ -364,15 +410,26 @@ class SingleMoveAdmissionClosureContract:
         def changed(**values):
             initialized = initialize(**values)
             self.assertEqual(initialized.state, "initialized")
-            disable_plugin(home=self.home, storage_provider=self.provider, command_origin="local.cli",
-                           plugin_id=fixture.MODEL_PLUGIN_ID if model else self.bystander)
+            disable_plugin(
+                home=self.home,
+                storage_provider=self.provider,
+                command_origin="local.cli",
+                plugin_id=fixture.MODEL_PLUGIN_ID if model else self.bystander,
+            )
             if corrupt:
                 with self.provider.session() as session, session.transaction():
-                    event = next(e for e in session.events.list_events()
-                                 if e.event_type == "kernel.job.created"
-                                 and e.payload["job_id"] == initialized.lifecycle.job_id)
-                    session.events.append(event_type=event.event_type, actor_id=event.actor_id,
-                                          source=event.source, payload=event.payload)
+                    event = next(
+                        e
+                        for e in session.events.list_events()
+                        if e.event_type == "kernel.job.created"
+                        and e.payload["job_id"] == initialized.lifecycle.job_id
+                    )
+                    session.events.append(
+                        event_type=event.event_type,
+                        actor_id=event.actor_id,
+                        source=event.source,
+                        payload=event.payload,
+                    )
             with self.provider.session(readonly=True) as session, session.read_snapshot():
                 snapshots.append(tuple(session.events.list_events()))
             return initialized
@@ -387,19 +444,24 @@ class SingleMoveAdmissionClosureContract:
                 raise TransactionCommitOutcomeUnknownError("fixture lost closure acknowledgement")
             return result
 
-        with (patch.object(commands, "initialize_agent_run_lifecycle", changed),
-              patch.object(terminalization, "attempt_failure_terminal_variant", terminal)):
+        with (
+            patch.object(commands, "initialize_agent_run_lifecycle", changed),
+            patch.object(terminalization, "attempt_failure_terminal_variant", terminal),
+        ):
             result = self.invoke_admission()
         self.assertFalse(self.calls.exists())
         self.assertEqual(attempts, [True])
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             events = tuple(session.events.list_events())
-            states = (session.runtime.get_job(result.job_id).state.value,
-                      session.runtime.get_run(result.run_id).state.value,
-                      session.runtime.get_move(result.move_id).state.value)
+            states = (
+                session.runtime.get_job(result.job_id).state.value,
+                session.runtime.get_run(result.run_id).state.value,
+                session.runtime.get_move(result.move_id).state.value,
+            )
         closures = [e for e in events if e.event_type == "kernel.agent.run.failure_closed"]
-        self.assertFalse(any(e.event_type == "kernel.agent.move.model_inference.intent_recorded"
-                             for e in events))
+        self.assertFalse(
+            any(e.event_type == "kernel.agent.move.model_inference.intent_recorded" for e in events)
+        )
         if corrupt:
             self.assertEqual(result.invocation_state, "unavailable")
             self.assertEqual(result.invocation_reason, "agent_lifecycle_invalid")
@@ -410,7 +472,9 @@ class SingleMoveAdmissionClosureContract:
             self.assertEqual(result.invocation_state, "outcome_unknown" if lose_ack else "failed")
             self.assertEqual(states, ("failed",) * 3)
             self.assertEqual(len(closures), 1)
-            self.assertEqual(closures[0].payload["failure_reason_code"], "bound_model_not_attempted")
+            self.assertEqual(
+                closures[0].payload["failure_reason_code"], "bound_model_not_attempted"
+            )
             self.assertFalse(closures[0].payload["model_intent_recorded"])
             if not lose_ack:
                 self.assertEqual(result.invocation_reason, "bound_model_not_attempted")
@@ -462,7 +526,9 @@ class _NativeSingleMoveFixture:
         self.provider = self.native_fixture.provider()
 
 
-@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required")
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
 class PostgreSQLSingleMoveAdmissionTests(SingleMoveAdmissionClosureContract, unittest.TestCase):
     def setUp(self):
         from tests.integration.substrate.persistence.test_conversation_storage import (
@@ -479,17 +545,23 @@ class PostgreSQLSingleMoveAdmissionTests(SingleMoveAdmissionClosureContract, uni
         return PostgreSQLProfileTests.reopen(self)
 
 
-class MySQLSingleMoveAdmissionTests(_NativeSingleMoveFixture, SingleMoveAdmissionClosureContract, MySQLRestoreFixture):
+class MySQLSingleMoveAdmissionTests(
+    _NativeSingleMoveFixture, SingleMoveAdmissionClosureContract, MySQLRestoreFixture
+):
     fixture_type = MySQLRestoreFixture
 
 
 class OracleSingleMoveAdmissionTests(
-    _NativeSingleMoveFixture, SingleMoveAdmissionClosureContract, OracleRestoreFixture,
+    _NativeSingleMoveFixture,
+    SingleMoveAdmissionClosureContract,
+    OracleRestoreFixture,
 ):
     fixture_type = OracleRestoreFixture
 
 
 class SQLServerSingleMoveAdmissionTests(
-    _NativeSingleMoveFixture, SingleMoveAdmissionClosureContract, SQLServerRestoreFixture,
+    _NativeSingleMoveFixture,
+    SingleMoveAdmissionClosureContract,
+    SQLServerRestoreFixture,
 ):
     fixture_type = SQLServerRestoreFixture

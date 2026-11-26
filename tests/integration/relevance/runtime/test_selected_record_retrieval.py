@@ -269,7 +269,9 @@ class SelectedRecordRetrievalContract:
             response = self.query()
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIn(created["record_id"], response.text)
-        self.assertTrue(shared_grants, "The model grant opened a separate read from the query grant")
+        self.assertTrue(
+            shared_grants, "The model grant opened a separate read from the query grant"
+        )
 
         before = self.call_log.read_text()
         record_started = invocation_events.record_model_embedding_started_event
@@ -279,7 +281,9 @@ class SelectedRecordRetrievalContract:
             worker.SelectedWorkerContract.revoke(self, authorization)
             return result
 
-        with patch.object(invocation_events, "record_model_embedding_started_event", revoke_after_start):
+        with patch.object(
+            invocation_events, "record_model_embedding_started_event", revoke_after_start
+        ):
             refused = self.query()
         self.assertEqual(refused.status_code, 503, refused.text)
         self.assertNotIn(created["record_id"], refused.text)
@@ -527,7 +531,9 @@ class OracleSelectedRecordRetrievalTests(
 
 
 @unittest.skipUnless(MYSQL_AVAILABLE, MYSQL_REQUIRED)
-class MySQLSelectedRecordRetrievalTests(SelectedRecordRetrievalContract, SelectedMySQLRecordFixture):
+class MySQLSelectedRecordRetrievalTests(
+    SelectedRecordRetrievalContract, SelectedMySQLRecordFixture
+):
     pass
 
 

@@ -68,10 +68,20 @@ class InvocationDiagnosticsTests(unittest.TestCase):
         def refused():
             raise ValueError(_PRIVATE)
 
-        preparation = SimpleNamespace(**dict.fromkeys((
-            "app_home", "command_name", "command_origin", "command_allowed", "command_reason",
-            "caller_plugin_id", "capability_name", "requested_provider_id",
-        )))
+        preparation = SimpleNamespace(
+            **dict.fromkeys(
+                (
+                    "app_home",
+                    "command_name",
+                    "command_origin",
+                    "command_allowed",
+                    "command_reason",
+                    "caller_plugin_id",
+                    "capability_name",
+                    "requested_provider_id",
+                )
+            )
+        )
         with self.assertLogs(_LOGGER, level="WARNING") as logs:
             result = _pre_handler_revalidation_result(
                 preparation=preparation,

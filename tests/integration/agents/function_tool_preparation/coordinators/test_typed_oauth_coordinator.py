@@ -61,13 +61,24 @@ class TypedOAuthCoordinatorTests(unittest.TestCase):
 
     def setUp(self):
         with (
-            patch.object(authority.RemoteFunctionToolAuthorityTests, "setUp",
-                         lambda owner: self.setup_authority(owner)),
-            patch.object(profiles.FunctionToolProfilePreparationTests, "harness",
-                         with_context_profile(profiles.FunctionToolProfilePreparationTests.harness)),
-            patch.object(test_tool_options, "_install", with_context_install(
-                test_tool_options._install, expand_tool_result=False,
-            )),
+            patch.object(
+                authority.RemoteFunctionToolAuthorityTests,
+                "setUp",
+                lambda owner: self.setup_authority(owner),
+            ),
+            patch.object(
+                profiles.FunctionToolProfilePreparationTests,
+                "harness",
+                with_context_profile(profiles.FunctionToolProfilePreparationTests.harness),
+            ),
+            patch.object(
+                test_tool_options,
+                "_install",
+                with_context_install(
+                    test_tool_options._install,
+                    expand_tool_result=False,
+                ),
+            ),
         ):
             coordinator.FunctionToolCoordinatorTests.setUp(self, public_submission=True)
         self.responses[0]["proposal"]["arguments_json"] = (

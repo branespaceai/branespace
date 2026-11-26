@@ -478,7 +478,8 @@ class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
                 ),
             ):
                 coordinator = SequentialAgentRunCancellationCoordinator(
-                    storage=storage, fence_for_phase=lambda phase: fence,
+                    storage=storage,
+                    fence_for_phase=lambda phase: fence,
                     terminalizer=None,
                 )
                 result = coordinator.begin_cancellation(
@@ -759,7 +760,12 @@ def _owned_cancellation_fence(harness):
         closing(RunStorage(harness.claim._storage_provider, harness.claim._history)) as storage,
         storage.write("fixture.cancellation") as phase,
     ):
-        yield SequentialAgentRunCancellationIntegrityFence(
-            transactions=phase.session.transactions, currentness=harness.custody,
-            approvals=phase.session.sequential_computer_approvals, storage_phase=phase,
-        ), phase.scope
+        yield (
+            SequentialAgentRunCancellationIntegrityFence(
+                transactions=phase.session.transactions,
+                currentness=harness.custody,
+                approvals=phase.session.sequential_computer_approvals,
+                storage_phase=phase,
+            ),
+            phase.scope,
+        )

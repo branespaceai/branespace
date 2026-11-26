@@ -667,9 +667,12 @@ class SQLiteComputerExecutionStore:
         """Enumerate authoritative locks in first canonical intent-event order."""
 
         return read_canonical_inventory(
-            self, ("computer_quarantine", _EVENT_EVIDENCE_PAGE_SIZE),
+            self,
+            ("computer_quarantine", _EVENT_EVIDENCE_PAGE_SIZE),
             lambda: self._evidence_reader().list_quarantining_physical_resource_lock_ids(),
-            dialect="sqlite", participant="computer_quarantine", implementations=_QUARANTINE_READERS,
+            dialect="sqlite",
+            participant="computer_quarantine",
+            implementations=_QUARANTINE_READERS,
             dependencies=_QUARANTINE_PROGRAM,
         )
 
@@ -901,7 +904,12 @@ def _require_exact_challenge_transition(
 _QUARANTINE_READERS = graph_reader_implementations(SQLiteComputerExecutionStore)
 _QUARANTINE_PROGRAM = tuple(
     binding
-    for namespace in (globals(), vars(evidence), vars(evidence_rows), vars(records),
-                      vars(shared_quarantine_evidence))
+    for namespace in (
+        globals(),
+        vars(evidence),
+        vars(evidence_rows),
+        vars(records),
+        vars(shared_quarantine_evidence),
+    )
     for binding in capture_command_implementations(namespace)
 )

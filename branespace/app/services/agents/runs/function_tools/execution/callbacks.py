@@ -200,12 +200,14 @@ class FunctionToolWorkerCallbacks:
 
     def attach_document(self, grant, prepared, turn, claim):
         from .app_document import AppDocumentRun
+
         app = AppDocumentRun(grant, self, prepared, turn, claim)
         self._app = app
         self._model._bound.app_run = app
         self._protocol = FunctionToolProtocolState(
             [item.definition.payload for item in self._definitions] + app.definitions,
-            maximum_model_rounds=self._custody._maximum_model_rounds, unified=True,
+            maximum_model_rounds=self._custody._maximum_model_rounds,
+            unified=True,
         )
 
     def invoke_model(self, *, operation_ordinal, payload, resolved_layout):
@@ -216,7 +218,9 @@ class FunctionToolWorkerCallbacks:
             operation_ordinal=operation_ordinal, payload=payload, resolved_layout=resolved_layout
         )
         try:
-            self._model._bound.session.require_frame_delivery_currentness(tuple(self._model._prefix))
+            self._model._bound.session.require_frame_delivery_currentness(
+                tuple(self._model._prefix)
+            )
         except BaseException:
             self._failure_kind = "model_callback_failed"
             self.close()
@@ -304,9 +308,15 @@ class FunctionToolWorkerCallbacks:
                 if self._unified is None:
                     raise ValueError("unified_tool_custody_unavailable")
                 if self._app is not None and response.tool_alias in self._app.tools:
-                    if self._app.tools[response.tool_alias].accepts_arguments(response.arguments_json):
-                        frame = self._app.admit(response, result.move.id, self._protocol.proposals + 1)
-                        frame = validate_worker_tool_model_response(frame, self._protocol.definitions)
+                    if self._app.tools[response.tool_alias].accepts_arguments(
+                        response.arguments_json
+                    ):
+                        frame = self._app.admit(
+                            response, result.move.id, self._protocol.proposals + 1
+                        )
+                        frame = validate_worker_tool_model_response(
+                            frame, self._protocol.definitions
+                        )
                         self._protocol.observe(operation, frame)
                         return frame
                     response = ModelMalformedProposal("proposal_malformed")

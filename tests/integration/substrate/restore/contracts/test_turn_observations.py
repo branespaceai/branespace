@@ -44,9 +44,15 @@ class TurnObservationContract:
         if self.dialect == "postgresql":
             from branespace.kernel.domain.substrate.storage import CoreStorageRevision
 
-            provider = replace(provider, expected_revision=CoreStorageRevision(
-                self.identity, 1, "c" * 64, self.identity.bootstrap_digest,
-            ))
+            provider = replace(
+                provider,
+                expected_revision=CoreStorageRevision(
+                    self.identity,
+                    1,
+                    "c" * 64,
+                    self.identity.bootstrap_digest,
+                ),
+            )
         elif self.dialect == "mysql":
             from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
 
@@ -57,8 +63,12 @@ class TurnObservationContract:
 
     @staticmethod
     def append_event(session):
-        return session.events.append(event_type="fixture.event.reuse", actor_id="fixture.actor",
-            source="fixture.test", payload={"schema_version": 1})
+        return session.events.append(
+            event_type="fixture.event.reuse",
+            actor_id="fixture.actor",
+            source="fixture.test",
+            payload={"schema_version": 1},
+        )
 
     def test_selection_window_uses_its_own_namespace_and_observes_later_writes(self):
         from branespace.kernel.domain.agents.sessions.session_turns import (
@@ -70,56 +80,111 @@ class TurnObservationContract:
         provider = self.event_provider()
         with provider.session() as store, store.transaction():
             history = store.admitted_history
-            event = store.events.append(event_type=kind, source="fixture.history", actor_id=None,
-                                        payload={"parent_operation_id": namespace})
+            event = store.events.append(
+                event_type=kind,
+                source="fixture.history",
+                actor_id=None,
+                payload={"parent_operation_id": namespace},
+            )
         with provider.phase_session(expected_history=history) as owner:
             owner.select_context_selection_window(namespace)
             with owner.admitted_transaction() as (session, scope, _):
                 meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
                 with meter.enabled(), meter.measure("history_window"):
-                    window = session.events.read_context_record_window(namespace=namespace, event_type=kind)
+                    window = session.events.read_context_record_window(
+                        namespace=namespace, event_type=kind
+                    )
                 self.assertEqual(window, (event,))
                 if self.dialect == "sqlite":
-                    self.assertIsNotNone(session.transactions._storage_phase.observation.selection_history)
+                    self.assertIsNotNone(
+                        session.transactions._storage_phase.observation.selection_history
+                    )
                 if session.transactions._storage_phase.observation.selection_history is not None:
-                    self.assertFalse(any(row["method"] == "execute" and not row["driver_internal"]
-                                         for row in meter.calls))
+                    self.assertFalse(
+                        any(
+                            row["method"] == "execute" and not row["driver_internal"]
+                            for row in meter.calls
+                        )
+                    )
                 self.assertEqual(
-                    session.events.read_context_record_window(namespace=created.turn_id, event_type=kind), (),
+                    session.events.read_context_record_window(
+                        namespace=created.turn_id, event_type=kind
+                    ),
+                    (),
                 )
                 later = session.events.append_in_current_transaction(
-                    scope=scope, event_type=kind, source="fixture.history", actor_id=None,
+                    scope=scope,
+                    event_type=kind,
+                    source="fixture.history",
+                    actor_id=None,
                     payload={"parent_operation_id": namespace},
                 )
-                self.assertEqual(session.events.read_context_record_window(namespace=namespace, event_type=kind),
-                                 (later, event))
+                self.assertEqual(
+                    session.events.read_context_record_window(namespace=namespace, event_type=kind),
+                    (later, event),
+                )
 
     def test_event_windows_keep_exact_correlations_bounds_and_repeated_groups(self):
         provider = self.event_provider()
         with provider.session() as session, session.transaction():
-            values = (7, True, ["chosen"], {"nested": "chosen"}, "chosen ", "CHOSEN", "chosen", "chosen")
-            events = tuple(session.events.append(
-                event_type="fixture.event.window", actor_id="fixture.actor", source="fixture.test",
-                payload={"schema_version": 1, "move_id": value, "invocation_id": "parent"},
-            ) for value in values)
-        window = EventReadWindow(("fixture.event.window",), 3, move_id="chosen", invocation_id="parent")
-        windows = (window, replace(window, limit=1), replace(window, move_id="absent"),
-            replace(window, after_sequence=events[-2].sequence), replace(window, event_types=()), window)
+            values = (
+                7,
+                True,
+                ["chosen"],
+                {"nested": "chosen"},
+                "chosen ",
+                "CHOSEN",
+                "chosen",
+                "chosen",
+            )
+            events = tuple(
+                session.events.append(
+                    event_type="fixture.event.window",
+                    actor_id="fixture.actor",
+                    source="fixture.test",
+                    payload={"schema_version": 1, "move_id": value, "invocation_id": "parent"},
+                )
+                for value in values
+            )
+        window = EventReadWindow(
+            ("fixture.event.window",), 3, move_id="chosen", invocation_id="parent"
+        )
+        windows = (
+            window,
+            replace(window, limit=1),
+            replace(window, move_id="absent"),
+            replace(window, after_sequence=events[-2].sequence),
+            replace(window, event_types=()),
+            window,
+        )
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
         with provider.session(readonly=True) as session, session.read_snapshot():
             with meter.enabled(), meter.measure("event_windows"):
                 actual = session.events.read_event_windows(windows)
-            self.assertEqual(actual, (events[-2:], (events[-2],), (), (events[-1],), (), events[-2:]))
+            self.assertEqual(
+                actual, (events[-2:], (events[-2],), (), (events[-1],), (), events[-2:])
+            )
             with meter.enabled(), meter.measure("chunked_windows"):
-                self.assertEqual(session.events.read_event_windows((window,) * 17), (events[-2:],) * 17)
+                self.assertEqual(
+                    session.events.read_event_windows((window,) * 17), (events[-2:],) * 17
+                )
             with meter.enabled(), meter.measure("empty_windows"):
                 self.assertEqual(session.events.read_event_windows(()), ())
         report = meter.report()
         self.assertTrue(report["valid"])
         for name, count in (("event_windows", 1), ("chunked_windows", 2), ("empty_windows", 0)):
-            calls = [call for call in report["calls"] if call["window"] == name
-                     and call["method"] == "execute" and not call["driver_internal"]]
-            reads = [call for call in calls if any("graph_sets/events.py:" in site for site in call["sites"])]
+            calls = [
+                call
+                for call in report["calls"]
+                if call["window"] == name
+                and call["method"] == "execute"
+                and not call["driver_internal"]
+            ]
+            reads = [
+                call
+                for call in calls
+                if any("graph_sets/events.py:" in site for site in call["sites"])
+            ]
             self.assertEqual(len(reads), count)
             # These ordinary native snapshots also verify lifetime once per API
             # call. Expose that protocol SQL separately from the batched reads.
@@ -139,19 +204,29 @@ class TurnObservationContract:
             self.assertEqual(session.events.read_event_windows((window,)), ((first, second),))
 
     def test_agent_event_window_correlations_are_exact_strings(self):
-        fields = ("agent_run_invocation_id", "child_model_invocation_id", "relation_type", "plugin_id")
+        fields = (
+            "agent_run_invocation_id",
+            "child_model_invocation_id",
+            "relation_type",
+            "plugin_id",
+        )
         values = (7, True, ["chosen"], {"nested": "chosen"}, "chosen ", "CHOSEN", "chosen")
         provider = self.event_provider()
         expected = []
         with provider.session() as session, session.transaction():
             for field in fields:
                 for value in values:
-                    event = session.events.append(event_type="fixture.event.agent.window",
-                        actor_id="fixture.actor", source="fixture.test",
-                        payload={"schema_version": 1, field: value})
+                    event = session.events.append(
+                        event_type="fixture.event.agent.window",
+                        actor_id="fixture.actor",
+                        source="fixture.test",
+                        payload={"schema_version": 1, field: value},
+                    )
                 expected.append((event,))
-        windows = tuple(EventReadWindow(("fixture.event.agent.window",), 256,
-                                       **{field: "chosen"}) for field in fields)
+        windows = tuple(
+            EventReadWindow(("fixture.event.agent.window",), 256, **{field: "chosen"})
+            for field in fields
+        )
         with provider.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.events.read_event_windows(windows), tuple(expected))
 
@@ -162,13 +237,26 @@ class TurnObservationContract:
         provider = self.event_provider()
         values = (7, True, ["chosen"], "chosen ", "CHOSEN", "chosen", "chosen")
         with provider.session() as session, session.transaction():
-            events = tuple(session.events.append(event_type="fixture.event.point",
-                actor_id="fixture.actor", source="fixture.test", payload={"run_id": value},
-            ) for value in values)
+            events = tuple(
+                session.events.append(
+                    event_type="fixture.event.point",
+                    actor_id="fixture.actor",
+                    source="fixture.test",
+                    payload={"run_id": value},
+                )
+                for value in values
+            )
         with provider.session(readonly=True) as session, session.read_snapshot():
+
             def read(value, first, limit):
-                return queries.identity_facts(session._connection, ("fixture.event.point",),
-                    "run_id", value, first=first, limit=limit)
+                return queries.identity_facts(
+                    session._connection,
+                    ("fixture.event.point",),
+                    "run_id",
+                    value,
+                    first=first,
+                    limit=limit,
+                )
 
             self.assertEqual(read("chosen", True, 2), events[-2:])
             self.assertEqual(read("chosen", False, 1), (events[-1],))
@@ -180,25 +268,32 @@ class TurnObservationContract:
             first, second = self.append_event(session), self.append_event(session)
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
         with provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(session.events.get_events((first.id, second.id, first.id)),
-                (first, second, first))
+            self.assertEqual(
+                session.events.get_events((first.id, second.id, first.id)), (first, second, first)
+            )
             history = session.history.current()
             with meter.enabled(), meter.measure("same_snapshot"):
                 self.assertEqual(session.events.get_event(first.id), first)
                 self.assertEqual(session.events.get_event_at_sequence(second.sequence), second)
         for writer in (True, False):
-            with (provider.session(readonly=not writer) as session,
-                  session.transaction() if writer else session.read_snapshot(),
-                  meter.enabled(), meter.measure("next_owner")):
+            with (
+                provider.session(readonly=not writer) as session,
+                session.transaction() if writer else session.read_snapshot(),
+                meter.enabled(),
+                meter.measure("next_owner"),
+            ):
                 actual = session.events.get_events((second.id, first.id, second.id))
                 self.assertEqual(actual, (second, first, second))
                 object.__setattr__(actual[0], "source", "consumer mutation")
                 self.assertEqual(session.events.get_event(second.id), second)
                 self.assertEqual(session.events.get_event_at_sequence(first.sequence), first)
         for pin in (history, None):
-            with (replace(provider, expected_history=pin).phase_session(readonly=True) as owner,
-                  owner.admitted_read() as (session, _),
-                  meter.enabled(), meter.measure("observed_phase")):
+            with (
+                replace(provider, expected_history=pin).phase_session(readonly=True) as owner,
+                owner.admitted_read() as (session, _),
+                meter.enabled(),
+                meter.measure("observed_phase"),
+            ):
                 self.assertEqual(session.events.get_event(first.id), first)
         report = meter.report()
         self.assertTrue(report["valid"])
@@ -213,16 +308,26 @@ class TurnObservationContract:
             second = self.append_event(session)
             self.assertEqual(session.events.get_event_at_sequence(second.sequence), second)
             self.assertEqual(session.events.get_event(second.id), second)
-        with (self.assertRaisesRegex(RuntimeError, "discard this read"),
-              provider.session(readonly=True) as session, session.read_snapshot()):
+        with (
+            self.assertRaisesRegex(RuntimeError, "discard this read"),
+            provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
             self.assertEqual(session.events.get_event(first.id), first)
             raise RuntimeError("discard this read")
-        with (provider.session(readonly=True) as session, session.read_snapshot(),
-              meter.enabled(), meter.measure("first_committed_reads")):
+        with (
+            provider.session(readonly=True) as session,
+            session.read_snapshot(),
+            meter.enabled(),
+            meter.measure("first_committed_reads"),
+        ):
             self.assertEqual(session.events.get_event(first.id), first)
             self.assertEqual(session.events.get_event(second.id), second)
-        with (self.assertRaisesRegex(RuntimeError, "abort this write"),
-              provider.session() as session, session.transaction()):
+        with (
+            self.assertRaisesRegex(RuntimeError, "abort this write"),
+            provider.session() as session,
+            session.transaction(),
+        ):
             rolled_back = self.append_event(session)
             self.assertEqual(session.events.get_event(rolled_back.id), rolled_back)
             raise RuntimeError("abort this write")
@@ -256,8 +361,9 @@ class TurnObservationContract:
             original = turns._read_owned_inventory_record
 
             def foreign(turn_id, principal, current, raw):
-                return original(turn_id, principal, current,
-                    replace(raw, principal_id=str(uuid4())))
+                return original(
+                    turn_id, principal, current, replace(raw, principal_id=str(uuid4()))
+                )
 
             with (
                 patch.object(turns, "_read_inventory_record", foreign),
@@ -301,11 +407,17 @@ class TurnObservationContract:
             self.assertEqual(again, (queued,))
             self.assertIsNone(absent)
             for invalid in (True, 1.0):
-                with self.subTest(limit=invalid), self.assertRaises(AgentSessionTurnValidationError):
+                with (
+                    self.subTest(limit=invalid),
+                    self.assertRaises(AgentSessionTurnValidationError),
+                ):
                     session.personal_turns.list_for_conversation(**(selectors | {"limit": invalid}))
             session.personal_turns.list_for_conversation(**(selectors | {"after_sequence": 0}))
             for invalid in (False, 0.0):
-                with self.subTest(cursor=invalid), self.assertRaises(AgentSessionTurnValidationError):
+                with (
+                    self.subTest(cursor=invalid),
+                    self.assertRaises(AgentSessionTurnValidationError),
+                ):
                     session.personal_turns.list_for_conversation(
                         **(selectors | {"after_sequence": invalid})
                     )
@@ -332,9 +444,11 @@ class TurnObservationContract:
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             history = session.history.current()
         for pin in (None, history):
-            with (self.subTest(pinned=pin is not None),
-                  replace(self.storage, expected_history=pin).session(readonly=True) as session,
-                  session.read_snapshot()):
+            with (
+                self.subTest(pinned=pin is not None),
+                replace(self.storage, expected_history=pin).session(readonly=True) as session,
+                session.read_snapshot(),
+            ):
                 personal = session.personal_turns
                 # Public dispatch must use the composed reader; neither the
                 # initial unpinned provider nor its admitted pin may fall back.
@@ -350,18 +464,26 @@ class TurnObservationContract:
                     self.assertTrue(report["valid"])
                     self.assertEqual(report["windows"]["complete_graph"]["product"]["execute"], 1)
                     with patch.object(personal, "_read_adapter", None):
-                        self.assertEqual(personal._read(queued.turn_id, self.principal, current), actual)
+                        self.assertEqual(
+                            personal._read(queued.turn_id, self.principal, current), actual
+                        )
                     self.assertIsNone(personal._read(str(uuid4()), self.principal, current))
                     with self.assertRaises(AgentSessionTurnValidationError):
-                        personal._read(queued.turn_id, self.principal, current,
-                                       before_sequence=queued.accepted_event_sequence)
+                        personal._read(
+                            queued.turn_id,
+                            self.principal,
+                            current,
+                            before_sequence=queued.accepted_event_sequence,
+                        )
 
     def test_personal_composition_preserves_substituted_reader_dispatch(self):
         queued = self.create()
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             method = "fact_history" if self.dialect == "sqlite" else "require_fact_history"
-            with (patch.object(session.history, method, side_effect=RuntimeError("custom history")),
-                  self.assertRaisesRegex(RuntimeError, "custom history")):
+            with (
+                patch.object(session.history, method, side_effect=RuntimeError("custom history")),
+                self.assertRaisesRegex(RuntimeError, "custom history"),
+            ):
                 session.personal_turns.get(queued.turn_id, **self.args())
             with patch.object(personal_reads, "_read", wraps=personal_reads._read) as acquired:
                 self.assertEqual(session.personal_turns.get(queued.turn_id, **self.args()), queued)
@@ -372,12 +494,17 @@ class TurnObservationContract:
 
         first = self.create()
         expected = [turns.PersonalTurnContract._cancel_for_history(self, first)]
-        same_conversation = SimpleNamespace(session=SimpleNamespace(session_id=first.conversation_id))
+        same_conversation = SimpleNamespace(
+            session=SimpleNamespace(session_id=first.conversation_id)
+        )
         for index in range(7):
             with patch.object(turns, "create_session", return_value=same_conversation):
                 queued = self.create()
-            expected.append(self.claim(queued) if index == 6
-                            else turns.PersonalTurnContract._cancel_for_history(self, queued))
+            expected.append(
+                self.claim(queued)
+                if index == 6
+                else turns.PersonalTurnContract._cancel_for_history(self, queued)
+            )
         expected = tuple(expected)
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             personal = session.personal_turns
@@ -385,46 +512,96 @@ class TurnObservationContract:
                 meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
                 with meter.enabled(), meter.measure("inventory"):
                     facts = personal_reads._inventory_rows(
-                        session._connection, tuple(record.turn_id for record in expected),
+                        session._connection,
+                        tuple(record.turn_id for record in expected),
                         dialect=self.dialect,
                     )
-                actual = tuple(personal._read_adapter._decode(
-                    personal, rows, self.principal, current,
-                    personal._ownership.get_owned(record.conversation_id, self.principal),
-                ) for record, rows in zip(expected, facts, strict=True))
+                actual = tuple(
+                    personal._read_adapter._decode(
+                        personal,
+                        rows,
+                        self.principal,
+                        current,
+                        personal._ownership.get_owned(record.conversation_id, self.principal),
+                    )
+                    for record, rows in zip(expected, facts, strict=True)
+                )
                 self.assertEqual(actual, expected)
-                self.assertEqual(actual, tuple(personal._read(
-                    record.turn_id, self.principal, current,
-                ) for record in expected))
+                self.assertEqual(
+                    actual,
+                    tuple(
+                        personal._read(
+                            record.turn_id,
+                            self.principal,
+                            current,
+                        )
+                        for record in expected
+                    ),
+                )
                 self.assertTrue(meter.report()["valid"])
-                calls = [call for call in meter.calls if call["window"] == "inventory"
-                         and call["method"] == "execute" and not call["driver_internal"]]
+                calls = [
+                    call
+                    for call in meter.calls
+                    if call["window"] == "inventory"
+                    and call["method"] == "execute"
+                    and not call["driver_internal"]
+                ]
                 self.assertEqual(len(calls), 1)
-            with patch.object(personal_reads, "_inventory_rows", wraps=personal_reads._inventory_rows) as acquired:
-                self.assertEqual(personal.list_for_conversation(
-                    conversation_id=expected[0].conversation_id, limit=10, **self.args(),
-                ), expected)
-                self.assertEqual(personal.history_before(
-                    conversation_id=first.conversation_id, before_sequence=None,
-                    limit=100, **self.args(),
-                ), tuple(reversed(expected[:-1])))
+            with patch.object(
+                personal_reads, "_inventory_rows", wraps=personal_reads._inventory_rows
+            ) as acquired:
+                self.assertEqual(
+                    personal.list_for_conversation(
+                        conversation_id=expected[0].conversation_id,
+                        limit=10,
+                        **self.args(),
+                    ),
+                    expected,
+                )
+                self.assertEqual(
+                    personal.history_before(
+                        conversation_id=first.conversation_id,
+                        before_sequence=None,
+                        limit=100,
+                        **self.args(),
+                    ),
+                    tuple(reversed(expected[:-1])),
+                )
                 self.assertEqual(acquired.call_count, 2)
 
             from branespace.app.services.agents.sessions.context.history import (
                 complete_history_before,
             )
 
-            selectors = dict(conversation_id=first.conversation_id, before_sequence=None, **self.args())
+            selectors = dict(
+                conversation_id=first.conversation_id, before_sequence=None, **self.args()
+            )
             for size, count in ((256, 1), (3, 3)):
                 meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-                with (self.subTest(batch_size=size), patch.object(personal_reads, "_HISTORY_BATCH_SIZE", size),
-                      meter.enabled(), meter.measure("whole_history")):
-                    self.assertEqual(complete_history_before(personal, **selectors), tuple(reversed(expected[:-1])))
-                calls = [call for call in meter.calls if call["method"] == "execute" and not call["driver_internal"]
-                         and any(site.endswith(":_inventory_rows") for site in call["sites"])]
+                with (
+                    self.subTest(batch_size=size),
+                    patch.object(personal_reads, "_HISTORY_BATCH_SIZE", size),
+                    meter.enabled(),
+                    meter.measure("whole_history"),
+                ):
+                    self.assertEqual(
+                        complete_history_before(personal, **selectors),
+                        tuple(reversed(expected[:-1])),
+                    )
+                calls = [
+                    call
+                    for call in meter.calls
+                    if call["method"] == "execute"
+                    and not call["driver_internal"]
+                    and any(site.endswith(":_inventory_rows") for site in call["sites"])
+                ]
                 self.assertEqual(len(calls), count)
-            with (patch.object(personal, "history_before", side_effect=ValueError("changed page reader")),
-                  self.assertRaisesRegex(ValueError, "changed page reader")):
+            with (
+                patch.object(
+                    personal, "history_before", side_effect=ValueError("changed page reader")
+                ),
+                self.assertRaisesRegex(ValueError, "changed page reader"),
+            ):
                 tuple(complete_history_before(personal, **selectors))
 
     def test_personal_inventory_batch_preserves_custom_reader_and_lifecycle_overflow(self):
@@ -433,23 +610,39 @@ class TurnObservationContract:
         with self.storage.session() as session, session.transaction():
             personal = session.personal_turns
             self.assertEqual(personal.list_for_conversation(**selectors), (queued,))
-            with (patch.object(personal, "_read_inventory_record", side_effect=RuntimeError("custom inventory")),
-                  self.assertRaisesRegex(RuntimeError, "custom inventory")):
+            with (
+                patch.object(
+                    personal, "_read_inventory_record", side_effect=RuntimeError("custom inventory")
+                ),
+                self.assertRaisesRegex(RuntimeError, "custom inventory"),
+            ):
                 personal.list_for_conversation(**selectors)
             accepted = session.events.get_event(queued.accepted_event_id)
             for _ in range(10):
-                session.events.append(event_type=accepted.event_type, actor_id=accepted.actor_id,
-                                      source=accepted.source, payload=accepted.payload | {
-                                          "submitted_message_id": str(uuid4()),
-                                      })
+                session.events.append(
+                    event_type=accepted.event_type,
+                    actor_id=accepted.actor_id,
+                    source=accepted.source,
+                    payload=accepted.payload
+                    | {
+                        "submitted_message_id": str(uuid4()),
+                    },
+                )
             with self.assertRaises(AgentSessionTurnValidationError):
                 personal.list_for_conversation(**selectors)
             with personal._snapshot(**self.args()) as current:
-                facts = personal_reads._inventory_rows(session._connection, (queued.turn_id,), dialect=self.dialect)
+                facts = personal_reads._inventory_rows(
+                    session._connection, (queued.turn_id,), dialect=self.dialect
+                )
                 self.assertEqual(sum(row["record_role"] == "ctx_lifecycle" for row in facts[0]), 9)
                 with self.assertRaises(AgentSessionTurnValidationError):
-                    personal._read_adapter._decode(personal, facts[0], self.principal, current,
-                        personal._ownership.get_owned(queued.conversation_id, self.principal))
+                    personal._read_adapter._decode(
+                        personal,
+                        facts[0],
+                        self.principal,
+                        current,
+                        personal._ownership.get_owned(queued.conversation_id, self.principal),
+                    )
 
     def test_personal_composition_cannot_hide_removed_projection_or_ownership(self):
         queued, unowned = self.create(), self.create()
@@ -457,10 +650,16 @@ class TurnObservationContract:
             self.assertEqual(session.personal_turns.get(queued.turn_id, **self.args()), queued)
             self.assertEqual(session.personal_turns.get(unowned.turn_id, **self.args()), unowned)
         with self.storage.session() as session, session.transaction():
-            table = ("[__core__].[conversation_agent_turns]" if self.dialect == "sqlserver"
-                     else "conversation_agent_turns")
+            table = (
+                "[__core__].[conversation_agent_turns]"
+                if self.dialect == "sqlserver"
+                else "conversation_agent_turns"
+            )
             bind = ":turn_id" if self.dialect in ("sqlite", "oracle") else "%(turn_id)s"
-            sql, parameters = f"DELETE FROM {table} WHERE turn_id={bind}", {"turn_id": queued.turn_id}
+            sql, parameters = (
+                f"DELETE FROM {table} WHERE turn_id={bind}",
+                {"turn_id": queued.turn_id},
+            )
             if self.dialect in ("sqlite", "postgresql"):
                 session._connection.execute(sql, parameters).close()
             else:
@@ -469,19 +668,30 @@ class TurnObservationContract:
             OwnershipObservationContract.delete_projection(self, session, unowned.conversation_id)
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             for turn in (queued, unowned):
-                with self.subTest(turn=turn.turn_id), self.assertRaises(AgentSessionTurnValidationError):
+                with (
+                    self.subTest(turn=turn.turn_id),
+                    self.assertRaises(AgentSessionTurnValidationError),
+                ):
                     session.personal_turns.get(turn.turn_id, **self.args())
 
     def test_personal_composition_keeps_duplicate_canonical_facts_visible(self):
         queued = self.create()
         with self.storage.session() as session, session.transaction():
             accepted = session.events.get_event(queued.accepted_event_id)
-            session.events.append(event_type=accepted.event_type, actor_id=accepted.actor_id,
-                                  source=accepted.source, payload=accepted.payload | {
-                                      "submitted_message_id": str(uuid4()),
-                                  })
-        with (self.storage.session(readonly=True) as session, session.read_snapshot(),
-              self.assertRaises(AgentSessionTurnValidationError)):
+            session.events.append(
+                event_type=accepted.event_type,
+                actor_id=accepted.actor_id,
+                source=accepted.source,
+                payload=accepted.payload
+                | {
+                    "submitted_message_id": str(uuid4()),
+                },
+            )
+        with (
+            self.storage.session(readonly=True) as session,
+            session.read_snapshot(),
+            self.assertRaises(AgentSessionTurnValidationError),
+        ):
             session.personal_turns.get(queued.turn_id, **self.args())
 
 

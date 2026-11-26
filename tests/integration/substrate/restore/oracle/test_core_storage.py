@@ -20,7 +20,10 @@ from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED, Or
 class OracleHistoryCompositionTests(HistorySessionContract, OracleRestoreFixture):
     def history_observers(self, history=None):
         # Unpooled clients can stay open across restore. A runtime lease holds the maintenance barrier.
-        return tuple(replace(provider, connection_owner=None) for provider in super().history_observers(history))
+        return tuple(
+            replace(provider, connection_owner=None)
+            for provider in super().history_observers(history)
+        )
 
 
 class OracleHistoryInspectionTests(OracleRestoreFixture):
@@ -50,6 +53,7 @@ class OracleHistoryInspectionTests(OracleRestoreFixture):
         original = history.rows
         with self.native.session() as session:
             for role in ("identity", "initialization"):
+
                 def duplicated(connection, statement, parameters, *, role=role):
                     records = original(connection, statement, parameters)
                     selected = next(item for item in records if item["record_role"] == role)
@@ -77,14 +81,18 @@ class OracleHistoryInspectionTests(OracleRestoreFixture):
         )
         with self.native.session() as session:
             for role, field, value, error in cases:
-                def changed(connection, statement, parameters, *, role=role, field=field, value=value):
+
+                def changed(
+                    connection, statement, parameters, *, role=role, field=field, value=value
+                ):
                     return tuple(
                         {**record, field: value} if record["record_role"] == role else record
                         for record in original(connection, statement, parameters)
                     )
 
                 with (
-                    self.subTest(role=role, field=field), patch.object(history, "rows", changed),
+                    self.subTest(role=role, field=field),
+                    patch.object(history, "rows", changed),
                     self.assertRaises(error),
                 ):
                     session.history.current()
@@ -119,8 +127,11 @@ class OracleHistoryInspectionTests(OracleRestoreFixture):
                                 "INSERT INTO core_storage_history_receipts "
                                 "(receipt_id,kind,source_event_id,payload_digest) "
                                 "VALUES (:id,'history',:event_id,:digest)",
-                                {"id": self.identity.store_id, "event_id": head.id,
-                                 "digest": "0" * 64},
+                                {
+                                    "id": self.identity.store_id,
+                                    "event_id": head.id,
+                                    "digest": "0" * 64,
+                                },
                             )
                         with self.assertRaises(CoreStorageUnavailable):
                             session.history.current()
@@ -147,14 +158,14 @@ class OracleHistoryInspectionTests(OracleRestoreFixture):
             self.assertEqual(session.history.current(scope=scope), restored)
             for cutoff in (anchor_sequence - 1, restored.transition_sequence - 1):
                 self.assertEqual(
-                    session.history_operator._inspect(
-                        self.identity.store_id, at_sequence=cutoff
-                    ), enrolled,
+                    session.history_operator._inspect(self.identity.store_id, at_sequence=cutoff),
+                    enrolled,
                 )
             self.assertEqual(
                 session.history_operator._inspect(
                     self.identity.store_id, at_sequence=restored.transition_sequence
-                ), restored,
+                ),
+                restored,
             )
 
     def test_new_snapshot_observes_concurrent_enrollment(self):
@@ -187,15 +198,20 @@ class OracleCurrentAdmissionQueryTests(OracleRestoreFixture):
         from branespace.data_layer.oracle.runtime import history
 
         return history.read_current_admission(
-            session.connection, session.transactions,
-            expected_identity=self.identity, expected_revision=self.revision,
+            session.connection,
+            session.transactions,
+            expected_identity=self.identity,
+            expected_revision=self.revision,
         )
 
     def test_each_current_admission_uses_one_fresh_submission(self):
         from branespace.data_layer.oracle.runtime import history
 
-        with (self.native.session() as session, session.transactions.read_snapshot(),
-              patch.object(history, "rows", wraps=history.rows) as read):
+        with (
+            self.native.session() as session,
+            session.transactions.read_snapshot(),
+            patch.object(history, "rows", wraps=history.rows) as read,
+        ):
             for count in (1, 2):
                 observed = self._read(session)
                 self.assertEqual(observed.history.identity, self.identity)
@@ -212,20 +228,24 @@ class OracleCurrentAdmissionQueryTests(OracleRestoreFixture):
         )
 
         provider = self.provider()
-        with (self.assertRaisesRegex(RuntimeError, "rollback admission probe"),
-              provider.phase_session() as owner,
-              owner.admitted_transaction() as (session, scope, _)):
+        with (
+            self.assertRaisesRegex(RuntimeError, "rollback admission probe"),
+            provider.phase_session() as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
             before = session.preparation_changes.read(scope=scope).cursor
             event = session.events.append_in_current_transaction(
-                scope=scope, event_type=CORE_PROVIDER_ADMITTED_EVENT,
-                source=CORE_STORE_EVENT_SOURCE, actor_id="local.node.operator", payload={},
+                scope=scope,
+                event_type=CORE_PROVIDER_ADMITTED_EVENT,
+                source=CORE_STORE_EVENT_SOURCE,
+                actor_id="local.node.operator",
+                payload={},
             )
             self.assertIsNotNone(session.events.get_event(event.id))
             with self.assertRaises(ProfilePreparationChangesUnavailable):
                 session.preparation_changes.read(cursor=before, scope=scope)
             raise RuntimeError("rollback admission probe")
-        with (provider.phase_session(readonly=True) as owner,
-              owner.admitted_read() as (session, _)):
+        with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
             self.assertIsNone(session.events.get_event(event.id))
             self.assertEqual(session.preparation_changes.read(cursor=before).cursor, before)
 
@@ -241,23 +261,37 @@ class OracleCurrentAdmissionQueryTests(OracleRestoreFixture):
         )
         with self.native.session() as session, session.transactions.read_snapshot():
             for role, field, value in cases:
-                def changed(connection, statement, parameters, *, role=role, field=field, value=value):
+
+                def changed(
+                    connection, statement, parameters, *, role=role, field=field, value=value
+                ):
                     records = original(connection, statement, parameters)
                     if field is None:
                         duplicate = next(row for row in records if row["record_role"] == role)
-                        return (*({**row, "record_position": row["record_position"] + 1}
-                                  if row["record_role"] == "storage_locator_audit" else row
-                                  for row in records), dict(duplicate))
+                        return (
+                            *(
+                                {**row, "record_position": row["record_position"] + 1}
+                                if row["record_role"] == "storage_locator_audit"
+                                else row
+                                for row in records
+                            ),
+                            dict(duplicate),
+                        )
                     return tuple(
                         {**row, field: value} if row["record_role"] == role else row
                         for row in records
                     )
 
-                with (self.subTest(role=role, field=field),
-                      patch.object(history, "rows", changed),
-                      patch.object(history, "decode_current_admission_records",
-                                   wraps=history.decode_current_admission_records) as decode,
-                      self.assertRaises(CoreStorageUnavailable)):
+                with (
+                    self.subTest(role=role, field=field),
+                    patch.object(history, "rows", changed),
+                    patch.object(
+                        history,
+                        "decode_current_admission_records",
+                        wraps=history.decode_current_admission_records,
+                    ) as decode,
+                    self.assertRaises(CoreStorageUnavailable),
+                ):
                     self._read(session)
                 self.assertEqual(decode.call_count, 1)
 
@@ -342,7 +376,9 @@ class OraclePersonalSetupTests(OracleFixture, unittest.TestCase):
                         "test-connection",
                         {**target, "test_id": str(uuid4()), "passwords": values},
                     )
-                    self.assertEqual(result["operation"]["state"], state, result["operation"].get("error_code"))
+                    self.assertEqual(
+                        result["operation"]["state"], state, result["operation"].get("error_code")
+                    )
                     self.assertEqual(read_setup_custody(home).intents, ())
                     self.assertEqual(api.creates, 0)
                 planned = post("prepare", target)["intent"]
@@ -629,13 +665,20 @@ class OracleNotificationProjectionTests(OracleRestoreFixture):
             initialize_local_identity_in_session(storage, scope=scope)
             history = storage.history.current()
         notice = publish_core_notification(
-            "test.owner", "failed-turn", "Agent turn failed", "Inspect the turn.", "error",
-            storage_provider=provider, expected_history=history,
+            "test.owner",
+            "failed-turn",
+            "Agent turn failed",
+            "Inspect the turn.",
+            "error",
+            storage_provider=provider,
+            expected_history=history,
         )
 
         def open_inbox():
             return AppNotificationCenterEndpoint(
-                app_home=home, storage_provider=self.provider(history), expected_history=history,
+                app_home=home,
+                storage_provider=self.provider(history),
+                expected_history=history,
             )
 
         inbox = open_inbox()

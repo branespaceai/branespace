@@ -21,8 +21,8 @@ class NativeCallMeterTests(unittest.TestCase):
             with meter.fixture("assertion"), closing(sqlite3.connect(":memory:")) as fixture:
                 fixture.execute("SELECT 2").fetchone()
         report = meter.direct_report()
-        excluded, = report["fixture_exclusions"]
-        window, = report["windows"]
+        (excluded,) = report["fixture_exclusions"]
+        (window,) = report["windows"]
         self.assertTrue(report["valid"])
         self.assertEqual(excluded["window"], "action.test")
         self.assertIsNone(excluded["parent"])

@@ -78,17 +78,22 @@ class ContextSelectionOwnerTests(fixture.RemoteExecutionFixture, unittest.TestCa
             final_reads.append(bool(active))
             return read_turn(**values)
 
-        with (patch.object(owners._ContextSelectionOwner, "transaction", written),
-              patch.object(turn_binding, "require_unbound_function_tool_turn", final_check)):
+        with (
+            patch.object(owners._ContextSelectionOwner, "transaction", written),
+            patch.object(turn_binding, "require_unbound_function_tool_turn", final_check),
+        ):
             prepared = self.prepare_context()
         self.assertEqual(len(writers), 1)
         self.assertEqual(len(acquisitions), 1)
         self.assertEqual(final_reads, [False])
-        self.assertEqual(tuple(event.event_type for event in self.events()[len(before):]),
-                         (AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,))
+        self.assertEqual(
+            tuple(event.event_type for event in self.events()[len(before) :]),
+            (AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,),
+        )
         plan = prepared.prepare_result.plan.payload
-        self.assertEqual(tuple(item["text"] for item in plan["request"]["goal"]),
-                         self.intake["text_blocks"])
+        self.assertEqual(
+            tuple(item["text"] for item in plan["request"]["goal"]), self.intake["text_blocks"]
+        )
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertEqual(len(reader.function_tool_turns.context_events(self.turn.turn_id)), 1)
             self.assertEqual(reader.turns.get(self.turn.turn_id), self.turn)
@@ -109,19 +114,28 @@ class ContextSelectionOwnerTests(fixture.RemoteExecutionFixture, unittest.TestCa
                     # The operator's independent cancel response reads its own turn view.
                     with patch.object(MessageContentReader, "get_bounded", read_content):
                         self.sessions.cancel_turn(
-                            session_id=self.turn.conversation_id, turn_id=self.turn.turn_id,
-                            command_origin="local.cli", authority_scope=f"app_home:{self.home}",
+                            session_id=self.turn.conversation_id,
+                            turn_id=self.turn.turn_id,
+                            command_origin="local.cli",
+                            authority_scope=f"app_home:{self.home}",
                             idempotency_key=str(uuid4()),
                         )
                     with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
                         self.assertNotEqual(reader.turns.get(self.turn.turn_id), self.turn)
                 else:
-                    for endpoint in ("https://mcp.example/changed", "https://mcp.example/synthetic"):
+                    for endpoint in (
+                        "https://mcp.example/changed",
+                        "https://mcp.example/synthetic",
+                    ):
                         update_connection(
-                            home=self.home, plugin_source_roots=(self.root,),
+                            home=self.home,
+                            plugin_source_roots=(self.root,),
                             connection_id=self.connection.connection_id,
-                            display_name="Selected remote tool", settings={"endpoint": endpoint},
-                            secret_refs={}, command_origin="local.cli", storage_provider=self.reopen(),
+                            display_name="Selected remote tool",
+                            settings={"endpoint": endpoint},
+                            secret_refs={},
+                            command_origin="local.cli",
+                            storage_provider=self.reopen(),
                         )
                 committed.extend(self.events())
                 completed.append(True)
@@ -130,7 +144,9 @@ class ContextSelectionOwnerTests(fixture.RemoteExecutionFixture, unittest.TestCa
 
         with (
             patch.object(ConnectionOwner, "lease", intervene),
-            patch.object(MessageContentReader, "get_bounded", side_effect=AssertionError("private bytes")) as read,
+            patch.object(
+                MessageContentReader, "get_bounded", side_effect=AssertionError("private bytes")
+            ) as read,
             self.assertRaises(context.FunctionToolTurnContextUnavailable),
         ):
             self.prepare_context()
@@ -156,9 +172,14 @@ class ContextSelectionOwnerTests(fixture.RemoteExecutionFixture, unittest.TestCa
             self.assertIsNone(values.get("_storage_session"))
             return capture(receiver, *args, **values)
 
-        with (patch.object(kind, "_capture", custom),
-              patch.object(owners._ContextSelectionOwner, "transaction",
-                           side_effect=AssertionError("custom metadata entered owned selection"))):
+        with (
+            patch.object(kind, "_capture", custom),
+            patch.object(
+                owners._ContextSelectionOwner,
+                "transaction",
+                side_effect=AssertionError("custom metadata entered owned selection"),
+            ),
+        ):
             self.prepare_context()
         self.assertTrue(reached)
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
@@ -175,8 +196,10 @@ class ContextSelectionOwnerTests(fixture.RemoteExecutionFixture, unittest.TestCa
             reached.append(True)
             raise OSError("synthetic Context append failure")
 
-        with (patch.object(context, "record_context_selection", interrupted),
-              self.assertRaises(context.FunctionToolTurnContextUnavailable)):
+        with (
+            patch.object(context, "record_context_selection", interrupted),
+            self.assertRaises(context.FunctionToolTurnContextUnavailable),
+        ):
             self.prepare_context()
         self.assertEqual(reached, [True])
         self.assertIs(index._cursor, frontier)
@@ -191,8 +214,10 @@ class ContextSelectionOwnerTests(fixture.RemoteExecutionFixture, unittest.TestCa
             reached.append(True)
             raise OSError("synthetic cleanup acknowledgement loss")
 
-        with (patch.object(owners, "require_profile_readiness_after_read", lose_acknowledgement),
-              self.assertRaises(context.FunctionToolTurnContextOutcomeUnknown)):
+        with (
+            patch.object(owners, "require_profile_readiness_after_read", lose_acknowledgement),
+            self.assertRaises(context.FunctionToolTurnContextOutcomeUnknown),
+        ):
             self.prepare_context()
         self.assertEqual(reached, [True])
         before = self.events()
@@ -213,8 +238,13 @@ class ContextSelectionOwnerTests(fixture.RemoteExecutionFixture, unittest.TestCa
         code = _PreparedFunctionToolConfiguration._require_profile_matches.__code__
 
         def observe(frame, event, result):
-            if (event != "call" or frame.f_code is not code or reached
-                    or frame.f_back.f_code is not owners._ContextSelectionOwner._require_current.__code__):
+            if (
+                event != "call"
+                or frame.f_code is not code
+                or reached
+                or frame.f_back.f_code
+                is not owners._ContextSelectionOwner._require_current.__code__
+            ):
                 return
             connection = frame.f_back.f_locals["session"]._connection
             connection.execute("SAVEPOINT context_selection_probe").close()

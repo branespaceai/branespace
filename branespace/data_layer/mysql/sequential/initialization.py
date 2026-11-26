@@ -68,5 +68,6 @@ class MySQLSequentialInitializationRuntimeStore(MySQLRuntimeStore):
 
 
 _PINNED_RUNTIME_IMPLEMENTATIONS = (
-    MySQLSequentialInitializationRuntimeStore, capture_command_implementations({"runtime": MySQLSequentialInitializationRuntimeStore})
+    MySQLSequentialInitializationRuntimeStore,
+    capture_command_implementations({"runtime": MySQLSequentialInitializationRuntimeStore}),
 )

@@ -222,7 +222,9 @@ class FunctionToolTurnBindingTests(unittest.TestCase):
         with (
             patch.object(FunctionToolRunCurrentness, "_require_turn_claim_rows", observe),
             patch.object(
-                worker_session, "_send_semantic_start", wraps=worker_session._send_semantic_start,
+                worker_session,
+                "_send_semantic_start",
+                wraps=worker_session._send_semantic_start,
             ) as semantic,
         ):
             result = execute_function_tool_cli_launch(custody)
@@ -321,8 +323,11 @@ class FunctionToolTurnBindingTests(unittest.TestCase):
         previous = sys.getprofile()
 
         def observe(frame, event, result):
-            if (event == "call" and frame.f_code.co_name == "_acquire"
-                    and frame.f_code.co_filename.endswith("/turns/consent_reads.py")):
+            if (
+                event == "call"
+                and frame.f_code.co_name == "_acquire"
+                and frame.f_code.co_filename.endswith("/turns/consent_reads.py")
+            ):
                 transactions = frame.f_locals["session"].transactions
                 scope, phase = transactions._scope, transactions._storage_phase
                 acquisitions.append((scope, phase, phase.read_checkpoint(scope)))
@@ -352,15 +357,22 @@ class FunctionToolTurnBindingTests(unittest.TestCase):
         previous = sys.getprofile()
 
         def mutate(frame, event, result):
-            if (event != "call" or frame.f_code.co_name != "_acquire" or completed
-                    or not frame.f_code.co_filename.endswith("/turns/consent_reads.py")):
+            if (
+                event != "call"
+                or frame.f_code.co_name != "_acquire"
+                or completed
+                or not frame.f_code.co_filename.endswith("/turns/consent_reads.py")
+            ):
                 return
             session = frame.f_locals["session"]
             self.assertIsNotNone(session.transactions._scope)
             connection = session._connection
             connection.execute("SAVEPOINT turn_consent_mutation_control")
             session.events.append(
-                event_type="fixture.turn_consent_callback", source="fixture", actor_id=None, payload={},
+                event_type="fixture.turn_consent_callback",
+                source="fixture",
+                actor_id=None,
+                payload={},
             )
             connection.execute("ROLLBACK TO turn_consent_mutation_control")
             connection.execute("RELEASE turn_consent_mutation_control")

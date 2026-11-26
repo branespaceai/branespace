@@ -532,7 +532,7 @@ def apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
                 challenge=written, applied=applied
             )
         return receipt
-    except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
+    except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
         raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
     except SequentialRunInitialChallengeStorageCheckFailed:
         raise

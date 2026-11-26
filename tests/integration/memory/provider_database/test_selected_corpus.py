@@ -61,8 +61,14 @@ class MemoryCorpusContract:
                 expected_generation_pin=expected_pin,
                 scope=scope,
             )
-            proposal = dict(owner=owner, observation=observation, expected_generation_pin=expected_pin,
-                            generation=generation, items=items, scope=scope)
+            proposal = dict(
+                owner=owner,
+                observation=observation,
+                expected_generation_pin=expected_pin,
+                generation=generation,
+                items=items,
+                scope=scope,
+            )
             if equivalent_wordings is None:
                 return store.retain(**proposal)
             return store.retain_new(**proposal, equivalent_wordings=equivalent_wordings)
@@ -113,15 +119,19 @@ class MemoryCorpusContract:
         self.assertEqual(receipt.items, (proposed[1],))
         self.assertEqual(self.publish(facts, **options), receipt)
         other, _, _, _ = self.facts()
-        self.assertEqual(self.publish((other, second, generation, proposed),
-                                      equivalent_wordings=groups).items, proposed)
+        self.assertEqual(
+            self.publish((other, second, generation, proposed), equivalent_wordings=groups).items,
+            proposed,
+        )
         _, third, _, more = self.facts(owner=owner, generation=generation)
         repeated = self.publish((owner, third, generation, more), **options)
         self.assertEqual((repeated.disposition, repeated.items), ("declined", ()))
 
         with self.provider.session() as session, session.transaction() as scope:
             action = MemoryForgetAction(str(uuid4()), seed[0].memory_id, 1)
-            session.memory_corpus.record_forget(owner=owner, action=action, outcome="forgotten", scope=scope)
+            session.memory_corpus.record_forget(
+                owner=owner, action=action, outcome="forgotten", scope=scope
+            )
         # Replaying a mixed original observation returns its exact receipt,
         # regardless of what happened to the independently stored duplicate.
         self.assertEqual(self.publish(facts, **options), receipt)
@@ -142,8 +152,11 @@ class MemoryCorpusContract:
             _, observation, _, (item,) = self.facts(owner=owner, generation=generation, count=1)
             item = replace(item, proposition="Independent shared fact.")
             ready.wait(timeout=20)
-            return self.publish((owner, observation, generation, (item,)), expected_pin=generation.generation_pin,
-                                equivalent_wordings=((item.proposition,),)).disposition
+            return self.publish(
+                (owner, observation, generation, (item,)),
+                expected_pin=generation.generation_pin,
+                equivalent_wordings=((item.proposition,),),
+            ).disposition
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = [pool.submit(observe) for _ in range(2)]
@@ -282,8 +295,12 @@ class MemoryCorpusContract:
             if populated:
                 self.publish((owner, observation, generation, items))
             meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
-            with (self.provider.session() as session, session.read_snapshot(),
-                  meter.enabled(), meter.measure("snapshot")):
+            with (
+                self.provider.session() as session,
+                session.read_snapshot(),
+                meter.enabled(),
+                meter.measure("snapshot"),
+            ):
                 snapshot = session.memory_corpus.snapshot(owner=owner)
             report = meter.report()
             self.assertTrue(report["valid"])
@@ -299,23 +316,36 @@ class MemoryCorpusContract:
             store = session.memory_corpus
             with patch.object(store, "_rows", wraps=store._rows) as reads:
                 snapshot, actual = store.snapshot_with_observation(
-                    owner=owner, observation_id=observation.observation_id,
+                    owner=owner,
+                    observation_id=observation.observation_id,
                     expected_generation_pin=generation.generation_pin,
                 )
                 self.assertEqual(reads.call_count, 1)
             self.assertEqual(actual, receipt)
             self.assertEqual(snapshot, store.snapshot(owner=owner))
-            self.assertEqual(store.snapshot_with_observation(
-                owner=owner, observation_id=observation.observation_id, expected_generation_pin=None,
-            ), (snapshot, None))
+            self.assertEqual(
+                store.snapshot_with_observation(
+                    owner=owner,
+                    observation_id=observation.observation_id,
+                    expected_generation_pin=None,
+                ),
+                (snapshot, None),
+            )
 
     def test_retained_receipt_reads_all_eight_items_in_one_statement(self):
         facts = self.facts(count=8)
         owner, observation, _, _ = facts
         published = self.publish(facts)
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
-        with self.provider.session() as session, session.read_snapshot(), meter.enabled(), meter.measure("receipt"):
-            actual = session.memory_corpus.read_receipt(owner=owner, observation_id=observation.observation_id)
+        with (
+            self.provider.session() as session,
+            session.read_snapshot(),
+            meter.enabled(),
+            meter.measure("receipt"),
+        ):
+            actual = session.memory_corpus.read_receipt(
+                owner=owner, observation_id=observation.observation_id
+            )
         self.assertEqual(actual, published)
         report = meter.report()
         self.assertTrue(report["valid"])
@@ -459,7 +489,9 @@ class SQLiteMemoryCorpusTests(MemoryCorpusContract, SQLiteVectorFixture, unittes
         owner, observation, _, _ = self.facts()
         with self.provider.phase_session() as visit, visit.transaction() as (session, scope):
             store = session.memory_corpus
-            args = dict(owner=owner, observation=observation, expected_generation_pin=None, scope=scope)
+            args = dict(
+                owner=owner, observation=observation, expected_generation_pin=None, scope=scope
+            )
             with self.assertRaisesRegex(ValueError, "undo"), store._atomic():
                 store.reserve(**args)
                 raise ValueError("undo")

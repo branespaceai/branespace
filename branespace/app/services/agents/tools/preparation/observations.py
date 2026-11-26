@@ -55,27 +55,43 @@ class PendingInputCancellation:
         principal = require_personal_scope(session)
         input_id = self.idempotency_key.removeprefix("pending-input-")
         pending_command = input_id != self.idempotency_key
-        read = getattr(type(session.personal_inputs), "preparation_input", None) if pending_command else None
+        read = (
+            getattr(type(session.personal_inputs), "preparation_input", None)
+            if pending_command
+            else None
+        )
         if self.routing_attempt_id is None and read is not None:
             result = read(session.personal_inputs, principal, self.session_id, input_id)
             if result is not NotImplemented:
                 owner, pending = result
                 if owner is None:
                     raise ValueError("preparation_conversation_unavailable")
-                if pending is None or pending.session_id != self.session_id or pending.state in {"held", "removed"}:
+                if (
+                    pending is None
+                    or pending.session_id != self.session_id
+                    or pending.state in {"held", "removed"}
+                ):
                     raise ValueError("preparation_input_unavailable")
                 return
         if session.ownership.get_owned(self.session_id, principal) is None:
             raise ValueError("preparation_conversation_unavailable")
         if self.routing_attempt_id is not None:
             route = session.routing_attempts.get(self.routing_attempt_id)
-            if (route is None or route.session_id != self.session_id or route.cancellation_requested
-                    or route.state == "cancelled"):
+            if (
+                route is None
+                or route.session_id != self.session_id
+                or route.cancellation_requested
+                or route.state == "cancelled"
+            ):
                 raise ValueError("preparation_route_unavailable")
         if pending_command:
             with session.personal_inputs.reader(principal) as inputs:
                 pending = inputs.get(input_id)
-                if pending is None or pending.session_id != self.session_id or pending.state in {"held", "removed"}:
+                if (
+                    pending is None
+                    or pending.session_id != self.session_id
+                    or pending.state in {"held", "removed"}
+                ):
                     raise ValueError("preparation_input_unavailable")
 
 
@@ -86,14 +102,20 @@ _PENDING_RUNNING = PendingInputCancellation.require_running
 def select_pending_input(owner, check):
     """Include the exact pending input in this admission; its caller checks the result."""
     selector = getattr(type(owner), "select_preparation_conversation", None)
-    if (selector is not None and type(check) is PendingInputCancellation
-            and type(check).__call__ is _PENDING_CHECK and type(check).require_running is _PENDING_RUNNING):
+    if (
+        selector is not None
+        and type(check) is PendingInputCancellation
+        and type(check).__call__ is _PENDING_CHECK
+        and type(check).require_running is _PENDING_RUNNING
+    ):
         from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
 
         identity = check.idempotency_key.removeprefix("pending-input-")
         try:
             request = PersonalConversationRead(
-                check.session_id, queue="preparation", routing_attempt_id=check.routing_attempt_id,
+                check.session_id,
+                queue="preparation",
+                routing_attempt_id=check.routing_attempt_id,
                 input_id=identity if identity != check.idempotency_key else None,
             )
         except ValueError:
@@ -106,7 +128,9 @@ def select_pending_input(owner, check):
 class PreparationObservations:
     """One thread's prompt owner; human waits discard facts and completion closes it."""
 
-    def __init__(self, *, provider, history, require_local, read_cancellation=None, runtime_cursor=None):
+    def __init__(
+        self, *, provider, history, require_local, read_cancellation=None, runtime_cursor=None
+    ):
         self.provider, self.history = provider, history
         self._runtime_cursor = runtime_cursor
         self._profile_cursor = None
@@ -120,8 +144,11 @@ class PreparationObservations:
         self._discard_revision = 0
         self._last_explicit_discard = 0
         self._untrack_prompt = None
-        self._unsubscribe_prompt = (None if self._changes is None else
-            self._changes.subscribe_prompt_invalidation(self.discard_prompt_facts))
+        self._unsubscribe_prompt = (
+            None
+            if self._changes is None
+            else self._changes.subscribe_prompt_invalidation(self.discard_prompt_facts)
+        )
         self._runtime_depth = 0
         self._runtime_observation = None
         self._runtime_enroll = None
@@ -139,9 +166,13 @@ class PreparationObservations:
     @classmethod
     def for_profile(cls, profile, *, read_cancellation=None):
         publication = profile.agent.generation._publication_metadata
-        owner = cls(provider=publication.storage_provider, history=publication.history,
-                    require_local=profile._require_configuration_identity,
-                    read_cancellation=read_cancellation, runtime_cursor=publication.cursor)
+        owner = cls(
+            provider=publication.storage_provider,
+            history=publication.history,
+            require_local=profile._require_configuration_identity,
+            read_cancellation=read_cancellation,
+            runtime_cursor=publication.cursor,
+        )
         owner.select_profile(profile)
         return owner
 
@@ -159,8 +190,11 @@ class PreparationObservations:
         )
 
         publication = profile.agent.generation._publication_metadata
-        if (publication is not None and publication.history == self.history
-                and publication.storage_provider is self.provider):
+        if (
+            publication is not None
+            and publication.history == self.history
+            and publication.storage_provider is self.provider
+        ):
             self._runtime_cursor = publication.cursor
             if original_profile_configuration(profile, consumer_local=True):
                 # The consumer checks this lease's publication inside storage.
@@ -179,9 +213,14 @@ class PreparationObservations:
 
         select_pending_input(owner, self._read_cancellation)
         cursor = self._runtime_cursor if runtime_cursor is None else runtime_cursor
-        return preparation_admission(self.provider, owner, writer=writer,
-                                     runtime_hint=cursor, profile_hint=self._profile_cursor,
-                                     reservation_time=reservation_time)
+        return preparation_admission(
+            self.provider,
+            owner,
+            writer=writer,
+            runtime_hint=cursor,
+            profile_hint=self._profile_cursor,
+            reservation_time=reservation_time,
+        )
 
     def close(self):
         self._closed = True
@@ -207,9 +246,15 @@ class PreparationObservations:
         stage = self._stage
         if stage is not None:
             stage._pending = {}
-        self._prompt_answers = ({} if changed_domains is None else
-            {key: value for key, value in self._prompt_answers.copy().items()
-             if value[2] is not None and value[2] not in changed_domains})
+        self._prompt_answers = (
+            {}
+            if changed_domains is None
+            else {
+                key: value
+                for key, value in self._prompt_answers.copy().items()
+                if value[2] is not None and value[2] not in changed_domains
+            }
+        )
         if not self._prompt_answers and self._untrack_prompt is not None:
             self._untrack_prompt()
             self._untrack_prompt = None
@@ -224,7 +269,8 @@ class PreparationObservations:
         """
         self.require_open()
         with bind_stored_event_decoding(
-                None if self._changes is None else self._event_decoding, changes=self._changes):
+            None if self._changes is None else self._event_decoding, changes=self._changes
+        ):
             yield
             self.require_open()
 
@@ -245,19 +291,39 @@ class PreparationObservations:
         try:
             # An unsupported owner cannot report an independent rollback.
             # Keep its existing phase-local decoder instead of retaining rows.
-            with (nullcontext() if self._changes is None else
-                  bind_stored_event_decoding(self._event_decoding, changes=self._changes, session=session)):
+            with (
+                nullcontext()
+                if self._changes is None
+                else bind_stored_event_decoding(
+                    self._event_decoding, changes=self._changes, session=session
+                )
+            ):
                 yield
                 self.require_open()
         finally:
             session._prompt_observations = previous
 
-    def read_in_session(self, session, key, read, *, dependency=None, retain=None,
-                        skip_result=_KEEP_ALL_RESULTS, allow_snapshot_result=False):
+    def read_in_session(
+        self,
+        session,
+        key,
+        read,
+        *,
+        dependency=None,
+        retain=None,
+        skip_result=_KEEP_ALL_RESULTS,
+        allow_snapshot_result=False,
+    ):
         with self.bind_session(session):
-            return self._read_in_session(session, key, read, dependency=dependency,
-                                         retain=retain, skip_result=skip_result,
-                                         allow_snapshot_result=allow_snapshot_result)
+            return self._read_in_session(
+                session,
+                key,
+                read,
+                dependency=dependency,
+                retain=retain,
+                skip_result=skip_result,
+                allow_snapshot_result=allow_snapshot_result,
+            )
 
     def retained_in_session(self, session, key, *, dependency):
         """Look up a proven answer without opening a callback on a cache miss."""
@@ -271,13 +337,28 @@ class PreparationObservations:
         key = ("message_bodies", conversation_id, type(session.structured_content), selected)
         with self.bind_session(session):
             return self._read_in_session(
-                session, key, read, dependency="history", history_selection=selected, refresh=refresh,
+                session,
+                key,
+                read,
+                dependency="history",
+                history_selection=selected,
+                refresh=refresh,
                 skip_result=None,
             )
 
-    def _read_in_session(self, session, key, read, *, dependency=None, retain=None,
-                         skip_result=_KEEP_ALL_RESULTS, history_selection=None, refresh=False,
-                         allow_snapshot_result=False):
+    def _read_in_session(
+        self,
+        session,
+        key,
+        read,
+        *,
+        dependency=None,
+        retain=None,
+        skip_result=_KEEP_ALL_RESULTS,
+        history_selection=None,
+        refresh=False,
+        allow_snapshot_result=False,
+    ):
         """Borrow a private derivation only under freshly acquired change proof.
 
         The calling exit separately reads its direct authorization and checks
@@ -285,7 +366,11 @@ class PreparationObservations:
         Missing adapter proof takes the same ordinary reader, without a TTL.
         """
         self.require_open()
-        if skip_result is not _KEEP_ALL_RESULTS and skip_result is not None and skip_result is not NotImplemented:
+        if (
+            skip_result is not _KEEP_ALL_RESULTS
+            and skip_result is not None
+            and skip_result is not NotImplemented
+        ):
             raise ValueError("prompt_observation_invalid_skip_result")
         discard_revision = self._discard_revision
         # A storage notification swaps this dictionary. A reader finishing
@@ -294,21 +379,40 @@ class PreparationObservations:
         observe = getattr(session, "observe_prompt_reads", None)
         cut = prompt_read_cut(session, observe, self._changes)
         before = None if observe is None else observe(dependency=dependency)
-        if before is not None and (type(before) is not CorePromptReadObservation
-                                   or before.history != self.history):
+        if before is not None and (
+            type(before) is not CorePromptReadObservation or before.history != self.history
+        ):
             self.close()
             raise ValueError("prompt_observation_invalid")
         retained_key = key
         previous = answers.get(key)
-        if history_selection is not None and before is not None and not refresh and previous is None:
+        if (
+            history_selection is not None
+            and before is not None
+            and not refresh
+            and previous is None
+        ):
             # A later measurement often asks for a suffix of the verified transcript.
             # Both the exact brane/object coordinates and the current history proof must match.
-            retained_key, previous = next(((coordinate, answer) for coordinate, answer in answers.items()
-                             if type(coordinate) is tuple and len(coordinate) == 4
-                             and coordinate[:3] == key[:3] and history_selection <= coordinate[3]
-                             and answer[0] == before), (key, None))
-        if (not refresh and before is not None and previous is not None and before == previous[0]
-                and discard_revision == self._discard_revision):
+            retained_key, previous = next(
+                (
+                    (coordinate, answer)
+                    for coordinate, answer in answers.items()
+                    if type(coordinate) is tuple
+                    and len(coordinate) == 4
+                    and coordinate[:3] == key[:3]
+                    and history_selection <= coordinate[3]
+                    and answer[0] == before
+                ),
+                (key, None),
+            )
+        if (
+            not refresh
+            and before is not None
+            and previous is not None
+            and before == previous[0]
+            and discard_revision == self._discard_revision
+        ):
             # Keep the bounded set of actually used derivations. Eviction has
             # no effect on other entries' independent mutation proofs.
             answers[retained_key] = answers.pop(retained_key)
@@ -337,13 +441,17 @@ class PreparationObservations:
                 retained = bool(retain(result))
                 if guarded:
                     if session.transactions is not transactions:
-                        raise TransactionScopeError("Prompt retention changed its transaction owner.")
+                        raise TransactionScopeError(
+                            "Prompt retention changed its transaction owner."
+                        )
                     require_unchanged(scope, checkpoint)
             self.require_open()
             eligible = retained and (skip_result is _KEEP_ALL_RESULTS or result is not skip_result)
             after = None
             if eligible and before is not None:
-                if confirm_prompt_read_cut(session, observe, self._changes, before, cut, checkpoint):
+                if confirm_prompt_read_cut(
+                    session, observe, self._changes, before, cut, checkpoint
+                ):
                     after = before
                 else:
                     after = observe(dependency=dependency)
@@ -351,8 +459,13 @@ class PreparationObservations:
                 # A storage notification retires reuse across reads. A fixed reader
                 # can still finish its immutable snapshot unless the prompt itself
                 # was discarded. Return its fresh result only to the current caller.
-                if (allow_snapshot_result and cut is not None and cut[0].scope is None
-                        and guarded and self._last_explicit_discard <= discard_revision):
+                if (
+                    allow_snapshot_result
+                    and cut is not None
+                    and cut[0].scope is None
+                    and guarded
+                    and self._last_explicit_discard <= discard_revision
+                ):
                     cut[0].require_read_unchanged(None, checkpoint)
                     return result
                 raise ValueError("host_preparation_observation_discarded")
@@ -361,13 +474,21 @@ class PreparationObservations:
             raise
         # Known unavailable sentinels need no callback or native recheck.
         # Identity comparison cannot execute a result object's equality.
-        if (before is not None and before == after
-                and (skip_result is _KEEP_ALL_RESULTS or result is not skip_result) and retained
-                and discard_revision == self._discard_revision):
+        if (
+            before is not None
+            and before == after
+            and (skip_result is _KEEP_ALL_RESULTS or result is not skip_result)
+            and retained
+            and discard_revision == self._discard_revision
+        ):
             if key not in answers and len(answers) >= 32:
                 del answers[next(iter(answers))]
             answers[key] = after, result, dependency
-            if dependency is not None and self._untrack_prompt is None and self._changes is not None:
+            if (
+                dependency is not None
+                and self._untrack_prompt is None
+                and self._changes is not None
+            ):
                 self._untrack_prompt = self._changes.track_prompt_dependency(dependency)
         return result
 
@@ -383,13 +504,26 @@ class PreparationObservations:
 
         revision = self._discard_revision
         check = self._read_cancellation
-        cached = (self._answers.get((("pending_input", check), PROMPT_DEPENDENCIES))
-                  if type(check) is PendingInputCancellation else None)
-        can_check = (check is None or cached is not None and cached.version is not None
-                     and type(check).__call__ is _PENDING_CHECK and type(check).require_running is _PENDING_RUNNING)
+        cached = (
+            self._answers.get((("pending_input", check), PROMPT_DEPENDENCIES))
+            if type(check) is PendingInputCancellation
+            else None
+        )
+        can_check = (
+            check is None
+            or cached is not None
+            and cached.version is not None
+            and type(check).__call__ is _PENDING_CHECK
+            and type(check).require_running is _PENDING_RUNNING
+        )
         reader = getattr(type(self.provider), "host_runtime_changes", None)
-        if (cursor is not None and can_check and self._stage is None and reader is not None
-                and has_native_phase_reader(self.provider)):
+        if (
+            cursor is not None
+            and can_check
+            and self._stage is None
+            and reader is not None
+            and has_native_phase_reader(self.provider)
+        ):
             if check is not None:
                 check.require_running()
             with self.decode_events():
@@ -398,8 +532,11 @@ class PreparationObservations:
                 raise ValueError("host_preparation_observation_discarded")
             if result is not NotImplemented and revision == self._discard_revision:
                 value, proof = result
-                if check is None or (type(proof) is CorePromptReadObservation and proof == cached.version
-                                     and monotonic() < cached.deadline):
+                if check is None or (
+                    type(proof) is CorePromptReadObservation
+                    and proof == cached.version
+                    and monotonic() < cached.deadline
+                ):
                     self.require_open()
                     if check is not None:
                         check.require_running()
@@ -427,15 +564,22 @@ class PreparationObservations:
 
         self.require_open()
         existing = self._runtime_observation
-        if (existing is not None and publications and all(value is not None for value in publications)
-                and self._runtime_enroll(publications)):
+        if (
+            existing is not None
+            and publications
+            and all(value is not None for value in publications)
+            and self._runtime_enroll(publications)
+        ):
             existing._require_open()
             yield existing
             existing._require_open()
             return
         read_cancellation = self._read_cancellation is not None and self._runtime_depth == 0
         if not publications or any(value is None for value in publications):
-            if read_cancellation and self._checked_host_frontier(self._runtime_cursor) is NotImplemented:
+            if (
+                read_cancellation
+                and self._checked_host_frontier(self._runtime_cursor) is NotImplemented
+            ):
                 with self.stage(host_only=True):
                     pass
             with observe_runtime_publications(publications) as observed:
@@ -446,7 +590,10 @@ class PreparationObservations:
             states = {value._state for value in publications}
             for state in sorted(states, key=id):
                 locks.enter_context(state.lock)
-                if state.publication.storage_provider is not self.provider or state.publication.history != self.history:
+                if (
+                    state.publication.storage_provider is not self.provider
+                    or state.publication.history != self.history
+                ):
                     raise ValueError("host_preparation_runtime_owner_changed")
             cursors = tuple(value._state.cursor for value in publications)
             publication = publications[0]._state.publication
@@ -470,8 +617,10 @@ class PreparationObservations:
                     return (value,) * len(observed._entries)
                 return None
 
-            observed = RuntimePublicationObservation(publications, cursors,
-                (value,) * len(publications), refresh_host_changes=refresh)
+            observed = RuntimePublicationObservation(
+                publications, cursors, (value,) * len(publications), refresh_host_changes=refresh
+            )
+
             def enroll(participants):
                 # A Memory lane discovers its exact provider participant after
                 # the outer owner acquired this whole-publication namespace.
@@ -484,32 +633,49 @@ class PreparationObservations:
                 )
 
                 observed._require_open()
-                if (publication.storage_provider is not self.provider
-                        or publication.history != self.history):
+                if (
+                    publication.storage_provider is not self.provider
+                    or publication.history != self.history
+                ):
                     raise ValueError("host_preparation_runtime_owner_changed")
-                additions = tuple(item for item in dict.fromkeys(participants)
-                    if not any(item is entry[0] for entry in observed._entries))
-                if any(type(item) is not _PublishedRuntimeParticipant
-                       or item._state.publication is not publication for item in additions):
+                additions = tuple(
+                    item
+                    for item in dict.fromkeys(participants)
+                    if not any(item is entry[0] for entry in observed._entries)
+                )
+                if any(
+                    type(item) is not _PublishedRuntimeParticipant
+                    or item._state.publication is not publication
+                    for item in additions
+                ):
                     raise ValueError("host_preparation_runtime_owner_changed")
                 for state in sorted({item._state for item in additions} - states, key=id):
                     locks.enter_context(state.lock)
                     states.add(state)
                 entries = []
                 for item in additions:
-                    item._require_local_identity(runtime_snapshot=publications[0]._state.runtime,
-                        home=publications[0]._home, plugin_source_roots=publications[0]._roots)
+                    item._require_local_identity(
+                        runtime_snapshot=publications[0]._state.runtime,
+                        home=publications[0]._home,
+                        plugin_source_roots=publications[0]._roots,
+                    )
                     before = item._state.cursor
-                    if (before.store_id, before.history_id) == (value.cursor.store_id, value.cursor.history_id) \
-                            and before.sequence > value.cursor.sequence:
+                    if (before.store_id, before.history_id) == (
+                        value.cursor.store_id,
+                        value.cursor.history_id,
+                    ) and before.sequence > value.cursor.sequence:
                         # An independently advanced participant needs a new cut.
                         return False
                     _require_publication_changes(before, value)
                     entries.append((item, before, value))
                 observed._entries += tuple(entries)
                 for item in additions:
-                    observed.require_current(item, runtime_snapshot=item._state.runtime,
-                        home=item._home, plugin_source_roots=item._roots)
+                    observed.require_current(
+                        item,
+                        runtime_snapshot=item._state.runtime,
+                        home=item._home,
+                        plugin_source_roots=item._roots,
+                    )
                 return True
 
             self._runtime_depth += 1
@@ -534,8 +700,11 @@ class PreparationObservations:
             raise ValueError("host_preparation_stage_already_open")
         versions = None if self._changes is None else self._changes.capture(None)
         check = self._read_cancellation
-        fixed_input = (type(check) is PendingInputCancellation and type(check).__call__ is _PENDING_CHECK
-                       and type(check).require_running is _PENDING_RUNNING)
+        fixed_input = (
+            type(check) is PendingInputCancellation
+            and type(check).__call__ is _PENDING_CHECK
+            and type(check).require_running is _PENDING_RUNNING
+        )
         stage = _PreparationStage(self, versions, host_only and (check is None or fixed_input))
         self._stage = stage
         try:
@@ -550,18 +719,28 @@ class PreparationObservations:
                 stage.session = session
                 observe = getattr(session, "observe_prompt_reads", None)
                 stage.proof = None if observe is None else observe()
-                if stage.proof is not None and (type(stage.proof) is not CorePromptReadObservation
-                                               or stage.proof.history != self.history):
+                if stage.proof is not None and (
+                    type(stage.proof) is not CorePromptReadObservation
+                    or stage.proof.history != self.history
+                ):
                     raise ValueError("prompt_observation_invalid")
                 if host_only and fixed_input:
                     # This cut only constructs host metadata. The checked private
                     # input is valid for the exact database proof; local stop and
                     # all subsequent release owners still run their own checks.
-                    stage.answer(("pending_input", check), dependencies=PROMPT_DEPENDENCIES,
-                                 read=check, require_local=check.require_running, snapshot_read=True)
+                    stage.answer(
+                        ("pending_input", check),
+                        dependencies=PROMPT_DEPENDENCIES,
+                        read=check,
+                        require_local=check.require_running,
+                        snapshot_read=True,
+                    )
                 else:
                     self.require_input_current(session)
-                if read_cancellation is not None and read_cancellation is not self._read_cancellation:
+                if (
+                    read_cancellation is not None
+                    and read_cancellation is not self._read_cancellation
+                ):
                     read_cancellation(session)
                 yield stage
                 self.require_open()
@@ -595,8 +774,11 @@ class _PreparationStage:
         """Return whether this read can still borrow or publish prompt facts."""
         if self.discard_revision == self.owner._discard_revision:
             return True
-        if (snapshot_read and self._host_snapshot
-                and self.owner._last_explicit_discard <= self.discard_revision):
+        if (
+            snapshot_read
+            and self._host_snapshot
+            and self.owner._last_explicit_discard <= self.discard_revision
+        ):
             # This host reader owns a coherent readonly snapshot. A peer write
             # retires reuse across reads, while the freshly read value can
             # still serve this preliminary check. Explicit discards end the loan.
@@ -620,8 +802,9 @@ class _PreparationStage:
         key = key, frozenset(dependencies)
         owner = self.owner
         previous = self._pending.get(key, owner._answers.get(key)) if reuse else None
-        if previous is not None and (monotonic() >= previous.deadline or self.proof is None
-                or previous.version != self.proof):
+        if previous is not None and (
+            monotonic() >= previous.deadline or self.proof is None or previous.version != self.proof
+        ):
             owner._answers.pop(key, None)
             previous = None
         if previous is not None:
@@ -652,15 +835,21 @@ class _PreparationStage:
         plugin callbacks and effects still acquire their own current authority.
         """
         self._require(snapshot_read=True)
-        if (publication.storage_provider is not self.owner.provider
-                or publication.history != self.owner.history):
+        if (
+            publication.storage_provider is not self.owner.provider
+            or publication.history != self.owner.history
+        ):
             raise ValueError("host_preparation_runtime_owner_changed")
         before = publication.cursor
-        return self.answer(("runtime_namespace", id(publication), before),
-            dependencies=frozenset(("plugin_runtime", item[0])
-                                   for item in publication.activation_namespace),
+        return self.answer(
+            ("runtime_namespace", id(publication), before),
+            dependencies=frozenset(
+                ("plugin_runtime", item[0]) for item in publication.activation_namespace
+            ),
             read=lambda session: session.preparation_changes.read(cursor=before, runtime_only=True),
-            require_local=lambda _value: self.owner.require_open(), snapshot_read=True)
+            require_local=lambda _value: self.owner.require_open(),
+            snapshot_read=True,
+        )
 
     def profile(self, profile):
         from .storage import require_profile_readiness_after_read
@@ -678,11 +867,15 @@ class _PreparationStage:
             configuration._require_profile_matches(profile)
             require_profile_readiness_after_read(profile, observations)
 
-        return self.answer(("profile", id(profile)),
-            dependencies=profile._configuration.dependency_keys | {
-                ("permissions", "*"), ("catalog", "*"), ("oauth", "*")},
-            read=read, require_local=local, snapshot_read=True,
-            deadline=lambda values: min((v.cutoff_ns / 1e9 for v in values), default=float("inf")))
+        return self.answer(
+            ("profile", id(profile)),
+            dependencies=profile._configuration.dependency_keys
+            | {("permissions", "*"), ("catalog", "*"), ("oauth", "*")},
+            read=read,
+            require_local=local,
+            snapshot_read=True,
+            deadline=lambda values: min((v.cutoff_ns / 1e9 for v in values), default=float("inf")),
+        )
 
     def roles(self, roles):
         from branespace.app.services.agents.runs.sequential.preparation.initial.surface import (
@@ -693,24 +886,39 @@ class _PreparationStage:
 
         def read(session):
             observations = []
-            roles._scope._run_while_active(lambda: roles._require_current(
-                storage_session=session, readiness=observations, preliminary=True))
+            roles._scope._run_while_active(
+                lambda: roles._require_current(
+                    storage_session=session, readiness=observations, preliminary=True
+                )
+            )
             return tuple(observations)
 
         def local(observations):
             if roles._owner_thread != get_ident() or datetime.now(UTC) >= roles._challenge_expires:
                 raise ValueError("host_preparation_roles_expired")
-            roles._scope._run_while_active(lambda: roles.profile._require_captured_binding(
-                roles.binding, computer=roles.computer, memory=roles.memory,
-                _preliminary=True, storage_session=self.session))
+            roles._scope._run_while_active(
+                lambda: roles.profile._require_captured_binding(
+                    roles.binding,
+                    computer=roles.computer,
+                    memory=roles.memory,
+                    _preliminary=True,
+                    storage_session=self.session,
+                )
+            )
             configuration = roles.profile._configuration
             configuration.lease.require_local_configuration(configuration)
             configuration._require_profile_matches(roles.profile)
             require_profile_readiness_after_read(roles.profile, observations)
-            _resolve_presenter_session(roles._surface, mounted_runtime=roles.profile.mounted_runtime,
+            _resolve_presenter_session(
+                roles._surface,
+                mounted_runtime=roles.profile.mounted_runtime,
                 challenge_expires=roles._challenge_expires,
-                delegation_lifetime_seconds=roles.computer.policy.payload["delegation_lifetime_seconds"],
-                preliminary=True, storage_session=self.session)
+                delegation_lifetime_seconds=roles.computer.policy.payload[
+                    "delegation_lifetime_seconds"
+                ],
+                preliminary=True,
+                storage_session=self.session,
+            )
 
         expires = monotonic() + (roles._challenge_expires - datetime.now(UTC)).total_seconds()
         if roles._surface.remote is not None:
@@ -719,18 +927,25 @@ class _PreparationStage:
             value = read(self.session)
             local(value)
             return value
-        return self.answer(("roles", id(roles)),
-            dependencies=roles.profile._configuration.dependency_keys | {
-                ("permissions", "*"), ("catalog", "*"), ("oauth", "*"), ("delegation_policy", "*")},
-            read=read, require_local=local, snapshot_read=True,
-            deadline=lambda values: min((expires, *(v.cutoff_ns / 1e9 for v in values))))
+        return self.answer(
+            ("roles", id(roles)),
+            dependencies=roles.profile._configuration.dependency_keys
+            | {("permissions", "*"), ("catalog", "*"), ("oauth", "*"), ("delegation_policy", "*")},
+            read=read,
+            require_local=local,
+            snapshot_read=True,
+            deadline=lambda values: min((expires, *(v.cutoff_ns / 1e9 for v in values))),
+        )
 
     def publish(self):
         changes = self.owner._changes
         answers = self.owner._answers
-        if (changes is None or self.proof is None
-                or self.discard_revision != self.owner._discard_revision
-                or not changes.current(self.versions, publishing=True)):
+        if (
+            changes is None
+            or self.proof is None
+            or self.discard_revision != self.owner._discard_revision
+            or not changes.current(self.versions, publishing=True)
+        ):
             return
         for key, answer in self._pending.items():
             if monotonic() < answer.deadline:

@@ -37,7 +37,8 @@ class AgentFailureCaptureTests(unittest.TestCase):
     def worker_failure(self):
         diagnostics.report_worker_failure(
             identity=SimpleNamespace(runtime_artifact_paths=("PRIVATE_PLUGIN_PATH",)),
-            affinity=SimpleNamespace(run_id=self.run_id), reason="worker_failed",
+            affinity=SimpleNamespace(run_id=self.run_id),
+            reason="worker_failed",
             diagnostics={"exceptions": ["RuntimeError"], "sites": [["plugin", 0, 42]]},
         )
 
@@ -62,22 +63,35 @@ class AgentFailureCaptureTests(unittest.TestCase):
                 run_id=self.run_id, error=error, worker_operation="model_inference"
             )
             report_run_failure(
-                run_id=self.run_id, turn_id=str(uuid4()), stage="initial", error=error,
-                tool_phase="provider_call", tool_response_code="provider_unavailable",
+                run_id=self.run_id,
+                turn_id=str(uuid4()),
+                stage="initial",
+                error=error,
+                tool_phase="provider_call",
+                tool_response_code="provider_unavailable",
             )
             logger, template, _ = subject._SCHEMAS["routing"]
             logging.getLogger(logger).warning(
-                template, "PRIVATE_LOG_ARGUMENT", "dispatching", "PRIVATE_PATH", "PRIVATE_DB",
+                template,
+                "PRIVATE_LOG_ARGUMENT",
+                "dispatching",
+                "PRIVATE_PATH",
+                "PRIVATE_DB",
                 extra=subject.failure_diagnostic_extra(
-                    "routing", attempt_id=str(uuid4()), stage="dispatching",
-                    host_sites="app.server.example:17", database_errors="storage_admission_busy",
+                    "routing",
+                    attempt_id=str(uuid4()),
+                    stage="dispatching",
+                    host_sites="app.server.example:17",
+                    database_errors="storage_admission_busy",
                     exception_families=diagnostics.capture_host_exception_families(error),
                 ),
             )
         self.worker_failure()
         capture.close()
         rows = self.rows()
-        self.assertEqual([row["event"] for row in rows], ["worker_host", "run", "routing", "worker"])
+        self.assertEqual(
+            [row["event"] for row in rows], ["worker_host", "run", "routing", "worker"]
+        )
         self.assertEqual(rows[0]["run_id"], self.run_id)
         self.assertEqual(rows[0]["exception_families"], "ValueError,RuntimeError")
         self.assertEqual(rows[0]["database_errors"], "storage_admission_busy")
@@ -93,8 +107,11 @@ class AgentFailureCaptureTests(unittest.TestCase):
         capture = self.capture()
         logger, template, _ = subject._SCHEMAS["worker"]
         payload = subject.failure_diagnostic_extra(
-            "worker", run_id=self.run_id, reason="worker_failed",
-            exception_families="RuntimeError", worker_sites="plugin[0]:5",
+            "worker",
+            run_id=self.run_id,
+            reason="worker_failed",
+            exception_families="RuntimeError",
+            worker_sites="plugin[0]:5",
         )["agent_failure"]
 
         def record(name=logger, message=template, value=payload):
@@ -104,7 +121,9 @@ class AgentFailureCaptureTests(unittest.TestCase):
             return result
 
         for value in (
-            record(name="unrelated"), record(message="PRIVATE_MESSAGE"), record(value=None),
+            record(name="unrelated"),
+            record(message="PRIVATE_MESSAGE"),
+            record(value=None),
             record(value=payload | {"private": "PRIVATE_VALUE"}),
             record(value=payload | {"event": "PRIVATE_EVENT"}),
         ):
@@ -121,12 +140,13 @@ class AgentFailureCaptureTests(unittest.TestCase):
 
         capture = self.capture()
         logger, template, _ = subject._SCHEMAS["run"]
-        fields = {
-            name: PrivateValue() for name in subject._SCHEMAS["run"][2]
-        } | {
-            "stage": "initial", "run_id": "PRIVATE_RUN_CONTENT",
-            "host_sites": "app.fake/PRIVATE_PATH:9", "database_errors": "PRIVATE_DB_ERROR",
-            "exception_families": "PrivateError", "worker_operation": "PRIVATE_OPERATION",
+        fields = {name: PrivateValue() for name in subject._SCHEMAS["run"][2]} | {
+            "stage": "initial",
+            "run_id": "PRIVATE_RUN_CONTENT",
+            "host_sites": "app.fake/PRIVATE_PATH:9",
+            "database_errors": "PRIVATE_DB_ERROR",
+            "exception_families": "PrivateError",
+            "worker_operation": "PRIVATE_OPERATION",
         }
         record = logging.LogRecord(logger, logging.WARNING, "", 0, template, (), None)
         record.agent_failure = {"event": "run"} | fields
@@ -140,7 +160,8 @@ class AgentFailureCaptureTests(unittest.TestCase):
         self.capture()
         diagnostics.report_worker_failure(
             identity=SimpleNamespace(runtime_artifact_paths=("entry.py",) * 10001),
-            affinity=SimpleNamespace(run_id=self.run_id), reason="worker_failed",
+            affinity=SimpleNamespace(run_id=self.run_id),
+            reason="worker_failed",
             diagnostics={"exceptions": ["RuntimeError"], "sites": [["plugin", 10000, 1000000]]},
         )
         self.assertEqual(self.rows()[0]["worker_sites"], "plugin[10000]:1000000")
@@ -205,8 +226,12 @@ class AgentFailureCaptureTests(unittest.TestCase):
         with self.assertRaises(OSError):
             os.fstat(closed.call_args.args[0])
         for name, _, _ in subject._SCHEMAS.values():
-            self.assertFalse(any(isinstance(item, subject.AgentFailureCapture)
-                                 for item in logging.getLogger(name).handlers))
+            self.assertFalse(
+                any(
+                    isinstance(item, subject.AgentFailureCapture)
+                    for item in logging.getLogger(name).handlers
+                )
+            )
 
     def test_failed_detach_still_closes_file_and_repeated_close_finishes_cleanup(self):
         capture = self.capture()

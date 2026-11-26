@@ -725,10 +725,14 @@ class SessionStreamRequestDrainTests(unittest.TestCase):
         )
         self.initial = endpoint.get(session_id=self.session_id, limit=100, after_sequence=None)
         self.endpoint = SimpleNamespace(
-            get=Mock(return_value=self.initial), activity_snapshot=Mock(return_value=()),
-            open_corpus_revision_wait=Mock(return_value=SimpleNamespace(
-                changed=Mock(return_value=True), close=Mock(),
-            )),
+            get=Mock(return_value=self.initial),
+            activity_snapshot=Mock(return_value=()),
+            open_corpus_revision_wait=Mock(
+                return_value=SimpleNamespace(
+                    changed=Mock(return_value=True),
+                    close=Mock(),
+                )
+            ),
         )
 
     def stream(self, drain):

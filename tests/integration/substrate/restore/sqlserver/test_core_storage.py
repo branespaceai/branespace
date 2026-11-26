@@ -542,8 +542,9 @@ class SQLServerConnectionOwnershipTests(SQLServerRestoreFixture):
         # Raw exposure retires the transport but cannot certify the logical read.
         # Physical close is confirmed separately; no general reset is assumed.
         with (
-            self.assertRaisesRegex(TransactionScopeError,
-                r"^SQL Server storage cleanup is unconfirmed\.$"),
+            self.assertRaisesRegex(
+                TransactionScopeError, r"^SQL Server storage cleanup is unconfirmed\.$"
+            ),
             provider.session(readonly=True) as session,
             session.read_snapshot(),
         ):
@@ -571,8 +572,9 @@ class SQLServerConnectionOwnershipTests(SQLServerRestoreFixture):
 
         # Catching the inner identity failure cannot certify the logical read.
         with (
-            self.assertRaisesRegex(TransactionScopeError,
-                r"^SQL Server storage cleanup is unconfirmed\.$"),
+            self.assertRaisesRegex(
+                TransactionScopeError, r"^SQL Server storage cleanup is unconfirmed\.$"
+            ),
             provider.session(readonly=True) as session,
         ):
             retired = session._connection.native_for_validation()
@@ -907,7 +909,7 @@ class SQLServerNotificationProjectionTests(SQLServerRestoreFixture):
                 )
 
             def sample(*, writer=False, **options):
-                with (nullcontext() if writer else session.read_snapshot()):
+                with nullcontext() if writer else session.read_snapshot():
                     sql = "SELECT logical_reads FROM sys.dm_exec_sessions WHERE session_id=@@SPID"
                     before = row(session._connection, sql)["logical_reads"]
                     page = service.list_page(limit=1, **options)

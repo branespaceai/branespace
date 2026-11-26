@@ -550,7 +550,8 @@ class PostgreSQLNativeVectorLayoutProvisioner:
                         parent, _ = require_current()
                         slot = self._choose(connection, parent)
                     with _custody_lock(
-                        connection, object_lock_key(self._operator.namespace, scope + ":" + str(slot))
+                        connection,
+                        object_lock_key(self._operator.namespace, scope + ":" + str(slot)),
                     ):
                         with transactions.transaction():
                             parent, history = require_current()

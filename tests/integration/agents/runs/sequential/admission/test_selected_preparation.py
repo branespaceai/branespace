@@ -72,10 +72,15 @@ class SelectedPreparationContract(SelectedStandardAgentFixture):
                 session.require_coherent_read()
                 observed.append(session)
                 with (
-                    patch.object(type(provider), "session", side_effect=AssertionError("nested session")),
-                    patch.object(type(provider), "phase_session", side_effect=AssertionError("nested phase")),
+                    patch.object(
+                        type(provider), "session", side_effect=AssertionError("nested session")
+                    ),
+                    patch.object(
+                        type(provider), "phase_session", side_effect=AssertionError("nested phase")
+                    ),
                 ):
                     return original(*arguments, **keywords)
+
             return inspect
 
         with ExitStack() as patches:
@@ -87,7 +92,9 @@ class SelectedPreparationContract(SelectedStandardAgentFixture):
             ):
                 patches.enter_context(patch.object(owner, name, borrowed(getattr(owner, name))))
             result, authority = initial.inspect_and_seal_before_consumption(
-                challenge=challenge, prepare_result=prepared.prepare_result, binding=initial.binding,
+                challenge=challenge,
+                prepare_result=prepared.prepare_result,
+                binding=initial.binding,
             )
         self.assertEqual(result.state, "current")
         self.assertIsNotNone(authority)

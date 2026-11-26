@@ -99,9 +99,12 @@ class SequentialMemoryRecallFactLedgerAdapter:
     def _require_live(self):
         self._phase.require()
         session = self._phase.session
-        if (self._events is not session.events or self._transactions is not session.transactions
-                or self._relation_store is not session.relations
-                or self._relation_writer is not session.brane_commands):
+        if (
+            self._events is not session.events
+            or self._transactions is not session.transactions
+            or self._relation_store is not session.relations
+            or self._relation_writer is not session.brane_commands
+        ):
             raise ValueError("Memory fact ledger differs from its storage phase.")
 
     def _append_event(self, *, scope, **fields):
@@ -285,8 +288,11 @@ class SequentialMemoryRecallFacts:
         _require_running_memory_move(move, self._identity, move.sequence)
         with self._lock:
             event, _draft = self._required_intent()
-            if (intent.role is not SequentialMoveRole.MEMORY_RECALL
-                    or intent.intent_event_id != event.id or intent.supporting_event_ids):
+            if (
+                intent.role is not SequentialMoveRole.MEMORY_RECALL
+                or intent.intent_event_id != event.id
+                or intent.supporting_event_ids
+            ):
                 raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
             self._owner.acknowledge_intent_commit(move_id=move.id, intent_event=event)
 

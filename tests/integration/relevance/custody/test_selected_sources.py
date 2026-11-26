@@ -85,7 +85,8 @@ class SelectedSourcesContract:
             # holding an observation never turns its original scope into a permit.
             with (
                 patch.object(
-                    owner.session.local_identity, "read",
+                    owner.session.local_identity,
+                    "read",
                     return_value=replace(original, principal_id=str(uuid4())),
                 ),
                 self.assertRaisesRegex(CoreStorageUnavailable, "authority changed"),
@@ -97,10 +98,13 @@ class SelectedSourcesContract:
                 ExitStack() as changed,
                 owner.snapshot(),
             ):
-                changed.enter_context(patch.object(
-                    owner.session.local_identity, "read",
-                    return_value=replace(original, private_space_id=str(uuid4())),
-                ))
+                changed.enter_context(
+                    patch.object(
+                        owner.session.local_identity,
+                        "read",
+                        return_value=replace(original, private_space_id=str(uuid4())),
+                    )
+                )
         with self.assertRaises(TransactionScopeError), owner.snapshot():
             self.fail("A retired source observation remained usable")
         self.assertEqual(commands.inspect(command), {"assessment": None})

@@ -116,8 +116,10 @@ def _prepared_outer_source(
         if runtime_observation is None and host_observations is not None:
             with host_observations.host_runtime((prepared.publication,)) as observed:
                 observed.require_current(
-                    prepared.publication, runtime_snapshot=runtime,
-                    home=app_home, plugin_source_roots=source_roots,
+                    prepared.publication,
+                    runtime_snapshot=runtime,
+                    home=app_home,
+                    plugin_source_roots=source_roots,
                 )
         elif runtime_observation is None:
             prepared.publication._require_current(
@@ -125,8 +127,10 @@ def _prepared_outer_source(
             )
         else:
             runtime_observation.require_current(
-                prepared.publication, runtime_snapshot=runtime,
-                home=app_home, plugin_source_roots=source_roots,
+                prepared.publication,
+                runtime_snapshot=runtime,
+                home=app_home,
+                plugin_source_roots=source_roots,
             )
         return prepared.source, prepared
     publication = _retain_published_runtime_participant(
@@ -141,7 +145,9 @@ def _prepared_outer_source(
         source_roots=source_roots,
         selected_plugin_ids=source_plugin_ids,
         _source_discovery=(
-            None if publication is None else publication._source_discovery(plugin_ids=source_plugin_ids)
+            None
+            if publication is None
+            else publication._source_discovery(plugin_ids=source_plugin_ids)
         ),
     )
     if publication is not None:
@@ -720,7 +726,9 @@ def _require_source_activation(
         if not any(item is activation for item in runtime.activated_manifest_digests):
             raise _unavailable()
         prepared.publication._require_local_identity(
-            runtime_snapshot=runtime, home=source.app_home, plugin_source_roots=source.source_roots,
+            runtime_snapshot=runtime,
+            home=source.app_home,
+            plugin_source_roots=source.source_roots,
         )
         return record
     stage = verify_plugin_runtime_artifact_stage(

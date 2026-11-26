@@ -255,24 +255,31 @@ def build_relevance_source_scope_facts(
 
 
 def resolve_core_local_domain_record_relevance_source_coordinate(
-    *, source, selected_authority, sealed_route, source_storage,
+    *,
+    source,
+    selected_authority,
+    sealed_route,
+    source_storage,
 ) -> RelevanceHostLocalSourceCoordinate:
     """Resolve the canonical source using the caller's original live snapshot."""
     from dataclasses import replace
 
     coordinate = build_core_local_relevance_source_coordinate(
-        source=source, selected_authority=selected_authority, sealed_route=sealed_route,
+        source=source,
+        selected_authority=selected_authority,
+        sealed_route=sealed_route,
         corpus_revision=0,
     )
     try:
         if source_storage is None:
             raise ValueError
         revision, _ = (
-            source_storage.messages.current_revision() if is_message_source(source)
+            source_storage.messages.current_revision()
+            if is_message_source(source)
             else source_storage.domain_records.corpus_revision()
         )
         return replace(coordinate, corpus_revision=revision)
-    except (DomainRecordProjectionConflict, CoreStorageUnavailable, TypeError, ValueError):
+    except DomainRecordProjectionConflict, CoreStorageUnavailable, TypeError, ValueError:
         raise RelevanceSourceCoordinateUnavailable(
             "Core-local relevance source coordinate is unavailable."
         ) from None

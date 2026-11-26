@@ -31,9 +31,14 @@ def expire_during_cleanup(case, module, name, *, backwards=False):
 
     with (
         patch.object(module, name, delayed),
-        patch.object(saved_observations, "time", SimpleNamespace(
-            time_ns=lambda: clock[0], monotonic_ns=lambda: clock[1],
-        )),
+        patch.object(
+            saved_observations,
+            "time",
+            SimpleNamespace(
+                time_ns=lambda: clock[0],
+                monotonic_ns=lambda: clock[1],
+            ),
+        ),
     ):
         yield closed
     tool._require_lifetime_current()
@@ -63,6 +68,7 @@ def generation_refusal(profile, module, name, *, restores=False):
     index = profile._configuration.lease._owner
     original, reached = index._is_current, []
     with active_read(module, name) as active:
+
         def refuse():
             reached.append(bool(active))
             if restores:

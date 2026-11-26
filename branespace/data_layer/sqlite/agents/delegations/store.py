@@ -94,8 +94,9 @@ class SQLiteSequentialRunDelegationStore:
                 "new delegation must be the exact active initial record."
             )
         values = _record_values(exact)
-        with repository_write(self, scope, history_unchanged=True,
-                              prompt_unchanged=("catalog", "authorization")):
+        with repository_write(
+            self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
+        ):
             try:
                 row = self._connection.execute(
                     f"""
@@ -190,8 +191,9 @@ class SQLiteSequentialRunDelegationStore:
                 "sequential Run delegation compare-and-set lost."
             )
         _require_exact_replacement(current=current, replacement=exact)
-        with repository_write(self, scope, history_unchanged=True,
-                              prompt_unchanged=("catalog", "authorization")):
+        with repository_write(
+            self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
+        ):
             try:
                 row = self._connection.execute(
                     """
@@ -426,5 +428,6 @@ def _require_uuid(field_name: str, value: object) -> str:
 
 
 _PINNED_RUNTIME_IMPLEMENTATIONS = (
-    SQLiteSequentialInitializationRuntimeStore, capture_command_implementations({"runtime": SQLiteSequentialInitializationRuntimeStore})
+    SQLiteSequentialInitializationRuntimeStore,
+    capture_command_implementations({"runtime": SQLiteSequentialInitializationRuntimeStore}),
 )

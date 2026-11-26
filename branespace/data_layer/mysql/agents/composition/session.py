@@ -193,7 +193,9 @@ class MySQLConversationSession(NativeContextJournalReads):
         history = self.require_observed_history(self._expected_history)
         if history.history_id != history.identity.history_id:
             raise CoreStorageUnavailable("Restored browser authority is not admitted.")
-        return _verified_binding_by_column(self._connection, self.transactions, "binding_id", binding_id)
+        return _verified_binding_by_column(
+            self._connection, self.transactions, "binding_id", binding_id
+        )
 
     def oauth_resource_reader(self):
         from branespace.data_layer.authorization_journal.phase.components import components
@@ -223,7 +225,9 @@ class MySQLConversationSession(NativeContextJournalReads):
     def admitted_history(self):
         return self._expected_history
 
-    def require_observed_history(self, expected: CoreHistoryAdmission | None) -> CoreHistoryAdmission:
+    def require_observed_history(
+        self, expected: CoreHistoryAdmission | None
+    ) -> CoreHistoryAdmission:
         """Check an exact phase observation, or inspect history outside an owned phase."""
         phase = self.transactions._storage_phase
         if phase is None:
@@ -260,7 +264,9 @@ class MySQLConversationSession(NativeContextJournalReads):
         self.transactions._prompt_session = self
         self.transactions._prompt_dialect = "mysql"
         self.agent_run_policy = MySQLAgentRunPolicyStore(connection, transactions=self.transactions)
-        self.computer_delegation_policy = MySQLComputerDelegationPolicyStore(connection, transactions=self.transactions)
+        self.computer_delegation_policy = MySQLComputerDelegationPolicyStore(
+            connection, transactions=self.transactions
+        )
         self.response_construction_selection = MySQLResponseConstructionSelectionStore(
             connection, transactions=self.transactions
         )
@@ -268,7 +274,9 @@ class MySQLConversationSession(NativeContextJournalReads):
         self._expected_history = expected_history
         self._expected_revision = expected_revision
         self._checked_admission = None
-        self.history = MySQLHistoryReader(connection, self.transactions, expected_store_id=expected_store_id)
+        self.history = MySQLHistoryReader(
+            connection, self.transactions, expected_store_id=expected_store_id
+        )
         self.deletions = MySQLAgentSessionDeletionStore(connection, self.transactions)
         self.events = MySQLEventStore(connection, self.transactions)
         self.preparation_changes = MySQLProfilePreparationSessionReader(
@@ -287,7 +295,9 @@ class MySQLConversationSession(NativeContextJournalReads):
         self.notifications = MySQLNotificationRepository(connection, self.transactions)
         self.idempotency = MySQLCommandIdempotencyRegistry(connection, self.transactions)
         self.local_identity = MySQLLocalIdentityStore(connection, transactions=self.transactions)
-        self.ownership = MySQLResourceOwnershipStore(connection, self.transactions, local_identity=self.local_identity)
+        self.ownership = MySQLResourceOwnershipStore(
+            connection, self.transactions, local_identity=self.local_identity
+        )
         self.domain_records = MySQLDomainRecordProjectionStore(
             connection, transactions=self.transactions, ownership=self.ownership
         )
@@ -296,11 +306,21 @@ class MySQLConversationSession(NativeContextJournalReads):
         )
         self.origin_attempts = MySQLOriginAttemptStore(connection, transactions=self.transactions)
         self.managed_contexts = MySQLManagedContextStore(connection, transactions=self.transactions)
-        self.local_node_bindings = MySQLLocalNodeBindingStore(connection, transactions=self.transactions)
-        self.managed_identities = MySQLManagedIdentityStore(connection, transactions=self.transactions)
-        self.conversations = MySQLConversationMetadataStore(connection, self.transactions, self.ownership)
+        self.local_node_bindings = MySQLLocalNodeBindingStore(
+            connection, transactions=self.transactions
+        )
+        self.managed_identities = MySQLManagedIdentityStore(
+            connection, transactions=self.transactions
+        )
+        self.conversations = MySQLConversationMetadataStore(
+            connection, self.transactions, self.ownership
+        )
         self.turns = MySQLAgentSessionTurnStore(
-            connection, self.transactions, self.conversations, history=self.history, expected_history=expected_history
+            connection,
+            self.transactions,
+            self.conversations,
+            history=self.history,
+            expected_history=expected_history,
         )
         self.personal_turns = MySQLPersonalTurnStore(
             connection,
@@ -326,13 +346,23 @@ class MySQLConversationSession(NativeContextJournalReads):
         self.sequential_presets = MySQLSequentialAgentRunCompositionPresetStore(
             connection, self.transactions, legacy_only=True
         )
-        self.agent_profile_presets = MySQLSequentialAgentRunCompositionPresetStore(connection, self.transactions)
+        self.agent_profile_presets = MySQLSequentialAgentRunCompositionPresetStore(
+            connection, self.transactions
+        )
         self.sequential_revision_use = MySQLSequentialPresetRevisionUse(
-            connection, self.transactions, turns=self.turns, history=self.history, expected_history=expected_history
+            connection,
+            self.transactions,
+            turns=self.turns,
+            history=self.history,
+            expected_history=expected_history,
         )
         self.computer_quarantine = MySQLComputerQuarantineReader(connection, self.transactions)
-        self.computer_executions = MySQLComputerExecutionStore(connection, transactions=self.transactions)
-        self.sequential_challenges = MySQLSequentialRunChallengeStore(connection, transactions=self.transactions)
+        self.computer_executions = MySQLComputerExecutionStore(
+            connection, transactions=self.transactions
+        )
+        self.sequential_challenges = MySQLSequentialRunChallengeStore(
+            connection, transactions=self.transactions
+        )
         self.function_tool_turns = MySQLFunctionToolTurnStore(
             connection,
             self.transactions,
@@ -345,7 +375,10 @@ class MySQLConversationSession(NativeContextJournalReads):
         )
         self.runtime = MySQLRuntimeStore(connection, self.transactions)
         self.runtime_commands = ObservedRuntimeCommands(
-            runtime=self.runtime, events=self.events, transactions=self.transactions, dialect="mysql"
+            runtime=self.runtime,
+            events=self.events,
+            transactions=self.transactions,
+            dialect="mysql",
         )
         self.brane_commands = ObservedBraneCommands(
             branes=self.branes,
@@ -355,7 +388,9 @@ class MySQLConversationSession(NativeContextJournalReads):
             dialect="mysql",
             write_program=_MODEL_SETTLEMENT,
         )
-        self.memory_authorizations = MySQLMemoryRevectorizeJobAuthorizationStore(connection, self.transactions)
+        self.memory_authorizations = MySQLMemoryRevectorizeJobAuthorizationStore(
+            connection, self.transactions
+        )
         self.artifact_approvals = MySQLComputerArtifactApprovalStore(
             connection,
             self.transactions,
@@ -364,10 +399,16 @@ class MySQLConversationSession(NativeContextJournalReads):
             history=self.history,
             expected_history=expected_history,
         )
-        self.sequential_diagnostics = MySQLSequentialDiagnosticReader(self._connection, self.transactions)
+        self.sequential_diagnostics = MySQLSequentialDiagnosticReader(
+            self._connection, self.transactions
+        )
         self.client_setups = MySQLOAuthClientSetupStore(self._connection, self.transactions)
-        self.native_tool_checks = MySQLNativeToolCheckStore(self._connection, transactions=self.transactions)
-        self.tool_approvals = MySQLToolOperationApprovalStore(connection, transactions=self.transactions)
+        self.native_tool_checks = MySQLNativeToolCheckStore(
+            self._connection, transactions=self.transactions
+        )
+        self.tool_approvals = MySQLToolOperationApprovalStore(
+            connection, transactions=self.transactions
+        )
         self.tool_invocations = MySQLToolInvocationStore(connection, transactions=self.transactions)
         self.plugin_view_results = MySQLPluginViewResultStore(
             connection,
@@ -382,12 +423,22 @@ class MySQLConversationSession(NativeContextJournalReads):
         self.direct_resource_invocations = MySQLDirectResourceInvocationStore(
             self._connection, transactions=self.transactions
         )
-        self.catalog_operations = MySQLCatalogOperationStore(connection, transactions=self.transactions)
-        self.recipient_acceptance = MySQLRecipientAcceptanceStore(connection, transactions=self.transactions)
-        self.remote_client_selections = MySQLRemoteClientSelectionStore(connection, transactions=self.transactions)
+        self.catalog_operations = MySQLCatalogOperationStore(
+            connection, transactions=self.transactions
+        )
+        self.recipient_acceptance = MySQLRecipientAcceptanceStore(
+            connection, transactions=self.transactions
+        )
+        self.remote_client_selections = MySQLRemoteClientSelectionStore(
+            connection, transactions=self.transactions
+        )
         self.remote_sources = MySQLRemoteSourceStore(connection, transactions=self.transactions)
-        self.tool_rejections = MySQLToolProposalRejectionStore(connection, transactions=self.transactions)
-        self.sequential_delegations = MySQLSequentialRunDelegationStore(connection, transactions=self.transactions)
+        self.tool_rejections = MySQLToolProposalRejectionStore(
+            connection, transactions=self.transactions
+        )
+        self.sequential_delegations = MySQLSequentialRunDelegationStore(
+            connection, transactions=self.transactions
+        )
         self.sequential_computer_operations = MySQLSequentialComputerOperationStore(
             connection,
             self.transactions,
@@ -406,7 +457,11 @@ class MySQLConversationSession(NativeContextJournalReads):
             expected_history=expected_history,
         )
         self.plugin_activity = MySQLPluginLifecycleActivityReader(
-            connection, self.transactions, turns=self.turns, history=self.history, expected_history=expected_history
+            connection,
+            self.transactions,
+            turns=self.turns,
+            history=self.history,
+            expected_history=expected_history,
         )
         self.routing_profiles = MySQLRoutingProfileStore(connection, self.transactions)
         self.routing_attempts = MySQLRoutingAttemptStore(connection, self.transactions)
@@ -439,7 +494,9 @@ class MySQLConversationSession(NativeContextJournalReads):
             delegations=self.sequential_delegations,
         )
         self.relevance_queries = MySQLRelevanceQueryOperationStore(connection, self.transactions)
-        self.relevance_messages = MySQLMessageRelevanceSource(connection, transactions=self.transactions)
+        self.relevance_messages = MySQLMessageRelevanceSource(
+            connection, transactions=self.transactions
+        )
         self.relevance_journal = MySQLRelevanceProjectionJournalStore(
             connection,
             self.transactions,
@@ -523,16 +580,22 @@ class MySQLConversationSession(NativeContextJournalReads):
     def transaction_utc_timestamp(self, scope):
         self.require_active(scope)
         return native_row(
-            self._connection, "SELECT CONCAT(REPLACE(CAST(UTC_TIMESTAMP(0) AS CHAR), ' ', 'T'), 'Z') AS value FROM dual"
+            self._connection,
+            "SELECT CONCAT(REPLACE(CAST(UTC_TIMESTAMP(0) AS CHAR), ' ', 'T'), 'Z') AS value FROM dual",
         )["value"]
 
     def sequential_initialization_commands(self, *, scope, job_id, run_id):
         self.require_active(scope)
         runtime = MySQLSequentialInitializationRuntimeStore(
-            self._connection, transactions=self.transactions, scope=scope, job_id=job_id, run_id=run_id
+            self._connection,
+            transactions=self.transactions,
+            scope=scope,
+            job_id=job_id,
+            run_id=run_id,
         )
-        return ObservedRuntimeCommands(runtime=runtime, events=self.events, transactions=self.transactions,
-                                       dialect="mysql")
+        return ObservedRuntimeCommands(
+            runtime=runtime, events=self.events, transactions=self.transactions, dialect="mysql"
+        )
 
     def require_active(self, scope):
         if not require_admitted_participants(self, scope):
@@ -565,12 +628,16 @@ class MySQLConversationSession(NativeContextJournalReads):
 
     def registration_store(self, *, require_origin_current):
         return MySQLAuthorizationRegistrationStore(
-            self._connection, transactions=self.transactions, require_origin_current=require_origin_current
+            self._connection,
+            transactions=self.transactions,
+            require_origin_current=require_origin_current,
         )
 
     def registration_selection_store(self, *, require_choice_current):
         return MySQLAuthorizationRegistrationSelectionStore(
-            self._connection, transactions=self.transactions, require_choice_current=require_choice_current
+            self._connection,
+            transactions=self.transactions,
+            require_choice_current=require_choice_current,
         )
 
     def require_participant_lifetime(self, scope: TransactionScope) -> None:
@@ -600,7 +667,13 @@ class MySQLConversationSession(NativeContextJournalReads):
             phase.require_scope(scope)
             return
         self.transactions.require_active_for_connection(scope, connection=self._connection)
-        key = (scope, self.history, self._expected_store_id, self._expected_revision, self._expected_history)
+        key = (
+            scope,
+            self.history,
+            self._expected_store_id,
+            self._expected_revision,
+            self._expected_history,
+        )
         if self._checked_admission != key or not self.transactions.pristine_writer(scope):
             self._checked_admission = None
             self._require_current_admission()
@@ -716,13 +789,19 @@ class MySQLConversationSession(NativeContextJournalReads):
         return read_relevance_query_messages(self, request, dialect="mysql")
 
     def memory_pair_authority_facts(self, request, *, scope=None):
-        return memory_authority.read_memory_pair_authority(self, request, dialect="mysql", scope=scope)
+        return memory_authority.read_memory_pair_authority(
+            self, request, dialect="mysql", scope=scope
+        )
 
     def memory_participant_facts(self, request, *, scope=None):
-        return memory_authority.read_memory_participant_facts(self, request, dialect="mysql", scope=scope)
+        return memory_authority.read_memory_participant_facts(
+            self, request, dialect="mysql", scope=scope
+        )
 
     def history_graph_counts(self, required, selectors, expected):
-        return history_graph_reads.history_graph_counts(self, required, selectors, expected, adapter=_CONTEXT_GRAPH)
+        return history_graph_reads.history_graph_counts(
+            self, required, selectors, expected, adapter=_CONTEXT_GRAPH
+        )
 
     def conversation_context_owner_facts(self, request):
         return conversation_reads.current_conversation(self, request, adapter=_CONTEXT_GRAPH)
@@ -734,7 +813,10 @@ class MySQLConversationSession(NativeContextJournalReads):
 
     def context_message_material(self, sources, *, conversation_id):
         return context_source_reads.read_source_material(
-            self, sources, conversation_id=conversation_id, adapter=_CONTEXT_GRAPH,
+            self,
+            sources,
+            conversation_id=conversation_id,
+            adapter=_CONTEXT_GRAPH,
             graph_reader=_CONTEXT_MESSAGE_GRAPHS,
         )
 
@@ -755,7 +837,9 @@ class MySQLConversationSession(NativeContextJournalReads):
     def apply_context_tool_sources(self, command, *, scope):
         return context_tool_sources.apply_tool_sources(self, command, scope=scope, dialect="mysql")
 
-    def prepare_sequential_terminal(self, *, job_id, run_id, delegation_id, expected_move_count, scope):
+    def prepare_sequential_terminal(
+        self, *, job_id, run_id, delegation_id, expected_move_count, scope
+    ):
         from branespace.data_layer.agent_custody.terminal.facts import prepare_sequential_terminal
 
         return prepare_sequential_terminal(
@@ -782,14 +866,20 @@ class MySQLConversationSession(NativeContextJournalReads):
         from branespace.data_layer.agent_custody.model_start.facts import prepare_model_start
 
         return prepare_model_start(
-            self, job_id=job_id, run_id=run_id, delegation_id=delegation_id, scope=scope, dialect="mysql"
+            self,
+            job_id=job_id,
+            run_id=run_id,
+            delegation_id=delegation_id,
+            scope=scope,
+            dialect="mysql",
         )
 
     def apply_function_tool_model_start(self, command, *, scope):
         from branespace.data_layer.agent_custody.model_start.command import apply_model_move
 
-        return apply_model_move(self, command, scope=scope, dialect="mysql",
-                                write_program=_MODEL_SETTLEMENT)
+        return apply_model_move(
+            self, command, scope=scope, dialect="mysql", write_program=_MODEL_SETTLEMENT
+        )
 
     def apply_function_tool_model_settlement(self, command, *, scope):
         return _MODEL_SETTLEMENT.apply(self, command, scope=scope)
@@ -820,7 +910,10 @@ class MySQLConversationSession(NativeContextJournalReads):
         from branespace.data_layer.transactions.observations import observe_prompt_read_set
 
         return observe_prompt_read_set(
-            self, dialect="mysql", dependencies=dependencies, original=_PROMPT_READ_OBSERVER,
+            self,
+            dialect="mysql",
+            dependencies=dependencies,
+            original=_PROMPT_READ_OBSERVER,
         )
 
     def observe_core_writer_reads(self, *, scope):
@@ -891,9 +984,13 @@ class MySQLConversationSession(NativeContextJournalReads):
         )
 
         return read_invocation_currentness(
-            self, request, scope=scope, checkpoint=checkpoint, dialect="mysql", graph_adapter=_INVOCATION_GRAPH
+            self,
+            request,
+            scope=scope,
+            checkpoint=checkpoint,
+            dialect="mysql",
+            graph_adapter=_INVOCATION_GRAPH,
         )
-
 
     def _preparation_snapshot_current(self):
         return self._preparation_snapshot_active
@@ -950,7 +1047,12 @@ _TERMINAL_COMMAND = TerminalCommandAdapter(
 )
 
 _MODEL_SETTLEMENT = ModelSettlementAdapter(
-    "mysql", MySQLRuntimeStore, MySQLEventStore, MySQLRelationStore, MySQLBraneStore, MySQLUnitOfWork
+    "mysql",
+    MySQLRuntimeStore,
+    MySQLEventStore,
+    MySQLRelationStore,
+    MySQLBraneStore,
+    MySQLUnitOfWork,
 )
 
 

@@ -43,7 +43,9 @@ _SCOPE_FIELDS = (
     "requested_provider_id",
     "profile_namespace",
 )
-_RECEIPT_CLOBS = frozenset((*_SCOPE_FIELDS[:-1], "selected_provider_id", "invocation_id", "trace_event_id"))
+_RECEIPT_CLOBS = frozenset(
+    (*_SCOPE_FIELDS[:-1], "selected_provider_id", "invocation_id", "trace_event_id")
+)
 _DUPLICATES = {
     CommandIdempotencyRecordState.IN_PROGRESS: (
         CommandIdempotencyReservationState.DUPLICATE_IN_PROGRESS
@@ -53,9 +55,10 @@ _DUPLICATES = {
 }
 
 
-_RECEIPT_OPERATIONS = MappingProxyType({
-    "prune": "DELETE FROM command_idempotency WHERE expires_at <= :now",
-    "reserve": """
+_RECEIPT_OPERATIONS = MappingProxyType(
+    {
+        "prune": "DELETE FROM command_idempotency WHERE expires_at <= :now",
+        "reserve": """
         INSERT INTO command_idempotency (
             storage_key, command_name, command_origin, authority_scope,
             caller_plugin_id, capability_name, requested_provider_id, profile_namespace,
@@ -72,7 +75,7 @@ _RECEIPT_OPERATIONS = MappingProxyType({
             SELECT 1 FROM command_idempotency WHERE storage_key=:storage_key
         )
         """,
-    "finish": """
+        "finish": """
         UPDATE command_idempotency SET state=:state,
             selected_provider_id=:selected_provider_id, invocation_id=:invocation_id,
             trace_event_id=:trace_event_id, trace_event_sequence=:trace_event_sequence,
@@ -80,7 +83,8 @@ _RECEIPT_OPERATIONS = MappingProxyType({
             updated_at=:updated_at
         WHERE
         """,
-})
+    }
+)
 
 
 class OracleCommandIdempotencyRegistry:
@@ -109,7 +113,9 @@ class OracleCommandIdempotencyRegistry:
             parameters = bindings | parameters
         # INSERT ... SELECT and DBMS_LOB.COMPARE consume SQL expressions.
         # The native expression binder preserves long Unicode values as LOBs.
-        clob_binds = tuple(name for name in parameters if name.removeprefix("old_") in _RECEIPT_CLOBS)
+        clob_binds = tuple(
+            name for name in parameters if name.removeprefix("old_") in _RECEIPT_CLOBS
+        )
         original = command_implementations_current(_RECEIPT_IMPLEMENTATIONS, participants=(self,))
         if original and operation == "prune" and expiry_already_checked(self, parameters["now"]):
             return 0

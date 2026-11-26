@@ -161,6 +161,7 @@ _RECIPIENT_ROW_READER = native_row
 def require_recipient_current(database, transactions, binding_digest):
     """Read denial rows once per unchanged phase; decide on every call."""
     with _snapshot(database, transactions):
+
         def read():
             row = native_row(
                 database,
@@ -170,9 +171,13 @@ def require_recipient_current(database, transactions, binding_digest):
             )
             return None if row is None else dict(row)
 
-        rejection = (read_phase_authority(transactions, database,
-            ("oauth_recipient_rejection", "mysql", binding_digest), read)
-            if type(binding_digest) is str and native_row is _RECIPIENT_ROW_READER else read())
+        rejection = (
+            read_phase_authority(
+                transactions, database, ("oauth_recipient_rejection", "mysql", binding_digest), read
+            )
+            if type(binding_digest) is str and native_row is _RECIPIENT_ROW_READER
+            else read()
+        )
         if rejection is not None:
             raise OAuthResourceUseUnavailable
 
@@ -374,7 +379,9 @@ def _resource_reservation_state(
             metadata_only=metadata_only,
             allow_dispatched=allow_dispatched,
             read_selection=selections.get_selection,
-            read_approved_selection=lambda approval: selections.get_approved_selection(journal, approval),
+            read_approved_selection=lambda approval: selections.get_approved_selection(
+                journal, approval
+            ),
             require_dispatch=lambda snapshot, value, kind: _require_dispatch_before_disconnect(
                 database, transactions, snapshot, value, kind
             ),
@@ -467,8 +474,6 @@ def _require_dispatch_before_disconnect(database, transactions, snapshot, value,
         raise OAuthResourceUseUnavailable
 
 
-
-_INVOCATION_COMMAND_IMPLEMENTATIONS = (
-    capture_command_implementations(globals())
-    + capture_command_implementations(require_resource_state.__globals__)
-)
+_INVOCATION_COMMAND_IMPLEMENTATIONS = capture_command_implementations(
+    globals()
+) + capture_command_implementations(require_resource_state.__globals__)

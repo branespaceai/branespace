@@ -177,7 +177,8 @@ class OAuthToolContract(OAuthToolFixture):
     def test_failed_reflection_write_never_exposes_result_or_releases_the_fence(self):
         with self.ready_tool():
             with self.fail_custody_write(
-                operation="remote_tool_recipient_rejection", method="invalidate_oauth_recipient",
+                operation="remote_tool_recipient_rejection",
+                method="invalidate_oauth_recipient",
             ) as injected:
                 current = self.unknown_response(text=TOKEN)
             self.assertEqual(injected, [current.reservation.payload["invocation_id"]])
@@ -189,7 +190,8 @@ class OAuthToolContract(OAuthToolFixture):
     def test_failed_closure_keeps_unknown_and_requires_explicit_proof(self):
         with self.ready_tool():
             with self.fail_custody_write(
-                operation="remote_tool_credential_closure", method="close_credential_custody",
+                operation="remote_tool_credential_closure",
+                method="close_credential_custody",
             ) as injected:
                 current = self.unknown_response()
             self.assertEqual(injected, [current.reservation.payload["invocation_id"]])
@@ -478,9 +480,7 @@ class OAuthToolContract(OAuthToolFixture):
         with self.ready_tool():
             storage_type = type(self.run_storage)
             write, reached, injected = storage_type.write, [], []
-            failure = TransactionCommitOutcomeUnknownError(
-                "synthetic lost closure acknowledgement"
-            )
+            failure = TransactionCommitOutcomeUnknownError("synthetic lost closure acknowledgement")
 
             @contextmanager
             def uncertain(owner, operation):
@@ -513,8 +513,13 @@ class OAuthToolContract(OAuthToolFixture):
 
     def test_unknown_invocation_borrows_run_owner_and_discards_before_custody_recovery(self):
         with self.ready_tool():
-            observed = self.enterContext(PreparationObservations(provider=self.run_storage.provider,
-                history=self.run_storage.history, require_local=self.profile._require_configuration_identity))
+            observed = self.enterContext(
+                PreparationObservations(
+                    provider=self.run_storage.provider,
+                    history=self.run_storage.history,
+                    require_local=self.profile._require_configuration_identity,
+                )
+            )
             with self.run_storage.observe_prompt(observed):
                 self.gate._prompt_observations = observed
                 try:
@@ -551,7 +556,11 @@ class OAuthToolContract(OAuthToolFixture):
             observed_clock_cuts = set()
             verified_slot_pairs = []
             binding_statements = []
-            binding_codes = {_read_binding_rows.__code__, _read_head.__code__, read_current_slot_pair.__code__}
+            binding_codes = {
+                _read_binding_rows.__code__,
+                _read_head.__code__,
+                read_current_slot_pair.__code__,
+            }
             with self.reopen().session(readonly=True) as session:
                 code = type(session.catalog_operations)._require_recipient.__code__
                 fence_code = type(session.tool_invocations).require_oauth_fence.__code__
@@ -560,8 +569,11 @@ class OAuthToolContract(OAuthToolFixture):
             revalidation_code = FunctionToolInvocationJournal._revalidate.__code__
 
             def observe(frame, event, result):
-                if (event == "return" and frame.f_code is decode_current_input_records.__code__
-                        and isinstance(result, CurrentSourceInputs)):
+                if (
+                    event == "return"
+                    and frame.f_code is decode_current_input_records.__code__
+                    and isinstance(result, CurrentSourceInputs)
+                ):
                     roots = frame.f_locals["roots"]
                     verified_slot_pairs.append(
                         result.registration.payload["registration_id"] == roots.registration_id
@@ -573,8 +585,10 @@ class OAuthToolContract(OAuthToolFixture):
                         observed_clock_cuts.add(current[1])
                 if event != "call":
                     return
-                if (frame.f_code is LeaseConnection._invoke_native.__code__
-                        and getattr(frame.f_locals["call"], "__name__", None) == "execute"):
+                if (
+                    frame.f_code is LeaseConnection._invoke_native.__code__
+                    and getattr(frame.f_locals["call"], "__name__", None) == "execute"
+                ):
                     caller = frame.f_back
                     while caller is not None:
                         if caller.f_code in binding_codes:
@@ -590,13 +604,17 @@ class OAuthToolContract(OAuthToolFixture):
                     phases.append(frame.f_locals["operation"])
                 if frame.f_code is fence_code and frame.f_back.f_code is revalidation_code:
                     current = self.run_storage._phase
-                    joined_fences.append(current.operation == "tool_revalidation"
-                        and frame.f_locals["self"] is current.session.tool_invocations)
+                    joined_fences.append(
+                        current.operation == "tool_revalidation"
+                        and frame.f_locals["self"] is current.session.tool_invocations
+                    )
                 if frame.f_code is not code:
                     return
                 store = frame.f_locals["self"]
                 phase = store._transactions._storage_phase
-                owner = None if phase is None else getattr(phase.session, "_prompt_observations", None)
+                owner = (
+                    None if phase is None else getattr(phase.session, "_prompt_observations", None)
+                )
                 visits.append(owner is not None and owner is self.gate._prompt_observations)
                 if owner is not None:
                     owners.add(owner)
@@ -604,9 +622,15 @@ class OAuthToolContract(OAuthToolFixture):
                     operations.add(self.run_storage._phase.operation)
 
             self.assertIsNone(sys.getprofile())
-            with fault_server(self.http, lambda body, _: reply(body, {
-                "content": [{"type": "text", "text": "local fixture result"}],
-            })) as seen:
+            with fault_server(
+                self.http,
+                lambda body, _: reply(
+                    body,
+                    {
+                        "content": [{"type": "text", "text": "local fixture result"}],
+                    },
+                ),
+            ) as seen:
                 sys.setprofile(observe)
                 try:
                     result = self.invoke()
@@ -633,7 +657,10 @@ class OAuthToolContract(OAuthToolFixture):
                 self.assertTrue(set(clock_cuts).issubset(observed_clock_cuts))
                 self.assertNotIn(None, clock_cuts)
                 self.assertEqual(len(clock_cuts), len(set(clock_cuts)))
-            self.assertTrue({"tool_preparation", "tool_reservation", "tool_settlement"} <= operations, operations)
+            self.assertTrue(
+                {"tool_preparation", "tool_reservation", "tool_settlement"} <= operations,
+                operations,
+            )
             self.assertIsNone(self.gate._prompt_observations)
             self.assertIsNone(self.run_storage._prompt_observations)
             (owner,) = owners
@@ -678,13 +705,31 @@ class SQLiteOAuthToolTests(OAuthToolContract, unittest.TestCase):
                 if parent is not None:
                     active[id(parent)]["batch" if frame.f_code is batch else "individual"] += 1
 
-        target, attribute = ((composition.SQLiteConversationSession, "_observe_prompt_read_set")
-                             if replacement == "native" else (observations, "observe_prompt_read_set"))
-        substituted = (nullcontext() if replacement is None else
-            patch.object(target, attribute, side_effect=AssertionError("Substituted batch must not run.")))
-        with self.ready_tool(), substituted as supplied, fault_server(self.http, lambda body, _: reply(body, {
-            "content": [{"type": "text", "text": "local fixture result"}],
-        })) as seen:
+        target, attribute = (
+            (composition.SQLiteConversationSession, "_observe_prompt_read_set")
+            if replacement == "native"
+            else (observations, "observe_prompt_read_set")
+        )
+        substituted = (
+            nullcontext()
+            if replacement is None
+            else patch.object(
+                target, attribute, side_effect=AssertionError("Substituted batch must not run.")
+            )
+        )
+        with (
+            self.ready_tool(),
+            substituted as supplied,
+            fault_server(
+                self.http,
+                lambda body, _: reply(
+                    body,
+                    {
+                        "content": [{"type": "text", "text": "local fixture result"}],
+                    },
+                ),
+            ) as seen,
+        ):
             self.assertIsNone(sys.getprofile())
             sys.setprofile(observe)
             try:
@@ -696,7 +741,9 @@ class SQLiteOAuthToolTests(OAuthToolContract, unittest.TestCase):
             if supplied is not None:
                 supplied.assert_not_called()
         self.assertTrue(eligible)
-        expected = {"batch": 1, "individual": 0} if replacement is None else {"batch": 0, "individual": 2}
+        expected = (
+            {"batch": 1, "individual": 0} if replacement is None else {"batch": 0, "individual": 2}
+        )
         self.assertTrue(all(counts == expected for counts in eligible), eligible)
 
     def test_fixed_invocation_acquires_one_proof_set_per_eligible_command(self):
@@ -714,27 +761,44 @@ class SQLiteOAuthToolTests(OAuthToolContract, unittest.TestCase):
 
         with self.ready_tool():
             hits, graph_sql = [], []
+
             def observe(frame, event, value):
-                if (event == "return" and frame.f_code is FixedPromptObservation.proof.__code__
-                        and value is not None):
+                if (
+                    event == "return"
+                    and frame.f_code is FixedPromptObservation.proof.__code__
+                    and value is not None
+                ):
                     hits.append(frame.f_locals["dependency"])
-                if (event != "call" or frame.f_code is not LeaseConnection._invoke_native.__code__
-                        or getattr(frame.f_locals["call"], "__name__", None) != "execute"):
+                if (
+                    event != "call"
+                    or frame.f_code is not LeaseConnection._invoke_native.__code__
+                    or getattr(frame.f_locals["call"], "__name__", None) != "execute"
+                ):
                     return
                 caller, graph, command = frame.f_back, False, False
                 while caller is not None:
                     module = caller.f_globals.get("__name__", "")
                     graph |= module.endswith("ceremony_graph_reads") or (
-                        module.endswith("ceremony_graph") and caller.f_code.co_name == "_read_graph_rows")
-                    command |= (module.endswith("tool_invocations.commands")
-                                and caller.f_code.co_name == "_apply")
+                        module.endswith("ceremony_graph")
+                        and caller.f_code.co_name == "_read_graph_rows"
+                    )
+                    command |= (
+                        module.endswith("tool_invocations.commands")
+                        and caller.f_code.co_name == "_apply"
+                    )
                     caller = caller.f_back
                 if graph and command:
                     graph_sql.append(True)
 
-            with fault_server(self.http, lambda body, _: reply(body, {
-                "content": [{"type": "text", "text": "local fixture result"}],
-            })) as seen:
+            with fault_server(
+                self.http,
+                lambda body, _: reply(
+                    body,
+                    {
+                        "content": [{"type": "text", "text": "local fixture result"}],
+                    },
+                ),
+            ) as seen:
                 self.assertIsNone(sys.getprofile())
                 sys.setprofile(observe)
                 try:

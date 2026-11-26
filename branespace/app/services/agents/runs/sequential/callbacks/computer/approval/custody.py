@@ -211,7 +211,8 @@ class SequentialComputerOperationApprovalCustody:
         """Validate exact consumption; the lifecycle acknowledges the T1 commit."""
 
         participants = self._persistence.for_phase(
-            storage_phase, scope=storage_phase.scope,
+            storage_phase,
+            scope=storage_phase.scope,
         )
         with self._lock:
             self._require_owner_thread()
@@ -248,7 +249,11 @@ class SequentialComputerOperationApprovalCustody:
         scope: TransactionScope | None = None
         terminal: SequentialComputerOperationApproval | None = None
         try:
-            with self._persistence.write("computer_approval_invalidate") as (phase, active_scope, participants):
+            with self._persistence.write("computer_approval_invalidate") as (
+                phase,
+                active_scope,
+                participants,
+            ):
                 scope = active_scope
                 current = participants.approvals.access_by_id(
                     scope=active_scope,
@@ -287,7 +292,10 @@ class SequentialComputerOperationApprovalCustody:
             ) from exc
         try:
             with self._persistence.read("computer_approval_invalidation_readback") as participants:
-                if terminal is None or participants.approvals.get_by_id(self.approval_id) != terminal:
+                if (
+                    terminal is None
+                    or participants.approvals.get_by_id(self.approval_id) != terminal
+                ):
                     raise SequentialComputerOperationApprovalOutcomeUnknown(
                         "computer operation approval invalidation readback is uncertain."
                     )
@@ -340,4 +348,3 @@ class SequentialComputerOperationApprovalCustody:
     def __reduce_ex__(self, protocol: int) -> NoReturn:
         del protocol
         raise TypeError("operation approval custody is nonserializable.")
-

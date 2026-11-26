@@ -173,8 +173,10 @@ def resolve_activated_connection_type_in_session(
     # every declarer so the contract owner still rejects ambiguous ownership,
     # without decoding unrelated plugins' activation histories on each check.
     activation_candidates = tuple(
-        candidate for candidate in activation_candidates
-        if candidate.manifest is not None and any(
+        candidate
+        for candidate in activation_candidates
+        if candidate.manifest is not None
+        and any(
             declaration.id == normalized_connection_type_id
             for declaration in candidate.manifest.connection_types
         )

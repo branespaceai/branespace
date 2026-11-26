@@ -63,7 +63,11 @@ class SequentialCancellationFence(Protocol):
     """Atomic approval invalidation and process-currentness seam."""
 
     def require_requested_cancellation_current_in_transaction(
-        self, *, scope: TransactionScope, job: Job, run: Run,
+        self,
+        *,
+        scope: TransactionScope,
+        job: Job,
+        run: Run,
         delegation: SequentialRunDelegation,
     ) -> str: ...
 
@@ -229,9 +233,12 @@ class SequentialAgentRunCancellationCoordinator:
         fence_for_phase,
         terminalizer: SequentialAgentRunTerminalizer | None,
     ) -> None:
-        if (type(storage) is not RunStorage or not callable(fence_for_phase)
-                or terminalizer is not None
-                and not callable(getattr(terminalizer, "terminalize_cancellation", None))):
+        if (
+            type(storage) is not RunStorage
+            or not callable(fence_for_phase)
+            or terminalizer is not None
+            and not callable(getattr(terminalizer, "terminalize_cancellation", None))
+        ):
             raise TypeError("sequential cancellation collaborators are incomplete.")
         self._terminalizer = terminalizer
         self._storage, self._fence_for_phase = storage, fence_for_phase
@@ -315,13 +322,19 @@ class SequentialAgentRunCancellationCoordinator:
                     )
                     if reason_code is None:
                         reason_code = fence.require_requested_cancellation_current_in_transaction(
-                            scope=scope, job=job, run=run, delegation=delegation,
+                            scope=scope,
+                            job=job,
+                            run=run,
+                            delegation=delegation,
                         )
                         if reason_code not in {"operator_cancelled", "outer_authority_revoked"}:
                             raise _CancellationStructuralInvalid
                     else:
                         fence.require_cancellation_current_in_transaction(
-                            scope=scope, job=job, run=run, delegation=delegation,
+                            scope=scope,
+                            job=job,
+                            run=run,
+                            delegation=delegation,
                             reason_code=reason_code,
                         )
                     fence.invalidate_pending_computer_approval_in_transaction(

@@ -65,19 +65,29 @@ class SelectedCaptureContract:
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
         with self.storage.read_snapshot(), meter.enabled(), meter.measure("captured_policy"):
             self.assertEqual(
-                self.storage.agent_run_policy.read_captured(run_id=self.run.id, require_capture=True),
+                self.storage.agent_run_policy.read_captured(
+                    run_id=self.run.id, require_capture=True
+                ),
                 self.captured,
             )
         report = meter.report()
         self.assertTrue(report["valid"])
-        calls = [call for call in report["calls"]
-                 if call["method"] == "execute" and not call["driver_internal"]]
-        data = [call for call in calls
-                if any("graph_sets/run_policy.py:" in site for site in call["sites"])]
+        calls = [
+            call
+            for call in report["calls"]
+            if call["method"] == "execute" and not call["driver_internal"]
+        ]
+        data = [
+            call
+            for call in calls
+            if any("graph_sets/run_policy.py:" in site for site in call["sites"])
+        ]
         self.assertEqual(len(data), 1)
         # Ordinary snapshots retain their native lifetime checks. These are
         # counted separately; one data query is not one total driver call.
-        guards = {"sqlite": 0, "postgresql": 2, "mysql": 0, "oracle": 1, "sqlserver": 1}[self.dialect]
+        guards = {"sqlite": 0, "postgresql": 2, "mysql": 0, "oracle": 1, "sqlserver": 1}[
+            self.dialect
+        ]
         self.assertEqual(len(calls) - len(data), guards)
 
     def test_exact_root_correlations_exclude_nearby_or_non_string_identities(self):
@@ -87,23 +97,36 @@ class SelectedCaptureContract:
                 (JOB_CREATED_EVENT_TYPE, "job_id", self.job.id),
                 (RUN_CREATED_EVENT_TYPE, "run_id", self.run.id),
             ):
-                for other in (identity + " ", identity.upper(), [identity], {"id": identity}, True, 7):
+                for other in (
+                    identity + " ",
+                    identity.upper(),
+                    [identity],
+                    {"id": identity},
+                    True,
+                    7,
+                ):
                     self.storage.events.append(
-                        event_type=kind, actor_id="fixture", source=RUNTIME_EVENT_SOURCE,
+                        event_type=kind,
+                        actor_id="fixture",
+                        source=RUNTIME_EVENT_SOURCE,
                         payload={field: other},
                     )
             self.assertEqual(
-                self.storage.agent_run_policy.read_captured(run_id=self.run.id), self.captured,
+                self.storage.agent_run_policy.read_captured(run_id=self.run.id),
+                self.captured,
             )
 
     def test_read_after_write_detects_duplicate_and_rollback_restores_capture(self):
         self.arrange()
         with self.assertRaisesRegex(RuntimeError, "fixture rollback"), self.storage.transaction():
             self.assertEqual(
-                self.storage.agent_run_policy.read_captured(run_id=self.run.id), self.captured,
+                self.storage.agent_run_policy.read_captured(run_id=self.run.id),
+                self.captured,
             )
             self.storage.events.append(
-                event_type=RUN_CREATED_EVENT_TYPE, actor_id="fixture", source=RUNTIME_EVENT_SOURCE,
+                event_type=RUN_CREATED_EVENT_TYPE,
+                actor_id="fixture",
+                source=RUNTIME_EVENT_SOURCE,
                 payload={"run_id": self.run.id, "job_id": self.job.id, "state": "queued"},
             )
             with self.assertRaisesRegex(AgentRunPolicyCaptureError, "parent_not_unique"):
@@ -111,7 +134,8 @@ class SelectedCaptureContract:
             raise RuntimeError("fixture rollback")
         with self.storage.read_snapshot():
             self.assertEqual(
-                self.storage.agent_run_policy.read_captured(run_id=self.run.id), self.captured,
+                self.storage.agent_run_policy.read_captured(run_id=self.run.id),
+                self.captured,
             )
 
     def test_canonical_capture_survives_current_policy_change_and_fresh_read(self):
@@ -268,12 +292,14 @@ class SQLiteCaptureTests(SelectedCaptureContract, unittest.TestCase):
         with self.storage.read_snapshot():
             with patch.object(run_policy, "_rows", wraps=run_policy._rows) as read:
                 self.assertEqual(
-                    self.storage.agent_run_policy.read_captured(run_id=self.run.id), self.captured,
+                    self.storage.agent_run_policy.read_captured(run_id=self.run.id),
+                    self.captured,
                 )
             self.assertEqual(read.call_count, 1)
             _, statement, parameters, _ = read.call_args.args
             plan = self.storage._connection.execute(
-                "EXPLAIN QUERY PLAN " + statement, parameters,
+                "EXPLAIN QUERY PLAN " + statement,
+                parameters,
             ).fetchall()
             detail = "\n".join(row[3] for row in plan)
             for index in ("events_run_identity_idx", "events_job_identity_idx"):
@@ -343,7 +369,8 @@ class NativeCaptureContract(SelectedCaptureContract):
         native = import_module(f"branespace.data_layer.{self.dialect}.database.statements")
         with self.storage.transaction():
             native.execute(
-                self.storage._connection, "UPDATE jobs SET payload_json=%(payload)s WHERE id=%(id)s",
+                self.storage._connection,
+                "UPDATE jobs SET payload_json=%(payload)s WHERE id=%(id)s",
                 {"payload": json.dumps(payload), "id": self.job.id},
             )
 

@@ -164,7 +164,8 @@ class OracleDirectIntakeGuard:
             lambda sql, params: native_rows(self._connection, sql, params),
             conversation_id,
             dialect="oracle",
-            claims=claims, command=command,
+            claims=claims,
+            command=command,
         )
         events = [_event(row) for row in raw_events]
         for row in rows[0]:

@@ -64,8 +64,11 @@ class AppPendingInputEndpoint:
         provider = self.service.execution.provider
         changes = provider.local_changes if hasattr(type(provider), "local_changes") else None
         self._command_needs_wake = changes is None
-        self._unsubscribe = (getattr(changes, "subscribe_agent_work", changes.subscribe)(self._signal)
-                             if work_poll is None and changes is not None else None)
+        self._unsubscribe = (
+            getattr(changes, "subscribe_agent_work", changes.subscribe)(self._signal)
+            if work_poll is None and changes is not None
+            else None
+        )
 
     def _signal(self):
         self._wake.set()
@@ -149,8 +152,12 @@ class AppPendingInputEndpoint:
         return self.tools.require_surface(**surface)
 
     def snapshot(self, *, session_id, surface=None):
-        return self.service.snapshot(session_id, require_surface=None if surface is None else
-            lambda session: self.tools.require_surface(**surface, _storage_session=session))
+        return self.service.snapshot(
+            session_id,
+            require_surface=None
+            if surface is None
+            else lambda session: self.tools.require_surface(**surface, _storage_session=session),
+        )
 
     def enqueue(self, *, session_id, input_id, mode, family, submission, target_turn_id, surface):
         surface = self.require_surface(**surface)
@@ -203,12 +210,21 @@ class AppPendingInputEndpoint:
         try:
             # Update draining retains settlement custody even while the shared
             # observation owner is paused. It cannot admit another handoff.
-            observed = (None if self._work_poll is None or self._update_pause is not None
-                        or self._retry_offered_work or self._inventory_requested
-                        else self._work_poll.read())
-            if (self._inventory_requested and self._work_poll is not None
-                    and self._update_pause is None and not self._retry_offered_work
-                    and hasattr(type(self._work_poll), "read_nowait")):
+            observed = (
+                None
+                if self._work_poll is None
+                or self._update_pause is not None
+                or self._retry_offered_work
+                or self._inventory_requested
+                else self._work_poll.read()
+            )
+            if (
+                self._inventory_requested
+                and self._work_poll is not None
+                and self._update_pause is None
+                and not self._retry_offered_work
+                and hasattr(type(self._work_poll), "read_nowait")
+            ):
                 observed = self._work_poll.read_nowait()
             with self._condition:
                 completed = tuple(
@@ -234,22 +250,35 @@ class AppPendingInputEndpoint:
                 draining = self._stop.is_set() or self._update_pause is not None
                 requested, self._inventory_requested = self._inventory_requested, False
                 busy_hint = False
-                if type(observed) is AgentWorkAvailability and observed.pending_revision is not None:
+                if (
+                    type(observed) is AgentWorkAvailability
+                    and observed.pending_revision is not None
+                ):
                     previous = self._last_pending_revision
                     self._last_pending_revision = observed.pending_revision
                     incremental_session = locator is not None and (
                         previous is None or observed.pending_revision >= previous
                     )
-                    revision_advanced = previous is not None and observed.pending_revision > previous
-                    if (not draining and observed.pending_inputs and (incremental_session or revision_advanced)
-                            and len(self._futures) < 4):
+                    revision_advanced = (
+                        previous is not None and observed.pending_revision > previous
+                    )
+                    if (
+                        not draining
+                        and observed.pending_inputs
+                        and (incremental_session or revision_advanced)
+                        and len(self._futures) < 4
+                    ):
                         # A committed input, terminal turn or other queue-relevant change
                         # already offers a scan. Settle and select in one fresh writer.
                         # All current candidate heads and projections identify one
                         # conversation. Its running handoff already owns the slot.
-                        busy_hint = (incremental_session and locator in self._futures
-                                     and self._owned_sessions.issubset(self._futures)
-                                     and not requested and not self._retry_offered_work)
+                        busy_hint = (
+                            incremental_session
+                            and locator in self._futures
+                            and self._owned_sessions.issubset(self._futures)
+                            and not requested
+                            and not self._retry_offered_work
+                        )
                         if not busy_hint:
                             self._claim_requested = True
                             if incremental_session and not self._retry_offered_work:
@@ -264,17 +293,27 @@ class AppPendingInputEndpoint:
             if draining:
                 self._settle_owned_handoffs()
                 return
-            if (self._work_poll is not None and observed is None
-                    and not requested and not self._retry_offered_work):
+            if (
+                self._work_poll is not None
+                and observed is None
+                and not requested
+                and not self._retry_offered_work
+            ):
                 # A finished handoff wakes only its retained custody. With no
                 # new shared observation there is no new inventory hint. Read
                 # its settlement fresh; a concurrent enqueue still publishes
                 # another pending observation (or requests a fallback scan).
                 self._settle_owned_handoffs()
                 return
-            available = (requested or self._retry_offered_work or (
-                self.service.execution.provider.pending_input_work_available()
-                if observed is None else observed.pending_inputs))
+            available = (
+                requested
+                or self._retry_offered_work
+                or (
+                    self.service.execution.provider.pending_input_work_available()
+                    if observed is None
+                    else observed.pending_inputs
+                )
+            )
             if not available:
                 self._settle_owned_handoffs()
                 return
@@ -288,8 +327,11 @@ class AppPendingInputEndpoint:
                 if session_id != first and not self._take_custody(session_id):
                     continue
                 try:
-                    claimed = (first_claim if session_id == first
-                               else self._settle_routing(session_id, claim=True))
+                    claimed = (
+                        first_claim
+                        if session_id == first
+                        else self._settle_routing(session_id, claim=True)
+                    )
                     if claimed is not None:
                         item, command = claimed
                         future = self._executor.submit(self._dispatch, item, command=command)
@@ -318,9 +360,14 @@ class AppPendingInputEndpoint:
 
     def _take_custody(self, session_id, *, settled_in_writer=()):
         with self._condition:
-            if (self._stop.is_set() or self._update_pause is not None
-                    or len(self._futures) >= 4 or session_id in self._futures
-                    or session_id in self._owned_sessions and session_id not in settled_in_writer):
+            if (
+                self._stop.is_set()
+                or self._update_pause is not None
+                or len(self._futures) >= 4
+                or session_id in self._futures
+                or session_id in self._owned_sessions
+                and session_id not in settled_in_writer
+            ):
                 return False
             # Keep custody even if the claim's commit acknowledgement is lost.
             self._owned_sessions.add(session_id)
@@ -348,8 +395,11 @@ class AppPendingInputEndpoint:
                 # It is only a scheduling hint: the writer still reads the full
                 # current inventory and makes every settlement/claim decision.
                 # Ordinary polls retain the read-only no-op and prefix path.
-                with (nullcontext(None) if offered else
-                      self.service.content_transaction(readonly=True)) as current:
+                with (
+                    nullcontext(None)
+                    if offered
+                    else self.service.content_transaction(readonly=True)
+                ) as current:
                     if current is None:
                         settling, candidate, released = False, True, ()
                     else:
@@ -374,8 +424,11 @@ class AppPendingInputEndpoint:
 
             hinted = offered and not scan_all and len(hints) == 1
             private = PersonalConversationRead(next(iter(hints)), queue="claim") if hinted else None
-            with self.service.content_transaction(wait_for_locks=False, atomic=True,
-                    **({"private_read": private} if private is not None else {})) as current:
+            with self.service.content_transaction(
+                wait_for_locks=False,
+                atomic=True,
+                **({"private_read": private} if private is not None else {}),
+            ) as current:
                 # This writer owns both exact receipt settlement and the normal
                 # selection below. Other conversations, failures, queue control
                 # and successors are still reconciled on this same pass.
@@ -387,9 +440,11 @@ class AppPendingInputEndpoint:
                     # Storage can grant the writer after the dispatch future or
                     # terminal callback publishes its receipt. Read the locators
                     # here, while the work to reconcile is already identified.
-                    terminals = {session_id: (*receipt, turn_id)
-                                 for (session_id, turn_id), receipt in self._linked_turns.items()
-                                 if session_id in inventory}
+                    terminals = {
+                        session_id: (*receipt, turn_id)
+                        for (session_id, turn_id), receipt in self._linked_turns.items()
+                        if session_id in inventory
+                    }
                     terminals.update(self._terminal_inputs)
                 settle = getattr(type(current[1]), "settle_linked_input", None)
                 drained = set()
@@ -402,8 +457,11 @@ class AppPendingInputEndpoint:
                                 drained.add(key)
                 with self._condition:
                     owned = tuple(key for key in self._owned_sessions if key not in self._futures)
-                readbacks = {key: self._settle_routing(key, _current=current, _return_readback=True)
-                             for key in owned if key not in drained}
+                readbacks = {
+                    key: self._settle_routing(key, _current=current, _return_readback=True)
+                    for key in owned
+                    if key not in drained
+                }
                 settled = (*drained, *(key for key, value in readbacks.items() if value.release))
                 busy = {key for key, value in readbacks.items() if value.busy}
                 # An acknowledged command supplies the conversation locator only.
@@ -412,14 +470,19 @@ class AppPendingInputEndpoint:
                 # Every owned handoff was reconciled above. Include each released
                 # conversation in FIFO selection alongside the new explicit locators.
                 candidates = tuple(dict.fromkeys((*inventory, *settled)))
-                sessions = tuple(key for key in candidates if key not in busy and key not in drained)
-                first = next((key for key in sessions
-                              if self._take_custody(key, settled_in_writer=settled)), None)
+                sessions = tuple(
+                    key for key in candidates if key not in busy and key not in drained
+                )
+                first = next(
+                    (key for key in sessions if self._take_custody(key, settled_in_writer=settled)),
+                    None,
+                )
                 if first is None:
                     claimed = None
                 elif first in terminals and first not in acknowledged:
-                    claimed = self._settle_routing(first, claim=True, _current=current,
-                                                   _terminal_offer=terminals[first])
+                    claimed = self._settle_routing(
+                        first, claim=True, _current=current, _terminal_offer=terminals[first]
+                    )
                 else:
                     claimed = self._settle_routing(first, claim=True, _current=current)
         except TransactionAdmissionBusy:
@@ -454,7 +517,11 @@ class AppPendingInputEndpoint:
                     del self._linked_turns[key, receipt[2]]
                 if self._offered_sessions.get(key) == receipt:
                     del self._offered_sessions[key]
-                    if not self._offered_sessions and not self._scan_all_sessions and not self._command_needs_wake:
+                    if (
+                        not self._offered_sessions
+                        and not self._scan_all_sessions
+                        and not self._command_needs_wake
+                    ):
                         self._claim_requested = self._inventory_requested = False
             # Release settlement custody only after this writer acknowledges it.
             # A failed/unknown commit leaves every handoff owned and unreplayed.
@@ -464,8 +531,15 @@ class AppPendingInputEndpoint:
         # A committed claim occupies the sole conversation's queue slot. The
         # same wake revision cannot produce another claim until a turn settles,
         # queue control changes, or a full reconciliation inspects other writers.
-        if (type(signal) is AgentWorkAvailability and signal.pending_session is not None
-                and (signal.pending_session in drained or claimed is not None and signal.pending_session == first)):
+        if (
+            type(signal) is AgentWorkAvailability
+            and signal.pending_session is not None
+            and (
+                signal.pending_session in drained
+                or claimed is not None
+                and signal.pending_session == first
+            )
+        ):
             acknowledge = getattr(type(self._work_poll), "acknowledge_pending", None)
             if acknowledge is not None:
                 acknowledge(self._work_poll, signal)
@@ -479,13 +553,20 @@ class AppPendingInputEndpoint:
         readbacks = {key: self._settlement_needed(key, current) for key in owned}
         released = tuple(key for key, value in readbacks.items() if value.release)
         busy = {key for key, value in readbacks.items() if value.busy}
-        candidates = (() if full else tuple(
-            key for key in observed if key not in futures and key not in busy
-            and (key not in owned or key in released)
-        ))
-        return (any(value.settle for value in readbacks.values()),
-                any(self.service.claim_work_available(key, store=current[1])
-                    for key in candidates), released)
+        candidates = (
+            ()
+            if full
+            else tuple(
+                key
+                for key in observed
+                if key not in futures and key not in busy and (key not in owned or key in released)
+            )
+        )
+        return (
+            any(value.settle for value in readbacks.values()),
+            any(self.service.claim_work_available(key, store=current[1]) for key in candidates),
+            released,
+        )
 
     def _settle_owned_handoffs(self):
         with self._condition:
@@ -504,7 +585,8 @@ class AppPendingInputEndpoint:
         else:
             with self._condition:
                 self._owned_sessions.difference_update(
-                    key for key, value in readbacks.items() if value.release)
+                    key for key, value in readbacks.items() if value.release
+                )
             sessions = tuple(key for key, value in readbacks.items() if value.settle)
         for session_id in sessions:
             try:
@@ -526,18 +608,36 @@ class AppPendingInputEndpoint:
             # A complete canonical inventory proves that no unacknowledged
             # handoff remains. Running receipts still block a new claim until
             # their exact linked turn finishes; this is only a scheduling hint.
-            ids = tuple(dict.fromkeys(item.turn_id if item.mode == "queue" else item.target_turn_id
-                                      for item in items if item.state in {"running", "applied"}))
+            ids = tuple(
+                dict.fromkeys(
+                    item.turn_id if item.mode == "queue" else item.target_turn_id
+                    for item in items
+                    if item.state in {"running", "applied"}
+                )
+            )
             read = getattr(type(store), "turns_for_receipts", None)
-            turns = (read(store, session_id, ids) if ids and read is not None
-                     else tuple(store.get_turn(identity) for identity in ids))
-            return _HandoffReadback(False, True, any(turn and turn.state not in TERMINAL for turn in turns))
+            turns = (
+                read(store, session_id, ids)
+                if ids and read is not None
+                else tuple(store.get_turn(identity) for identity in ids)
+            )
+            return _HandoffReadback(
+                False, True, any(turn and turn.state not in TERMINAL for turn in turns)
+            )
         from branespace.app.services.agents.sessions.inputs.service import PendingInputs
 
         for _, route in PendingInputs.routing_receipts(
-            self.service, store, pending, content=context.session.structured_content,
+            self.service,
+            store,
+            pending,
+            content=context.session.structured_content,
         ):
-            if route is not None and route.state in {"submitted", "failed", "cancelled", "outcome_unknown"}:
+            if route is not None and route.state in {
+                "submitted",
+                "failed",
+                "cancelled",
+                "outcome_unknown",
+            }:
                 return _HandoffReadback(True, False, False)
         return _HandoffReadback(False, False, True)
 
@@ -569,8 +669,12 @@ class AppPendingInputEndpoint:
                 return
             if key not in self._linked_turns:
                 if session_id in self._owned_sessions:
-                    if (isinstance(settled, PendingInput) and (settled.session_id, settled.turn_id) == key
-                            and settled.mode == "queue" and settled.state == "completed"):
+                    if (
+                        isinstance(settled, PendingInput)
+                        and (settled.session_id, settled.turn_id) == key
+                        and settled.mode == "queue"
+                        and settled.state == "completed"
+                    ):
                         self._early_terminals[key] = settled
                     else:
                         self._early_terminals.setdefault(key, True)
@@ -578,9 +682,15 @@ class AppPendingInputEndpoint:
                         del self._early_terminals[next(iter(self._early_terminals))]
                 return
             identity, revision = self._linked_turns[key]
-            published = (settled is not None and settled.session_id == session_id and settled.turn_id == turn_id
-                         and settled.input_id == identity and settled.revision == revision + 1
-                         and settled.mode == "queue" and settled.state == "completed")
+            published = (
+                settled is not None
+                and settled.session_id == session_id
+                and settled.turn_id == turn_id
+                and settled.input_id == identity
+                and settled.revision == revision + 1
+                and settled.mode == "queue"
+                and settled.state == "completed"
+            )
             terminal = (identity, revision, turn_id)
             if published:
                 del self._linked_turns[key]
@@ -599,7 +709,9 @@ class AppPendingInputEndpoint:
         if published and self._work_poll is not None:
             self._signal()
         else:
-            self._wake_after_command(claim=True, session_id=session_id, terminal=None if published else terminal)
+            self._wake_after_command(
+                claim=True, session_id=session_id, terminal=None if published else terminal
+            )
 
     def _dispatch(self, item, *, command=None):
         try:
@@ -613,20 +725,31 @@ class AppPendingInputEndpoint:
             key = "pending-input-" + item.input_id
             common = dict(session_id=item.session_id, idempotency_key=key)
             if command["family"] == "routing":
-                result = self.routing.submit(**common, **surface, **body,
+                result = self.routing.submit(
+                    **common,
+                    **surface,
+                    **body,
                     _pending_input_admission=PersonalPendingInputAdmission(
-                        self.service.execution, item,
-                        lambda storage: self.require_surface(**command["surface"],
-                                                             _storage_session=storage),
-                    ))
+                        self.service.execution,
+                        item,
+                        lambda storage: self.require_surface(
+                            **command["surface"], _storage_session=storage
+                        ),
+                    ),
+                )
                 if result["state"] == "submitted":
                     return self._acknowledge(item, result["submission"])
                 elif result["state"] in {"failed", "cancelled", "outcome_unknown"}:
-                    self.service.hold(item, self.service.routing_hold_reason(
-                        result["state"], result.get("reason_code")
-                    ))
+                    self.service.hold(
+                        item,
+                        self.service.routing_hold_reason(
+                            result["state"], result.get("reason_code")
+                        ),
+                    )
             elif command["family"] == "function_tools":
-                result = submit_claimed_tool_turn(self.tools, self._submission_shutdown, **common, **surface, **body)
+                result = submit_claimed_tool_turn(
+                    self.tools, self._submission_shutdown, **common, **surface, **body
+                )
                 return self._acknowledge(item, result)
             else:
                 body.setdefault("model_id", None)
@@ -642,7 +765,9 @@ class AppPendingInputEndpoint:
                         PersonalPendingInputAdmission(
                             self.service.execution,
                             item,
-                            lambda storage: self.require_surface(**command["surface"], _storage_session=storage),
+                            lambda storage: self.require_surface(
+                                **command["surface"], _storage_session=storage
+                            ),
                         )
                         if selected_text_command(command)
                         else None
@@ -662,25 +787,47 @@ class AppPendingInputEndpoint:
             # by the ordinary admission transaction. Never replay an uncertain call.
             self.service.hold(item, "handoff_needs_review")
 
-    def _settle_routing(self, session_id, *, claim=False, _current=None, _return_readback=False,
-                        _terminal_offer=None):
+    def _settle_routing(
+        self,
+        session_id,
+        *,
+        claim=False,
+        _current=None,
+        _return_readback=False,
+        _terminal_offer=None,
+    ):
         # A poll may defer before admission. Waiting on the writer while owning
         # a scarce storage slot can otherwise starve the active turn's reads.
         # Existing custody/readback keeps an uncertain handoff from replaying.
         from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
 
-        private = PersonalConversationRead(session_id, queue="claim") if _current is None and claim else None
-        with (self.service.content_transaction(wait_for_locks=False, atomic=True, private_read=private)
-              if _current is None else nullcontext(_current)) as (context, store):
+        private = (
+            PersonalConversationRead(session_id, queue="claim")
+            if _current is None and claim
+            else None
+        )
+        with (
+            self.service.content_transaction(
+                wait_for_locks=False, atomic=True, private_read=private
+            )
+            if _current is None
+            else nullcontext(_current)
+        ) as (context, store):
             if claim:
                 # Carry detached intent after this writer acknowledges the claim.
                 # The accepting owner still rereads its exact claim and command
                 # in its own fresh admission; this is never effect authority.
-                return self.service.claim(session_id, store=store, _return_command=True,
-                                          content=context.session.structured_content,
-                                          _settle_routing=True, _terminal_offer=_terminal_offer)
+                return self.service.claim(
+                    session_id,
+                    store=store,
+                    _return_command=True,
+                    content=context.session.structured_content,
+                    _settle_routing=True,
+                    _terminal_offer=_terminal_offer,
+                )
             items = self.service.settle_routing(
-                session_id, store=store, content=context.session.structured_content)
+                session_id, store=store, content=context.session.structured_content
+            )
             pending = any(item.state == "dispatching" for item in items)
             if _return_readback:
                 if pending:
@@ -696,7 +843,10 @@ class AppPendingInputEndpoint:
             self._stop.set()
             if not self._submission_shutdown.done():
                 self._submission_shutdown.set_result(None)
-            if getattr(self.session._service, "terminal_turn_listener", None) == self.offer_terminal_turn:
+            if (
+                getattr(self.session._service, "terminal_turn_listener", None)
+                == self.offer_terminal_turn
+            ):
                 self.session._service.terminal_turn_listener = None
             if getattr(self.session._service, "queued_answer_owner", None) is self:
                 self.session._service.queued_answer_owner = None

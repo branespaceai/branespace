@@ -110,7 +110,8 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                 purpose=MODEL_EMBED_QUERY_PURPOSE,
             )
             mounted = mount_plugin_runtime(
-                home=fixture.app_home, loading_result=current_runtime,
+                home=fixture.app_home,
+                loading_result=current_runtime,
                 source_roots=(fixture.plugin_source_root,),
             )
             self.addCleanup(lambda: asyncio.run(mounted.stop()))

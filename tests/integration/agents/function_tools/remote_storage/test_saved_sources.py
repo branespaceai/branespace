@@ -45,8 +45,10 @@ class PublicSavedFactsContract:
         acquisition = read_public_saved_binding_facts.__code__
         materialize = self.catalog_authority._options._materialize_inputs.__func__.__code__
         with self.provider.session(readonly=True) as storage:
-            ordinary = (storage.connections.get_active_with_event_revision.__func__.__code__,
-                        storage.remote_client_selections.get.__func__.__code__)
+            ordinary = (
+                storage.connections.get_active_with_event_revision.__func__.__code__,
+                storage.remote_client_selections.get.__func__.__code__,
+            )
         calls = []
 
         def observe(frame, event, result):
@@ -67,13 +69,14 @@ class PublicSavedFactsContract:
         self.assertEqual(observed.selection.connection_id, self.connection.connection_id)
 
 
-
 class SavedSourceContract(RemoteExecutionFixture):
     def saved_source(self):
         (tool,) = self.profile.remote_tools
         return tool._binding_observation(maintenance=True, admitted_run=True)
 
-    def test_saved_public_source_cold_declaration_and_custom_clock_use_ordinary_materialization(self):
+    def test_saved_public_source_cold_declaration_and_custom_clock_use_ordinary_materialization(
+        self,
+    ):
         from branespace.data_layer.agent_custody.graph_sets.catalogs import (
             read_public_saved_binding_facts,
         )
@@ -105,15 +108,16 @@ class SavedSourceContract(RemoteExecutionFixture):
         self.assertEqual(first.selection, second.selection)
         self.assertEqual(calls, ["clock"])
 
-
     def test_saved_public_source_preserves_complete_selection_history_and_clear_refusal(self):
         self.arrange_profile()
         initial = self.catalog_authority.read_client_selection(**self.query)
         current = initial
         for index in range(8):
             cleared = self.catalog_authority.clear_client_selection(
-                **self.query, expected_revision=current.payload["revision"],
-                idempotency_key=str(uuid4()), command_origin="local.cli",
+                **self.query,
+                expected_revision=current.payload["revision"],
+                idempotency_key=str(uuid4()),
+                command_origin="local.cli",
             ).selection
             self.assertEqual(cleared.payload["revision"], current.payload["revision"] + 1)
             self.assertEqual(cleared.payload["state"], "cleared")
@@ -121,14 +125,18 @@ class SavedSourceContract(RemoteExecutionFixture):
                 with self.assertRaises(RemoteCatalogDiscoveryUnavailable):
                     self.saved_source()
             current = self.catalog_authority.save_client_selection(
-                **self.query, expected_revision=cleared.payload["revision"],
-                remote_client_options_snapshot_id=initial.payload["remote_client_options_snapshot_id"],
-                option_id=initial.payload["option_id"], idempotency_key=str(uuid4()), command_origin="local.cli",
+                **self.query,
+                expected_revision=cleared.payload["revision"],
+                remote_client_options_snapshot_id=initial.payload[
+                    "remote_client_options_snapshot_id"
+                ],
+                option_id=initial.payload["option_id"],
+                idempotency_key=str(uuid4()),
+                command_origin="local.cli",
             ).selection
         self.assertEqual(current.payload["revision"], initial.payload["revision"] + 16)
         observed = self.saved_source()
         self.assertEqual(observed.selection.option_id, initial.payload["option_id"])
-
 
     def test_saved_public_source_keeps_pinned_equivalent_readiness_and_permanent_changeback(self):
         self.arrange_profile()
@@ -139,7 +147,8 @@ class SavedSourceContract(RemoteExecutionFixture):
         def discover(name):
             with fault_server(self.http, lambda body, _: reply(body, {"tools": [tool(name)]})):
                 result = self.discovery.discover(
-                    authority_requirement_id=review.authority_requirement_id, command_origin="local.cli",
+                    authority_requirement_id=review.authority_requirement_id,
+                    command_origin="local.cli",
                 )
             self.assertEqual(result.status, "observed")
             with self.provider.session(readonly=True) as storage, storage.read_snapshot():
@@ -150,7 +159,8 @@ class SavedSourceContract(RemoteExecutionFixture):
         self.assertGreater(equivalent, prepared._readiness_revision)
         self.assertEqual(self.saved_source().readiness_revision, prepared._readiness_revision)
         refreshed = replace(prepared, _readiness_revision=equivalent)._binding_observation(
-            maintenance=True, admitted_run=True,
+            maintenance=True,
+            admitted_run=True,
         )
         self.assertEqual(refreshed.readiness_revision, equivalent)
         self.assertEqual(refreshed.journal, original.journal)
@@ -161,17 +171,22 @@ class SavedSourceContract(RemoteExecutionFixture):
         with self.assertRaises(RemoteCatalogObservationChanged):
             self.saved_source()
 
-
     @contextmanager
     def supplied_writer(self):
         (tool,) = self.profile.remote_tools
         generation = tool._route._runtime_snapshot
         with (
-            self.provider.phase_session(expected_history=generation._publication_metadata.history) as owner,
+            self.provider.phase_session(
+                expected_history=generation._publication_metadata.history
+            ) as owner,
             owner.admitted_transaction() as (storage, scope, _),
             _borrow_published_runtime_sources(
-                home=self.home, plugin_source_roots=(self.root,), mounted_runtime=self.mounted,
-                runtime=generation, storage_session=storage, transaction_scope=scope,
+                home=self.home,
+                plugin_source_roots=(self.root,),
+                mounted_runtime=self.mounted,
+                runtime=generation,
+                storage_session=storage,
+                transaction_scope=scope,
             ) as inputs,
         ):
             self.assertIsNotNone(inputs)
@@ -179,8 +194,11 @@ class SavedSourceContract(RemoteExecutionFixture):
 
     def supplied_source(self, tool, storage, scope, inputs):
         return tool._binding_observation(
-            maintenance=True, admitted_run=True, _storage_session=storage,
-            _transaction_scope=scope, _source_inputs=inputs,
+            maintenance=True,
+            admitted_run=True,
+            _storage_session=storage,
+            _transaction_scope=scope,
+            _source_inputs=inputs,
         )
 
     def test_supplied_source_reads_fresh_namespace_in_the_current_writer(self):
@@ -202,7 +220,9 @@ class SavedSourceContract(RemoteExecutionFixture):
             previous = sys.getprofile()
             try:
                 sys.setprofile(observe)
-                with patch.object(type(reader), "read", side_effect=AssertionError("Independent namespace")):
+                with patch.object(
+                    type(reader), "read", side_effect=AssertionError("Independent namespace")
+                ):
                     observed = self.supplied_source(*args)
             finally:
                 sys.setprofile(previous)
@@ -225,12 +245,21 @@ class SavedSourceContract(RemoteExecutionFixture):
         original = self.catalog_authority._prepare_catalog_participants
         custom_calls = []
 
-        def custom(selection, generation, *, _runtime_observation=None, _source_inputs=None,
-                   _namespace_observation=None):
+        def custom(
+            selection,
+            generation,
+            *,
+            _runtime_observation=None,
+            _source_inputs=None,
+            _namespace_observation=None,
+        ):
             custom_calls.append(selection)
             return original(
-                selection, generation, _runtime_observation=_runtime_observation,
-                _source_inputs=_source_inputs, _namespace_observation=_namespace_observation,
+                selection,
+                generation,
+                _runtime_observation=_runtime_observation,
+                _source_inputs=_source_inputs,
+                _namespace_observation=_namespace_observation,
             )
 
         for target, replacement in (
@@ -255,12 +284,16 @@ class SavedSourceContract(RemoteExecutionFixture):
         self.addCleanup(reader.close)
         with (
             self.provider.phase_session(
-                readonly=True, expected_history=generation._publication_metadata.history,
+                readonly=True,
+                expected_history=generation._publication_metadata.history,
             ) as owner,
             owner.admitted_read() as (storage, _),
             _borrow_published_runtime_sources(
-                home=self.home, plugin_source_roots=(self.root,), mounted_runtime=self.mounted,
-                runtime=generation, storage_session=storage,
+                home=self.home,
+                plugin_source_roots=(self.root,),
+                mounted_runtime=self.mounted,
+                runtime=generation,
+                storage_session=storage,
             ) as inputs,
             patch.object(type(reader), "read", side_effect=AssertionError("Independent namespace")),
         ):
@@ -269,8 +302,13 @@ class SavedSourceContract(RemoteExecutionFixture):
 
             def observe(frame, event, result):
                 if event == "call" and frame.f_code is code:
-                    calls.append((frame.f_locals["cursor"], frame.f_locals["runtime_only"],
-                                  frame.f_locals["scope"]))
+                    calls.append(
+                        (
+                            frame.f_locals["cursor"],
+                            frame.f_locals["runtime_only"],
+                            frame.f_locals["scope"],
+                        )
+                    )
 
             previous = sys.getprofile()
             try:
@@ -297,7 +335,9 @@ class SavedSourceContract(RemoteExecutionFixture):
         with (
             self.supplied_writer() as args,
             patch.object(options, "_capture", custom),
-            patch.object(type(reader), "read", autospec=True, side_effect=type(reader).read) as read,
+            patch.object(
+                type(reader), "read", autospec=True, side_effect=type(reader).read
+            ) as read,
         ):
             observed = self.supplied_source(*args)
         self.assertEqual(observed.selection.connection_id, self.connection.connection_id)
@@ -320,7 +360,8 @@ class SavedSourceContract(RemoteExecutionFixture):
         with self.assertRaises(RemoteCatalogDiscoveryUnavailable), self.supplied_writer() as args:
             _, storage, scope, _ = args
             PluginLifecycleService(
-                lifecycle=storage.lifecycle, events=storage.events,
+                lifecycle=storage.lifecycle,
+                events=storage.events,
                 transactions=SimpleNamespace(transaction=lambda: nullcontext(scope)),
             ).disable_plugin(plugin_id=CATALOG_CALLER, actor_id=None)
             self.supplied_source(*args)
@@ -384,8 +425,12 @@ class SavedSourceContract(RemoteExecutionFixture):
 
         with (
             patch.object(type(self.provider), "phase_session", phase),
-            patch.object(type(self.provider), "session", side_effect=AssertionError("Unowned source read")),
-            patch.object(type(reader), "read", side_effect=AssertionError("Independent runtime read")),
+            patch.object(
+                type(self.provider), "session", side_effect=AssertionError("Unowned source read")
+            ),
+            patch.object(
+                type(reader), "read", side_effect=AssertionError("Independent runtime read")
+            ),
         ):
             observed = self.saved_source()
         self.assertEqual(observed.selection.connection_id, self.connection.connection_id)
@@ -398,8 +443,10 @@ class SavedSourceContract(RemoteExecutionFixture):
         self.arrange_profile()
         self.saved_source()
         disable_connection(
-            home=self.home, storage_provider=self.provider,
-            connection_id=self.connection.connection_id, command_origin="local.cli",
+            home=self.home,
+            storage_provider=self.provider,
+            connection_id=self.connection.connection_id,
+            command_origin="local.cli",
         )
         with self.assertRaises(RemoteCatalogDiscoveryUnavailable):
             self.saved_source()
@@ -408,8 +455,11 @@ class SavedSourceContract(RemoteExecutionFixture):
         self.arrange_profile()
         self.saved_source()
         disable_plugin(
-            home=self.home, storage_provider=self.provider, plugin_source_roots=(self.root,),
-            plugin_id=CATALOG_CALLER, command_origin="local.cli",
+            home=self.home,
+            storage_provider=self.provider,
+            plugin_source_roots=(self.root,),
+            plugin_id=CATALOG_CALLER,
+            command_origin="local.cli",
         )
         with self.assertRaises(RemoteCatalogDiscoveryUnavailable):
             self.saved_source()
@@ -457,12 +507,19 @@ class SQLiteSavedSourceTests(PublicSavedFactsContract, SavedSourceContract, unit
         with self.provider.session(readonly=True) as storage:
             catalog, transactions = type(storage.catalog_operations), type(storage.transactions)
         with (
-            patch.object(catalog, "public_saved_binding_facts", CatalogOperationStore.public_saved_binding_facts),
-            patch.object(transactions, "phase_checkpoint", side_effect=AssertionError("Optional facts unavailable")),
+            patch.object(
+                catalog,
+                "public_saved_binding_facts",
+                CatalogOperationStore.public_saved_binding_facts,
+            ),
+            patch.object(
+                transactions,
+                "phase_checkpoint",
+                side_effect=AssertionError("Optional facts unavailable"),
+            ),
         ):
             observed = self.saved_source()
         self.assertEqual(observed.selection.connection_id, self.connection.connection_id)
-
 
     def test_saved_public_writer_refuses_rolled_back_materializer_mutation(self):
         self.arrange_profile()
@@ -471,9 +528,14 @@ class SQLiteSavedSourceTests(PublicSavedFactsContract, SavedSourceContract, unit
         materialize = self.catalog_authority._options._materialize_inputs.__func__.__code__
         mutations = []
 
-        with self.assertRaises(RemoteCatalogDiscoveryUnavailable), self.provider.phase_session(
-            expected_history=generation._publication_metadata.history,
-        ) as owner, owner.admitted_transaction() as (storage, scope, _):
+        with (
+            self.assertRaises(RemoteCatalogDiscoveryUnavailable),
+            self.provider.phase_session(
+                expected_history=generation._publication_metadata.history,
+            ) as owner,
+            owner.admitted_transaction() as (storage, scope, _),
+        ):
+
             def observe(frame, event, value):
                 if event == "call" and frame.f_code is materialize and not mutations:
                     db = storage._connection
@@ -490,13 +552,15 @@ class SQLiteSavedSourceTests(PublicSavedFactsContract, SavedSourceContract, unit
             try:
                 sys.setprofile(observe)
                 prepared._binding_observation(
-                    maintenance=True, admitted_run=True, _storage_session=storage, _transaction_scope=scope,
+                    maintenance=True,
+                    admitted_run=True,
+                    _storage_session=storage,
+                    _transaction_scope=scope,
                 )
             finally:
                 sys.setprofile(previous)
         self.assertEqual(mutations, [1])
         self.assertEqual(self.saved_source().selection.connection_id, self.connection.connection_id)
-
 
     def test_saved_source_native_descriptor_and_decoder_substitutions_remain_observable(self):
         from branespace.data_layer.sqlite.governance.connections import store as connections
@@ -514,8 +578,11 @@ class SQLiteSavedSourceTests(PublicSavedFactsContract, SavedSourceContract, unit
 
             return refuse
 
-        with patch.object(selection_type, "get", property(descriptor)), self.assertRaises(
-            RemoteCatalogDiscoveryUnavailable,
+        with (
+            patch.object(selection_type, "get", property(descriptor)),
+            self.assertRaises(
+                RemoteCatalogDiscoveryUnavailable,
+            ),
         ):
             self.saved_source()
         self.assertEqual(calls, ["descriptor"])
@@ -524,12 +591,14 @@ class SQLiteSavedSourceTests(PublicSavedFactsContract, SavedSourceContract, unit
             calls.append("decoder")
             raise ValueError("Fixture substituted decoder")
 
-        with patch.object(connections, "record_from_row", decode), self.assertRaises(
-            RemoteCatalogDiscoveryUnavailable,
+        with (
+            patch.object(connections, "record_from_row", decode),
+            self.assertRaises(
+                RemoteCatalogDiscoveryUnavailable,
+            ),
         ):
             self.saved_source()
         self.assertEqual(calls, ["descriptor", "decoder"])
-
 
     def test_saved_source_replaced_native_scalar_readers_are_observable(self):
         self.arrange_profile()
@@ -546,11 +615,13 @@ class SQLiteSavedSourceTests(PublicSavedFactsContract, SavedSourceContract, unit
                 calls.append(type(receiver))
                 raise ValueError("Fixture scalar refusal")
 
-            with (self.subTest(reader=name), patch.object(owner, name, refuse),
-                  self.assertRaises(RemoteCatalogDiscoveryUnavailable)):
+            with (
+                self.subTest(reader=name),
+                patch.object(owner, name, refuse),
+                self.assertRaises(RemoteCatalogDiscoveryUnavailable),
+            ):
                 self.saved_source()
             self.assertEqual(calls, [owner])
-
 
     def test_saved_source_self_restoring_native_reader_is_observable(self):
         self.arrange_profile()
@@ -563,11 +634,13 @@ class SQLiteSavedSourceTests(PublicSavedFactsContract, SavedSourceContract, unit
             calls.append(type(receiver))
             return None
 
-        with patch.object(owner, "get", refuse), self.assertRaises(RemoteCatalogDiscoveryUnavailable):
+        with (
+            patch.object(owner, "get", refuse),
+            self.assertRaises(RemoteCatalogDiscoveryUnavailable),
+        ):
             self.saved_source()
         self.assertEqual(calls, [owner])
         self.assertIs(owner.get, original)
-
 
     def test_saved_source_dynamic_native_lookup_is_observable(self):
         self.arrange_profile()
@@ -586,10 +659,12 @@ class SQLiteSavedSourceTests(PublicSavedFactsContract, SavedSourceContract, unit
                 return refuse
             return original(receiver, name)
 
-        with patch.object(owner, "__getattribute__", lookup), self.assertRaises(RemoteCatalogDiscoveryUnavailable):
+        with (
+            patch.object(owner, "__getattribute__", lookup),
+            self.assertRaises(RemoteCatalogDiscoveryUnavailable),
+        ):
             self.saved_source()
         self.assertEqual(calls, [owner])
-
 
     def test_saved_source_foreign_bound_original_reader_keeps_its_owner(self):
         self.arrange_profile()
@@ -606,12 +681,14 @@ class SQLiteSavedSourceTests(PublicSavedFactsContract, SavedSourceContract, unit
 
         try:
             sys.setprofile(observe)
-            with patch.object(type(foreign), "get", reader), self.assertRaises(RemoteCatalogDiscoveryUnavailable):
+            with (
+                patch.object(type(foreign), "get", reader),
+                self.assertRaises(RemoteCatalogDiscoveryUnavailable),
+            ):
                 self.saved_source()
         finally:
             sys.setprofile(previous)
         self.assertEqual(calls, [True])
-
 
     def test_saved_source_refuses_projection_drift_at_unchanged_canonical_head(self):
         self.arrange_profile()
@@ -641,7 +718,9 @@ class SQLiteSavedSourceTests(PublicSavedFactsContract, SavedSourceContract, unit
         self.assertEqual(restored.expires_at_epoch_ms, expected.expires_at_epoch_ms)
 
 
-@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required")
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
 class PostgreSQLSavedSourceTests(PublicSavedFactsContract, SavedSourceContract, unittest.TestCase):
     setUp = test_profile.PostgreSQLProfileTests.setUp
     reopen = test_profile.PostgreSQLProfileTests.reopen
@@ -686,22 +765,31 @@ class _NativeSavedSourceFixture(native_fixture._NativeFactsFixture):
 
 
 class MySQLSavedSourceTests(
-    _NativeSavedSourceFixture, PublicSavedFactsContract, ScalarSavedFactsContract,
-    SavedSourceContract, launch_fixture.MySQLRestoreFixture,
+    _NativeSavedSourceFixture,
+    PublicSavedFactsContract,
+    ScalarSavedFactsContract,
+    SavedSourceContract,
+    launch_fixture.MySQLRestoreFixture,
 ):
     fixture_type = launch_fixture.MySQLRestoreFixture
     reopen = launch_fixture.MySQLLaunchTests.reopen
 
 
 class OracleSavedSourceTests(
-    _NativeSavedSourceFixture, PublicSavedFactsContract, SavedSourceContract, launch_fixture.OracleRestoreFixture,
+    _NativeSavedSourceFixture,
+    PublicSavedFactsContract,
+    SavedSourceContract,
+    launch_fixture.OracleRestoreFixture,
 ):
     fixture_type = launch_fixture.OracleRestoreFixture
 
 
 class SQLServerSavedSourceTests(
-    _NativeSavedSourceFixture, PublicSavedFactsContract, ScalarSavedFactsContract,
-    SavedSourceContract, launch_fixture.SQLServerRestoreFixture,
+    _NativeSavedSourceFixture,
+    PublicSavedFactsContract,
+    ScalarSavedFactsContract,
+    SavedSourceContract,
+    launch_fixture.SQLServerRestoreFixture,
 ):
     fixture_type = launch_fixture.SQLServerRestoreFixture
 
@@ -747,11 +835,16 @@ class SQLitePublicContextFallbackTests(RemoteExecutionFixture, unittest.TestCase
             with original(*args, **kwargs) as values:
                 yield values
             if fault == "cleanup" and len(acquired) > before:
-                raise TransactionRollbackOutcomeUnknownError("Fixture cleanup acknowledgement lost.")
+                raise TransactionRollbackOutcomeUnknownError(
+                    "Fixture cleanup acknowledgement lost."
+                )
 
         def observe(frame, event, result):
-            if (event == "return" and frame.f_code is read._read_public_catalogs.__code__
-                    and frame.f_locals["selectors"]):
+            if (
+                event == "return"
+                and frame.f_code is read._read_public_catalogs.__code__
+                and frame.f_locals["selectors"]
+            ):
                 session = frame.f_locals["session"]
                 self.assertIs(session.transactions._storage_phase.session, session)
                 self.assertIsNone(session.transactions._storage_phase.scope)
@@ -759,7 +852,10 @@ class SQLitePublicContextFallbackTests(RemoteExecutionFixture, unittest.TestCase
                 if fault == "reader":
                     raise TransactionScopeError("Fixture native observation failure.")
                 if fault == "cold":
-                    options, clock = self.catalog_authority._options, self.catalog_authority._options._clock
+                    options, clock = (
+                        self.catalog_authority._options,
+                        self.catalog_authority._options._clock,
+                    )
 
                     def custom_clock():
                         clocks.append(True)
@@ -767,9 +863,13 @@ class SQLitePublicContextFallbackTests(RemoteExecutionFixture, unittest.TestCase
 
                     options._clock = custom_clock
                     self.addCleanup(setattr, options, "_clock", clock)
-            elif (event == "return" and frame.f_code is read.acquire_function_tool_currentness.__code__
-                  and result is not None and getattr(result.request, "public_catalogs", ())
-                  and fault == "missing"):
+            elif (
+                event == "return"
+                and frame.f_code is read.acquire_function_tool_currentness.__code__
+                and result is not None
+                and getattr(result.request, "public_catalogs", ())
+                and fault == "missing"
+            ):
                 object.__setattr__(result, "public_catalogs", ())
             elif event == "return" and frame.f_code is _PublicContextSources.apply.__code__:
                 applied.append(result is True)
@@ -782,18 +882,26 @@ class SQLitePublicContextFallbackTests(RemoteExecutionFixture, unittest.TestCase
             with (
                 patch.object(read, "retained_currentness_acquisition", cleanup),
                 patch.object(SQLiteCatalogOperationStore, "public_saved_binding_facts", unsupported)
-                if fault == "unsupported" else nullcontext(),
+                if fault == "unsupported"
+                else nullcontext(),
             ):
                 sys.setprofile(observe)
                 result, seen = self.launch_remote(static=fault == "static")
         finally:
             sys.setprofile(previous)
-        self.metadata_probe = {"fault": fault, "acquired": acquired, "applied": applied,
-                               "ordinary_calls": len(ordinary), "state": result.state}
+        self.metadata_probe = {
+            "fault": fault,
+            "acquired": acquired,
+            "applied": applied,
+            "ordinary_calls": len(ordinary),
+            "state": result.state,
+        }
         self.assertEqual(len(seen), 1)
         # Logical discovery reuses its earlier facts; preparation, compaction
         # and release still acquire fresh public-source authority separately.
-        self.assertEqual(applied, [True] * 3 if fault is None else [False] if fault == "cold" else [])
+        self.assertEqual(
+            applied, [True] * 3 if fault is None else [False] if fault == "cold" else []
+        )
         if fault is None or fault == "static":
             self.assertEqual(acquired, [False] * 3 if fault is None else [])
             self.assertEqual(result.state, "succeeded", result.reason_code)
@@ -843,7 +951,10 @@ class SQLitePublicContextFallbackTests(RemoteExecutionFixture, unittest.TestCase
         )
 
         invoke, revoked, releases = RemoteFunctionToolExecutor.invoke, [], []
-        code, previous = SelectedFunctionToolCurrentness.observe_model_currentness.__code__, sys.getprofile()
+        code, previous = (
+            SelectedFunctionToolCurrentness.observe_model_currentness.__code__,
+            sys.getprofile(),
+        )
 
         def install(executor, **values):
             result = invoke(executor, **values)
@@ -851,28 +962,38 @@ class SQLitePublicContextFallbackTests(RemoteExecutionFixture, unittest.TestCase
                 RunStorage,
             )
 
-            cls, name = {"provider": (type(self.provider), "function_tool_currentness_facts"),
-                         "phase": (type(self.provider), "phase_session"),
-                         "storage": (RunStorage, "currentness_facts"),
-                         "selected": (SelectedFunctionToolCurrentness, "_acquire_configuration_facts")}[target]
+            cls, name = {
+                "provider": (type(self.provider), "function_tool_currentness_facts"),
+                "phase": (type(self.provider), "phase_session"),
+                "storage": (RunStorage, "currentness_facts"),
+                "selected": (SelectedFunctionToolCurrentness, "_acquire_configuration_facts"),
+            }[target]
             original = getattr(cls, name)
 
             def revoke():
                 frame = sys._getframe().f_back
                 while frame is not None and frame.f_code is not code:
                     frame = frame.f_back
-                if (frame is not None and frame.f_locals.get("context_request") is not None
-                        and not frame.f_locals.get("provider_entry") and not revoked):
+                if (
+                    frame is not None
+                    and frame.f_locals.get("context_request") is not None
+                    and not frame.f_locals.get("provider_entry")
+                    and not revoked
+                ):
                     setattr(cls, name, original)
                     authority = self.profile.remote_tools[0].authority_scope
                     with self.reopen().session() as writer:
                         ScopedPermissionGrantService(
-                            grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+                            grants=writer.scoped_permissions,
+                            events=writer.events,
+                            transactions=writer,
                         ).revoke(
                             caller_plugin_id=self.profile.agent.caller_activation.plugin_id,
-                            capability_name="mcp.tool.invoke", risk_class=RiskClass.CRITICAL,
+                            capability_name="mcp.tool.invoke",
+                            risk_class=RiskClass.CRITICAL,
                             authority_scope_schema_id=authority.schema_id,
-                            authority_scope_digest=authority.digest, actor_id="fixture.operator",
+                            authority_scope_digest=authority.digest,
+                            actor_id="fixture.operator",
                         )
                     revoked.append(True)
 
@@ -892,9 +1013,13 @@ class SQLitePublicContextFallbackTests(RemoteExecutionFixture, unittest.TestCase
             return result
 
         def observe(frame, event, result):
-            if (event == "return" and frame.f_code is code and revoked
-                    and frame.f_locals.get("context_request") is not None
-                    and not frame.f_locals.get("provider_entry")):
+            if (
+                event == "return"
+                and frame.f_code is code
+                and revoked
+                and frame.f_locals.get("context_request") is not None
+                and not frame.f_locals.get("provider_entry")
+            ):
                 releases.append(result is not None)
 
         try:
@@ -903,8 +1028,12 @@ class SQLitePublicContextFallbackTests(RemoteExecutionFixture, unittest.TestCase
                 result, seen = self.launch_remote()
         finally:
             sys.setprofile(previous)
-        self.metadata_probe = {"revoked": revoked, "context_fact_release": releases,
-                               "state": result.state, "reason": result.reason_code}
+        self.metadata_probe = {
+            "revoked": revoked,
+            "context_fact_release": releases,
+            "state": result.state,
+            "reason": result.reason_code,
+        }
         self.assertEqual(revoked, [True])
         self.assertEqual(releases, [False])
         self.assertNotEqual(result.state, "succeeded")
@@ -938,8 +1067,11 @@ class SQLitePublicContextFallbackTests(RemoteExecutionFixture, unittest.TestCase
         def in_context(frame):
             while frame is not None and frame.f_code is not code:
                 frame = frame.f_back
-            return (frame is not None and frame.f_locals.get("context_request") is not None
-                    and not frame.f_locals.get("provider_entry"))
+            return (
+                frame is not None
+                and frame.f_locals.get("context_request") is not None
+                and not frame.f_locals.get("provider_entry")
+            )
 
         def install(executor, **values):
             result = invoke(executor, **values)
@@ -953,8 +1085,11 @@ class SQLitePublicContextFallbackTests(RemoteExecutionFixture, unittest.TestCase
                 def observe(frame, event, value):
                     if event == "call" and frame.f_code is code and in_context(frame):
                         setattr(cls, name, bound)
-                    elif (event == "call" and frame.f_code is bound.__func__.__code__
-                            and frame.f_locals.get("self") is foreign):
+                    elif (
+                        event == "call"
+                        and frame.f_code is bound.__func__.__code__
+                        and frame.f_locals.get("self") is foreign
+                    ):
                         entered.append(True)
 
                 sys.setprofile(observe)

@@ -206,8 +206,13 @@ class OracleAuthorizationCeremonyStore(TransactionCeremonyReads, AuthorizationCe
 
         access = ProjectionAccess(self._db, "oracle", _event)
         return HistoryDependencies(
-            self, facts, read=access.read, event=_event, bind=access.bind,
-            dialect="oracle", decode=decode_json,
+            self,
+            facts,
+            read=access.read,
+            event=_event,
+            bind=access.bind,
+            dialect="oracle",
+            decode=decode_json,
         )
 
     def _audit_state(self, authorization_id, *, repair=False):
@@ -215,9 +220,7 @@ class OracleAuthorizationCeremonyStore(TransactionCeremonyReads, AuthorizationCe
             read_ceremony_state,
         )
 
-        return read_ceremony_state(
-            self, authorization_id, repair=repair, prefetch=prefetch_graph
-        )
+        return read_ceremony_state(self, authorization_id, repair=repair, prefetch=prefetch_graph)
 
     def _replay(self, authorization_id, *, repair=False):
         return replay_ceremony(

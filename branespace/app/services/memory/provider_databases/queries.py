@@ -219,12 +219,15 @@ def _prepare_memory_profile_provider_database(
     try:
         app_home = resolve_home(home)
         source_roots = tuple(Path(root).expanduser() for root in plugin_source_roots)
-        if (type(mounted_runtime) is not MountedPluginRuntime
-                or not mounted_runtime._matches_host_identity(
-                    app_home=app_home, source_roots=source_roots)):
+        if type(
+            mounted_runtime
+        ) is not MountedPluginRuntime or not mounted_runtime._matches_host_identity(
+            app_home=app_home, source_roots=source_roots
+        ):
             raise ValueError
         evidence = _published_memory_profile_database_evidence(
-            mounted_runtime=mounted_runtime, currentness=provider_currentness,
+            mounted_runtime=mounted_runtime,
+            currentness=provider_currentness,
         )
         binding = seal_memory_provider_database_binding(
             provider_id=evidence.provider_id,
@@ -258,12 +261,15 @@ def _prepare_memory_profile_provider_database(
 def _require_memory_profile_database_binding(prepared):
     """Validate inert binding identity without acquiring database authority."""
     try:
-        if (type(prepared) is not _PreparedMemoryProfileProviderDatabase
-                or type(prepared.binding) is not MemoryProviderDatabaseBinding
-                or prepared.binding.operation_binding_digest != prepared._operation_binding_digest):
+        if (
+            type(prepared) is not _PreparedMemoryProfileProviderDatabase
+            or type(prepared.binding) is not MemoryProviderDatabaseBinding
+            or prepared.binding.operation_binding_digest != prepared._operation_binding_digest
+        ):
             raise ValueError
         evidence = _current_memory_profile_database_release_evidence(
-            release=prepared._release_evidence, currentness=prepared._provider_currentness,
+            release=prepared._release_evidence,
+            currentness=prepared._provider_currentness,
             identity=prepared._provider_currentness._identity,
         )
         current = seal_memory_provider_database_binding(
@@ -288,17 +294,21 @@ def _require_memory_profile_database_binding(prepared):
 
 def _revalidate_prepared_memory_profile_provider_database(
     prepared: _PreparedMemoryProfileProviderDatabase,
-    *, storage_session=None, runtime_observation=None,
+    *,
+    storage_session=None,
+    runtime_observation=None,
 ) -> None:
     """Join an inert binding to this operation's fresh runtime evidence."""
     _require_memory_profile_database_binding(prepared)
     try:
         _resolve_current_memory_profile_provider_database_evidence(
-            app_home=prepared._app_home, plugin_source_roots=prepared._plugin_source_roots,
+            app_home=prepared._app_home,
+            plugin_source_roots=prepared._plugin_source_roots,
             mounted_runtime=prepared._mounted_runtime,
             provider_currentness=prepared._provider_currentness,
             _release_evidence=prepared._release_evidence,
-            storage_session=storage_session, runtime_observation=runtime_observation,
+            storage_session=storage_session,
+            runtime_observation=runtime_observation,
         )
     except Exception:
         raise _facet_unavailable() from None
@@ -425,7 +435,8 @@ def _prepare_memory_profile_active_generation_pin_database(
 
 def _revalidate_prepared_memory_profile_active_generation_pin_database(
     prepared: _PreparedMemoryProfileActiveGenerationPinDatabase,
-    *, storage_session=None,
+    *,
+    storage_session=None,
 ) -> None:
     try:
         if type(prepared) is not _PreparedMemoryProfileActiveGenerationPinDatabase:
@@ -752,9 +763,13 @@ def _resolve_current_memory_provider_database_evidence(
         raise ValueError
 
     lifecycle_records, activation_statuses, discovery = _memory_database_configuration_facts(
-        app_home=app_home, plugin_source_roots=plugin_source_roots,
-        mounted_runtime=mounted_runtime, runtime=runtime, provider=provider,
-        storage_session=storage_session, observation=_activation_observation,
+        app_home=app_home,
+        plugin_source_roots=plugin_source_roots,
+        mounted_runtime=mounted_runtime,
+        runtime=runtime,
+        provider=provider,
+        storage_session=storage_session,
+        observation=_activation_observation,
     )
     lifecycle_matches = tuple(
         record for record in lifecycle_records if record.plugin_id == provider.provider_plugin_id
@@ -883,7 +898,8 @@ def _resolve_current_memory_profile_provider_database_evidence(
         )
 
     return _published_memory_profile_database_evidence(
-        mounted_runtime=mounted_runtime, currentness=provider_currentness,
+        mounted_runtime=mounted_runtime,
+        currentness=provider_currentness,
     )
 
 

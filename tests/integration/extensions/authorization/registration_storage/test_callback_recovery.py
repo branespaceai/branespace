@@ -202,11 +202,14 @@ class CallbackRecoveryContract(CallbackRecoveryFixture):
         def changed(vault, **kwargs):
             if not calls:
                 update_connection(
-                    home=self.home, plugin_source_roots=self.roots,
+                    home=self.home,
+                    plugin_source_roots=self.roots,
                     connection_id=self.connection.connection_id,
                     display_name="Changed after the acknowledged exchange trace",
-                    settings={"endpoint": "https://mcp.example/mcp"}, secret_refs={},
-                    command_origin="local.cli", storage_provider=self.reopen(),
+                    settings={"endpoint": "https://mcp.example/mcp"},
+                    secret_refs={},
+                    command_origin="local.cli",
+                    storage_provider=self.reopen(),
                 )
             calls.append(True)
             return write(vault, **kwargs)
@@ -282,14 +285,20 @@ class CallbackRecoveryContract(CallbackRecoveryFixture):
         def changed_entry(attempt, **kwargs):
             if fault == "connection":
                 update_connection(
-                    home=self.home, plugin_source_roots=self.roots,
+                    home=self.home,
+                    plugin_source_roots=self.roots,
                     connection_id=self.connection.connection_id,
                     display_name="Changed before callback admission",
-                    settings={"endpoint": "https://mcp.example/mcp"}, secret_refs={},
-                    command_origin="local.cli", storage_provider=self.reopen(),
+                    settings={"endpoint": "https://mcp.example/mcp"},
+                    secret_refs={},
+                    command_origin="local.cli",
+                    storage_provider=self.reopen(),
                 )
-            with (patch.object(current, "decode_current_records", omit_canonical)
-                  if fault == "witness" else nullcontext()):
+            with (
+                patch.object(current, "decode_current_records", omit_canonical)
+                if fault == "witness"
+                else nullcontext()
+            ):
                 try:
                     return accept(attempt, **kwargs)
                 finally:
@@ -298,8 +307,11 @@ class CallbackRecoveryContract(CallbackRecoveryFixture):
         with self.pending_callback() as (query, uri, vault):
             before, secrets = self.inspect(), dict(vault.values)
             endpoint = AppOAuthCallbackEndpoint(
-                storage_provider=self.reopen(), app_home=self.home,
-                plugin_source_roots=self.roots, mounted_runtime=self.mounted, core_port=8765,
+                storage_provider=self.reopen(),
+                app_home=self.home,
+                plugin_source_roots=self.roots,
+                mounted_runtime=self.mounted,
+                core_port=8765,
             )
             status = endpoint.inspect_authorization(connection_id=self.connection.connection_id)
             consume = endpoint.consume_callback
@@ -324,8 +336,10 @@ class CallbackRecoveryContract(CallbackRecoveryFixture):
                         self.fail("known-refused callback was admitted")
                     self.assertIs(type(failure.exception), discovery.OAuthDiscoveryUnavailable)
                 else:
-                    with (patch.object(endpoint, "consume_callback", consume_known),
-                          callback_client(endpoint) as client):
+                    with (
+                        patch.object(endpoint, "consume_callback", consume_known),
+                        callback_client(endpoint) as client,
+                    ):
                         response = client.get("/api/v1/oauth/callback?" + urlencode(query))
                         complete = client.get("/api/v1/oauth/complete")
                     self.assertEqual(refused, ["unavailable"])
@@ -336,8 +350,9 @@ class CallbackRecoveryContract(CallbackRecoveryFixture):
                 custody_read.assert_not_called()
             self.assertEqual(uncertain, [False])
             self.assertEqual(removed, ["event"] if fault == "witness" else [])
-            self.assertEqual(endpoint.inspect_authorization(
-                connection_id=self.connection.connection_id), status)
+            self.assertEqual(
+                endpoint.inspect_authorization(connection_id=self.connection.connection_id), status
+            )
             self.assertEqual(self.inspect(), before)
             self.assertEqual(vault.values, secrets)
             self.assertEqual(len(self.sockets), 2)
@@ -363,20 +378,29 @@ class CallbackRecoveryContract(CallbackRecoveryFixture):
         self._assert_exchange_acknowledgement_unknown("trace", TransactionCommitOutcomeUnknownError)
 
     def test_trace_cleanup_unknown_cannot_release_successful_candidate_inventory(self):
-        self._assert_exchange_acknowledgement_unknown("trace", TransactionRollbackOutcomeUnknownError)
+        self._assert_exchange_acknowledgement_unknown(
+            "trace", TransactionRollbackOutcomeUnknownError
+        )
 
     def test_publication_commit_unknown_cannot_release_cleanup_inventory(self):
-        self._assert_exchange_acknowledgement_unknown("publication", TransactionCommitOutcomeUnknownError)
+        self._assert_exchange_acknowledgement_unknown(
+            "publication", TransactionCommitOutcomeUnknownError
+        )
 
     def test_publication_cleanup_unknown_cannot_release_cleanup_inventory(self):
-        self._assert_exchange_acknowledgement_unknown("publication", TransactionRollbackOutcomeUnknownError)
+        self._assert_exchange_acknowledgement_unknown(
+            "publication", TransactionRollbackOutcomeUnknownError
+        )
 
     def _assert_exchange_acknowledgement_unknown(self, stage, failure_type):
         from branespace.data_layer.authorization_journal.ceremony.commands.metadata_effects import (
             AuthorizationMetadataEffectStore,
         )
 
-        trace, publish = AuthorizationMetadataEffectStore.trace, AuthorizationCeremonyJournal.publish_candidate
+        trace, publish = (
+            AuthorizationMetadataEffectStore.trace,
+            AuthorizationCeremonyJournal.publish_candidate,
+        )
         armed, lost = [], []
         provider = self.reopen()
 
@@ -408,18 +432,28 @@ class CallbackRecoveryContract(CallbackRecoveryFixture):
             with (
                 patch.object(AuthorizationMetadataEffectStore, "trace", traced),
                 patch.object(AuthorizationCeremonyJournal, "publish_candidate", published),
-                patch.object(OAuthPrivateVault, "delete_pending", wraps=OAuthPrivateVault.delete_pending) as delete,
+                patch.object(
+                    OAuthPrivateVault, "delete_pending", wraps=OAuthPrivateVault.delete_pending
+                ) as delete,
             ):
                 if stage == "trace":
-                    with self.callback_context(query, uri, FaultedProvider()) as (attempt, validated):
+                    with self.callback_context(query, uri, FaultedProvider()) as (
+                        attempt,
+                        validated,
+                    ):
                         result = exchange.exchange_authorization_code(attempt, validated)
                     self.assertEqual(result.lifecycle.state, "outcome_unknown")
                     self.assertIsNone(result.pointer)
-                    self.assertEqual(result.quarantines[-1]["diagnostic_code"], "exchange_outcome_unknown")
+                    self.assertEqual(
+                        result.quarantines[-1]["diagnostic_code"], "exchange_outcome_unknown"
+                    )
                 else:
                     with (
                         self.assertRaises(discovery.OAuthDiscoveryOutcomeUnknown) as failure,
-                        self.callback_context(query, uri, FaultedProvider()) as (attempt, validated),
+                        self.callback_context(query, uri, FaultedProvider()) as (
+                            attempt,
+                            validated,
+                        ),
                     ):
                         exchange.exchange_authorization_code(attempt, validated)
                     self.assertIs(type(failure.exception), discovery.OAuthDiscoveryOutcomeUnknown)
@@ -453,8 +487,11 @@ class CallbackRecoveryContract(CallbackRecoveryFixture):
         with self.pending_callback() as (query, uri, vault):
             before, secrets = self.inspect(), dict(vault.values)
             with (
-                patch.object(DeferredStorageSession, "read_oauth_source_current",
-                             side_effect=TransactionRollbackOutcomeUnknownError("lost reply")),
+                patch.object(
+                    DeferredStorageSession,
+                    "read_oauth_source_current",
+                    side_effect=TransactionRollbackOutcomeUnknownError("lost reply"),
+                ),
                 self.assertRaises(discovery.OAuthDiscoveryOutcomeUnknown),
                 self.callback_context(query, uri),
             ):
@@ -573,6 +610,7 @@ class CallbackRecoveryContract(CallbackRecoveryFixture):
                 @contextmanager
                 def phase_session(inner, **kwargs):
                     with provider.phase_session(**kwargs) as owner:
+
                         class Phase:
                             def __getattr__(inner, name):
                                 return getattr(owner, name)

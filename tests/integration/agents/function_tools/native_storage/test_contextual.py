@@ -51,7 +51,9 @@ from tests.integration.models.context.agent_fixture import (
     with_context_install,
     with_context_profile,
 )
-from tests.integration.substrate.persistence.test_conversation_storage import ConversationStorageContract
+from tests.integration.substrate.persistence.test_conversation_storage import (
+    ConversationStorageContract,
+)
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 WORKER = """

@@ -27,6 +27,7 @@ def retained_relevance(fixture, model):
             provider_plugin_id=model,
         )
 
+
 def relevance_owner(record):
     owner = Mock()
     owner.inspect.return_value = SimpleNamespace(

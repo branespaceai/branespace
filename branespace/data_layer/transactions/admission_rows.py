@@ -30,23 +30,42 @@ def visit_head_parts(dialect, reservation_time=None):
     from branespace.kernel.domain.agents.sessions.deletion import RESTORED_DELETION_EVENT
 
     prefix = "[__core__]." if dialect == "sqlserver" else ""
-    bind = ":visit_exclusion_kind" if dialect in {"sqlite", "oracle"} else "%(visit_exclusion_kind)s"
+    bind = (
+        ":visit_exclusion_kind" if dialect in {"sqlite", "oracle"} else "%(visit_exclusion_kind)s"
+    )
     dual = " FROM dual" if dialect == "oracle" else ""
-    columns = ("v.identity_revision AS visit_identity_revision", "v.has_exclusions AS visit_has_exclusions")
+    columns = (
+        "v.identity_revision AS visit_identity_revision",
+        "v.has_exclusions AS visit_has_exclusions",
+    )
     parameters = {"visit_exclusion_kind": RESTORED_DELETION_EVENT}
     expiry = ""
     if reservation_time is not None:
         now = ":receipt_now" if dialect in {"sqlite", "oracle"} else "%(receipt_now)s"
-        expiry = (f",CASE WHEN EXISTS (SELECT 1 FROM {prefix}command_idempotency WHERE expires_at<={now}) "
-                  "THEN 1 ELSE 0 END AS has_expired_receipt")
+        expiry = (
+            f",CASE WHEN EXISTS (SELECT 1 FROM {prefix}command_idempotency WHERE expires_at<={now}) "
+            "THEN 1 ELSE 0 END AS has_expired_receipt"
+        )
         columns += ("v.has_expired_receipt AS visit_expired_receipt",)
         parameters["receipt_now"] = reservation_time
     return (
-        ("visit_dependencies AS (SELECT (SELECT revision FROM " + prefix
-         + "local_identity_fact_state WHERE singleton=1) AS identity_revision, CASE WHEN EXISTS (SELECT 1 FROM "
-         + prefix + "core_history_deletion_exclusions) OR EXISTS (SELECT 1 FROM " + prefix
-         + "events WHERE event_type=" + bind + ") THEN 1 ELSE 0 END AS has_exclusions" + expiry + dual + ")",),
-        ("SELECT 'visit_dependencies' AS record_role,'1' AS record_key,0 AS record_position FROM visit_dependencies",),
+        (
+            "visit_dependencies AS (SELECT (SELECT revision FROM "
+            + prefix
+            + "local_identity_fact_state WHERE singleton=1) AS identity_revision, CASE WHEN EXISTS (SELECT 1 FROM "
+            + prefix
+            + "core_history_deletion_exclusions) OR EXISTS (SELECT 1 FROM "
+            + prefix
+            + "events WHERE event_type="
+            + bind
+            + ") THEN 1 ELSE 0 END AS has_exclusions"
+            + expiry
+            + dual
+            + ")",
+        ),
+        (
+            "SELECT 'visit_dependencies' AS record_role,'1' AS record_key,0 AS record_position FROM visit_dependencies",
+        ),
         columns,
         ("LEFT JOIN visit_dependencies v ON k.record_role='visit_dependencies'",),
         parameters,
@@ -99,7 +118,11 @@ def visit_parts(dialect, program):
 
     clock = program.clock if type(program) is VisitInputs else program
     reservation_time = program.reservation_time if type(program) is VisitInputs else None
-    parts = (visit_head_parts(dialect, reservation_time),) if type(program) is not VisitInputs or program.heads else ()
+    parts = (
+        (visit_head_parts(dialect, reservation_time),)
+        if type(program) is not VisitInputs or program.heads
+        else ()
+    )
     if type(clock) is ClockComponents:
         parts += (clock.parts(),)
     if type(program) is VisitInputs and program.private is not None:
@@ -132,18 +155,36 @@ def visit_parts(dialect, program):
 
         parts += (work_signal_part(dialect),)
     if type(program) is VisitInputs and program.runtime_cursor is not None:
-        parts += (preparation_frontier_part(program.runtime_cursor, 0, runtime_only=True, dialect=dialect,
-                                            namespace="visit_runtime", full_event=True),)
+        parts += (
+            preparation_frontier_part(
+                program.runtime_cursor,
+                0,
+                runtime_only=True,
+                dialect=dialect,
+                namespace="visit_runtime",
+                full_event=True,
+            ),
+        )
     if type(program) is VisitInputs and program.profile_cursor is not None:
-        parts += (preparation_frontier_part(program.profile_cursor, 0, runtime_only=False, dialect=dialect,
-                                            namespace="visit_profile", full_event=True),)
+        parts += (
+            preparation_frontier_part(
+                program.profile_cursor,
+                0,
+                runtime_only=False,
+                dialect=dialect,
+                namespace="visit_profile",
+                full_event=True,
+            ),
+        )
     return parts
 
 
 def include_visit_parts(parts, dialect, program):
     for addition in visit_parts(dialect, program):
-        parts = (*[(*left, *right) for left, right in zip(parts[:4], addition[:4], strict=True)],
-                 parts[4] | addition[4])
+        parts = (
+            *[(*left, *right) for left, right in zip(parts[:4], addition[:4], strict=True)],
+            parts[4] | addition[4],
+        )
     return parts
 
 
@@ -173,17 +214,32 @@ def with_visit_heads(observation, records, program):
     if type(clock_program) is ClockComponents:
         selected = tuple(row for row in records if row["record_role"] == "committed_change")
         clock = (clock_program, clock_program.decode(selected))
+
     def checked(cursor, namespace, runtime_only, optional):
         if cursor is None:
             return None
         prefix = namespace + "_0_"
         found = tuple(row for row in records if row["record_role"] == prefix + "row")
-        if unchanged_preparation_frontiers(((cursor, runtime_only),), found, observation, namespace=namespace):
+        if unchanged_preparation_frontiers(
+            ((cursor, runtime_only),), found, observation, namespace=namespace
+        ):
             if found[0][prefix + "sequence"] is not None:
                 try:
-                    read_stored_event({name: found[0][prefix + name] for name in
-                        ("id", "sequence", "source", "event_type", "actor_id", "payload_json", "created_at")})
-                except (TypeError, ValueError):
+                    read_stored_event(
+                        {
+                            name: found[0][prefix + name]
+                            for name in (
+                                "id",
+                                "sequence",
+                                "source",
+                                "event_type",
+                                "actor_id",
+                                "payload_json",
+                                "created_at",
+                            )
+                        }
+                    )
+                except TypeError, ValueError:
                     if optional:
                         return None
                     raise
@@ -205,17 +261,29 @@ def with_visit_heads(observation, records, program):
             if program.private.route is not None:
                 route = [row for row in records if row["record_role"] == "ctx_route_attempt"]
                 identity = program.private.request.routing_attempt_id
-                if len(route) != 1 or route[0]["record_key"] != identity or route[0]["record_position"] != 0:
+                if (
+                    len(route) != 1
+                    or route[0]["record_key"] != identity
+                    or route[0]["record_position"] != 0
+                ):
                     raise TransactionScopeError("The selected routing attempt was not acquired.")
-                route_page = identity, {key: route[0]["ra_" + key] for key in program.private.route[1]}
+                route_page = (
+                    identity,
+                    {key: route[0]["ra_" + key] for key in program.private.route[1]},
+                )
             if program.private.model_preset is not None:
                 selected = [row for row in records if row["record_role"] == "visit_model_preset"]
-                if len(selected) != 1 or selected[0]["record_position"] != 0 or selected[0]["record_key"] != "1":
+                if (
+                    len(selected) != 1
+                    or selected[0]["record_position"] != 0
+                    or selected[0]["record_key"] != "1"
+                ):
                     raise TransactionScopeError("The requested model preset could not be acquired.")
                 fields, _ = program.private.model_preset
-                model_preset = program.private.request.model_preset_id, {
-                    key: selected[0]["mp_" + key] for key in fields
-                }
+                model_preset = (
+                    program.private.request.model_preset_id,
+                    {key: selected[0]["mp_" + key] for key in fields},
+                )
         if program.worker is not None:
             from branespace.data_layer.agent_custody.turns.worker_visit import worker_rows
 
@@ -237,7 +305,8 @@ def with_visit_heads(observation, records, program):
         from .grant_reads import selected_grant_rows
 
         grant_heads = tuple(
-            (grant, selected_grant_rows(records, index)) for index, grant in enumerate(program.grant_heads)
+            (grant, selected_grant_rows(records, index))
+            for index, grant in enumerate(program.grant_heads)
         )
     tool_readback = None
     if type(program) is VisitInputs and program.tool_readback is not None:
@@ -245,11 +314,21 @@ def with_visit_heads(observation, records, program):
 
         tool_readback = readback_groups(records, program.tool_readback)
     return replace(
-        observation, visit_heads=visit_heads, visit_clock=clock, visit_runtime=runtime, visit_profile=profile,
-        work_signal=work_signal, receipt_expiry=receipt_expiry,
-        private_session=private_session, model_preset=model_preset,
-        selection_history=selection_history, tool_readback=tool_readback, grant_heads=grant_heads,
-        worker_candidates=worker_candidates, input_rows=input_page, route_rows=route_page,
+        observation,
+        visit_heads=visit_heads,
+        visit_clock=clock,
+        visit_runtime=runtime,
+        visit_profile=profile,
+        work_signal=work_signal,
+        receipt_expiry=receipt_expiry,
+        private_session=private_session,
+        model_preset=model_preset,
+        selection_history=selection_history,
+        tool_readback=tool_readback,
+        grant_heads=grant_heads,
+        worker_candidates=worker_candidates,
+        input_rows=input_page,
+        route_rows=route_page,
     )
 
 
@@ -258,15 +337,22 @@ def observed_visit_heads(reader, participant):
     from .phase import StorageObservationPhase
 
     phase = getattr(reader._transactions, "_storage_phase", None)
-    if (type(phase) is not StorageObservationPhase or phase.observation is None
-            or phase._entry_visit is not phase.observation
-            or phase.observation.visit_heads is None):
+    if (
+        type(phase) is not StorageObservationPhase
+        or phase.observation is None
+        or phase._entry_visit is not phase.observation
+        or phase.observation.visit_heads is None
+    ):
         return None
     owner = getattr(phase.session, participant)
-    if (type(reader) is not type(owner) or reader._connection is not phase.session._connection
-            or owner._connection is not reader._connection or reader._transactions is not phase.session.transactions
-            or owner._transactions is not reader._transactions
-            or reader._transactions._connection is not reader._connection):
+    if (
+        type(reader) is not type(owner)
+        or reader._connection is not phase.session._connection
+        or owner._connection is not reader._connection
+        or reader._transactions is not phase.session.transactions
+        or owner._transactions is not reader._transactions
+        or reader._transactions._connection is not reader._connection
+    ):
         raise TransactionScopeError("Visit heads belong to another reader.")
     phase.require_scope(phase.scope)
     if phase.scope is not None and initial_writer_admission(phase) is None:
@@ -276,25 +362,36 @@ def observed_visit_heads(reader, participant):
 
 def history_interval(connection, first, last, *, dialect):
     """Check both endpoint events and a transition between them in one statement."""
-    bind = (lambda name: ":" + name) if dialect in {"sqlite", "oracle"} else (lambda name: f"%({name})s")
+    bind = (
+        (lambda name: ":" + name)
+        if dialect in {"sqlite", "oracle"}
+        else (lambda name: f"%({name})s")
+    )
     table = "[__core__].[events]" if dialect == "sqlserver" else "events"
-    crossed = (f"CASE WHEN EXISTS (SELECT 1 FROM {table} WHERE event_type={bind('kind')} "
-               f"AND sequence>{bind('first_seq')} AND sequence<={bind('last_seq')}) THEN 1 ELSE 0 END")
+    crossed = (
+        f"CASE WHEN EXISTS (SELECT 1 FROM {table} WHERE event_type={bind('kind')} "
+        f"AND sequence>{bind('first_seq')} AND sequence<={bind('last_seq')}) THEN 1 ELSE 0 END"
+    )
     parameters = {"first_seq": first, "last_seq": last}
     if first == last:
         crossed = "0"
     else:
         parameters["kind"] = CORE_HISTORY_TRANSITION_EVENT
-    sql = (f"SELECT (SELECT COUNT(*) FROM {table} WHERE sequence IN ({bind('first_seq')},{bind('last_seq')})) "
-           f"AS total,{crossed} AS crossed" + (" FROM dual" if dialect == "oracle" else ""))
+    sql = (
+        f"SELECT (SELECT COUNT(*) FROM {table} WHERE sequence IN ({bind('first_seq')},{bind('last_seq')})) "
+        f"AS total,{crossed} AS crossed" + (" FROM dual" if dialect == "oracle" else "")
+    )
     if dialect in {"sqlite", "postgresql"}:
         with closing(connection.execute(sql, parameters)) as cursor:
             record = cursor.fetchone()
     else:
-        record = import_module(f"branespace.data_layer.{dialect}.database.statements").row(connection, sql, parameters)
+        record = import_module(f"branespace.data_layer.{dialect}.database.statements").row(
+            connection, sql, parameters
+        )
     if record is None or record["total"] != len({first, last}):
         raise CoreStorageUnavailable("Historical fact is unavailable.")
     return bool(record["crossed"])
+
 
 _ROLES = frozenset(
     (
@@ -329,16 +426,34 @@ _ROLES = frozenset(
 
 @lru_cache(maxsize=128)
 def _projection_grant_query(dialect, count):
-    fields = ("caller_plugin_id", "capability_name", "risk_class",
-              "authority_scope_schema_id", "authority_scope_digest")
-    bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else (lambda name: "%(" + name + ")s")
+    fields = (
+        "caller_plugin_id",
+        "capability_name",
+        "risk_class",
+        "authority_scope_schema_id",
+        "authority_scope_digest",
+    )
+    bind = (
+        (lambda name: ":" + name)
+        if dialect in ("sqlite", "oracle")
+        else (lambda name: "%(" + name + ")s")
+    )
     if dialect in ("sqlite", "postgresql"):
-        where = " OR ".join("(" + " AND ".join(
-            field + "=" + bind(f"g{index}_{offset}") for offset, field in enumerate(fields)
-        ) + ")" for index in range(count))
+        where = " OR ".join(
+            "("
+            + " AND ".join(
+                field + "=" + bind(f"g{index}_{offset}") for offset, field in enumerate(fields)
+            )
+            + ")"
+            for index in range(count)
+        )
     else:
         where = "coordinate_key IN (" + ",".join(bind(f"g{index}") for index in range(count)) + ")"
-    table = "[__core__].scoped_permission_grants" if dialect == "sqlserver" else "scoped_permission_grants"
+    table = (
+        "[__core__].scoped_permission_grants"
+        if dialect == "sqlserver"
+        else "scoped_permission_grants"
+    )
     return "SELECT * FROM " + table + " WHERE " + where
 
 
@@ -354,27 +469,48 @@ def read_projected_grant_set(store, grants, *, dialect, decode, native_reader):
 
     from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 
-    if type(grants) is not tuple or any(type(grant) is not ScopedPermissionGrant for grant in grants):
+    if type(grants) is not tuple or any(
+        type(grant) is not ScopedPermissionGrant for grant in grants
+    ):
         raise ValueError("Scoped projection selectors are invalid.")
     if not native_reader:
         return tuple(store.get(**asdict(grant)) for grant in grants)
     coordinates = tuple(asdict(ScopedPermissionGrant(**asdict(grant))) for grant in grants)
     for coordinate in coordinates:
         coordinate["risk_class"] = coordinate["risk_class"].value
-    fields = ("caller_plugin_id", "capability_name", "risk_class",
-              "authority_scope_schema_id", "authority_scope_digest")
+    fields = (
+        "caller_plugin_id",
+        "capability_name",
+        "risk_class",
+        "authority_scope_schema_id",
+        "authority_scope_digest",
+    )
     hashed = dialect not in ("sqlite", "postgresql")
-    projection = import_module(f"branespace.data_layer.{dialect}.governance.permissions.projection") if hashed else None
-    keys = tuple(projection.coordinate_key(value.values()) if hashed else tuple(value[name] for name in fields)
-                 for value in coordinates)
+    projection = (
+        import_module(f"branespace.data_layer.{dialect}.governance.permissions.projection")
+        if hashed
+        else None
+    )
+    keys = tuple(
+        projection.coordinate_key(value.values())
+        if hashed
+        else tuple(value[name] for name in fields)
+        for value in coordinates
+    )
     requested = dict(zip(keys, coordinates, strict=True))
     unique = tuple(requested)
     found = {}
     for offset in range(0, len(requested), 128):
-        selected = unique[offset:offset + 128]
-        values = ({f"g{index}": key for index, key in enumerate(selected)} if hashed else
-                  {f"g{index}_{column}": value for index, key in enumerate(selected)
-                   for column, value in enumerate(key)})
+        selected = unique[offset : offset + 128]
+        values = (
+            {f"g{index}": key for index, key in enumerate(selected)}
+            if hashed
+            else {
+                f"g{index}_{column}": value
+                for index, key in enumerate(selected)
+                for column, value in enumerate(key)
+            }
+        )
         sql = _projection_grant_query(dialect, len(selected))
         if dialect in ("sqlite", "postgresql"):
             cursor = store._connection.execute(sql, values)
@@ -384,7 +520,9 @@ def read_projected_grant_set(store, grants, *, dialect, decode, native_reader):
                 cursor.close()
         else:
             rows = import_module(f"branespace.data_layer.{dialect}.database.statements").rows(
-                store._connection, sql, values,
+                store._connection,
+                sql,
+                values,
             )
         for row in rows:
             key = row["coordinate_key"] if hashed else tuple(row[name] for name in fields)
@@ -437,10 +575,18 @@ def read_current_grant_set(store, grants, *, dialect, native_reader=True):
         if phase.scope is None or fixed_writer_reads_excluded(phase.session):
             # Different overlapping tuples share each selector's raw facts;
             # missing selectors still arrive together in one native cut.
-            return read_observed_set(store, participant="scoped_permissions", keys=grants,
-                read=lambda missing: _acquire_current_grant_set(store, missing, dialect=dialect))
-        return read_observed_record(store, participant="scoped_permissions",
-                                    key=("current_grant_set", dialect, grants), read=acquire)
+            return read_observed_set(
+                store,
+                participant="scoped_permissions",
+                keys=grants,
+                read=lambda missing: _acquire_current_grant_set(store, missing, dialect=dialect),
+            )
+        return read_observed_record(
+            store,
+            participant="scoped_permissions",
+            key=("current_grant_set", dialect, grants),
+            read=acquire,
+        )
     return acquire()
 
 
@@ -452,13 +598,17 @@ def initial_writer_admission(phase):
         return None
     transactions = phase.session.transactions
     original = phase.read_checkpoint(phase.scope)
-    if (type(transactions).__module__ != "branespace.data_layer.sqlite.transactions.unit_of_work"
-            and phase_record_observations(phase) is not phase._read_records):
+    if (
+        type(transactions).__module__ != "branespace.data_layer.sqlite.transactions.unit_of_work"
+        and phase_record_observations(phase) is not phase._read_records
+    ):
         original = phase.checkpoint(phase.scope)
     if phase._write_epoch or original != phase._initial:
         return None
-    if (type(transactions).__module__ == "branespace.data_layer.oracle.transactions.unit_of_work"
-            and not transactions._writer_change_tracking()):
+    if (
+        type(transactions).__module__ == "branespace.data_layer.oracle.transactions.unit_of_work"
+        and not transactions._writer_change_tracking()
+    ):
         return None
     phase.require_read_unchanged(phase.scope, original)
     return phase.observation
@@ -472,8 +622,10 @@ def refresh_local_checkpoint(phase):
     retain their original fresh witness, including its schema-version read.
     """
     transactions = phase.session.transactions
-    if (phase._record_checkpoint is None
-            or type(transactions).__module__ != "branespace.data_layer.sqlite.transactions.unit_of_work"):
+    if (
+        phase._record_checkpoint is None
+        or type(transactions).__module__ != "branespace.data_layer.sqlite.transactions.unit_of_work"
+    ):
         return
     try:
         value = phase._observe()
@@ -515,16 +667,33 @@ def writer_clock_observation(session, scope, components, checkpoint):
     phase = transactions._storage_phase
     if type(phase) is not StorageObservationPhase:
         return None  # Standalone and closed-command writers keep their fresh path.
-    if (phase.session is not session or phase.scope is not scope or scope is None or transactions._scope is not scope
-            or transactions._connection is not connection or type(checkpoint) is not tuple
-            or len(checkpoint) != 2 or checkpoint[0] is not phase or checkpoint[1] is None
-            or checkpoint[1] != phase._record_checkpoint):
+    if (
+        phase.session is not session
+        or phase.scope is not scope
+        or scope is None
+        or transactions._scope is not scope
+        or transactions._connection is not connection
+        or type(checkpoint) is not tuple
+        or len(checkpoint) != 2
+        or checkpoint[0] is not phase
+        or checkpoint[1] is None
+        or checkpoint[1] != phase._record_checkpoint
+    ):
         raise TransactionScopeError("Writer clock differs from its current native observation.")
     phase.require_scope(scope)
     if not fixed_writer_reads_excluded(session):
         return None
-    return phase, (session, connection, transactions, scope, phase.clock_segment(), checkpoint,
-                   components, components.clock, components.read)
+    return phase, (
+        session,
+        connection,
+        transactions,
+        scope,
+        phase.clock_segment(),
+        checkpoint,
+        components,
+        components.clock,
+        components.read,
+    )
 
 
 def _acquire_current_grant_set(store, grants, *, dialect):
@@ -620,8 +789,12 @@ def read_current_preparation_frontier(
     phase = getattr(getattr(reader, "_transactions", None), "_storage_phase", None)
     session = getattr(phase, "session", None)
     retention = getattr(session, "_fact_retention_scope", None)
-    if (result[1] is not None and retention is not None and session.preparation_changes is reader
-            and retention.namespace.history == result[0].history):
+    if (
+        result[1] is not None
+        and retention is not None
+        and session.preparation_changes is reader
+        and retention.namespace.history == result[0].history
+    ):
         retention.select_frontier(cursor, runtime_only)
     return result
 
@@ -698,16 +871,31 @@ def _acquire_current_preparation_frontier(
             return observation, ProfilePreparationChanges(cursor, frozenset(), False, None)
         phase = None if reader is None else getattr(reader._transactions, "_storage_phase", None)
         initial = getattr(phase, "_runtime_cursor", None)
-        if (getattr(phase, "_entry_visit", None) is observation and
-                (observation.visit_profile == cursor or runtime_only and (
-                    observation.visit_runtime == cursor or initial is not None and phase.scope is None
-                    and initial[0] is reader and initial[1] is observation and initial[2] == cursor))):
-            return observation, ProfilePreparationChanges(observation.cursor, frozenset(), False, None)
+        if getattr(phase, "_entry_visit", None) is observation and (
+            observation.visit_profile == cursor
+            or runtime_only
+            and (
+                observation.visit_runtime == cursor
+                or initial is not None
+                and phase.scope is None
+                and initial[0] is reader
+                and initial[1] is observation
+                and initial[2] == cursor
+            )
+        ):
+            return observation, ProfilePreparationChanges(
+                observation.cursor, frozenset(), False, None
+            )
         sql, values = statement((frontier,), dialect=dialect, maximum_rows=1)
         evidence = components.read(connection, sql, values)
     else:
-        rows = admitted_records(components, history=expected_history, parts=(frontier,),
-            read=lambda sql, values: components.read(connection, sql, values), maximum_rows=MAX_FACT_ROWS)
+        rows = admitted_records(
+            components,
+            history=expected_history,
+            parts=(frontier,),
+            read=lambda sql, values: components.read(connection, sql, values),
+            maximum_rows=MAX_FACT_ROWS,
+        )
         observation = components.storage_decode(rows, **decode)
         require_physical_schema(connection, observation)
         evidence = tuple(
@@ -898,8 +1086,13 @@ def read_observed_record(reader, *, participant, key, read, related=None):
     observations = _record_observations(reader, participant)
     if observations is None:
         return read()
-    return observations.read((participant, key), read, related=None if related is None else
-        lambda value: {(participant, child): fact for child, fact in related(value).items()})
+    return observations.read(
+        (participant, key),
+        read,
+        related=None
+        if related is None
+        else lambda value: {(participant, child): fact for child, fact in related(value).items()},
+    )
 
 
 def read_observed_set(reader, *, participant, keys, read):
@@ -907,8 +1100,10 @@ def read_observed_set(reader, *, participant, keys, read):
     observations = _record_observations(reader, participant)
     if observations is None:
         return read(keys)
-    return observations.read_many(tuple((participant, key) for key in keys),
-                                  lambda missing: read(tuple(key for _, key in missing)))
+    return observations.read_many(
+        tuple((participant, key) for key in keys),
+        lambda missing: read(tuple(key for _, key in missing)),
+    )
 
 
 def _record_observations(reader, participant):
@@ -950,20 +1145,26 @@ def phase_record_observations(phase):
         if fixed is not phase._read_records or fixed is not transactions.observations:
             raise TransactionScopeError("Fixed graph records changed their native owner.")
         return fixed
-    if (getattr(transactions, "_scope", None) is not phase.scope
-            or not fixed_writer_reads_excluded(phase.session)):
+    if getattr(transactions, "_scope", None) is not phase.scope or not fixed_writer_reads_excluded(
+        phase.session
+    ):
         return None
     from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 
-    if (type(transactions) is SQLiteUnitOfWork
-            and transactions._storage_phase is phase
-            and transactions._phase_guard is not None and transactions._phase_guard_active):
+    if (
+        type(transactions) is SQLiteUnitOfWork
+        and transactions._storage_phase is phase
+        and transactions._phase_guard is not None
+        and transactions._phase_guard_active
+    ):
         return phase._read_records
     records = transactions.observations
     witness, native = getattr(records, "_witness", None), transactions._observation_witness
-    if (type(records) is not TransactionObservations
-            or getattr(witness, "__self__", None) is not transactions
-            or getattr(witness, "__func__", None) is not getattr(native, "__func__", None)):
+    if (
+        type(records) is not TransactionObservations
+        or getattr(witness, "__self__", None) is not transactions
+        or getattr(witness, "__func__", None) is not getattr(native, "__func__", None)
+    ):
         return None
     return records
 
@@ -980,15 +1181,26 @@ def repository_write(store, scope, *, history_unchanged=False, prompt_unchanged=
     from .phase import StorageObservationPhase
 
     transactions = store._transactions
-    tracked = None if transactions is None else getattr(transactions, "_prompt_write_interval", None)
+    tracked = (
+        None if transactions is None else getattr(transactions, "_prompt_write_interval", None)
+    )
     phase = None if transactions is None else transactions._storage_phase
-    fixed = (type(phase) is StorageObservationPhase and type(tracked) is _PromptWriteInterval
-        and tracked.transactions is transactions and tracked.scope is scope
-        and tracked.session is phase.session and getattr(store, "_connection", None) is transactions._connection)
+    fixed = (
+        type(phase) is StorageObservationPhase
+        and type(tracked) is _PromptWriteInterval
+        and tracked.transactions is transactions
+        and tracked.scope is scope
+        and tracked.session is phase.session
+        and getattr(store, "_connection", None) is transactions._connection
+    )
+
     def original_interval():
-        return all(getattr(getattr(tracked, name), "__func__", None) is method
-                   and getattr(getattr(tracked, name), "__self__", None) is tracked
-                   for name, method in _PROMPT_INTERVAL_HANDOFF_METHODS)
+        return all(
+            getattr(getattr(tracked, name), "__func__", None) is method
+            and getattr(getattr(tracked, name), "__self__", None) is tracked
+            for name, method in _PROMPT_INTERVAL_HANDOFF_METHODS
+        )
+
     fixed = fixed and original_interval()
     checked = completed = None
     if phase is not None:

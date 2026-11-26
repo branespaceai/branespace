@@ -620,9 +620,9 @@ def _is_secret_bearing_url(value: str, classify_key) -> bool:
         return False
     if parsed.username is not None or parsed.password is not None:
         return True
-    return _url_component_contains_secret_key(parsed.query, classify_key) or _url_component_contains_secret_key(
-        parsed.fragment, classify_key
-    )
+    return _url_component_contains_secret_key(
+        parsed.query, classify_key
+    ) or _url_component_contains_secret_key(parsed.fragment, classify_key)
 
 
 def _url_component_contains_secret_key(value: str, classify_key=is_secret_key) -> bool:

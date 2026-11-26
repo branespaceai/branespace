@@ -47,7 +47,9 @@ class RemoteCatalogAuthorityTests(unittest.TestCase):
             self.addCleanup(self.temp.cleanup)
             self.root = Path(self.temp.name).resolve()
             self.runtime, _ = load_gateway(
-                self.root, include_sources=True, include_catalog_caller=True,
+                self.root,
+                include_sources=True,
+                include_catalog_caller=True,
             )
             self.home, self.roots = self.root / "home", (self.root / "plugins",)
         self.now = [10.0]
@@ -69,7 +71,8 @@ class RemoteCatalogAuthorityTests(unittest.TestCase):
     def new_authority(self):
         return RemoteCatalogAuthority(
             storage_provider=sqlite_storage_provider(
-                self.home, expected_history=self.runtime._publication_metadata.history,
+                self.home,
+                expected_history=self.runtime._publication_metadata.history,
             ),
             home=self.home,
             plugin_source_roots=self.roots,

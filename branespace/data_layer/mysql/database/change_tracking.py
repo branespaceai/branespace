@@ -70,13 +70,19 @@ def revision_query_parts():
     """Compose the clock only inside an eligible, owned fixed read."""
     return (
         ["committed_change_input AS (SELECT 1 AS singleton)"],
-        ["SELECT 'committed_change' AS record_role,'1' AS record_key,"
-         "CAST(NULL AS SIGNED) AS record_position FROM committed_change_input"],
-        ["committed_clock.revision AS committed_change_revision",
-         "CASE WHEN k.record_role='committed_change' THEN DATABASE() "
-         "END AS committed_change_namespace"],
-        ["LEFT JOIN mysql_storage_changes committed_clock "
-         "ON k.record_role='committed_change' AND committed_clock.singleton=1"],
+        [
+            "SELECT 'committed_change' AS record_role,'1' AS record_key,"
+            "CAST(NULL AS SIGNED) AS record_position FROM committed_change_input"
+        ],
+        [
+            "committed_clock.revision AS committed_change_revision",
+            "CASE WHEN k.record_role='committed_change' THEN DATABASE() "
+            "END AS committed_change_namespace",
+        ],
+        [
+            "LEFT JOIN mysql_storage_changes committed_clock "
+            "ON k.record_role='committed_change' AND committed_clock.singleton=1"
+        ],
         {},
     )
 
@@ -93,12 +99,14 @@ def decode_revision(records):
         namespace = record["committed_change_namespace"]
         revision = record["committed_change_revision"]
         selector = record["record_role"], record["record_key"], record["record_position"]
-    except (KeyError, TypeError):
+    except KeyError, TypeError:
         raise TransactionScopeError("Committed-change evidence is invalid.") from None
     if (
         selector != ("committed_change", "1", None)
-        or type(namespace) is not str or not namespace
-        or type(revision) is not int or revision < 0
+        or type(namespace) is not str
+        or not namespace
+        or type(revision) is not int
+        or revision < 0
     ):
         raise TransactionScopeError("Committed-change evidence is invalid.")
     return namespace, revision
@@ -165,25 +173,31 @@ def writer_profile_dependencies(connection):
     from branespace.data_layer.transactions.schema_maintenance import decode_head
     from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
-    records = rows(connection,
+    records = rows(
+        connection,
         "SELECT head.*,DATABASE() AS profile_database,CURRENT_USER() AS profile_principal,"
         "CURRENT_ROLE() AS profile_roles,namespace.revision AS profile_namespace_revision,"
         "namespace.phase AS profile_namespace_phase FROM core_schema_current head "
         "LEFT JOIN (SELECT revision,phase FROM managed_namespace_history "
-        "ORDER BY revision DESC LIMIT 1) namespace ON 1=1 LIMIT 2")
+        "ORDER BY revision DESC LIMIT 1) namespace ON 1=1 LIMIT 2",
+    )
     if len(records) != 1:
         raise CoreStorageUnavailable("Writer structural dependencies are missing or ambiguous.")
     head = dict(records[0])
     try:
-        context = tuple(head.pop(name) for name in (
-            "profile_database", "profile_principal", "profile_roles"))
+        context = tuple(
+            head.pop(name) for name in ("profile_database", "profile_principal", "profile_roles")
+        )
         revision = head.pop("profile_namespace_revision")
         phase = head.pop("profile_namespace_phase")
     except KeyError:
         raise CoreStorageUnavailable("Writer structural dependencies are malformed.") from None
     head = decode_head((head,))
-    if (head["complete"] != 1 or any(type(value) is not str or not value for value in context)
-            or context[2] != "NONE"):
+    if (
+        head["complete"] != 1
+        or any(type(value) is not str or not value for value in context)
+        or context[2] != "NONE"
+    ):
         return None
     if (revision, phase) != (None, None) and (
         type(revision) is not int or not 1 <= revision < 2**63 or phase != "ready"

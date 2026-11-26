@@ -106,7 +106,9 @@ class LogicalRefreshSession:
             if cleanup is not None and cleanup.confirmed is not True:
                 self.close()
                 if writer:
-                    raise TransactionOutcomeUnknownError("Refresh writer cleanup was not confirmed.")
+                    raise TransactionOutcomeUnknownError(
+                        "Refresh writer cleanup was not confirmed."
+                    )
                 raise AuthorizationCeremonyUnavailable
             self._selectors = selectors
         except TransactionOutcomeUnknownError:

@@ -35,7 +35,12 @@ class _TypedResponseCell:
         self._raw = raw
 
     def prepare(self, raw, digest, reflected):
-        if not self.active or raw is not self._raw or self._raw is None or self._prepared is not None:
+        if (
+            not self.active
+            or raw is not self._raw
+            or self._raw is None
+            or self._prepared is not None
+        ):
             raise CredentialResponseUnavailable
         if type(reflected) is not bool:
             raise CredentialResponseUnavailable
@@ -128,4 +133,3 @@ def typed_response_binding(
             },
         ),
     }
-

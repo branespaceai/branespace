@@ -98,10 +98,19 @@ class PersonalScheduledRecoveryTests(unittest.TestCase):
                 session.intake.require_scheduled_submission_available(claim, scope=scope)
         with self.provider.session() as session, session.transaction():
             remove_intake_projection(
-                session, table="scheduled_occurrences", key="occurrence_id", identity=claim.occurrence_id
+                session,
+                table="scheduled_occurrences",
+                key="occurrence_id",
+                identity=claim.occurrence_id,
             )
-        with self.assertRaises(ScheduleConflict), self.provider.session() as session, session.transaction() as scope:
-            session.intake.require_direct_submission_available(claim.session_id, "fresh-after-restore", scope=scope)
+        with (
+            self.assertRaises(ScheduleConflict),
+            self.provider.session() as session,
+            session.transaction() as scope,
+        ):
+            session.intake.require_direct_submission_available(
+                claim.session_id, "fresh-after-restore", scope=scope
+            )
 
     def test_historical_claims_do_not_consume_the_current_inventory_limit(self):
         for _ in range(3):

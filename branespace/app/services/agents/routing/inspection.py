@@ -68,8 +68,9 @@ class RouterBinding:
     storage_provider: ConversationStorageProvider = field(repr=False)
 
     def require_current(self, session, *, scope=None):
-        self.require_runtime_current(self.home, self.source_roots, storage_session=session,
-                                     transaction_scope=scope)
+        self.require_runtime_current(
+            self.home, self.source_roots, storage_session=session, transaction_scope=scope
+        )
         self.require_session_current(session, scope=scope)
 
     def require_session_current(self, session, *, scope=None):
@@ -103,8 +104,9 @@ class RouterBinding:
         ):
             raise RouterBindingUnavailable("Router settings changed.")
 
-    def require_runtime_current(self, home, plugin_source_roots=(), *, storage_session=None,
-                                transaction_scope=None):
+    def require_runtime_current(
+        self, home, plugin_source_roots=(), *, storage_session=None, transaction_scope=None
+    ):
         _revalidate_exact_provider_runtime_route(runtime_snapshot=self.runtime, seal=self.route)
         if self.classifier is not None:
             _revalidate_exact_provider_runtime_route(
@@ -113,8 +115,11 @@ class RouterBinding:
         if self.publication is None:
             raise RouterBindingUnavailable("Router runtime currentness is unavailable.")
         self.publication._require_current(
-            runtime_snapshot=self.runtime, home=home, plugin_source_roots=plugin_source_roots,
-            storage_session=storage_session, transaction_scope=transaction_scope,
+            runtime_snapshot=self.runtime,
+            home=home,
+            plugin_source_roots=plugin_source_roots,
+            storage_session=storage_session,
+            transaction_scope=transaction_scope,
         )
 
 
@@ -163,8 +168,11 @@ def inspect_router_binding(
         activation = route._activation
         manifest = _manifest(runtime, activation)
         with runtime_authority_snapshot(
-            home=home, runtime_loading_result=runtime, storage_provider=storage_provider,
-            storage_session=storage_session, transaction_scope=transaction_scope,
+            home=home,
+            runtime_loading_result=runtime,
+            storage_provider=storage_provider,
+            storage_session=storage_session,
+            transaction_scope=transaction_scope,
         ) as session:
             snapshot = session.settings.get(plugin_id=activation.plugin_id)
             if snapshot is not None and (
@@ -180,7 +188,9 @@ def inspect_router_binding(
                     raise ValueError
                 settings = validated.settings
                 selectors = tuple(
-                    item for item in validated.model_selectors if item.capability_name == "model.infer"
+                    item
+                    for item in validated.model_selectors
+                    if item.capability_name == "model.infer"
                 )
             elif settings:
                 raise ValueError

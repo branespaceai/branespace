@@ -54,14 +54,21 @@ class ContextOperationLinkTests(unittest.TestCase):
         self.fixture.setUp()
         self.journal = self.fixture.begin()
         self.command = ContextProgressCommand(
-            self.fixture.principal, self.fixture.conversation, None,
+            self.fixture.principal,
+            self.fixture.conversation,
+            None,
             CompactionProgress(self.journal.operation_id, "compacting"),
         )
         with self.fixture.provider.session(readonly=True) as session, session.read_snapshot():
-            identities = {entry.relation_id for entry in session.relations.read_adjacency_window(
-                anchor_target_type="brane", anchor_target_id=self.journal.operation_id,
-                relation_type=CONVERSATION_CONTEXT_OPERATION, limit=2,
-            )}
+            identities = {
+                entry.relation_id
+                for entry in session.relations.read_adjacency_window(
+                    anchor_target_type="brane",
+                    anchor_target_id=self.journal.operation_id,
+                    relation_type=CONVERSATION_CONTEXT_OPERATION,
+                    limit=2,
+                )
+            }
             self.assertEqual(len(identities), 1)
             self.identity = next(iter(identities))
             self.original = session.relations.get_relation(self.identity)
@@ -91,28 +98,67 @@ class ContextOperationLinkTests(unittest.TestCase):
     def test_point_and_bounded_reader_preserve_complete_malformed_graphs(self):
         cases = (
             ("valid", None, (), None),
-            ("missing relation", "DELETE FROM relations WHERE id=?", (self.identity,),
-             ResourceAuthorityError),
-            ("missing participant", "DELETE FROM relation_participants WHERE relation_id=? "
-             "AND position=1", (self.identity,), RelationReadError),
-            ("extra participant", "INSERT INTO relation_participants VALUES (?,3,?,?,?)",
-             (self.identity, "extra", "brane", self.fixture.message), ResourceAuthorityError),
-            ("participant position", "UPDATE relation_participants SET position=4 "
-             "WHERE relation_id=? AND position=2", (self.identity,), BraneValidationError),
-            ("participant role", "UPDATE relation_participants SET role='wrong' "
-             "WHERE relation_id=? AND position=1", (self.identity,), RelationReadError),
-            ("participant target", "UPDATE relation_participants SET target_id=? "
-             "WHERE relation_id=? AND position=1", (self.fixture.message, self.identity),
-             RelationReadError),
-            ("relation type", "UPDATE relations SET relation_type='wrong' WHERE id=?",
-             (self.identity,), RelationReadError),
-            ("canonical event", "UPDATE relations SET source_event_id="
-             "(SELECT source_event_id FROM branes WHERE id=?) WHERE id=?",
-             (self.fixture.conversation, self.identity), RelationReadError),
-            ("weight", "UPDATE relations SET weight=2 WHERE id=?", (self.identity,),
-             ResourceAuthorityError),
-            ("schema", "UPDATE relations SET schema_version=2 WHERE id=?", (self.identity,),
-             ResourceAuthorityError),
+            (
+                "missing relation",
+                "DELETE FROM relations WHERE id=?",
+                (self.identity,),
+                ResourceAuthorityError,
+            ),
+            (
+                "missing participant",
+                "DELETE FROM relation_participants WHERE relation_id=? AND position=1",
+                (self.identity,),
+                RelationReadError,
+            ),
+            (
+                "extra participant",
+                "INSERT INTO relation_participants VALUES (?,3,?,?,?)",
+                (self.identity, "extra", "brane", self.fixture.message),
+                ResourceAuthorityError,
+            ),
+            (
+                "participant position",
+                "UPDATE relation_participants SET position=4 WHERE relation_id=? AND position=2",
+                (self.identity,),
+                BraneValidationError,
+            ),
+            (
+                "participant role",
+                "UPDATE relation_participants SET role='wrong' WHERE relation_id=? AND position=1",
+                (self.identity,),
+                RelationReadError,
+            ),
+            (
+                "participant target",
+                "UPDATE relation_participants SET target_id=? WHERE relation_id=? AND position=1",
+                (self.fixture.message, self.identity),
+                RelationReadError,
+            ),
+            (
+                "relation type",
+                "UPDATE relations SET relation_type='wrong' WHERE id=?",
+                (self.identity,),
+                RelationReadError,
+            ),
+            (
+                "canonical event",
+                "UPDATE relations SET source_event_id="
+                "(SELECT source_event_id FROM branes WHERE id=?) WHERE id=?",
+                (self.fixture.conversation, self.identity),
+                RelationReadError,
+            ),
+            (
+                "weight",
+                "UPDATE relations SET weight=2 WHERE id=?",
+                (self.identity,),
+                ResourceAuthorityError,
+            ),
+            (
+                "schema",
+                "UPDATE relations SET schema_version=2 WHERE id=?",
+                (self.identity,),
+                ResourceAuthorityError,
+            ),
         )
         for name, statement, parameters, error in cases:
             with self.subTest(case=name), self.rolled_back_writer() as (session, _):
@@ -133,18 +179,27 @@ class ContextOperationLinkTests(unittest.TestCase):
 
     def test_zero_or_two_operation_links_refuse_before_materialization(self):
         for cardinality in (0, 2):
-            with self.subTest(cardinality=cardinality), self.rolled_back_writer() as (session, scope):
+            with (
+                self.subTest(cardinality=cardinality),
+                self.rolled_back_writer() as (session, scope),
+            ):
                 if cardinality == 0:
                     session.relations._connection.execute(
                         "DELETE FROM relation_adjacency WHERE relation_id=?", (self.identity,)
                     )
                 else:
-                    _link(session, scope, CONVERSATION_CONTEXT_OPERATION, None,
-                          ("conversation", "brane", self.fixture.conversation),
-                          ("operation", "brane", self.journal.operation_id))
+                    _link(
+                        session,
+                        scope,
+                        CONVERSATION_CONTEXT_OPERATION,
+                        None,
+                        ("conversation", "brane", self.fixture.conversation),
+                        ("operation", "brane", self.journal.operation_id),
+                    )
                 custom = _CustomRelations(session.relations)
-                view = SimpleNamespace(ownership=session.ownership, relations=custom,
-                                       events=session.events)
+                view = SimpleNamespace(
+                    ownership=session.ownership, relations=custom, events=session.events
+                )
                 self.require_both(view, ResourceAuthorityError)
                 self.assertEqual(custom.calls, [])
 
@@ -158,26 +213,43 @@ class ContextOperationLinkTests(unittest.TestCase):
         cases = (
             ("valid", lambda value: value, None),
             ("missing", lambda value: None, ResourceAuthorityError),
-            ("wrong identity", lambda value: replace(value, id="foreign-link"),
-             ResourceAuthorityError),
-            ("missing participant", lambda value: malformed(value, participants[:1]),
-             ResourceAuthorityError),
-            ("duplicated participant", lambda value: malformed(value, participants * 2),
-             ResourceAuthorityError),
-            ("reordered participants", lambda value: malformed(value, participants[::-1]),
-             ResourceAuthorityError),
+            (
+                "wrong identity",
+                lambda value: replace(value, id="foreign-link"),
+                ResourceAuthorityError,
+            ),
+            (
+                "missing participant",
+                lambda value: malformed(value, participants[:1]),
+                ResourceAuthorityError,
+            ),
+            (
+                "duplicated participant",
+                lambda value: malformed(value, participants * 2),
+                ResourceAuthorityError,
+            ),
+            (
+                "reordered participants",
+                lambda value: malformed(value, participants[::-1]),
+                ResourceAuthorityError,
+            ),
         )
         with self.fixture.provider.session(readonly=True) as session, session.read_snapshot():
             for name, transform, error in cases:
                 with self.subTest(case=name):
                     custom = _CustomRelations(session.relations, transform)
-                    view = SimpleNamespace(ownership=session.ownership, relations=custom,
-                                           events=session.events)
+                    view = SimpleNamespace(
+                        ownership=session.ownership, relations=custom, events=session.events
+                    )
                     self.require_both(view, error)
                     self.assertEqual(custom.calls, [(self.identity,), (self.identity,)])
             custom = _CustomRelations(session.relations, fail=True)
-            self.require_both(SimpleNamespace(ownership=session.ownership, relations=custom,
-                                             events=session.events), RelationReadError)
+            self.require_both(
+                SimpleNamespace(
+                    ownership=session.ownership, relations=custom, events=session.events
+                ),
+                RelationReadError,
+            )
 
     def test_committed_same_head_damage_refuses_public_progress_and_readback(self):
         with self.fixture.provider.session() as session, session.transaction():
@@ -194,7 +266,8 @@ class ContextOperationLinkTests(unittest.TestCase):
         with self.fixture.provider.session() as session, session.transaction():
             session.relations._connection.execute(
                 "UPDATE relation_participants SET role='conversation' "
-                "WHERE relation_id=? AND position=1", (self.identity,),
+                "WHERE relation_id=? AND position=1",
+                (self.identity,),
             )
         self.assertEqual(self.journal.read_status().phase, "measuring")
 

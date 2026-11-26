@@ -120,8 +120,11 @@ class SequentialAgentModelCallbackTests(unittest.TestCase):
 
             with (
                 patch.object(model_callback_facts, "_inspect_current_inference_child", observe),
-                patch.object(bound_invocations, "load_plugin_runtime_providers",
-                             side_effect=AssertionError("unowned runtime reload")),
+                patch.object(
+                    bound_invocations,
+                    "load_plugin_runtime_providers",
+                    side_effect=AssertionError("unowned runtime reload"),
+                ),
             ):
                 result = harness.callback.invoke(layout=_layout(), generation={})
             self.assertEqual(result["output"], [{"type": "text", "text": "retain"}])
@@ -326,15 +329,24 @@ class SequentialAgentModelCallbackTests(unittest.TestCase):
                 expected_reason = "binding_changed" if scenario == "session" else "authority_denied"
 
                 def before_effect(
-                    owner, *, scenario=scenario, child=child, original=original, harness=harness, **values,
+                    owner,
+                    *,
+                    scenario=scenario,
+                    child=child,
+                    original=original,
+                    harness=harness,
+                    **values,
                 ):
                     if scenario == "grant":
                         with harness.callback._storage.provider.session() as writer:
                             result = ScopedPermissionGrantService(
-                                grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+                                grants=writer.scoped_permissions,
+                                events=writer.events,
+                                transactions=writer,
                             ).revoke(
                                 caller_plugin_id=child.caller_activation.plugin_id,
-                                capability_name=MODEL_INFER_CAPABILITY_NAME, risk_class=RiskClass.HIGH,
+                                capability_name=MODEL_INFER_CAPABILITY_NAME,
+                                risk_class=RiskClass.HIGH,
                                 authority_scope_schema_id=child.authority_scope.schema_id,
                                 authority_scope_digest=child.authority_scope.digest,
                                 actor_id="fixture.operator",
@@ -343,7 +355,11 @@ class SequentialAgentModelCallbackTests(unittest.TestCase):
                     return original(owner, **values)
 
                 with (
-                    patch.object(model_callback_facts.SequentialModelMoveFacts, "execute_effect", before_effect),
+                    patch.object(
+                        model_callback_facts.SequentialModelMoveFacts,
+                        "execute_effect",
+                        before_effect,
+                    ),
                     self.assertRaises(SequentialAgentModelCallbackUnavailable) as raised,
                 ):
                     harness.callback.invoke(layout=_layout(), generation={})
@@ -597,16 +613,22 @@ def _model_harness(root: Path, *, memory_mode: str = "disabled"):
         )
 
         mounted = mount_plugin_runtime(
-            home=fixture.app_home, loading_result=fixture.runtime, source_roots=(fixture.source_root,),
+            home=fixture.app_home,
+            loading_result=fixture.runtime,
+            source_roots=(fixture.source_root,),
         )
         resources.callback(lambda: asyncio.run(mounted.stop()))
         publication = fixture.runtime._publication_metadata
         child = _preseal_model_inference_child(
             caller_activation=dependency.caller_activation,
-            provider=dependency.provider, provider_activation=dependency.provider_activation,
-            provider_contract=dependency.provider_contract, authority_scope=dependency.authority_scope,
-            loading_result=fixture.runtime, app_home=fixture.app_home,
-            plugin_source_roots=(fixture.source_root,), mounted_runtime=mounted,
+            provider=dependency.provider,
+            provider_activation=dependency.provider_activation,
+            provider_contract=dependency.provider_contract,
+            authority_scope=dependency.authority_scope,
+            loading_result=fixture.runtime,
+            app_home=fixture.app_home,
+            plugin_source_roots=(fixture.source_root,),
+            mounted_runtime=mounted,
             storage_provider=publication.storage_provider,
         )
 
@@ -651,9 +673,14 @@ def _model_harness(root: Path, *, memory_mode: str = "disabled"):
                 actor_id=PROVIDER_ONE_PLUGIN_ID,
             )
 
-        storage = resources.enter_context(closing(RunStorage(
-            publication.storage_provider, publication.history,
-        )))
+        storage = resources.enter_context(
+            closing(
+                RunStorage(
+                    publication.storage_provider,
+                    publication.history,
+                )
+            )
+        )
         session = _SessionCustody(storage)
         owner = SequentialAgentMoveLifecycleOwner(
             job=job,

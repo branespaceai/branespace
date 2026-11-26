@@ -52,10 +52,13 @@ def memory_candidate_aliases(candidates, *, session):
         if candidate.preset_id not in records:
             records[candidate.preset_id] = session.agent_profile_presets.get(candidate.preset_id)
         record = records[candidate.preset_id]
-        if (record is not None and record.status.value == "active"
-                and record.revision == candidate.preset_revision
-                and sequential_preset_family(record.document) == candidate.family
-                and record.document.memory_mode.value == "bound"):
+        if (
+            record is not None
+            and record.status.value == "active"
+            and record.revision == candidate.preset_revision
+            and sequential_preset_family(record.document) == candidate.family
+            and record.document.memory_mode.value == "bound"
+        ):
             aliases.append(candidate.alias)
     return tuple(aliases)
 

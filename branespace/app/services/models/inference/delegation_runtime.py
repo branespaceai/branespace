@@ -177,7 +177,7 @@ def _delegation_write(controller):
                 with owner.admitted_transaction() as (session, scope, _):
                     session.history.require_current(controller.history, scope=scope)
                     yield session, scope
-            except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
+            except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
                 raise
             except Exception as failure:
                 if scope is None:
@@ -185,14 +185,16 @@ def _delegation_write(controller):
                 try:
                     session.require_rolled_back(scope)
                 except Exception as exc:
-                    raise TransactionOutcomeUnknownError("delegation rollback is unconfirmed.") from exc
+                    raise TransactionOutcomeUnknownError(
+                        "delegation rollback is unconfirmed."
+                    ) from exc
                 # Close normally after proven rollback so the provider can confirm
                 # cleanup independently of the operation's original failure.
                 rolled_back_failure = failure
         cleanup = getattr(session, "_fact_cleanup_receipt", None)
         if cleanup is None or cleanup.confirmed is not True:
             raise TransactionOutcomeUnknownError("delegation cleanup is unconfirmed.")
-    except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
+    except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
         raise
     except Exception as exc:
         if scope is not None:
@@ -282,9 +284,7 @@ def finalize_composite_model_delegation(
                 )
                 is not None
             ):
-                raise ModelInferenceDelegationValidationError(
-                    "delegation relation already exists."
-                )
+                raise ModelInferenceDelegationValidationError("delegation relation already exists.")
             relation = session.brane_commands.create_relation_in_current_transaction(
                 scope=scope,
                 relation_type=CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE,
@@ -306,12 +306,14 @@ def finalize_composite_model_delegation(
                     "delegation settlement receipt is invalid."
                 )
             session.transactions.require_phase_unchanged(scope, checkpoint)
-    except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
+    except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
         return unconfirmed_composite_result(terminal_result)
     except Exception:
         # The writer confirms rollback before releasing its native owner.
         return fail_composite_model_delegation(
-            controller=controller, context=context, result=terminal_result,
+            controller=controller,
+            context=context,
+            result=terminal_result,
         )
     return terminal_result
 
@@ -352,7 +354,7 @@ def fail_composite_model_delegation(
 
     try:
         _record_delegation_event(controller=controller, record=record)
-    except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
+    except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
         return unconfirmed_composite_result(failed)
     except Exception:
         pass  # A confirmed failed delegation must not replay effects to repair its fact.

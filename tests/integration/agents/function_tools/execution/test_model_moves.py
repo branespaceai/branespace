@@ -330,7 +330,9 @@ def register(context):
             with self.storage.transaction() as scope:
                 current = self.storage.agent_run_policy.inspect()
                 model_policy = self.storage.agent_run_policy.replace_policy(
-                    expected_revision=current.revision, policy=model_policy.policy, scope=scope,
+                    expected_revision=current.revision,
+                    policy=model_policy.policy,
+                    scope=scope,
                 )
         else:
             with self.storage.read_snapshot():
@@ -819,10 +821,14 @@ def register(context):
         with meter.enabled(), meter.measure("next_model"):
             result = self.invoke()
         self.assertTrue(meter.report()["valid"])
-        acquisitions = [call for call in meter.calls
-                        if call["method"] == "execute" and not call["driver_internal"]
-                        and any("tool_invocations/readback_set.py:" in site for site in call["sites"])
-                        and any(site.endswith(":_require_completed_prefix") for site in call["sites"])]
+        acquisitions = [
+            call
+            for call in meter.calls
+            if call["method"] == "execute"
+            and not call["driver_internal"]
+            and any("tool_invocations/readback_set.py:" in site for site in call["sites"])
+            and any(site.endswith(":_require_completed_prefix") for site in call["sites"])
+        ]
         self.assertEqual(len(acquisitions), 1)
         self.assertEqual(result.move.sequence, 3)
         self.assertEqual(
@@ -874,15 +880,21 @@ def register(context):
         self._assert_unavailable_admission("invoke_in_move", (MoveState.FAILED,))
 
     def _assert_unavailable_admission(self, method, expected_moves):
-        with (patch.object(_BoundFunctionToolModel, method,
-                           side_effect=FunctionToolAdmissionError("tool_run_admission_unavailable")) as read,
-              self.assertRaises(SequentialAgentModelCallbackUnavailable) as raised):
+        with (
+            patch.object(
+                _BoundFunctionToolModel,
+                method,
+                side_effect=FunctionToolAdmissionError("tool_run_admission_unavailable"),
+            ) as read,
+            self.assertRaises(SequentialAgentModelCallbackUnavailable) as raised,
+        ):
             self.invoke()
         read.assert_called_once()
         self.assertEqual(raised.exception.reason_code, "unavailable")
         self.assertEqual(self.requests(), [])
-        self.assertEqual(tuple(move.state for move in self.store.list_moves_for_run(self.run.id)),
-                         expected_moves)
+        self.assertEqual(
+            tuple(move.state for move in self.store.list_moves_for_run(self.run.id)), expected_moves
+        )
 
     def test_provider_exception_preserves_running_move_and_prohibits_retry(self):
         self.set_response("raise")

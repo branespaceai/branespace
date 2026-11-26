@@ -65,8 +65,11 @@ def require_profile_readiness_after_read(profile, observations):
 
 
 def read_active_profile(home, generation, preset_id, revision, *, storage_session=None):
-    with (profile_read_session(home, generation) if storage_session is None
-          else nullcontext(storage_session)) as session:
+    with (
+        profile_read_session(home, generation)
+        if storage_session is None
+        else nullcontext(storage_session)
+    ) as session:
         session.require_coherent_read()
         record = session.agent_profile_presets.get(preset_id)
     if (
@@ -81,8 +84,11 @@ def read_active_profile(home, generation, preset_id, revision, *, storage_sessio
 
 def read_worker_settings(home, generation, agent, *, storage_session=None):
     activation = agent.caller_activation
-    with (profile_read_session(home, generation) if storage_session is None
-          else nullcontext(storage_session)) as session:
+    with (
+        profile_read_session(home, generation)
+        if storage_session is None
+        else nullcontext(storage_session)
+    ) as session:
         session.require_coherent_read()
         snapshot = session.settings.get(plugin_id=activation.plugin_id)
     if snapshot is not None and (

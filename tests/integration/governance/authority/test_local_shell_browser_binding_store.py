@@ -91,18 +91,31 @@ class LocalShellBrowserBindingStoreTests(unittest.TestCase):
         store.register(_registration(), active_binding_limit=16)
         with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (_, history):
             pass
-        gate = BrowserBindingAuthorityGate(store=store, installation_id=INSTALLATION_ID,
-                                          shell_origin=SHELL_ORIGIN, expected_history=history)
+        gate = BrowserBindingAuthorityGate(
+            store=store,
+            installation_id=INSTALLATION_ID,
+            shell_origin=SHELL_ORIGIN,
+            expected_history=history,
+        )
         counter = StorageVisitCounter()
-        with counter.capture(), patch.object(store, "get", side_effect=AssertionError("separate visit")):
-            with (provider.phase_session(readonly=True, expected_history=history) as owner,
-                  owner.admitted_read() as (session, _)):
+        with (
+            counter.capture(),
+            patch.object(store, "get", side_effect=AssertionError("separate visit")),
+        ):
+            with (
+                provider.phase_session(readonly=True, expected_history=history) as owner,
+                owner.admitted_read() as (session, _),
+            ):
                 self.assertTrue(gate.allows_in_storage(BINDING_ID, session))
             self.assertFalse(gate.allows_in_storage(BINDING_ID, session))
         self.assertEqual(counter.snapshot()["visits"], 1)
-        store.revoke(LocalShellBrowserBindingRevocation(BINDING_ID, REVOCATION_REQUEST_ID, "key_lost"))
-        with (provider.phase_session(readonly=True, expected_history=history) as owner,
-              owner.admitted_read() as (session, _)):
+        store.revoke(
+            LocalShellBrowserBindingRevocation(BINDING_ID, REVOCATION_REQUEST_ID, "key_lost")
+        )
+        with (
+            provider.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             self.assertFalse(gate.allows_in_storage(BINDING_ID, session))
 
     def test_conflicting_idempotency_identity_and_transactional_quota_fail_closed(self) -> None:
@@ -524,6 +537,7 @@ class NativeBrowserBindingContract:
         def mocked(*args, **kwargs):
             with original(*args, **kwargs) as connection:
                 yield LostAck(connection)
+
         with (
             patch.object(adapter, target, mocked),
             self.assertRaises(TransactionCommitOutcomeUnknownError),
@@ -900,8 +914,13 @@ def assert_unconfirmed_binding_read_withheld(case, store):
         target, name = type(store._connections), "borrow"
     else:
         target = adapter
-        name = ("runtime_session" if ".mysql." in adapter.__name__ else
-                "open_connection" if ".oracle." in adapter.__name__ else "runtime_connection")
+        name = (
+            "runtime_session"
+            if ".mysql." in adapter.__name__
+            else "open_connection"
+            if ".oracle." in adapter.__name__
+            else "runtime_connection"
+        )
     original = getattr(target, name)
 
     @contextmanager

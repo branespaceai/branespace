@@ -33,17 +33,21 @@ class CompletedFocusContract:
         self.case.prepare_index()
         self.case.authorize_query()
         owner = self.case.composition.query_service
-        before = focus._generic_focus_values(owner._storage_provider, owner._storage_history,
-                                             self.case.focus)
-        after = focus._closed_focus_values(owner._storage_provider, owner._storage_history,
-                                           self.case.focus)
+        before = focus._generic_focus_values(
+            owner._storage_provider, owner._storage_history, self.case.focus
+        )
+        after = focus._closed_focus_values(
+            owner._storage_provider, owner._storage_history, self.case.focus
+        )
         self.assertEqual(after, before)
         with candidate_focus():
             response = self.case.query()
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIn(self.case.target, response.text)
-        self.assertEqual([event.payload["record"]["state"] for event in self.case.query_facts()],
-                         ["prepared", "prepared", "in_flight", "succeeded"])
+        self.assertEqual(
+            [event.payload["record"]["state"] for event in self.case.query_facts()],
+            ["prepared", "prepared", "in_flight", "succeeded"],
+        )
         self.assertEqual(self.case.call_log.read_text().splitlines(), ["called"])
 
     def test_callback_committed_revocation_keeps_original_read_boundary(self):
@@ -55,10 +59,14 @@ class CompletedFocusContract:
         owner = self.case.composition.query_service
         with self.case.storage.session(readonly=True) as session:
             messages, feedback = type(session.relevance_messages), type(session.feedback)
-        with (patch.object(messages, "focus_revision") as count,
-              patch.object(feedback, "context_revision") as revisions,
-              self.assertRaises(CoreStorageUnavailable)):
-            focus._closed_focus_values(owner._storage_provider, owner._storage_history, str(uuid4()))
+        with (
+            patch.object(messages, "focus_revision") as count,
+            patch.object(feedback, "context_revision") as revisions,
+            self.assertRaises(CoreStorageUnavailable),
+        ):
+            focus._closed_focus_values(
+                owner._storage_provider, owner._storage_history, str(uuid4())
+            )
         count.assert_not_called()
         revisions.assert_not_called()
 
@@ -66,31 +74,51 @@ class CompletedFocusContract:
         self.case.prepare_index()
         owner = self.case.composition.query_service
         with self.case.storage.session(readonly=True) as session, session.read_snapshot():
-            other = session.ownership.get_owned(self.case.target_conversation,
-                                                 owner._storage_principal)
+            other = session.ownership.get_owned(
+                self.case.target_conversation, owner._storage_principal
+            )
             messages, feedback = type(session.relevance_messages), type(session.feedback)
-        table = "[__core__].[resource_ownerships]" if self.dialect == "sqlserver" else "resource_ownerships"
-        bind = (lambda key: ":" + key) if self.dialect in ("sqlite", "oracle") else (
-            lambda key: "%(" + key + ")s"
+        table = (
+            "[__core__].[resource_ownerships]"
+            if self.dialect == "sqlserver"
+            else "resource_ownerships"
+        )
+        bind = (
+            (lambda key: ":" + key)
+            if self.dialect in ("sqlite", "oracle")
+            else (lambda key: "%(" + key + ")s")
         )
         with self.case.storage.session() as session, session.transaction():
             commands = (
-                (f"DELETE FROM {table} WHERE resource_id={bind('resource')}",
-                 {"resource": self.case.target_conversation}),
-                (f"UPDATE {table} SET ownership_relation_id={bind('relation')},"
-                 f"source_event_id={bind('event')} WHERE resource_id={bind('resource')}",
-                 {"relation": other.ownership_relation_id, "event": other.source_event_id,
-                  "resource": self.case.focus}),
+                (
+                    f"DELETE FROM {table} WHERE resource_id={bind('resource')}",
+                    {"resource": self.case.target_conversation},
+                ),
+                (
+                    f"UPDATE {table} SET ownership_relation_id={bind('relation')},"
+                    f"source_event_id={bind('event')} WHERE resource_id={bind('resource')}",
+                    {
+                        "relation": other.ownership_relation_id,
+                        "event": other.source_event_id,
+                        "resource": self.case.focus,
+                    },
+                ),
             )
             for sql, values in commands:
                 if self.dialect in ("sqlite", "postgresql"):
                     session._connection.execute(sql, values).close()
                 else:
-                    import_module(f"branespace.data_layer.{self.dialect}.database.statements").execute(
-                        session._connection, sql, values,
+                    import_module(
+                        f"branespace.data_layer.{self.dialect}.database.statements"
+                    ).execute(
+                        session._connection,
+                        sql,
+                        values,
                     )
-        with (patch.object(messages, "focus_revision") as count,
-              patch.object(feedback, "context_revision") as revisions):
+        with (
+            patch.object(messages, "focus_revision") as count,
+            patch.object(feedback, "context_revision") as revisions,
+        ):
             for read in (focus._generic_focus_values, focus._closed_focus_values):
                 with self.assertRaises(ResourceAuthorityError):
                     read(owner._storage_provider, owner._storage_history, self.case.focus)
@@ -118,10 +146,13 @@ class SQLiteCompletedFocusTests(CompletedFocusContract, unittest.TestCase):
                 yield native
             native._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
 
-        with (patch.object(provider_type, "phase_session", unconfirmed),
-              self.assertRaises(TransactionScopeError)):
-            focus._closed_focus_values(owner._storage_provider, owner._storage_history,
-                                       self.case.focus)
+        with (
+            patch.object(provider_type, "phase_session", unconfirmed),
+            self.assertRaises(TransactionScopeError),
+        ):
+            focus._closed_focus_values(
+                owner._storage_provider, owner._storage_history, self.case.focus
+            )
 
 
 class PostgreSQLCompletedFocusTests(CompletedFocusContract, unittest.TestCase):

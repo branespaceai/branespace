@@ -554,7 +554,10 @@ class SequentialAgentConsumptionAuthorityFenceTests(unittest.TestCase):
             from branespace.app.services.agents.runs.sequential.preparation.session import (
                 initialization,
             )
-            original_check = initialization._invalidate_if_consumption_seal_changed_in_current_transaction
+
+            original_check = (
+                initialization._invalidate_if_consumption_seal_changed_in_current_transaction
+            )
 
             def observe_writer_check(**values):
                 values["storage"].require_participants(values["scope"])
@@ -766,8 +769,12 @@ def _authority_snapshot(arranged):
     from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 
     inputs = arranged.currentness._storage_inputs(arranged.base.app_home)
-    with (closing(RunStorage(inputs["storage_provider"], inputs["expected_history"])) as owner,
-          owner.read("test.consumption.seal") as phase):
+    with (
+        closing(RunStorage(inputs["storage_provider"], inputs["expected_history"])) as owner,
+        owner.read("test.consumption.seal") as phase,
+    ):
         return arranged.currentness._authority_snapshot_for_consumption(
-            prepare_result=arranged.prepare_result, binding=arranged.binding, storage_phase=phase,
+            prepare_result=arranged.prepare_result,
+            binding=arranged.binding,
+            storage_phase=phase,
         )

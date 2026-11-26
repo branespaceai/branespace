@@ -205,7 +205,10 @@ class SequentialAgentRunInspector:
         except Exception:
             return _unavailable()
         return classify_sequential_inspection_snapshot(
-            snapshot, job_id=job_id, after_sequence=after_sequence, page_limit=page_limit,
+            snapshot,
+            job_id=job_id,
+            after_sequence=after_sequence,
+            page_limit=page_limit,
         )
 
 
@@ -215,7 +218,10 @@ def classify_sequential_inspection_snapshot(snapshot, *, job_id, after_sequence,
         return _unavailable()
     try:
         return _classify_snapshot(
-            snapshot, requested_job_id=job_id, after_sequence=after_sequence, page_limit=page_limit,
+            snapshot,
+            requested_job_id=job_id,
+            after_sequence=after_sequence,
+            page_limit=page_limit,
         )
     except Exception:
         return _invalid()

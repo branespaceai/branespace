@@ -75,8 +75,10 @@ class ContextGraphFacts:
     routing: object = None
 
     def owner_facts(self):
-        return self.routing if self.routing is not None else ConversationContextFacts(
-            self.turn, self.profile, self.function_turn
+        return (
+            self.routing
+            if self.routing is not None
+            else ConversationContextFacts(self.turn, self.profile, self.function_turn)
         )
 
 
@@ -88,14 +90,19 @@ class ContextGraphAdapter:
     The enclosing read or writer owns the native entry and exit checkpoints.
     """
 
-    def __init__(self, dialect, *classes, relation_class=None, profile_class=None, model_preset_class=None):
+    def __init__(
+        self, dialect, *classes, relation_class=None, profile_class=None, model_preset_class=None
+    ):
         from .routing import RoutingContextReads
 
         self.dialect = dialect
         self.routing = RoutingContextReads(dialect)
         self.readers = graph_reader_implementations(*classes)
-        self.source_readers = () if relation_class is None else graph_reader_implementations(
-            classes[5], classes[6], relation_class)
+        self.source_readers = (
+            ()
+            if relation_class is None
+            else graph_reader_implementations(classes[5], classes[6], relation_class)
+        )
         # Native composition already loaded these classes; inspection loads no code.
         self.ownership = loaded_modules[classes[4].__module__]
         modules = {loaded_modules[cls.__module__] for cls in classes}
@@ -106,44 +113,88 @@ class ContextGraphAdapter:
         elif dialect != "postgresql":
             modules.add(import_module(root + "agents.conversations.personal_queries"))
         self.functions = tuple(
-            (module, name, value) for module in modules
-            for name, value in vars(module).items() if type(value) is FunctionType
+            (module, name, value)
+            for module in modules
+            for name, value in vars(module).items()
+            if type(value) is FunctionType
         )
-        self.profile_readers = () if profile_class is None else graph_reader_implementations(profile_class)
-        profile_modules = () if profile_class is None else (
-            loaded_modules[profile_class.__module__],
-            import_module(root + ("agents.sequential_presets.current" if dialect == "sqlite"
-                                  else "agents.profiles.reads")),
-            import_module("branespace.data_layer.agent_custody.currentness.profiles"),
+        self.profile_readers = (
+            () if profile_class is None else graph_reader_implementations(profile_class)
+        )
+        profile_modules = (
+            ()
+            if profile_class is None
+            else (
+                loaded_modules[profile_class.__module__],
+                import_module(
+                    root
+                    + (
+                        "agents.sequential_presets.current"
+                        if dialect == "sqlite"
+                        else "agents.profiles.reads"
+                    )
+                ),
+                import_module("branespace.data_layer.agent_custody.currentness.profiles"),
+            )
         )
         self.profile_native = profile_modules[1] if profile_modules else None
-        self.profile_functions = ImplementationBindings(binding for module in profile_modules
-            for binding in capture_command_implementations(vars(module)))
-        self.model_readers = (() if model_preset_class is None else
-                              graph_reader_implementations(model_preset_class))
-        self.model_functions = (() if model_preset_class is None else
-            capture_command_implementations(vars(loaded_modules[model_preset_class.__module__])))
-        model = None if model_preset_class is None else loaded_modules[model_preset_class.__module__]
-        self.model_decoder = None if model is None else getattr(
-            model, "_record_from_row" if dialect == "sqlite" else "_record")
+        self.profile_functions = ImplementationBindings(
+            binding
+            for module in profile_modules
+            for binding in capture_command_implementations(vars(module))
+        )
+        self.model_readers = (
+            () if model_preset_class is None else graph_reader_implementations(model_preset_class)
+        )
+        self.model_functions = (
+            ()
+            if model_preset_class is None
+            else capture_command_implementations(
+                vars(loaded_modules[model_preset_class.__module__])
+            )
+        )
+        model = (
+            None if model_preset_class is None else loaded_modules[model_preset_class.__module__]
+        )
+        self.model_decoder = (
+            None
+            if model is None
+            else getattr(model, "_record_from_row" if dialect == "sqlite" else "_record")
+        )
 
     def current_profile_program(self, session):
         """Reuse a composed profile row only under its original native reader."""
-        return (bool(self.profile_readers)
-                and session.agent_profile_presets._legacy_only is False
-                and session.agent_profile_presets._transactions is session.transactions
-                and native_readers_match((session.agent_profile_presets,), self.profile_readers, session._connection)
-                and command_implementations_current(self.profile_functions,
-                                                     participants=(session.agent_profile_presets,)))
+        return (
+            bool(self.profile_readers)
+            and session.agent_profile_presets._legacy_only is False
+            and session.agent_profile_presets._transactions is session.transactions
+            and native_readers_match(
+                (session.agent_profile_presets,), self.profile_readers, session._connection
+            )
+            and command_implementations_current(
+                self.profile_functions, participants=(session.agent_profile_presets,)
+            )
+        )
 
     def current_context_program(self, session, request):
         """Only the original conversation reader borrows its enclosing read cut."""
-        owners = (session.personal_turns, session.turns, session.local_identity, session.history,
-                  session.ownership, session.branes, session.events, session.function_tool_turns)
+        owners = (
+            session.personal_turns,
+            session.turns,
+            session.local_identity,
+            session.history,
+            session.ownership,
+            session.branes,
+            session.events,
+            session.function_tool_turns,
+        )
         common = (
             request.history.transition_event_id is None
             and native_readers_match(owners, self.readers, session._connection)
-            and all(getattr(owner, "_transactions", session.transactions) is session.transactions for owner in owners)
+            and all(
+                getattr(owner, "_transactions", session.transactions) is session.transactions
+                for owner in owners
+            )
             and all(
                 getattr(session.personal_turns, name) is participant
                 for name, participant in (
@@ -160,12 +211,19 @@ class ContextGraphAdapter:
             return False
         if type(request.owner) is RoutingContextSelector:
             return self.routing.current(session)
-        return (type(request.owner) is ConversationContextSelector and not request.owner.claimed.attachments
-                and request.owner.claimed.command_origin != "remote.channel"
-                and self.current_profile_program(session) and bool(self.model_readers)
-                and native_readers_match((session.presets,), self.model_readers, session._connection)
-                and getattr(session.presets, "_transactions", session.transactions) is session.transactions
-                and command_implementations_current(self.model_functions, participants=(session.presets,)))
+        return (
+            type(request.owner) is ConversationContextSelector
+            and not request.owner.claimed.attachments
+            and request.owner.claimed.command_origin != "remote.channel"
+            and self.current_profile_program(session)
+            and bool(self.model_readers)
+            and native_readers_match((session.presets,), self.model_readers, session._connection)
+            and getattr(session.presets, "_transactions", session.transactions)
+            is session.transactions
+            and command_implementations_current(
+                self.model_functions, participants=(session.presets,)
+            )
+        )
 
     def acquire(self, session, request, *, identity, profile_fact=None):
         scope = session.transactions._scope
@@ -176,8 +234,14 @@ class ContextGraphAdapter:
             raise TransactionScopeError("Context graph requires its admitted owner.")
         phase.require_scope(scope)
         owners = (
-            session.personal_turns, session.turns, session.local_identity, session.history,
-            session.ownership, session.branes, session.events, session.function_tool_turns,
+            session.personal_turns,
+            session.turns,
+            session.local_identity,
+            session.history,
+            session.ownership,
+            session.branes,
+            session.events,
+            session.function_tool_turns,
         )
         history = session._expected_history
         if history is None:
@@ -187,23 +251,40 @@ class ContextGraphAdapter:
             # Optional pins still require this owner's original, unenrolled
             # admission. The request cannot attest its own history.
             require_observation(
-                phase.observation, identity=revision.identity, revision=revision, history=None,
+                phase.observation,
+                identity=revision.identity,
+                revision=revision,
+                history=None,
             )
             history = phase.observation.history
         if (
-            identity is None or history != request.history or history.transition_event_id is not None
+            identity is None
+            or history != request.history
+            or history.transition_event_id is not None
             or not native_readers_match(owners, self.readers, session._connection)
-            or any(getattr(module, name) is not function for module, name, function in self.functions)
+            or any(
+                getattr(module, name) is not function for module, name, function in self.functions
+            )
         ):
             return NotImplemented
         for participant in owners:
-            if getattr(participant, "_transactions", session.transactions) is not session.transactions:
-                raise TransactionScopeError("Context graph participant belongs to another native phase.")
+            if (
+                getattr(participant, "_transactions", session.transactions)
+                is not session.transactions
+            ):
+                raise TransactionScopeError(
+                    "Context graph participant belongs to another native phase."
+                )
         personal = session.personal_turns
-        if any(getattr(personal, name) is not expected for name, expected in (
-            ("_turns", session.turns), ("_identities", session.local_identity),
-            ("_ownership", session.ownership), ("_history", session.history),
-        )):
+        if any(
+            getattr(personal, name) is not expected
+            for name, expected in (
+                ("_turns", session.turns),
+                ("_identities", session.local_identity),
+                ("_ownership", session.ownership),
+                ("_history", session.history),
+            )
+        ):
             return NotImplemented
         self._require_personal_history(session, history)
         function_turn = None
@@ -226,15 +307,18 @@ class ContextGraphAdapter:
         parts, plan = self._projection_parts(session, request, function_turn, profile_fact)
         sql, parameters = statement(parts, dialect=self.dialect, maximum_rows=plan[0])
         records = _read(session._connection, sql, parameters, dialect=self.dialect, bound=plan[0])
-        return self._decode_projection(session, request, identity, history, function_turn,
-                                       profile_fact, plan, records)
+        return self._decode_projection(
+            session, request, identity, history, function_turn, profile_fact, plan, records
+        )
 
     @staticmethod
     def _require_personal_history(session, history):
         personal_history = session.personal_turns._expected_history
         if (
-            personal_history is not None and personal_history != history
-            or personal_history is None and history.anchor_id is not None
+            personal_history is not None
+            and personal_history != history
+            or personal_history is None
+            and history.anchor_id is not None
             or history.history_id != history.identity.history_id
             or getattr(session.history, "_expected_store_id", history.identity.store_id)
             != history.identity.store_id
@@ -244,8 +328,12 @@ class ContextGraphAdapter:
     def disclosure_parts(self, session, request, *, current_phase=None):
         history = session._expected_history
         if history is None and current_phase is not None:
-            if (current_phase is not owned_storage_phase(session.transactions, session.transactions._scope)
-                    or current_phase.session is not session or current_phase.observation.history.anchor_id is not None):
+            if (
+                current_phase
+                is not owned_storage_phase(session.transactions, session.transactions._scope)
+                or current_phase.session is not session
+                or current_phase.observation.history.anchor_id is not None
+            ):
                 return NotImplemented
             history = current_phase.observation.history
         if not self.current_context_program(session, request) or history != request.history:
@@ -259,11 +347,15 @@ class ContextGraphAdapter:
         require_local_scope(identity, request.principal)
         if not self.current_context_program(session, request):
             raise TransactionScopeError("Context disclosure changed its native reader.")
-        return self._decode_projection(session, request, identity, request.history, None, None, plan, records)
+        return self._decode_projection(
+            session, request, identity, request.history, None, None, plan, records
+        )
 
     def _projection_parts(self, session, request, function_turn, profile_fact):
         parts, flags = context_graph_parts(
-            request, dialect=self.dialect, ownership_columns=self.ownership._FACT_COLUMNS,
+            request,
+            dialect=self.dialect,
+            ownership_columns=self.ownership._FACT_COLUMNS,
             function_turn=function_turn,
         )
         maximum = MAXIMUM_ROWS
@@ -272,27 +364,50 @@ class ContextGraphAdapter:
         route = None
         if profiles and type(request.owner) is RoutingContextSelector:
             additional, route = self.routing.parts(request.owner)
-            return (*parts, *additional), (maximum + route[-1] + 1, flags, False, None, False, route)
+            return (*parts, *additional), (
+                maximum + route[-1] + 1,
+                flags,
+                False,
+                None,
+                False,
+                route,
+            )
         if profiles:
             preset_id = validate_preset_id(request.owner.claimed.selection.preset_id)
             known = profile_fact is not None and profile_fact[0] == preset_id
             parts += (model_preset_part(preset_id, dialect=self.dialect),)
             maximum += 1
             if not known:
-                parts += profile_query_parts((preset_id,), dialect=self.dialect,
-                                             event_match=self.profile_native.PROFILE_EVENT_MATCH)
+                parts += profile_query_parts(
+                    (preset_id,),
+                    dialect=self.dialect,
+                    event_match=self.profile_native.PROFILE_EVENT_MATCH,
+                )
                 maximum += 36
         return parts, (maximum, flags, profiles, preset_id, known, route)
 
-    def _decode_projection(self, session, request, identity, history, function_turn, profile_fact, plan, records):
+    def _decode_projection(
+        self, session, request, identity, history, function_turn, profile_fact, plan, records
+    ):
         maximum, flags, profiles, preset_id, known, route = plan
         if len(records) > maximum:
             raise TransactionScopeError("Context projection exceeds its original bound.")
-        graph_rows = tuple(row for row in records if row["record_role"] not in
-                           ("profile", "binding", "event", "ctx_model_preset")) if profiles else records
+        graph_rows = (
+            tuple(
+                row
+                for row in records
+                if row["record_role"] not in ("profile", "binding", "event", "ctx_model_preset")
+            )
+            if profiles
+            else records
+        )
         if route is not None:
-            graph_rows = tuple(row for row in graph_rows if row["record_role"] != "ctx_route_attempt"
-                               and not row["record_role"].startswith("rp_"))
+            graph_rows = tuple(
+                row
+                for row in graph_rows
+                if row["record_role"] != "ctx_route_attempt"
+                and not row["record_role"].startswith("rp_")
+            )
         if len(graph_rows) > MAXIMUM_ROWS:
             raise TransactionScopeError("Context graph exceeds its original bound.")
         graph = self._decode(session, graph_rows, flags, request, identity, history, function_turn)
@@ -304,14 +419,25 @@ class ContextGraphAdapter:
         if len(model) > 1 or model and model[0]["record_key"] != preset_id:
             raise TransactionScopeError("Context model preset is ambiguous.")
         if model:
-            profile = self.model_decoder({key: model[0]["ctx_mp_" + key] for key in MODEL_PRESET_FIELDS})
+            profile = self.model_decoder(
+                {key: model[0]["ctx_mp_" + key] for key in MODEL_PRESET_FIELDS}
+            )
         elif known:
             profile = profile_fact[1]
         else:
-            agent = tuple(row for row in records if row["record_role"] in ("profile", "binding", "event"))
-            decoder = self.profile_native.event_from_row if self.dialect == "sqlite" else self.profile_native._event
-            _, profile = next(decode_current_profiles(session.agent_profile_presets, (preset_id,), agent,
-                                                      event_decoder=decoder))
+            agent = tuple(
+                row for row in records if row["record_role"] in ("profile", "binding", "event")
+            )
+            decoder = (
+                self.profile_native.event_from_row
+                if self.dialect == "sqlite"
+                else self.profile_native._event
+            )
+            _, profile = next(
+                decode_current_profiles(
+                    session.agent_profile_presets, (preset_id,), agent, event_decoder=decoder
+                )
+            )
         return replace(graph, profile=profile)
 
     def _decode(self, session, records, flags, request, identity, history, function_turn):
@@ -329,7 +455,10 @@ class ContextGraphAdapter:
         if witness.get("ctx_attachments"):
             return NotImplemented
         ownership, owned_brane = decode_private_ownership(
-            records, request.principal, reader=session.ownership, columns=self.ownership._FACT_COLUMNS,
+            records,
+            request.principal,
+            reader=session.ownership,
+            columns=self.ownership._FACT_COLUMNS,
             with_resource=True,
         )
         conversations = rows("ctx_conversation")
@@ -340,26 +469,46 @@ class ContextGraphAdapter:
             row = conversations[0]
             conversation = Brane(**{name: row["ctx_brane_" + name] for name in BRANE_FIELDS})
             if row["ctx_creation_id"] is not None:
-                creation = self.ownership._event({name: row["ctx_creation_" + name] for name in EVENT_FIELDS})
+                creation = self.ownership._event(
+                    {name: row["ctx_creation_" + name] for name in EVENT_FIELDS}
+                )
         if ownership is not None and owned_brane != conversation:
-            raise TransactionScopeError("Context conversation differs from its canonical ownership graph.")
+            raise TransactionScopeError(
+                "Context conversation differs from its canonical ownership graph."
+            )
         if type(request.owner) is ConversationContextSelector:
             if request.owner.claimed.command_origin == "remote.channel":
                 if function_turn is not None:
                     private = acquire_private_invocation(
-                        session, InvocationGraphFacts(
-                            (), function_turn, identity, history, ownership,
-                            tuple(row["iv_private_turn_id"] for row in rows("iv_private_candidate")),
-                        ), function_turn.turn,
+                        session,
+                        InvocationGraphFacts(
+                            (),
+                            function_turn,
+                            identity,
+                            history,
+                            ownership,
+                            tuple(
+                                row["iv_private_turn_id"] for row in rows("iv_private_candidate")
+                            ),
+                        ),
+                        function_turn.turn,
                     )
                     if private is NotImplemented:
                         return NotImplemented
                     turn = private[0]
                     if turn != function_turn.turn:
-                        raise TransactionScopeError("Context turn contradicts private canonical facts.")
+                        raise TransactionScopeError(
+                            "Context turn contradicts private canonical facts."
+                        )
             else:
                 turn = self._personal_turn(
-                    rows("ctx_turn"), rows("ctx_lifecycle"), witness, session, request, history, ownership,
+                    rows("ctx_turn"),
+                    rows("ctx_lifecycle"),
+                    witness,
+                    session,
+                    request,
+                    history,
+                    ownership,
                 )
         return ContextGraphFacts(ownership, conversation, creation, turn, function_turn)
 
@@ -367,31 +516,45 @@ class ContextGraphAdapter:
         if not projected and not lifecycle:
             return None
         if len(projected) != 1 or not lifecycle:
-            raise AgentSessionTurnValidationError("Canonical personal turn projection is unavailable.")
+            raise AgentSessionTurnValidationError(
+                "Canonical personal turn projection is unavailable."
+            )
         row = projected[0]
         record = AgentSessionTurnRecord(
             **{name: row["ctx_turn_" + name] for name in TURN_FIELDS},
-            selection=AgentSessionTurnSelection(**{name: row["ctx_turn_" + name] for name in SELECTION_FIELDS}),
-            attachments=(), attachment_egress_confirmed=False,
+            selection=AgentSessionTurnSelection(
+                **{name: row["ctx_turn_" + name] for name in SELECTION_FIELDS}
+            ),
+            attachments=(),
+            attachment_egress_confirmed=False,
         )
         events = tuple(
             self.ownership._event({name: row["ctx_event_" + name] for name in EVENT_FIELDS})
             for row in sorted(lifecycle, key=lambda row: row["record_position"])
         )
         managed = require_turn_facts(record, events)
-        principal = request.principal if managed is None else PrincipalScope(
-            managed.principal_id, managed.private_space_id,
+        principal = (
+            request.principal
+            if managed is None
+            else PrincipalScope(
+                managed.principal_id,
+                managed.private_space_id,
+            )
         )
         require_turn_ownership(record, principal, ownership)
         cohort = "history_transition_id" if self.dialect == "sqlite" else "history_id"
         expected = history.transition_event_id if self.dialect == "sqlite" else history.history_id
         if (
-            witness["ctx_transition"] or row["ctx_turn_" + cohort] != expected
+            witness["ctx_transition"]
+            or row["ctx_turn_" + cohort] != expected
             or managed is not None
-            and (managed.store_id, managed.history_id) != (history.identity.store_id, history.history_id)
+            and (managed.store_id, managed.history_id)
+            != (history.identity.store_id, history.history_id)
         ):
             raise AgentSessionTurnValidationError("Turn belongs to another store or history.")
-        return session.personal_turns._require_selected(record, (request.owner.claimed.execution_profile,))
+        return session.personal_turns._require_selected(
+            record, (request.owner.claimed.execution_profile,)
+        )
 
 
 _GRAPH_PROGRAM = capture_command_implementations(globals())

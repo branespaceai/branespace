@@ -24,10 +24,20 @@ def query_identity_matches(expected, current) -> bool:
     return current is not None and all(
         getattr(expected, field) == getattr(current, field)
         for field in (
-            "operation_id", "operation_nonce", "operation_kind", "runtime_generation",
-            "route_key_digest", "operation_route_digest", "source_plugin_id",
-            "provider_plugin_id", "authority_id", "caller_plugin_id", "purpose_id",
-            "focus_digest", "focus_session_id", "created_at",
+            "operation_id",
+            "operation_nonce",
+            "operation_kind",
+            "runtime_generation",
+            "route_key_digest",
+            "operation_route_digest",
+            "source_plugin_id",
+            "provider_plugin_id",
+            "authority_id",
+            "caller_plugin_id",
+            "purpose_id",
+            "focus_digest",
+            "focus_session_id",
+            "created_at",
         )
     )
 

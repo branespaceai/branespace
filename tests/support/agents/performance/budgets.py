@@ -101,13 +101,17 @@ def statement_executions(snapshot, *, stage=None, source_sites=()):
     """
     if "statement_callsites" not in snapshot:
         raise AssertionError("Real statement callsites were not captured.")
-    if (stage is not None and type(stage) is not str
-            or type(source_sites) is not tuple
-            or any(type(site) is not str or site.count(":") != 1 for site in source_sites)):
+    if (
+        stage is not None
+        and type(stage) is not str
+        or type(source_sites) is not tuple
+        or any(type(site) is not str or site.count(":") != 1 for site in source_sites)
+    ):
         raise ValueError("Select a stage and/or module:function source sites.")
     required = set(source_sites)
     return sum(
-        row["executions"] for row in snapshot["statement_callsites"]
+        row["executions"]
+        for row in snapshot["statement_callsites"]
         if (stage is None or row["stage"] == stage)
         and required <= {site.rsplit(":", 1)[0] for site in row["source_sites"]}
     )
@@ -119,14 +123,25 @@ def require_diagnostic_counts(sample, scenario):
     Use the unchanged count ceilings to stop a bad candidate before the full
     matrix. Wall time is returned for investigation, not judged from one run.
     """
-    if (scenario not in SCENARIOS or sample.get("scenario") != scenario
-            or sample.get("state") != "completed"
-            or sample.get("timer_mode") != "full"
-            or sample.get("entrypoint") != "asgi_queued_submission"):
+    if (
+        scenario not in SCENARIOS
+        or sample.get("scenario") != scenario
+        or sample.get("state") != "completed"
+        or sample.get("timer_mode") != "full"
+        or sample.get("entrypoint") != "asgi_queued_submission"
+    ):
         raise AssertionError("Diagnostic counts require one completed full queued sample.")
     markers = sample["timer"]["timeline"]["markers_ns"]
-    if not {"send_preparation_started", "request_received", "provider_request_sent",
-            "turn_completed", "final_answer"} <= markers.keys():
+    if (
+        not {
+            "send_preparation_started",
+            "request_received",
+            "provider_request_sent",
+            "turn_completed",
+            "final_answer",
+        }
+        <= markers.keys()
+    ):
         raise AssertionError("Diagnostic counts require Send preparation through final answer.")
     counts = sample_counts(sample)
     failures = []
@@ -241,16 +256,21 @@ def native_storage_counts(sample):
     timer = sample["timer"]
     timeline, coverage = timer["timeline"], timer.get("storage_check_coverage", {})
     visit_kinds = {"native_read_visit", "native_write_visit", "native_fixed_read_visit"}
-    if (not visit_kinds <= set(coverage.get("visits", ()))
-            or not {"native_witness", "native_structure", "native_session_custody"}
-            <= set(coverage.get("checks", ()))):
+    if not visit_kinds <= set(coverage.get("visits", ())) or not {
+        "native_witness",
+        "native_structure",
+        "native_session_custody",
+    } <= set(coverage.get("checks", ())):
         raise AssertionError("Native witness, structural SQL and outer-visit coverage is required.")
     marks = timeline["markers_ns"]
     low, high = marks["send_preparation_started"], marks["final_answer"]
-    if any(len(row) != 5 or row[0] > row[1] or type(row[4]) is not bool
-           or row[3] not in visit_kinds
-           for row in timeline["storage_visits_ns"]):
-        raise AssertionError("Only closed actual native read/write visits can form the denominator.")
+    if any(
+        len(row) != 5 or row[0] > row[1] or type(row[4]) is not bool or row[3] not in visit_kinds
+        for row in timeline["storage_visits_ns"]
+    ):
+        raise AssertionError(
+            "Only closed actual native read/write visits can form the denominator."
+        )
     receipts = [row for row in timeline["storage_check_executions_ns"] if low <= row[0] <= high]
     executions = Counter(tuple(row) for row in timeline["executions_ns"] if low <= row[0] <= high)
     tagged = Counter(tuple(row[:3]) for row in receipts)
@@ -271,8 +291,10 @@ def native_storage_counts(sample):
         completed_fixed_read_visits=len(all_completed) - len(completed),
         completed_visit_kinds=dict(Counter(row[3] for row in all_completed)),
         failed_outer_visits=sum(row[4] for row in visits),
-        partially_overlapping_visits=sum(a < high and b > low and not (low <= a and b <= high)
-                                        for a, b, *_ in timeline["storage_visits_ns"]),
+        partially_overlapping_visits=sum(
+            a < high and b > low and not (low <= a and b <= high)
+            for a, b, *_ in timeline["storage_visits_ns"]
+        ),
         native_witness_sql=len(witnesses),
         native_witness_sql_per_visit=len(witnesses) / len(completed),
         native_witness_reasons=dict(Counter(reason for row in witnesses for reason in row[4])),
@@ -298,7 +320,8 @@ _QUEUE_CLAIM_BUSY_ORIGIN = (
 )
 
 
-_SQLITE_CLAIM_BUSY_ORIGIN = (*_QUEUE_CLAIM_BUSY_ORIGIN[:6],
+_SQLITE_CLAIM_BUSY_ORIGIN = (
+    *_QUEUE_CLAIM_BUSY_ORIGIN[:6],
     "branespace.data_layer.sqlite.transactions.snapshots:sqlite_observation_phase",
     "branespace.data_layer.sqlite.transactions.snapshots:_admitted_writer",
 )
@@ -312,8 +335,13 @@ def _queued_claim_busy_origin(sites, *, engine):
         if type(site) is not str:
             return False
         origin, separator, line = site.rpartition(":")
-        if (not separator or origin != expected or not line.isascii()
-                or not line.isdecimal() or int(line) <= 0):
+        if (
+            not separator
+            or origin != expected
+            or not line.isascii()
+            or not line.isdecimal()
+            or int(line) <= 0
+        ):
             return False
     return True
 
@@ -338,27 +366,40 @@ def _timer_failure_disposition(prompt, *, engine):
     )
     expected_models = dict(fixed_basic=1, fixed_tools=1, routed_plain=2, routed_mcp=3).get(scenario)
     eligible = (
-        engine in ("oracle", "sqlite") and len(failures) < 64
-        and prompt.get("state") == "completed" and type(ordinal) is int and ordinal in (0, 1)
+        engine in ("oracle", "sqlite")
+        and len(failures) < 64
+        and prompt.get("state") == "completed"
+        and type(ordinal) is int
+        and ordinal in (0, 1)
         and prompt.get("entrypoint") == "asgi_queued_submission"
         and prompt.get("send_preparation") == "shell_http_no_recent_ui_hint"
         and prompt.get("role_set") == prompt.get("timer_mode") == "full"
-        and prompt.get("catalog_state") == expected_catalog and expected_models is not None
+        and prompt.get("catalog_state") == expected_catalog
+        and expected_models is not None
         and type(prompt.get("model_requests")) is int
         and prompt["model_requests"] == expected_models
         and type(prompt.get("mcp_requests")) is int
         and prompt["mcp_requests"] == len(expected_mcp)
-        and type(prompt.get("mcp_methods")) is list and prompt["mcp_methods"] == expected_mcp
+        and type(prompt.get("mcp_methods")) is list
+        and prompt["mcp_methods"] == expected_mcp
     )
-    handled = [index for index, failure in enumerate(failures) if (
-        eligible and type(failure) is dict
-        and set(failure) == {"stage", "error_type", "source_sites"}
-        and failure["stage"] == "input_claim"
-        and failure["error_type"] == "TransactionAdmissionBusy"
-        and _queued_claim_busy_origin(failure["source_sites"], engine=engine)
-    )]
-    return dict(raw_count=len(failures), handled_unstarted_claim_busy=handled,
-                fatal_count=len(failures) - len(handled))
+    handled = [
+        index
+        for index, failure in enumerate(failures)
+        if (
+            eligible
+            and type(failure) is dict
+            and set(failure) == {"stage", "error_type", "source_sites"}
+            and failure["stage"] == "input_claim"
+            and failure["error_type"] == "TransactionAdmissionBusy"
+            and _queued_claim_busy_origin(failure["source_sites"], engine=engine)
+        )
+    ]
+    return dict(
+        raw_count=len(failures),
+        handled_unstarted_claim_busy=handled,
+        fatal_count=len(failures) - len(handled),
+    )
 
 
 def require_oracle_first_budget(oracle, sqlite, scenario):
@@ -371,72 +412,127 @@ def require_oracle_first_budget(oracle, sqlite, scenario):
     if scenario not in SCENARIOS or any(len(values) != 3 for values in (oracle, sqlite)):
         raise AssertionError("Oracle-first comparison requires three pairs for one known scenario.")
     artifacts = {sample.get("source_artifact") for values in (oracle, sqlite) for sample in values}
-    recipes = {sample.get("measurement_recipe_sha256") for values in (oracle, sqlite) for sample in values}
-    if (len(artifacts) != 1 or None in artifacts or len(recipes) != 1 or None in recipes):
-        raise AssertionError("Both engines must carry the exact same source and measurement recipe.")
+    recipes = {
+        sample.get("measurement_recipe_sha256") for values in (oracle, sqlite) for sample in values
+    }
+    if len(artifacts) != 1 or None in artifacts or len(recipes) != 1 or None in recipes:
+        raise AssertionError(
+            "Both engines must carry the exact same source and measurement recipe."
+        )
     if any(sample.get("scale") != "small" for values in (oracle, sqlite) for sample in values):
         raise AssertionError("Oracle-first budgets require the small fixed home.")
-    if any(sorted(sample.get("sample", -1) for sample in values) != [0, 1, 2]
-           for values in (oracle, sqlite)):
+    if any(
+        sorted(sample.get("sample", -1) for sample in values) != [0, 1, 2]
+        for values in (oracle, sqlite)
+    ):
         raise AssertionError("Each engine requires three distinct restored sample pairs.")
     restores = []
     for sample in oracle:
         receipt = sample.get("database_restore", {})
         before, after = receipt.get("instance_before"), receipt.get("instance_after")
-        if (receipt.get("schema") != "owned-oracle-logical-restore.v1"
-                or receipt.get("database_snapshot_kind") != "logical_schema_datapump"
-                or receipt.get("database_restarted") is not False
-                or type(before) is not dict or before != after
-                or set(before) != {"database_id", "instance_name", "startup_time", "pdb"}
-                or before["pdb"] != "FREEPDB1" or any(value in (None, "") for value in before.values())
-                or any(not receipt.get(key) for key in ("container_id", "database_sha256", "dump_sha256"))):
-            raise AssertionError("Oracle samples require verified logical restore without instance restart.")
-        restores.append((receipt["container_id"], receipt["database_sha256"], receipt["dump_sha256"],
-                         tuple(sorted(before.items()))))
+        if (
+            receipt.get("schema") != "owned-oracle-logical-restore.v1"
+            or receipt.get("database_snapshot_kind") != "logical_schema_datapump"
+            or receipt.get("database_restarted") is not False
+            or type(before) is not dict
+            or before != after
+            or set(before) != {"database_id", "instance_name", "startup_time", "pdb"}
+            or before["pdb"] != "FREEPDB1"
+            or any(value in (None, "") for value in before.values())
+            or any(
+                not receipt.get(key) for key in ("container_id", "database_sha256", "dump_sha256")
+            )
+        ):
+            raise AssertionError(
+                "Oracle samples require verified logical restore without instance restart."
+            )
+        restores.append(
+            (
+                receipt["container_id"],
+                receipt["database_sha256"],
+                receipt["dump_sha256"],
+                tuple(sorted(before.items())),
+            )
+        )
     if len(set(restores)) != 1:
-        raise AssertionError("Oracle samples must restore the same dump in the same unchanged instance.")
+        raise AssertionError(
+            "Oracle samples must restore the same dump in the same unchanged instance."
+        )
     result, failures = {}, []
     for phase, key, ordinal in (("cold", None, 0), ("warm", "second_prompt", 1)):
         groups = {}
         for engine, values in (("oracle", oracle), ("sqlite", sqlite)):
             prompts = [sample if key is None else sample.get(key, {}) for sample in values]
-            expected_catalog = "restored" if ordinal == 0 and scenario in {"fixed_tools", "routed_mcp"} else "fresh"
-            if any(prompt.get("state") != "completed" or prompt.get("scenario") != scenario
-                   or prompt.get("role_set") != "full" or prompt.get("timer_mode") != "full"
-                   or prompt.get("entrypoint") != "asgi_queued_submission"
-                   or prompt.get("send_preparation") != "shell_http_no_recent_ui_hint"
-                   or prompt.get("prompt_ordinal") != ordinal
-                   or prompt.get("catalog_state") != expected_catalog for prompt in prompts):
-                raise AssertionError(f"{engine} {phase}: incomplete or mismatched fixed prompt recipe.")
+            expected_catalog = (
+                "restored"
+                if ordinal == 0 and scenario in {"fixed_tools", "routed_mcp"}
+                else "fresh"
+            )
+            if any(
+                prompt.get("state") != "completed"
+                or prompt.get("scenario") != scenario
+                or prompt.get("role_set") != "full"
+                or prompt.get("timer_mode") != "full"
+                or prompt.get("entrypoint") != "asgi_queued_submission"
+                or prompt.get("send_preparation") != "shell_http_no_recent_ui_hint"
+                or prompt.get("prompt_ordinal") != ordinal
+                or prompt.get("catalog_state") != expected_catalog
+                for prompt in prompts
+            ):
+                raise AssertionError(
+                    f"{engine} {phase}: incomplete or mismatched fixed prompt recipe."
+                )
             dispositions = [_timer_failure_disposition(prompt, engine=engine) for prompt in prompts]
             if any(disposition["fatal_count"] for disposition in dispositions):
                 failures.append(f"{engine} {phase}: timer recorded a failure")
             if any(prompt.get("measurement_recipe_sha256") not in recipes for prompt in prompts):
-                raise AssertionError("Both cold and warm prompts must use the pinned measurement recipe.")
+                raise AssertionError(
+                    "Both cold and warm prompts must use the pinned measurement recipe."
+                )
             counts = [sample_counts(prompt) for prompt in prompts]
             groups[engine] = dict(
                 catalog_state=expected_catalog,
                 timer_failure_dispositions=dispositions,
-                **{metric: median(row[metric] for row in counts) for metric in (
-                    "executions", "before_send_executions", "local_send_ms", "local_final_ms")},
+                **{
+                    metric: median(row[metric] for row in counts)
+                    for metric in (
+                        "executions",
+                        "before_send_executions",
+                        "local_send_ms",
+                        "local_final_ms",
+                    )
+                },
             )
             if engine == "oracle":
                 native = [native_storage_counts(prompt) for prompt in prompts]
                 groups[engine]["native_samples"] = native
                 networks = [prompt.get("native_network") for prompt in prompts]
-                if any(network is None or type(network.get("round_trips_upper_bound")) is not int
-                       or network["round_trips_upper_bound"] < 0 for network in networks):
-                    raise AssertionError("Measured Oracle SQL*Net counts are required separately from SQL.")
+                if any(
+                    network is None
+                    or type(network.get("round_trips_upper_bound")) is not int
+                    or network["round_trips_upper_bound"] < 0
+                    for network in networks
+                ):
+                    raise AssertionError(
+                        "Measured Oracle SQL*Net counts are required separately from SQL."
+                    )
                 groups[engine]["network_round_trips_upper_bound"] = median(
-                    network["round_trips_upper_bound"] for network in networks)
-                groups[engine]["network_scope"] = "diagnostic scope including post-final callback drain"
+                    network["round_trips_upper_bound"] for network in networks
+                )
+                groups[engine]["network_scope"] = (
+                    "diagnostic scope including post-final callback drain"
+                )
                 for index, measured in enumerate(native):
                     if measured["native_witness_sql_per_visit"] > 4:
-                        failures.append(f"{phase} sample {index}: native witness SQL/outer visit "
-                                        f"{measured['native_witness_sql_per_visit']:.3f} > 4")
+                        failures.append(
+                            f"{phase} sample {index}: native witness SQL/outer visit "
+                            f"{measured['native_witness_sql_per_visit']:.3f} > 4"
+                        )
                     if measured["structural_check_sql"] > 10:
-                        failures.append(f"{phase} sample {index}: structural check SQL "
-                                        f"{measured['structural_check_sql']} > 10")
+                        failures.append(
+                            f"{phase} sample {index}: structural check SQL "
+                            f"{measured['structural_check_sql']} > 10"
+                        )
         reference = groups["sqlite"]["executions"]
         if reference <= 0:
             raise AssertionError("SQLite SQL comparison denominator must be positive.")

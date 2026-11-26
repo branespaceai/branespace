@@ -34,9 +34,13 @@ class InstalledStorageCodeTests(unittest.TestCase):
                 self.addCleanup(first.close)
                 self.addCleanup(second.close)
                 with patch.object(native, "load_migrations", wraps=native.load_migrations) as load:
-                    one = first.components(dialect, lambda dialect=dialect: installed_fact_components(dialect))
+                    one = first.components(
+                        dialect, lambda dialect=dialect: installed_fact_components(dialect)
+                    )
                     first.close()
-                    two = second.components(dialect, lambda dialect=dialect: installed_fact_components(dialect))
+                    two = second.components(
+                        dialect, lambda dialect=dialect: installed_fact_components(dialect)
+                    )
                     self.assertIs(one, two)
                     self.assertIs(two.manifest, installed_schema(dialect)[1])
                     self.assertEqual(load.call_count, 1)
@@ -47,7 +51,10 @@ class InstalledStorageCodeTests(unittest.TestCase):
         from branespace.data_layer.sqlite.database import manager
 
         migrations, loaded_manifest = installed_schema("sqlite")
-        changed = (*migrations[:-1], replace(migrations[-1], sql=migrations[-1].sql + "\n-- next build"))
+        changed = (
+            *migrations[:-1],
+            replace(migrations[-1], sql=migrations[-1].sql + "\n-- next build"),
+        )
         with patch.object(manager, "load_migrations", return_value=changed) as load:
             self.assertIs(installed_schema("sqlite")[1], loaded_manifest)
             self.assertEqual(load.call_count, 0)
@@ -183,5 +190,6 @@ class CurrentSchemaWitnessTests(unittest.TestCase):
                         f"branespace.data_layer.{dialect}.database.connection"
                     )
                     self.assertIn(table, connection._SUBSTRATE_TABLES)
-                    self.assertLessEqual(set(privileges.CORE_PROTECTED_TABLES),
-                                         connection._SUBSTRATE_TABLES)
+                    self.assertLessEqual(
+                        set(privileges.CORE_PROTECTED_TABLES), connection._SUBSTRATE_TABLES
+                    )

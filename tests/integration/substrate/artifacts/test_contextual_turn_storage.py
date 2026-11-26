@@ -106,7 +106,9 @@ class ContextualTurnContract:
                 session_id=conversation,
                 selection=selection,
                 conversation_authority_selection=selection,
-                stored_input=PreparedMessageContent(message_content_bytes_from_text("context fixture")),
+                stored_input=PreparedMessageContent(
+                    message_content_bytes_from_text("context fixture")
+                ),
                 execution_profile=CONTEXTUAL,
                 origin="local.http",
                 actor_id="local.node.operator",

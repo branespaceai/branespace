@@ -23,11 +23,14 @@ class SQLServerConnectionSetupTests(unittest.TestCase):
                 cursor, transport = Mock(), Mock()
                 transport.cursor.return_value = cursor
                 cursor.nextset.side_effect = (
-                    True, OSError("synthetic late failure") if failed else None
+                    True,
+                    OSError("synthetic late failure") if failed else None,
                 )
                 connection = SQLServerConnection(transport, None)
-                with (self.assertRaises(OSError) if failed else nullcontext(),
-                      connection._cursor() as active):
+                with (
+                    self.assertRaises(OSError) if failed else nullcontext(),
+                    connection._cursor() as active,
+                ):
                     active.execute()
                 self.assertEqual(cursor.nextset.call_count, 2)
                 self.assertEqual(connection._execution_failures, int(failed))
@@ -67,13 +70,19 @@ class SQLServerConnectionSetupTests(unittest.TestCase):
         from branespace.data_layer.transactions.leased_handles import LeaseConnection
 
         native = SQLServerConnection(SimpleNamespace(), SimpleNamespace())
-        lease = ConnectionLease(None, SimpleNamespace(thread=get_ident()),
-                                SimpleNamespace(connection=native, observation_exposed=False))
+        lease = ConnectionLease(
+            None,
+            SimpleNamespace(thread=get_ident()),
+            SimpleNamespace(connection=native, observation_exposed=False),
+        )
         connection = LeaseConnection(lease)
         transactions = SQLServerUnitOfWork(connection)
         journal = SQLServerAuthorizationCeremonyStore(
-            connection, transactions=transactions, require_parents_current=lambda *_: None,
-            require_presenter_decision=lambda *_: None, require_coordinator_start=lambda *_: None,
+            connection,
+            transactions=transactions,
+            require_parents_current=lambda *_: None,
+            require_presenter_decision=lambda *_: None,
+            require_coordinator_start=lambda *_: None,
         )
         # Local eligibility only; native snapshot proof remains in this exact
         # existing UOW call and is covered by the portable native fixture.
@@ -217,8 +226,10 @@ class SQLServerTransactionIdentityTests(unittest.TestCase):
     def test_caught_native_abort_prevents_a_following_owned_operation(self):
         self.use_owned_connection()
         rejected = False
-        with (self.assertRaises(TransactionRollbackOutcomeUnknownError),
-              self.owner.transaction() as scope):
+        with (
+            self.assertRaises(TransactionRollbackOutcomeUnknownError),
+            self.owner.transaction() as scope,
+        ):
             self.native.update(nesting=0, state=0)
             self.connection._execution_failures += 1
             try:
@@ -233,8 +244,10 @@ class SQLServerTransactionIdentityTests(unittest.TestCase):
     def test_raw_handle_exposure_cannot_reuse_local_writer_identity(self):
         self.use_owned_connection()
         rejected = False
-        with (self.assertRaises(TransactionRollbackOutcomeUnknownError),
-              self.owner.transaction() as scope):
+        with (
+            self.assertRaises(TransactionRollbackOutcomeUnknownError),
+            self.owner.transaction() as scope,
+        ):
             self.connection._raw_exposed = True
             self.replace_native_transaction()
             try:
@@ -247,8 +260,10 @@ class SQLServerTransactionIdentityTests(unittest.TestCase):
 
     def test_owned_writer_exit_still_detects_unreported_replacement(self):
         self.use_owned_connection()
-        with (self.assertRaises(TransactionCommitOutcomeUnknownError),
-              self.owner.transaction() as scope):
+        with (
+            self.assertRaises(TransactionCommitOutcomeUnknownError),
+            self.owner.transaction() as scope,
+        ):
             self.replace_native_transaction()
         self.assertEqual(scope.outcome, "unknown")
         self.assert_retired()

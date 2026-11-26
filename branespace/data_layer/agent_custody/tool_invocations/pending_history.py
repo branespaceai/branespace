@@ -29,9 +29,11 @@ from branespace.kernel.ports.tools.invocations import ToolInvocationPersistenceE
 
 _MOVE_PAGE = 64
 _BOUND = MAX_TOOL_CALLS + 1 + _MOVE_PAGE + 1 + 3
-_HISTORY_FIELDS = {"reservation": ("id", "sequence", "invocation_id"),
-                   "rejection": ("id",),
-                   **{name: _FIELDS[name] for name in ("move", "run", "job")}}
+_HISTORY_FIELDS = {
+    "reservation": ("id", "sequence", "invocation_id"),
+    "rejection": ("id",),
+    **{name: _FIELDS[name] for name in ("move", "run", "job")},
+}
 
 
 def capture_history_readers(store_type, runtime_type, lineage_readers):
@@ -52,8 +54,9 @@ def _original(owner, implementation):
     kind, methods = implementation
     if type(owner) is not kind:
         return False
-    if (getattr_static(kind, "__getattribute__") is not object.__getattribute__
-            or any("__getattr__" in base.__dict__ for base in kind.__mro__)):
+    if getattr_static(kind, "__getattribute__") is not object.__getattribute__ or any(
+        "__getattr__" in base.__dict__ for base in kind.__mro__
+    ):
         return False
     for name, descriptor in methods:
         if getattr_static(kind, name, None) is not descriptor:
@@ -61,8 +64,12 @@ def _original(owner, implementation):
         actual = getattr_static(owner, name, None)
         if actual is descriptor:
             continue
-        if (type(descriptor) is not FunctionType or type(actual) is not MethodType
-                or actual.__func__ is not descriptor or actual.__self__ is not owner):
+        if (
+            type(descriptor) is not FunctionType
+            or type(actual) is not MethodType
+            or actual.__func__ is not descriptor
+            or actual.__self__ is not owner
+        ):
             return False
     return True
 
@@ -72,12 +79,19 @@ def _eligible(store, implementations):
     # No instance lookup precedes the original class/descriptor checks.
     if not _original(store, readers[0]):
         return False
+
     def plain(owner, names):
         absent = object()
-        return all((value := getattr_static(type(owner), name, absent)) is absent
-                   or value is None or type(value) is MemberDescriptorType for name in names)
+        return all(
+            (value := getattr_static(type(owner), name, absent)) is absent
+            or value is None
+            or type(value) is MemberDescriptorType
+            for name in names
+        )
 
-    if not plain(store, ("_runtime", "_connection", "_transactions", "_approvals", "_branes", "_relations")):
+    if not plain(
+        store, ("_runtime", "_connection", "_transactions", "_approvals", "_branes", "_relations")
+    ):
         return False
     values = vars(store)
     runtime = values.get("_runtime")
@@ -86,25 +100,47 @@ def _eligible(store, implementations):
     if vars(runtime).get("_connection") is not values.get("_connection"):
         return False
     approval = values.get("_approvals")
-    if not _original(approval, lineage_readers[1]) or not plain(approval, (
-        "_branes", "_delegations", "_remembered", "_transactions", "_connection",
-    )):
+    if not _original(approval, lineage_readers[1]) or not plain(
+        approval,
+        (
+            "_branes",
+            "_delegations",
+            "_remembered",
+            "_transactions",
+            "_connection",
+        ),
+    ):
         return False
     a = vars(approval)
-    owners = (store, approval, a.get("_branes"), values.get("_branes"), values.get("_relations"),
-              runtime, a.get("_delegations"), a.get("_remembered"))
-    if any(not _original(owner, pin) or not plain(owner, ("_connection", "_db", "_events", "_branes"))
-           for owner, pin in zip(owners, lineage_readers[:8], strict=True)):
+    owners = (
+        store,
+        approval,
+        a.get("_branes"),
+        values.get("_branes"),
+        values.get("_relations"),
+        runtime,
+        a.get("_delegations"),
+        a.get("_remembered"),
+    )
+    if any(
+        not _original(owner, pin) or not plain(owner, ("_connection", "_db", "_events", "_branes"))
+        for owner, pin in zip(owners, lineage_readers[:8], strict=True)
+    ):
         return False
     nested = tuple(vars(owner).get(name) for owner in owners[6:] for name in ("_events", "_branes"))
-    if any(not _original(owner, pin) or not plain(owner, ("_connection", "_db"))
-           for owner, pin in zip(nested, lineage_readers[8:], strict=True)):
+    if any(
+        not _original(owner, pin) or not plain(owner, ("_connection", "_db"))
+        for owner, pin in zip(nested, lineage_readers[8:], strict=True)
+    ):
         return False
-    if any(vars(owner).get("_connection", vars(owner).get("_db")) is not values.get("_connection")
-           for owner in (*owners, *nested)):
+    if any(
+        vars(owner).get("_connection", vars(owner).get("_db")) is not values.get("_connection")
+        for owner in (*owners, *nested)
+    ):
         return False
-    return (a.get("_transactions") is values.get("_transactions")
-            and all(namespace.get(name) is original for namespace, name, original in decoders))
+    return a.get("_transactions") is values.get("_transactions") and all(
+        namespace.get(name) is original for namespace, name, original in decoders
+    )
 
 
 def read_budget_parents(store, run_id, job_id, history, implementations, *, pending_move_id=None):
@@ -140,12 +176,18 @@ def pending_history_inputs(store, *, dialect, implementations, reservations_quer
         return
     transactions = store._transactions
     phase = transactions._storage_phase
-    fixed = (type(phase) is _ClosedCommandPhase and getattr(phase, "_native_invocation_command", False)
-             and getattr(phase, "_invocation_store", None) is store)
-    if (not fixed and type(phase) is not StorageObservationPhase
-            or phase.session.tool_invocations is not store
-            or phase.session.transactions is not transactions
-            or phase.session._connection is not store._connection):
+    fixed = (
+        type(phase) is _ClosedCommandPhase
+        and getattr(phase, "_native_invocation_command", False)
+        and getattr(phase, "_invocation_store", None) is store
+    )
+    if (
+        not fixed
+        and type(phase) is not StorageObservationPhase
+        or phase.session.tool_invocations is not store
+        or phase.session.transactions is not transactions
+        or phase.session._connection is not store._connection
+    ):
         yield None
         return
     from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import for_reader
@@ -183,11 +225,14 @@ class _PendingHistoryInputs:
         self.review = None
 
     def _require(self):
-        if (self.closed or self.transactions._storage_phase is not self.phase
-                or self.store._connection is not self.connection
-                or self.store._transactions is not self.transactions
-                or self.phase.session.tool_invocations is not self.store
-                or not _eligible(self.store, self.implementations)):
+        if (
+            self.closed
+            or self.transactions._storage_phase is not self.phase
+            or self.store._connection is not self.connection
+            or self.store._transactions is not self.transactions
+            or self.phase.session.tool_invocations is not self.store
+            or not _eligible(self.store, self.implementations)
+        ):
             raise TransactionScopeError("Pending history lost its original observation owner.")
         self.phase.require_scope(self.phase.scope)
         self.phase.require_read_unchanged(self.phase.scope, self.checkpoint)
@@ -200,8 +245,11 @@ class _PendingHistoryInputs:
                 raise TransactionScopeError("Pending history inputs were already acquired.")
             return self._reservations()
         parts = _parts(run_id, job_id, self.dialect, self.reservations_query, rejection=rejection)
-        if (self.review is not None and self.review.rows is None
-                and (run_id, job_id) == (self.review.run_id, self.review.job_id)):
+        if (
+            self.review is not None
+            and self.review.rows is None
+            and (run_id, job_id) == (self.review.run_id, self.review.job_id)
+        ):
             records = self.review.acquire_with_history(parts)
             if len(records) > _BOUND:
                 raise ToolInvocationPersistenceError("tool_invocation_dependency_overflow")
@@ -214,15 +262,18 @@ class _PendingHistoryInputs:
             kind = row["record_role"].removeprefix("pending_history_")
             if kind not in groups:
                 raise ToolInvocationPersistenceError("tool_invocation_dependency_invalid")
-            groups[kind].append({field: row[f"pending_history_{kind}_{field}"]
-                                 for field in _HISTORY_FIELDS[kind]})
+            groups[kind].append(
+                {field: row[f"pending_history_{kind}_{field}"] for field in _HISTORY_FIELDS[kind]}
+            )
         # Do not decode, validate a later parent, or collapse duplicate locator
         # values here. The original scalar program selects its first refusal.
         self.groups, self.run_id, self.selectors = groups, run_id, selectors
         return self._reservations()
 
     def _reservations(self):
-        return tuple(dict(row) for row in sorted(self.groups["reservation"], key=lambda row: row["sequence"]))
+        return tuple(
+            dict(row) for row in sorted(self.groups["reservation"], key=lambda row: row["sequence"])
+        )
 
     def rejected(self):
         self._require()
@@ -239,10 +290,14 @@ class _PendingHistoryInputs:
                 bind = ":run_id" if self.dialect in ("sqlite", "oracle") else "%(run_id)s"
                 table = "[__core__].[moves]" if self.dialect == "sqlserver" else "moves"
                 query = "SELECT * FROM " + table + " WHERE run_id=" + bind + " ORDER BY sequence"
-                query += (f" OFFSET {len(rows)} ROWS FETCH NEXT {_MOVE_PAGE} ROWS ONLY"
-                          if self.dialect in ("oracle", "sqlserver")
-                          else f" LIMIT {_MOVE_PAGE} OFFSET {len(rows)}")
-                page = _read(self.connection, query, {"run_id": self.run_id}, self.dialect, _MOVE_PAGE)
+                query += (
+                    f" OFFSET {len(rows)} ROWS FETCH NEXT {_MOVE_PAGE} ROWS ONLY"
+                    if self.dialect in ("oracle", "sqlserver")
+                    else f" LIMIT {_MOVE_PAGE} OFFSET {len(rows)}"
+                )
+                page = _read(
+                    self.connection, query, {"run_id": self.run_id}, self.dialect, _MOVE_PAGE
+                )
                 self._require()
                 rows.extend(page)
                 if len(page) < _MOVE_PAGE:
@@ -270,7 +325,9 @@ def _read(connection, query, parameters, dialect, bound):
             records = cursor_records(cursor, bound + 1)
     else:
         records = import_module(f"branespace.data_layer.{dialect}.database.statements").rows(
-            connection, query, parameters,
+            connection,
+            query,
+            parameters,
         )
     if len(records) > bound:
         raise ToolInvocationPersistenceError("tool_invocation_dependency_overflow")
@@ -281,36 +338,61 @@ def _parts(run_id, job_id, dialect, reservations_query, *, rejection=None):
     def bind(name):
         return ":" + name if dialect in ("sqlite", "oracle") else "%(" + name + ")s"
 
-    parameters = {"pending_source": TOOL_INVOCATION_EVENT_SOURCE,
-                  "pending_kind": TOOL_INVOCATION_RESERVED_EVENT,
-                  "pending_run": run_id, "pending_limit": MAX_TOOL_CALLS + 1,
-                  "pending_job": job_id}
+    parameters = {
+        "pending_source": TOOL_INVOCATION_EVENT_SOURCE,
+        "pending_kind": TOOL_INVOCATION_RESERVED_EVENT,
+        "pending_run": run_id,
+        "pending_limit": MAX_TOOL_CALLS + 1,
+        "pending_job": job_id,
+    }
     # This is the native store's unchanged, fixed reservation selector. Only
     # named bindings and the event's ordering/identity columns are added.
     query = reservations_query.replace("SELECT ", "SELECT id, sequence, ", 1)
-    for index, name in enumerate(("pending_source", "pending_kind", "pending_run", "pending_limit"), 1):
-        placeholder = {"oracle": f":{index}", "sqlite": "?", "postgresql": "%s"}.get(dialect, f"%({index})s")
+    for index, name in enumerate(
+        ("pending_source", "pending_kind", "pending_run", "pending_limit"), 1
+    ):
+        placeholder = {"oracle": f":{index}", "sqlite": "?", "postgresql": "%s"}.get(
+            dialect, f"%({index})s"
+        )
         if placeholder not in query:
             raise ToolInvocationPersistenceError("tool_invocation_history_selector_invalid")
         query = query.replace(placeholder, bind(name), 1)
+
     def table(name):
         return "[__core__].[" + name + "]" if dialect == "sqlserver" else name
 
     query = query.replace("FROM events ", "FROM " + table("events") + " ")
-    move_query = "SELECT * FROM " + table("moves") + " WHERE run_id=" + bind("pending_run") + " ORDER BY sequence"
-    move_query += (f" FETCH FIRST {_MOVE_PAGE + 1} ROWS ONLY" if dialect == "oracle"
-                   else f" OFFSET 0 ROWS FETCH NEXT {_MOVE_PAGE + 1} ROWS ONLY" if dialect == "sqlserver"
-                   else f" LIMIT {_MOVE_PAGE + 1}")
-    queries = {"reservation": query, "move": move_query,
-               "run": "SELECT * FROM " + table("runs") + " WHERE id=" + bind("pending_run"),
-               "job": "SELECT * FROM " + table("jobs") + " WHERE id=" + bind("pending_job")}
+    move_query = (
+        "SELECT * FROM "
+        + table("moves")
+        + " WHERE run_id="
+        + bind("pending_run")
+        + " ORDER BY sequence"
+    )
+    move_query += (
+        f" FETCH FIRST {_MOVE_PAGE + 1} ROWS ONLY"
+        if dialect == "oracle"
+        else f" OFFSET 0 ROWS FETCH NEXT {_MOVE_PAGE + 1} ROWS ONLY"
+        if dialect == "sqlserver"
+        else f" LIMIT {_MOVE_PAGE + 1}"
+    )
+    queries = {
+        "reservation": query,
+        "move": move_query,
+        "run": "SELECT * FROM " + table("runs") + " WHERE id=" + bind("pending_run"),
+        "job": "SELECT * FROM " + table("jobs") + " WHERE id=" + bind("pending_job"),
+    }
     if rejection is not None:
         identity, rejected_query = rejection
         if rejected_query.count("1 FROM events ") != 1:
             raise ToolInvocationPersistenceError("tool_invocation_history_selector_invalid")
-        rejected_query = rejected_query.replace("1 FROM events ", "id FROM " + table("events") + " ")
+        rejected_query = rejected_query.replace(
+            "1 FROM events ", "id FROM " + table("events") + " "
+        )
         for index, name in enumerate(("rejected_kind", "rejected_move"), 1):
-            marker = {"oracle": f":{index}", "sqlite": "?", "postgresql": "%s"}.get(dialect, f"%({index})s")
+            marker = {"oracle": f":{index}", "sqlite": "?", "postgresql": "%s"}.get(
+                dialect, f"%({index})s"
+            )
             if marker not in rejected_query:
                 raise ToolInvocationPersistenceError("tool_invocation_history_selector_invalid")
             rejected_query = rejected_query.replace(marker, bind(name), 1)
@@ -320,11 +402,15 @@ def _parts(run_id, job_id, dialect, reservations_query, *, rejection=None):
     for kind, query in queries.items():
         name, alias = "pending_history_" + kind, "v_" + kind
         position = "sequence" if kind in ("reservation", "move") else "0"
-        parts.append((
-            [name + " AS (" + query + ")"],
-            [f"SELECT '{name}' AS record_role,id AS record_key,{position} AS record_position FROM {name}"],
-            [f"{alias}.{field} AS {name}_{field}" for field in _HISTORY_FIELDS[kind]],
-            [f"LEFT JOIN {name} {alias} ON k.record_role='{name}' AND {alias}.id=k.record_key"],
-            parameters if not parts else {},
-        ))
+        parts.append(
+            (
+                [name + " AS (" + query + ")"],
+                [
+                    f"SELECT '{name}' AS record_role,id AS record_key,{position} AS record_position FROM {name}"
+                ],
+                [f"{alias}.{field} AS {name}_{field}" for field in _HISTORY_FIELDS[kind]],
+                [f"LEFT JOIN {name} {alias} ON k.record_role='{name}' AND {alias}.id=k.record_key"],
+                parameters if not parts else {},
+            )
+        )
     return tuple(parts)

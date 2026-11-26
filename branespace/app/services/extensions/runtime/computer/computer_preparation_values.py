@@ -44,7 +44,9 @@ def _new_prepared_computer_resource(
     object.__setattr__(preparation, "_policy", resource.policy)
     object.__setattr__(preparation, "_binding", resource.binding)
     object.__setattr__(preparation, "_purpose", purpose)
-    object.__setattr__(preparation, "_proxy", None if purpose in ("inspection", "profile") else proxy)
+    object.__setattr__(
+        preparation, "_proxy", None if purpose in ("inspection", "profile") else proxy
+    )
     object.__setattr__(preparation, "_state", "observed" if purpose == "inspection" else "ready")
     return preparation
 
@@ -81,6 +83,7 @@ def _revoke_prepared_resource(
         raise MountedComputerResourcesUnavailable(
             MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
         ) from None
+
 
 def _preparation_identity(value: object) -> ComputerResourcePreparationIdentity:
     if type(value) is not ComputerResourcePreparationIdentity:

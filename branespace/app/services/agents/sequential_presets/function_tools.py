@@ -197,9 +197,12 @@ class FunctionToolPresetService:
 
         with _errors(), self._read() as storage:
             result = preset_result(_required(storage.agent_profile_presets, preset_id))
-            connections = saved_tool_connection_ids(home=self._home,
-                bindings=result.function_tool_bindings, storage_provider=self._storage,
-                storage_session=storage)
+            connections = saved_tool_connection_ids(
+                home=self._home,
+                bindings=result.function_tool_bindings,
+                storage_provider=self._storage,
+                storage_session=storage,
+            )
             return result, connections
 
     def list(

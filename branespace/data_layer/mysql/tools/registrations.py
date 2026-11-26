@@ -105,8 +105,11 @@ class MySQLAuthorizationRegistrationStore:
     def _validated_record(self, registration_id):
         identity(registration_id)
         return read_provenance(
-            self, ("registration", registration_id), lambda: self._read_registration(registration_id),
-            implementations=_GRAPH_READERS, dependencies=_PROVENANCE_READERS,
+            self,
+            ("registration", registration_id),
+            lambda: self._read_registration(registration_id),
+            implementations=_GRAPH_READERS,
+            dependencies=_PROVENANCE_READERS,
         )
 
     def _read_registration(self, registration_id):
@@ -191,8 +194,11 @@ class MySQLAuthorizationRegistrationStore:
         if not provenance_readers_match(_PROVENANCE_READERS):
             return self._read_checked_slot(slot_digest)
         return read_graph_observation(
-            self, ("slot", slot_digest), lambda: self._read_phase_slot(slot_digest),
-            participant=None, implementations=_GRAPH_READERS,
+            self,
+            ("slot", slot_digest),
+            lambda: self._read_phase_slot(slot_digest),
+            participant=None,
+            implementations=_GRAPH_READERS,
         )
 
     def _read_phase_slot(self, slot_digest):
@@ -231,8 +237,16 @@ class MySQLAuthorizationRegistrationStore:
         return self._read_checked_slot(slot_digest)
 
     def _read_checked_slot(self, slot_digest, *, _current=None):
-        heads, row = _current if _current is not None else read_current_slot(
-            self, slot_digest, kind="registration", dialect="mysql", event=_event,
+        heads, row = (
+            _current
+            if _current is not None
+            else read_current_slot(
+                self,
+                slot_digest,
+                kind="registration",
+                dialect="mysql",
+                event=_event,
+            )
         )
         last = heads[0] if heads else None
         records = {}
@@ -698,7 +712,10 @@ _PUBLICATION_READER = MySQLAuthorizationRegistrationStore._publication
 
 
 _GRAPH_READERS = graph_reader_implementations(
-    MySQLAuthorizationRegistrationStore, MySQLEventStore, MySQLBraneStore, MySQLRelationStore,
+    MySQLAuthorizationRegistrationStore,
+    MySQLEventStore,
+    MySQLBraneStore,
+    MySQLRelationStore,
 )
 
 _PROVENANCE_READERS = provenance_dependencies(_GRAPH_READERS, read_registration_graph)

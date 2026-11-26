@@ -88,7 +88,9 @@ class SourcePhaseReader:
         records = self._records(connection, roots, plugin_ids, runtime_cursor, cursor=cursor)
         return self._decode(connection, records, roots, plugin_ids, runtime_cursor, cursor=cursor)
 
-    def _records(self, connection, roots, plugin_ids, runtime_cursor, *, cursor=None, extra_parts=()):
+    def _records(
+        self, connection, roots, plugin_ids, runtime_cursor, *, cursor=None, extra_parts=()
+    ):
         require_components(self._components)
         access = self._components.access(connection)
         parts = (
@@ -98,8 +100,13 @@ class SourcePhaseReader:
         )
         if cursor is not None and cursor != runtime_cursor:
             parts += (_cursor_parts(cursor, access),)
-        records = queries.acquire_admitted(self._components, history=self._pins[2], cursor=runtime_cursor,
-            parts=parts, read=access.read)
+        records = queries.acquire_admitted(
+            self._components,
+            history=self._pins[2],
+            cursor=runtime_cursor,
+            parts=parts,
+            read=access.read,
+        )
         if len(records) > queries.MAX_PHASE_ROWS:
             raise AuthorizationCeremonyUnavailable
         return records

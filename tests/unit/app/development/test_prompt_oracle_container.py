@@ -67,9 +67,14 @@ class PromptOracleContainerTests(unittest.TestCase):
         from tests.support.agents.performance import oracle
 
         with (
-            patch.object(oracle, "inspect_owned", return_value={
-                "container_id": "id", "container_name": "brane-prompt-tests-fixture",
-            }),
+            patch.object(
+                oracle,
+                "inspect_owned",
+                return_value={
+                    "container_id": "id",
+                    "container_name": "brane-prompt-tests-fixture",
+                },
+            ),
             patch.object(oracle, "_docker") as docker,
         ):
             oracle.stop("owned")
@@ -122,10 +127,14 @@ class PromptOracleSnapshotTests(unittest.TestCase):
 
         with TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "datasets.json").write_text(json.dumps({
-                scale: {"database_sha256": "unchanged"}
-                for scale in ("small", "large", "short")
-            }))
+            (root / "datasets.json").write_text(
+                json.dumps(
+                    {
+                        scale: {"database_sha256": "unchanged"}
+                        for scale in ("small", "large", "short")
+                    }
+                )
+            )
             homes = Mock(root=root)
             homes.exclusive.return_value = nullcontext()
             homes.restore.return_value = {}
@@ -135,17 +144,25 @@ class PromptOracleSnapshotTests(unittest.TestCase):
                 patch.object(oracle_homes, "snapshot", return_value="unchanged"),
                 patch.object(oracle_homes, "SCENARIOS", {"fixed_basic": {}}),
                 patch.object(oracle_homes, "sample_counts", return_value={"local_send_ms": 10}),
-                patch.object(oracle_homes.subprocess, "run", side_effect=[
-                    subprocess.TimeoutExpired("fixture", 180, output=b"bounded diagnostic"),
-                    *(SimpleNamespace(returncode=0, stdout="{}") for _ in range(5)),
-                ]) as run,
+                patch.object(
+                    oracle_homes.subprocess,
+                    "run",
+                    side_effect=[
+                        subprocess.TimeoutExpired("fixture", 180, output=b"bounded diagnostic"),
+                        *(SimpleNamespace(returncode=0, stdout="{}") for _ in range(5)),
+                    ],
+                ) as run,
             ):
-                result = oracle_homes.measure_matrix(root, "owned", root / "missing", root / "output")
+                result = oracle_homes.measure_matrix(
+                    root, "owned", root / "missing", root / "output"
+                )
             self.assertEqual(run.call_count, 6)
             self.assertEqual(len(result["failures"]), 2)
             self.assertIn("180-second bound", result["failures"][0])
             self.assertEqual(result["measured"]["short-fixed_basic"]["maximum_ms"], None)
-            self.assertEqual((root / "output/small-fixed_basic-0.log").read_text(), "bounded diagnostic")
+            self.assertEqual(
+                (root / "output/small-fixed_basic-0.log").read_text(), "bounded diagnostic"
+            )
 
     def test_restore_is_offline_and_checks_the_owned_snapshot_before_copy(self):
         from unittest.mock import patch
@@ -219,11 +236,18 @@ class PromptOracleLogicalSnapshotTests(unittest.TestCase):
         owner._fingerprint = Mock(return_value="logical-bytes")
         owner._identity = Mock(return_value={"database_id": 7, "startup_time": "fixed"})
         owner._idle = Mock()
-        manifest = dict(schema="owned-oracle-logical-snapshot.v1", container_id="owned",
-            roles=list(owner.roles), dump_file="seed-small.dmp", dump_sha256="dump-bytes",
-            logical_sha256="logical-bytes", instance=owner._identity.return_value,
+        manifest = dict(
+            schema="owned-oracle-logical-snapshot.v1",
+            container_id="owned",
+            roles=list(owner.roles),
+            dump_file="seed-small.dmp",
+            dump_sha256="dump-bytes",
+            logical_sha256="logical-bytes",
+            instance=owner._identity.return_value,
             external_grants=[["SYS", "DBMS_CRYPTO", owner.roles[0], "EXECUTE", "NO"]],
-            scale="small", source_artifact=None)
+            scale="small",
+            source_artifact=None,
+        )
         path = root / "seed-small.json"
         path.write_text(json.dumps(manifest))
         return owner, path, manifest
@@ -232,8 +256,12 @@ class PromptOracleLogicalSnapshotTests(unittest.TestCase):
         import json
         from unittest.mock import Mock
 
-        for change in ({"container_id": "other"}, {"roles": ["home", "owner"]},
-                       {"dump_file": "../home.dmp"}, {"dump_sha256": "changed"}):
+        for change in (
+            {"container_id": "other"},
+            {"roles": ["home", "owner"]},
+            {"dump_file": "../home.dmp"},
+            {"dump_sha256": "changed"},
+        ):
             with self.subTest(change=change):
                 owner, path, manifest = self.fixture()
                 path.write_text(json.dumps(manifest | change))
@@ -255,11 +283,14 @@ class PromptOracleLogicalSnapshotTests(unittest.TestCase):
         owner._pump = Mock()
         with patch.object(oracle_homes, "_sql", side_effect=AssertionError("restart forbidden")):
             result = owner.restore("small")
-        self.assertEqual([call.args[0] for call in cursor.execute.call_args_list], [
-            'DROP USER "BRANE_R_0123456789AB" CASCADE',
-            'DROP USER "BRANE_T_0123456789AB" CASCADE',
-            'GRANT EXECUTE ON "SYS"."DBMS_CRYPTO" TO "BRANE_T_0123456789AB"',
-        ])
+        self.assertEqual(
+            [call.args[0] for call in cursor.execute.call_args_list],
+            [
+                'DROP USER "BRANE_R_0123456789AB" CASCADE',
+                'DROP USER "BRANE_T_0123456789AB" CASCADE',
+                'GRANT EXECUTE ON "SYS"."DBMS_CRYPTO" TO "BRANE_T_0123456789AB"',
+            ],
+        )
         self.assertEqual(owner._pump.call_count, 2)
         self.assertEqual(owner._pump.call_args_list[0].kwargs, {"users_only": True})
         owner._pump.assert_called_with(connection, "IMPORT", "seed-small.dmp")
@@ -338,6 +369,7 @@ class PromptOracleLogicalSnapshotTests(unittest.TestCase):
             return cursor
 
         cursor.execute.side_effect = execute
+
         def fingerprint():
             details = {}
             digest = LogicalOracleSnapshots._fingerprint(owner, connection, record=details)
@@ -363,21 +395,28 @@ class PromptOracleLogicalSnapshotTests(unittest.TestCase):
         from unittest.mock import MagicMock, Mock
 
         owner, path, manifest = self.fixture()
-        expected = {"one.FIXTURE": {"rows": 1, "digest": "before", "columns": []},
-                    "one.sequences": [["SEQ", 1]], "external_grants": []}
-        manifest.update(logical_components=expected,
-                        logical_sha256=hashlib.sha256(owner._encoded(expected)).hexdigest())
+        expected = {
+            "one.FIXTURE": {"rows": 1, "digest": "before", "columns": []},
+            "one.sequences": [["SEQ", 1]],
+            "external_grants": [],
+        }
+        manifest.update(
+            logical_components=expected,
+            logical_sha256=hashlib.sha256(owner._encoded(expected)).hexdigest(),
+        )
         path.write_text(json.dumps(manifest))
         actual = deepcopy(expected)
         actual["one.sequences"][0][-1] = 2
         owner._admin, owner._pump = MagicMock(), Mock()
+
         def fingerprint(_connection, *, record):
             record.update(actual)
             return hashlib.sha256(owner._encoded(actual)).hexdigest()
+
         owner._fingerprint.side_effect = fingerprint
         with self.assertRaisesRegex(RuntimeError, "differs"):
             owner.restore("small")
-        evidence, = owner.manifests.glob("restore-difference-*.json")
+        (evidence,) = owner.manifests.glob("restore-difference-*.json")
         difference = json.loads(evidence.read_text())
         self.assertEqual(set(difference["changed_components"]), {"one.sequences"})
         self.assertTrue(difference["expected_components_available"])
@@ -400,22 +439,27 @@ class PromptOracleLogicalSnapshotTests(unittest.TestCase):
 
         owner, _, _ = self.fixture()
         role = owner.roles[0]
-        components = {role + ".sequences": [
-            ["HISTORY.REVISION", 1, 999999, 1, "N", "N", 20, 21],
-            ["ORDINARY_SEQUENCE", 5, 100, 2, "Y", "Y", 0, 7],
-        ]}
+        components = {
+            role + ".sequences": [
+                ["HISTORY.REVISION", 1, 999999, 1, "N", "N", 20, 21],
+                ["ORDINARY_SEQUENCE", 5, 100, 2, "Y", "Y", 0, 7],
+            ]
+        }
         connection = MagicMock()
         cursor = connection.cursor.return_value.__enter__.return_value
         cursor.execute.return_value.fetchone.return_value = (0,)
         cursor.execute.return_value.fetchall.return_value = []
         owner._prepare_sequence_frontiers(connection, components)
         statements = [call.args[0] for call in cursor.execute.call_args_list]
-        self.assertEqual([sql for sql in statements if sql.startswith("ALTER")], [
-            f'ALTER TABLE "{role}"."HISTORY" MODIFY "REVISION" GENERATED AS IDENTITY '
-            '(START WITH 21 MINVALUE 1 MAXVALUE 999999 INCREMENT BY 1 NOCYCLE NOORDER CACHE 20)',
-            f'ALTER SEQUENCE "{role}"."ORDINARY_SEQUENCE" RESTART START WITH 7 '
-            'MINVALUE 5 MAXVALUE 100 INCREMENT BY 2 CYCLE ORDER NOCACHE',
-        ])
+        self.assertEqual(
+            [sql for sql in statements if sql.startswith("ALTER")],
+            [
+                f'ALTER TABLE "{role}"."HISTORY" MODIFY "REVISION" GENERATED AS IDENTITY '
+                "(START WITH 21 MINVALUE 1 MAXVALUE 999999 INCREMENT BY 1 NOCYCLE NOORDER CACHE 20)",
+                f'ALTER SEQUENCE "{role}"."ORDINARY_SEQUENCE" RESTART START WITH 7 '
+                "MINVALUE 5 MAXVALUE 100 INCREMENT BY 2 CYCLE ORDER NOCACHE",
+            ],
+        )
         cursor.execute.reset_mock()
         cursor.execute.return_value.fetchone.return_value = (1,)
         with self.assertRaisesRegex(RuntimeError, "ordinary persistent"):
@@ -436,8 +480,10 @@ class PromptOracleLogicalSnapshotTests(unittest.TestCase):
         for reads, error, resets, compiles in (
             ([[], [trigger], []], None, 1, 1),
             ([[trigger]], "before resetting", 0, 0),
-            *[([[], [trigger, invalid]], "Unexpected invalid", 1, 0)
-              for invalid in (other_table, foreign, view, escaped)],
+            *[
+                ([[], [trigger, invalid]], "Unexpected invalid", 1, 0)
+                for invalid in (other_table, foreign, view, escaped)
+            ],
             ([[], [trigger], [trigger]], "could not be recompiled", 1, 1),
         ):
             with self.subTest(reads=reads, error=error):
@@ -452,14 +498,22 @@ class PromptOracleLogicalSnapshotTests(unittest.TestCase):
                         owner._prepare_sequence_frontiers(connection, components)
                 statements = [call.args[0] for call in cursor.execute.call_args_list]
                 self.assertEqual(sum(sql.startswith("ALTER TABLE") for sql in statements), resets)
-                self.assertEqual([sql for sql in statements if sql.startswith("ALTER TRIGGER")],
-                    [f'ALTER TRIGGER "{role}"."HISTORY_GUARD" COMPILE REUSE SETTINGS'] * compiles)
+                self.assertEqual(
+                    [sql for sql in statements if sql.startswith("ALTER TRIGGER")],
+                    [f'ALTER TRIGGER "{role}"."HISTORY_GUARD" COMPILE REUSE SETTINGS'] * compiles,
+                )
 
     def test_sequence_names_and_numbers_cannot_escape_fixture_definitions(self):
         owner, _, _ = self.fixture()
         record = ["HISTORY.REVISION", 1, 100, 1, "N", "N", 20, 21]
-        for index, value in ((0, "OTHER.TABLE.COLUMN"), (0, 'X"; DROP USER HOME'),
-                             (1, "1; DROP USER HOME"), (3, 0), (6, 1), (7, 101)):
+        for index, value in (
+            (0, "OTHER.TABLE.COLUMN"),
+            (0, 'X"; DROP USER HOME'),
+            (1, "1; DROP USER HOME"),
+            (3, 0),
+            (6, 1),
+            (7, 101),
+        ):
             with self.subTest(index=index, value=value):
                 changed = list(record)
                 changed[index] = value
@@ -472,14 +526,24 @@ class PromptOracleLogicalSnapshotTests(unittest.TestCase):
         from unittest.mock import MagicMock, Mock
 
         owner, path, manifest = self.fixture()
-        components = {owner.roles[0] + ".sequences": [["HISTORY.REVISION", 1, 100, 1, "N", "N", 20, 21]]}
+        components = {
+            owner.roles[0] + ".sequences": [["HISTORY.REVISION", 1, 100, 1, "N", "N", 20, 21]]
+        }
         digest = hashlib.sha256(owner._encoded(components)).hexdigest()
-        manifest.update(logical_components=components, logical_sha256=digest, sequence_frontiers_prepared=True)
+        manifest.update(
+            logical_components=components, logical_sha256=digest, sequence_frontiers_prepared=True
+        )
         path.write_text(json.dumps(manifest))
         owner._admin = MagicMock()
         calls = []
-        owner._pump = Mock(side_effect=lambda *_args, **kwargs: calls.append("users" if kwargs else "schema"))
-        owner._prepare_sequence_frontiers = Mock(side_effect=lambda *_args: calls.append("frontiers"))
-        owner._fingerprint = Mock(side_effect=lambda *_args, **_kwargs: (calls.append("fingerprint"), digest)[1])
+        owner._pump = Mock(
+            side_effect=lambda *_args, **kwargs: calls.append("users" if kwargs else "schema")
+        )
+        owner._prepare_sequence_frontiers = Mock(
+            side_effect=lambda *_args: calls.append("frontiers")
+        )
+        owner._fingerprint = Mock(
+            side_effect=lambda *_args, **_kwargs: (calls.append("fingerprint"), digest)[1]
+        )
         owner.restore("small")
         self.assertEqual(calls, ["users", "schema", "frontiers", "fingerprint"])

@@ -24,10 +24,13 @@ class ClosedCursorRecordsTests(unittest.TestCase):
     def test_owner_cannot_replace_the_closed_acquisition_bound(self):
         from branespace.data_layer.transactions.query_parts import statement
 
-        part = (["fixture AS (SELECT 1 AS id FROM dual)"],
-                ["SELECT 'fixture' AS record_role,'1' AS record_key,0 AS record_position FROM fixture"],
-                ["v.id AS value"], ["LEFT JOIN fixture v ON 1=1"],
-                {"closed_maximum_rows": 1000})
+        part = (
+            ["fixture AS (SELECT 1 AS id FROM dual)"],
+            ["SELECT 'fixture' AS record_role,'1' AS record_key,0 AS record_position FROM fixture"],
+            ["v.id AS value"],
+            ["LEFT JOIN fixture v ON 1=1"],
+            {"closed_maximum_rows": 1000},
+        )
         with self.assertRaisesRegex(ValueError, "collides"):
             statement((part,), dialect="oracle", maximum_rows=1)
 
@@ -53,18 +56,20 @@ class ClosedCursorRecordsTests(unittest.TestCase):
 
         with closing(sqlite3.connect(":memory:")) as connection:
             connection.row_factory = sqlite3.Row
-            with closing(connection.execute(
-                "SELECT 1 AS ordinal UNION ALL SELECT 2 UNION ALL SELECT 3"
-            )) as cursor:
+            with closing(
+                connection.execute("SELECT 1 AS ordinal UNION ALL SELECT 2 UNION ALL SELECT 3")
+            ) as cursor:
                 self.assertEqual(cursor_records(cursor, 2), ({"ordinal": 1}, {"ordinal": 2}))
                 self.assertEqual(cursor_records(cursor, 2), ({"ordinal": 3},))
 
     def test_ambiguous_columns_are_rejected_instead_of_silently_overwritten(self):
         from branespace.data_layer.transactions.query_parts import cursor_records
 
-        with closing(sqlite3.connect(":memory:")) as connection, closing(
-            connection.execute("SELECT 1 AS repeated, 2 AS repeated")
-        ) as cursor, self.assertRaisesRegex(ValueError, "ambiguous columns"):
+        with (
+            closing(sqlite3.connect(":memory:")) as connection,
+            closing(connection.execute("SELECT 1 AS repeated, 2 AS repeated")) as cursor,
+            self.assertRaisesRegex(ValueError, "ambiguous columns"),
+        ):
             cursor_records(cursor, 1)
 
 

@@ -19,7 +19,10 @@ SOURCE = "kernel.relevance.projection_maintenance"
 
 
 def read_abandonment(
-    connection: DatabaseConnection, record: RelevanceHostProjectionCoordinationRecord, *, transactions=None
+    connection: DatabaseConnection,
+    record: RelevanceHostProjectionCoordinationRecord,
+    *,
+    transactions=None,
 ) -> Event | None:
     row = connection.execute(
         "SELECT event_id, request_digest, provider_receipt_digest, "
@@ -39,7 +42,10 @@ def read_abandonment(
 
         claim, promotion = require_automatic_recovery_claim(
             SQLiteRelevanceHostProjectionCoordinationStore(connection, transactions=transactions),
-            dialect="sqlite", record=record, claim_id=claim_id, include_promotion=True,
+            dialect="sqlite",
+            record=record,
+            claim_id=claim_id,
+            include_promotion=True,
         )
     return abandonment_from_rows(row, event, record, claim, promotion)
 
@@ -66,9 +72,14 @@ def abandonment_from_rows(row, event, record, automatic_claim=None, promotion_pr
                 "provider_runtime_artifact_digest",
             )
         )
-        != tuple(row[key] for key in (
-            "request_digest", "provider_receipt_digest", "provider_runtime_artifact_digest",
-        ))
+        != tuple(
+            row[key]
+            for key in (
+                "request_digest",
+                "provider_receipt_digest",
+                "provider_runtime_artifact_digest",
+            )
+        )
     ):
         raise ValueError("index retirement proof is unavailable")
     from branespace.data_layer.relevance.commands.automatic_recovery import (
@@ -106,15 +117,20 @@ def append_abandonment(
 
         require_automatic_recovery_claim(
             SQLiteRelevanceHostProjectionCoordinationStore(connection, transactions=transactions),
-            dialect="sqlite", record=record, claim_id=automatic_recovery_claim_id,
+            dialect="sqlite",
+            record=record,
+            claim_id=automatic_recovery_claim_id,
         )
     previous = read_abandonment(connection, record)
     if previous is not None:
         return previous
     event = SQLiteEventStore(connection).append(
         event_type=ABANDONED,
-        actor_id=("kernel.operational.operator" if automatic_recovery_claim_id is None
-                  else "kernel.relevance.projection_maintenance.automatic"),
+        actor_id=(
+            "kernel.operational.operator"
+            if automatic_recovery_claim_id is None
+            else "kernel.relevance.projection_maintenance.automatic"
+        ),
         source=SOURCE,
         payload={
             "schema_version": 1,
@@ -129,8 +145,11 @@ def append_abandonment(
             "provider_receipt_digest": provider_receipt_digest,
             "provider_runtime_artifact_digest": provider_runtime_artifact_digest,
             "previous_effect_outcome": "outcome_unknown",
-            **({} if automatic_recovery_claim_id is None else
-               {"automatic_recovery_claim_id": automatic_recovery_claim_id}),
+            **(
+                {}
+                if automatic_recovery_claim_id is None
+                else {"automatic_recovery_claim_id": automatic_recovery_claim_id}
+            ),
         },
     )
     connection.execute(

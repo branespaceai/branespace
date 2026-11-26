@@ -48,40 +48,64 @@ class ModelEmbeddingCrossSealIdentityTests(unittest.TestCase):
 
         harness = fixture.FunctionToolProfilePreparationTests.harness(self)
         install_memory(harness)
-        fixture.FunctionToolProfilePreparationTests.replace_profile(self, harness,
+        fixture.FunctionToolProfilePreparationTests.replace_profile(
+            self,
+            harness,
             memory_mode=SequentialAgentRunMemoryMode.BOUND,
             memory_plugin_id=memory.PROVIDER_ONE_PLUGIN_ID,
             memory_recall_provider_id=memory._provider_id(1, "recall"),
             memory_observe_provider_id=memory._provider_id(1, "observe"),
-            memory_scope_id="fixture.memory.scope.v1")
+            memory_scope_id="fixture.memory.scope.v1",
+        )
         original, checked = bindings._resolve_published_memory_embedding_binding, []
+
         class ModelId(str):
             pass
+
         def resolve(**values):
             if type(values["host"]) is not _MemoryProfileCallbackCurrentness:
                 return original(**values)
-            with (patch.object(currentness, "_route_preparation_read",
-                    side_effect=AssertionError("Malformed identifier opened storage")),
-                  patch.object(queries, "_query_selected_model_provider_options",
-                    side_effect=AssertionError("Malformed identifier reached provider query"))):
+            with (
+                patch.object(
+                    currentness,
+                    "_route_preparation_read",
+                    side_effect=AssertionError("Malformed identifier opened storage"),
+                ),
+                patch.object(
+                    queries,
+                    "_query_selected_model_provider_options",
+                    side_effect=AssertionError("Malformed identifier reached provider query"),
+                ),
+            ):
                 for invalid in ("x" * 256, "model\ud800", " model", "", 4):
-                    with self.subTest(invalid_type=type(invalid).__name__), self.assertRaises(
-                        queries.ModelProviderOptionsError,
+                    with (
+                        self.subTest(invalid_type=type(invalid).__name__),
+                        self.assertRaises(
+                            queries.ModelProviderOptionsError,
+                        ),
                     ):
                         original(**{**values, "model_id": invalid})
-            with patch.object(queries, "_query_selected_model_provider_options",
-                              wraps=queries._query_selected_model_provider_options) as query:
+            with patch.object(
+                queries,
+                "_query_selected_model_provider_options",
+                wraps=queries._query_selected_model_provider_options,
+            ) as query:
                 result = original(**{**values, "model_id": ModelId(values["model_id"])})
             self.assertIs(type(query.call_args.kwargs["requested_model_id"]), str)
             self.assertEqual(query.call_args.kwargs["requested_model_id"], values["model_id"])
             self.assertIs(type(result[0].model_id), str)
             checked.append(True)
             return result
-        with (patch.object(bindings, "_resolve_published_memory_embedding_binding", resolve),
-              function_tool_preparation.prepare_function_tool_cli_roles(
+
+        with (
+            patch.object(bindings, "_resolve_published_memory_embedding_binding", resolve),
+            function_tool_preparation.prepare_function_tool_cli_roles(
                 **fixture.FunctionToolProfilePreparationTests.arguments(self, harness),
-                predicate_count=1, computer_allowance=1, delegation_lifetime_seconds=600,
-              ) as roles):
+                predicate_count=1,
+                computer_allowance=1,
+                delegation_lifetime_seconds=600,
+            ) as roles,
+        ):
             self.assertIsNotNone(roles.memory)
         self.assertEqual(checked, [True, True])
         self.assertEqual(harness.requests(), [])
@@ -109,19 +133,34 @@ class ModelEmbeddingCrossSealIdentityTests(unittest.TestCase):
             with self.subTest(other_process=foreign):
                 harness = fixture.FunctionToolProfilePreparationTests.harness(self)
                 install_memory(harness)
-                fixture.FunctionToolProfilePreparationTests.replace_profile(self, harness,
+                fixture.FunctionToolProfilePreparationTests.replace_profile(
+                    self,
+                    harness,
                     memory_mode=SequentialAgentRunMemoryMode.BOUND,
                     memory_plugin_id=memory.PROVIDER_ONE_PLUGIN_ID,
                     memory_recall_provider_id=memory._provider_id(1, "recall"),
                     memory_observe_provider_id=memory._provider_id(1, "observe"),
-                    memory_scope_id="fixture.memory.scope.v1")
+                    memory_scope_id="fixture.memory.scope.v1",
+                )
                 original, callbacks = queries._query_selected_model_provider_options, []
                 provider = harness.mounted.loading_result._publication_metadata.storage_provider
-                def query(*, original=original, provider=provider, callbacks=callbacks,
-                          foreign=foreign, harness=harness, **values):
-                    if values["selected"].provider.provider_id != dependencies.MODEL_EMBED_PROVIDER_ID:
+
+                def query(
+                    *,
+                    original=original,
+                    provider=provider,
+                    callbacks=callbacks,
+                    foreign=foreign,
+                    harness=harness,
+                    **values,
+                ):
+                    if (
+                        values["selected"].provider.provider_id
+                        != dependencies.MODEL_EMBED_PROVIDER_ID
+                    ):
                         return original(**values)
                     resolver = values["resolver_callable"]
+
                     def resolve(*args):
                         # No native lease or transaction from the first
                         # observation survives this public edge.
@@ -129,7 +168,11 @@ class ModelEmbeddingCrossSealIdentityTests(unittest.TestCase):
                         result = resolver(*args)
                         callbacks.append(True)
                         if foreign:
-                            subprocess.run((sys.executable, "-c", """
+                            subprocess.run(
+                                (
+                                    sys.executable,
+                                    "-c",
+                                    """
 from pathlib import Path
 import sys
 from branespace.app.runtime.storage.selection import select_core_storage
@@ -138,21 +181,37 @@ with select_core_storage(Path(sys.argv[1])) as selected:
     disable_plugin(home=Path(sys.argv[1]), plugin_id=sys.argv[3],
         plugin_source_roots=(Path(sys.argv[2]),), command_origin='local.cli',
         storage_provider=selected.conversation_storage())
-""", str(harness.home), str(harness.root), dependencies.MODEL_EMBED_PROVIDER_PLUGIN_ID),
-                                check=True, capture_output=True, timeout=15)
+""",
+                                    str(harness.home),
+                                    str(harness.root),
+                                    dependencies.MODEL_EMBED_PROVIDER_PLUGIN_ID,
+                                ),
+                                check=True,
+                                capture_output=True,
+                                timeout=15,
+                            )
                         else:
-                            disable_plugin(home=harness.home,
+                            disable_plugin(
+                                home=harness.home,
                                 plugin_id=dependencies.MODEL_EMBED_PROVIDER_PLUGIN_ID,
-                                plugin_source_roots=(harness.root,), command_origin="local.cli",
-                                storage_provider=provider)
+                                plugin_source_roots=(harness.root,),
+                                command_origin="local.cli",
+                                storage_provider=provider,
+                            )
                         return result
+
                     return original(**{**values, "resolver_callable": resolve})
-                with (patch.object(queries, "_query_selected_model_provider_options", query),
-                      self.assertRaises(function_tool_preparation.FunctionToolRunRolesUnavailable),
-                      function_tool_preparation.prepare_function_tool_cli_roles(
+
+                with (
+                    patch.object(queries, "_query_selected_model_provider_options", query),
+                    self.assertRaises(function_tool_preparation.FunctionToolRunRolesUnavailable),
+                    function_tool_preparation.prepare_function_tool_cli_roles(
                         **fixture.FunctionToolProfilePreparationTests.arguments(self, harness),
-                        predicate_count=1, computer_allowance=1, delegation_lifetime_seconds=600,
-                      )):
+                        predicate_count=1,
+                        computer_allowance=1,
+                        delegation_lifetime_seconds=600,
+                    ),
+                ):
                     self.fail("Revoked metadata was sealed as a prepared Memory role")
                 self.assertEqual(callbacks, [True])
                 self.assertEqual(harness.requests(), [])
@@ -171,17 +230,28 @@ with select_core_storage(Path(sys.argv[1])) as selected:
         fixture.setUp()
         _, seal = fixture.resolve()
         publication = fixture.runtime._publication_metadata
-        owner = PreparationObservations(provider=publication.storage_provider,
-            history=publication.history, require_local=fixture.host_current)
-        with owner, patch.object(binding_evidence, "matches_validated_metadata",
-                wraps=binding_evidence.matches_validated_metadata) as checked:
+        owner = PreparationObservations(
+            provider=publication.storage_provider,
+            history=publication.history,
+            require_local=fixture.host_current,
+        )
+        with (
+            owner,
+            patch.object(
+                binding_evidence,
+                "matches_validated_metadata",
+                wraps=binding_evidence.matches_validated_metadata,
+            ) as checked,
+        ):
             with owner.host_runtime((seal._route._publication,)) as observation:
                 for index in range(3):
                     with owner.host_runtime((seal._route._publication,)) as nested:
                         self.assertIs(nested, observation)
                         bindings._revalidate_profile_scoped_model_embedding_operation_binding(
-                            plugin_source_roots=fixture.roots, runtime_snapshot=fixture.runtime,
-                            seal=seal, runtime_observation=nested,
+                            plugin_source_roots=fixture.roots,
+                            runtime_snapshot=fixture.runtime,
+                            seal=seal,
+                            runtime_observation=nested,
                         )
                     if index == 0:
                         first_count = checked.call_count

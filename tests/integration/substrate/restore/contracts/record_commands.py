@@ -68,11 +68,17 @@ class RecordWriterContract:
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.domain_records.corpus_revision(), before)
             self.assertEqual(session.domain_records.list_semantic_snapshot(limit=1), ())
-            self.assertFalse(any(event.source == "kernel.domain_records" for event in session.events.list_events()))
+            self.assertFalse(
+                any(
+                    event.source == "kernel.domain_records"
+                    for event in session.events.list_events()
+                )
+            )
 
         history_id = str(uuid4())
         wrong = replace(
-            storage.history, history_id=history_id,
+            storage.history,
+            history_id=history_id,
             identity=replace(storage.history.identity, history_id=history_id),
         )
         with patch.object(storage, "history", wrong):

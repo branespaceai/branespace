@@ -87,7 +87,9 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                 "invalidated",
             )
             with catalog._lock:
-                self.assertIs(catalog._require_live_preparation_locked(profile).binding, profile.binding)
+                self.assertIs(
+                    catalog._require_live_preparation_locked(profile).binding, profile.binding
+                )
             self.assertIsNone(profile._proxy)
             with self.assertRaises(MountedComputerResourcesUnavailable):
                 _freeze_resource(catalog, preparation=profile, operation_id=RESOURCE_REFERENCE_ONE)

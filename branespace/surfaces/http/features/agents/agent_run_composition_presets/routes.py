@@ -63,7 +63,9 @@ async def _reasoning_response(operation, *args):
     except AgentRunCompositionPresetEndpointNotFound:
         raise_http_error(404, "Profile unavailable.")
     except AgentRunCompositionPresetEndpointConflict:
-        raise_http_error(409, "The profile or its reasoning preference changed. Reload to review it.")
+        raise_http_error(
+            409, "The profile or its reasoning preference changed. Reload to review it."
+        )
     except AgentRunCompositionPresetEndpointUnavailable:
         raise_http_error(503, "Reasoning preference unavailable. Reload to check the saved value.")
     return no_store_model(ProfileReasoningPreference(effort=effort))
@@ -78,8 +80,12 @@ async def get_profile_reasoning_effort(
     authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
 ):
     require_authority(services, authorization)
-    return await _reasoning_response(require_endpoint(services).get_reasoning_effort,
-                                     family, require_preset_id(preset_id), revision)
+    return await _reasoning_response(
+        require_endpoint(services).get_reasoning_effort,
+        family,
+        require_preset_id(preset_id),
+        revision,
+    )
 
 
 @router.put("/{preset_id}/reasoning-effort/{family}", response_model=ProfileReasoningPreference)
@@ -94,8 +100,14 @@ async def put_profile_reasoning_effort(
     require_no_idempotency_key(request)
     profile_id = require_preset_id(preset_id)
     body = await parse_request(request, ProfileReasoningChange)
-    return await _reasoning_response(require_endpoint(services).set_reasoning_effort, family, profile_id,
-                                     body.expected_revision, body.expected_effort, body.effort)
+    return await _reasoning_response(
+        require_endpoint(services).set_reasoning_effort,
+        family,
+        profile_id,
+        body.expected_revision,
+        body.expected_effort,
+        body.effort,
+    )
 
 
 @router.get("", response_model=AgentRunCompositionPresetListResponse)
@@ -115,9 +127,12 @@ async def get_agent_run_composition_presets(
         )
     except AgentRunCompositionPresetEndpointUnavailable:
         raise_http_error(503, "Composition preset registry is temporarily unavailable.")
-    return no_store_model(AgentRunCompositionPresetListResponse.from_projection(
-        projection, include_input_support=wants_input_support(request),
-    ))
+    return no_store_model(
+        AgentRunCompositionPresetListResponse.from_projection(
+            projection,
+            include_input_support=wants_input_support(request),
+        )
+    )
 
 
 @router.put(

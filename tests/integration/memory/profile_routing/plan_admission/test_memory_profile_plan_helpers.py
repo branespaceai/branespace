@@ -74,28 +74,35 @@ class MemoryProfilePlanHelperTests(unittest.TestCase):
             self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
             publication = fixture.runtime._publication_metadata
             arguments = dict(
-                app_home=fixture.pin.app_home, source_roots=(fixture.pin.source_root,),
-                runtime=fixture.runtime, mounted_runtime=fixture.mounted_runtime,
+                app_home=fixture.pin.app_home,
+                source_roots=(fixture.pin.source_root,),
+                runtime=fixture.runtime,
+                mounted_runtime=fixture.mounted_runtime,
                 selected_runtime_plugin_ids=(profiles._AGENT_PLUGIN_ID,),
                 source_plugin_ids=(profiles._AGENT_PLUGIN_ID,),
             )
             source, prepared = _prepared_outer_source(**arguments, prepared=None)
             with PreparationObservations(
-                provider=publication.storage_provider, history=publication.history,
+                provider=publication.storage_provider,
+                history=publication.history,
                 require_local=lambda: None,
             ) as owner:
                 with owner.host_runtime((prepared.publication,)):
                     with mock.patch.object(
-                        fixed_reads, "observe_preparation_current",
+                        fixed_reads,
+                        "observe_preparation_current",
                         side_effect=AssertionError("pure host source reopened runtime read"),
                     ):
                         current, retained = _prepared_outer_source(
-                            **arguments, prepared=prepared, host_observations=owner,
+                            **arguments,
+                            prepared=prepared,
+                            host_observations=owner,
                         )
                     self.assertIs(current, source)
                     self.assertIs(retained, prepared)
                 disable_plugin(
-                    home=fixture.pin.app_home, plugin_id=profiles._AGENT_PLUGIN_ID,
+                    home=fixture.pin.app_home,
+                    plugin_id=profiles._AGENT_PLUGIN_ID,
                     plugin_source_roots=(fixture.pin.source_root,),
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 )

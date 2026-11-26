@@ -99,7 +99,9 @@ class SQLServerToolProposalRejectionStore:
                 return event
 
     def _read(self, run_id):
-        current = read_rejection_ledger(self, run_id, dialect="sqlserver", readers=_REJECTION_READERS)
+        current = read_rejection_ledger(
+            self, run_id, dialect="sqlserver", readers=_REJECTION_READERS
+        )
         if current is not NotImplemented:
             return current
         _, _, metadata = self._root(run_id)
@@ -124,7 +126,9 @@ class SQLServerToolProposalRejectionStore:
         )
         if len(rows) > MAX_PROPOSALS:
             raise ToolProposalRejectionPersistenceError("tool_rejection_limit_invalid")
-        return replay_rejections(self, run_id, metadata, (self._events.get_event(row["id"]) for row in rows))
+        return replay_rejections(
+            self, run_id, metadata, (self._events.get_event(row["id"]) for row in rows)
+        )
 
     def _root(self, run_id):
         run = self._runtime.get_run(run_id)
@@ -210,5 +214,7 @@ class SQLServerToolProposalRejectionStore:
 
 
 _REJECTION_READERS = graph_reader_implementations(
-    SQLServerToolProposalRejectionStore, SQLServerRuntimeStore, SQLServerEventStore,
+    SQLServerToolProposalRejectionStore,
+    SQLServerRuntimeStore,
+    SQLServerEventStore,
 )

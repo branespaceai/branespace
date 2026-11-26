@@ -40,10 +40,12 @@ def known_facts(provider, request, *, dialect):
 def current_facts(known, request, observation, observed_namespace, clock):
     retention, namespace, key, fact = known
     if (
-        observation.history != request.history or observation.revision != namespace.revision
+        observation.history != request.history
+        or observation.revision != namespace.revision
         or observed_namespace != namespace
         or type(clock) is not type(fact.value.clock)
-        or type(clock) is tuple and clock[0] != fact.value.clock[0]
+        or type(clock) is tuple
+        and clock[0] != fact.value.clock[0]
     ):
         discard(known)
         raise TransactionScopeError("Context retained facts changed storage coordinates.")
@@ -55,9 +57,8 @@ def current_facts(known, request, observation, observed_namespace, clock):
         discard(known)
         return None
     changes = fact.value.facts.authority.runtime_changes
-    if (
-        len(changes) != len(request.authority.runtime_cursors)
-        or any(value.cursor != observation.cursor for value in changes)
+    if len(changes) != len(request.authority.runtime_cursors) or any(
+        value.cursor != observation.cursor for value in changes
     ):
         discard(known)
         raise TransactionScopeError("Context clock contradicts its canonical event head.")

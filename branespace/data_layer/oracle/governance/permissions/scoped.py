@@ -78,7 +78,11 @@ class OracleScopedPermissionGrantStore:
                     return (stored["authority_scope_schema_id"], stored["authority_scope_digest"])
 
                 selected = ordered_text_keys(
-                    self._connection, query, parameters, key=order, limit=limit,
+                    self._connection,
+                    query,
+                    parameters,
+                    key=order,
+                    limit=limit,
                     clob_parameters=() if authority_scope_schema_id is None else ("schema_id",),
                 )
                 records = tuple(_record_from_row(stored) for stored in selected)
@@ -97,21 +101,30 @@ class OracleScopedPermissionGrantStore:
     def get_projection_set(self, *, grants):
         from branespace.data_layer.transactions.admission_rows import read_projected_grant_set
 
-        native = (type(self) is OracleScopedPermissionGrantStore
+        native = (
+            type(self) is OracleScopedPermissionGrantStore
             and getattr(self.get, "__self__", None) is self
             and getattr(self.get, "__func__", None) is _PROJECTED_GET
             and ScopedPermissionGrant is _PROJECTED_SELECTOR
             and _record_from_row is _PROJECTED_DECODER
             and type(self._rows) is PermissionRows
-            and self._rows.connection is self._connection and self._rows.transactions is self._transactions
-            and self._rows.keys == SCOPED_KEYS and self._rows.table == "scoped_permission_grants"
-            and all(getattr(reader := getattr(self._rows, name), "__self__", None) is self._rows
-                    and getattr(reader, "__func__", None) is original
-                    for name, original in _PROJECTED_ROW_READERS)
-            and all(PermissionRows.get.__globals__.get(name) is original
-                    for name, original in _PROJECTED_ROW_HELPERS))
-        return read_projected_grant_set(self, grants, dialect="oracle",
-                                       decode=_record_from_row, native_reader=native)
+            and self._rows.connection is self._connection
+            and self._rows.transactions is self._transactions
+            and self._rows.keys == SCOPED_KEYS
+            and self._rows.table == "scoped_permission_grants"
+            and all(
+                getattr(reader := getattr(self._rows, name), "__self__", None) is self._rows
+                and getattr(reader, "__func__", None) is original
+                for name, original in _PROJECTED_ROW_READERS
+            )
+            and all(
+                PermissionRows.get.__globals__.get(name) is original
+                for name, original in _PROJECTED_ROW_HELPERS
+            )
+        )
+        return read_projected_grant_set(
+            self, grants, dialect="oracle", decode=_record_from_row, native_reader=native
+        )
 
     def get_current_set_with_event_revisions(self, *, grants):
         from branespace.data_layer.transactions.admission_rows import read_current_grant_set
@@ -121,9 +134,11 @@ class OracleScopedPermissionGrantStore:
         try:
             native_reader = (
                 type(self) is OracleScopedPermissionGrantStore
-                and all(getattr(reader := getattr(self, method), "__self__", None) is self
-                        and getattr(reader, "__func__", None) is original
-                        for method, original in _CURRENT_SET_READERS)
+                and all(
+                    getattr(reader := getattr(self, method), "__self__", None) is self
+                    and getattr(reader, "__func__", None) is original
+                    for method, original in _CURRENT_SET_READERS
+                )
                 and type(self._rows) is PermissionRows
                 and getattr(validate := self._rows.validate, "__self__", None) is self._rows
                 and getattr(validate, "__func__", None) is _SET_ROWS_VALIDATE
@@ -134,7 +149,10 @@ class OracleScopedPermissionGrantStore:
             )
             with authority_snapshot(self._connection, self._transactions):
                 return read_current_grant_set(
-                    self, grants, dialect="oracle", native_reader=native_reader,
+                    self,
+                    grants,
+                    dialect="oracle",
+                    native_reader=native_reader,
                 )
         except ValueError, TypeError, KeyError, oracledb.Error:
             raise ScopedPermissionGrantReadError(
@@ -348,7 +366,8 @@ def current_grant_query_parts(grant, *, known_head=None):
     ctes.append(
         "operation_grant_event AS (SELECT sequence,event_type,source,payload_json FROM events "
         "WHERE event_type IN (:operation_granted,:operation_revoked) AND "
-        + _event_coordinate_match(GRANT_KEY, prefix="operation_grant_") + " AND "
+        + _event_coordinate_match(GRANT_KEY, prefix="operation_grant_")
+        + " AND "
         + " AND ".join(
             "DBMS_LOB.COMPARE(" + _field(name) + ",:operation_grant_" + name + ")=0"
             for name in GRANT_KEY
@@ -404,9 +423,15 @@ _PROJECTED_GET = OracleScopedPermissionGrantStore.get
 _PROJECTED_DECODER = _record_from_row
 _PROJECTED_SELECTOR = ScopedPermissionGrant
 _PROJECTED_ROW_READERS = (("get", PermissionRows.get), ("validate", PermissionRows.validate))
-_PROJECTED_ROW_HELPERS = tuple((name, PermissionRows.get.__globals__[name]) for name in ("row", "coordinate_key"))
+_PROJECTED_ROW_HELPERS = tuple(
+    (name, PermissionRows.get.__globals__[name]) for name in ("row", "coordinate_key")
+)
 
-_CURRENT_SET_READERS = tuple((method, getattr(OracleScopedPermissionGrantStore, method)) for method in (
-    "get_current_with_event_revision", "_read_current_grant",
-))
+_CURRENT_SET_READERS = tuple(
+    (method, getattr(OracleScopedPermissionGrantStore, method))
+    for method in (
+        "get_current_with_event_revision",
+        "_read_current_grant",
+    )
+)
 _SET_ROWS_VALIDATE = PermissionRows.validate

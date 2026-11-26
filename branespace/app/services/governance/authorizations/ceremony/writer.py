@@ -31,7 +31,8 @@ def require_discovery_parents(attempt, operation, approval, inputs):
     if attempt._review is None:
         raise OAuthDiscoveryUnavailable
     review = (
-        attempt._review if approval.payload["phase"] == "metadata_discovery"
+        attempt._review
+        if approval.payload["phase"] == "metadata_discovery"
         else attempt._ceremony_review
     )
     if review is None:
@@ -58,7 +59,8 @@ def discovery_effect_admission(attempt, parents, *, live=True):
     def ceremony_current(invocation, operation, approval, pending, lease, scope):
         parents(operation.record, approval, scope)
         if (
-            pending != attempt._pending or invocation != attempt._invocation
+            pending != attempt._pending
+            or invocation != attempt._invocation
             or lease.operation_id != attempt.operation_id
             or attempt._effect_monotonic_end is None
             or time.monotonic() >= attempt._effect_monotonic_end
@@ -69,8 +71,11 @@ def discovery_effect_admission(attempt, parents, *, live=True):
     if live:
         admission = (
             OAuthMetadataEffectAdmission(attempt._runtime, require_parents_current=effect_current)
-            if attempt._pending is None else OAuthCeremonyEffectAdmission(
-                attempt._runtime, kind=attempt._effect_kind, pending=attempt._pending,
+            if attempt._pending is None
+            else OAuthCeremonyEffectAdmission(
+                attempt._runtime,
+                kind=attempt._effect_kind,
+                pending=attempt._pending,
                 require_parents_current=ceremony_current,
             )
         )
@@ -106,7 +111,10 @@ def _run_discovery_attempt(self, work, *, live, readonly):
                 runtime_snapshot=self._runtime, seal=self._route
             )
         with discovery_storage(self, readonly=readonly, live=live) as (
-            storage, scope, source_facts, source_inputs
+            storage,
+            scope,
+            source_facts,
+            source_inputs,
         ):
 
             def require_participant(participant_scope):
@@ -188,7 +196,8 @@ def _run_discovery_attempt(self, work, *, live, readonly):
             )
             with (
                 store.observe_source_facts(source_facts)
-                if source_facts is not None else nullcontext(),
+                if source_facts is not None
+                else nullcontext(),
                 nullcontext() if readonly else store.coherent_reads(scope),
             ):
                 return work(store, effects, admission, scope, resolve)

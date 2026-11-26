@@ -107,12 +107,24 @@ class DiscoverySourceContract(SelectionFixture):
         with self.reopen().session(readonly=True) as session:
             reader = getattr(type(session.lifecycle), "observed_activation_facts", None)
             code = (reader or type(session.lifecycle).current_activation_facts).__code__
-        expected = tuple(sorted({candidate.plugin_id for candidate in
-            discover_activation_manifest_candidates(discover_source_plugins(self.roots))}))
+        expected = tuple(
+            sorted(
+                {
+                    candidate.plugin_id
+                    for candidate in discover_activation_manifest_candidates(
+                        discover_source_plugins(self.roots)
+                    )
+                }
+            )
+        )
         selectors = []
 
         def observe(frame, event, _):
-            if event == "call" and frame.f_code is code and frame.f_back.f_code.co_name == "_observe_oauth_sources":
+            if (
+                event == "call"
+                and frame.f_code is code
+                and frame.f_back.f_code.co_name == "_observe_oauth_sources"
+            ):
                 selectors.append(frame.f_locals["plugin_ids"])
 
         self.assertIsNone(sys.getprofile())
@@ -127,11 +139,15 @@ class DiscoverySourceContract(SelectionFixture):
     def test_optional_current_pair_reader_has_ordinary_provider_fallback(self):
         selection = self.select()
         with self.reopen().session(readonly=True) as session:
-            store_type = type(session.registration_selection_store(require_choice_current=self.deny_admission))
+            store_type = type(
+                session.registration_selection_store(require_choice_current=self.deny_admission)
+            )
         with patch.object(store_type, "get_current_with_registration", None):
             inputs = self.inputs()
         self.assertEqual(inputs.selection, selection)
-        self.assertEqual(inputs.registration.payload["registration_id"], selection.payload["registration_id"])
+        self.assertEqual(
+            inputs.registration.payload["registration_id"], selection.payload["registration_id"]
+        )
 
     def test_one_source_observation_accepts_iterable_roots_without_second_consumption(self):
         expected = self.select()

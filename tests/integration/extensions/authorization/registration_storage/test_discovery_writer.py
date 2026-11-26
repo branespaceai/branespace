@@ -172,19 +172,24 @@ class DiscoveryWriterContract(SelectionFixture):
 
             if allow_refresh:
                 approval = next(
-                    item for item in completed.approvals
+                    item
+                    for item in completed.approvals
                     if item.digest == completed.binding["ceremony_approval_digest"]
                 )
-                grant = session.scoped_permissions.get(**refresh_grant_key(
-                    maintenance_scope(binding=completed.binding, approval=approval)
-                ))
+                grant = session.scoped_permissions.get(
+                    **refresh_grant_key(
+                        maintenance_scope(binding=completed.binding, approval=approval)
+                    )
+                )
                 self.assertIsNotNone(grant)
             persisted = json.dumps(
                 [to_json_compatible(e.payload) for e in session.events.list_events()]
             )
         for secret in (
-            "synthetic-selected-access", "synthetic-selected-refresh",
-            "synthetic-code", "private-raw-marker",
+            "synthetic-selected-access",
+            "synthetic-selected-refresh",
+            "synthetic-code",
+            "private-raw-marker",
         ):
             self.assertNotIn(secret, persisted)
 
@@ -225,6 +230,7 @@ class DiscoveryWriterContract(SelectionFixture):
             @contextmanager
             def phase_session(inner, **kwargs):
                 with provider.phase_session(**kwargs) as owner:
+
                     @contextmanager
                     def phase(acquire, confirm, *, writer=False):
                         observed.append(not writer)
@@ -288,10 +294,15 @@ class DiscoveryWriterContract(SelectionFixture):
                 # classify a closed transport differently; none may return data.
                 with self.assertRaises(Exception) as ended, session.read_snapshot():
                     session.local_identity.read()
-                self.assertIn(type(ended.exception).__name__, {
-                    "TransactionScopeError", "OperationalError", "InterfaceError",
-                    "ProgrammingError",
-                })
+                self.assertIn(
+                    type(ended.exception).__name__,
+                    {
+                        "TransactionScopeError",
+                        "OperationalError",
+                        "InterfaceError",
+                        "ProgrammingError",
+                    },
+                )
                 checked.append(True)
                 self.select_current()
                 return original(owner, operation, approval, inputs)
@@ -299,10 +310,13 @@ class DiscoveryWriterContract(SelectionFixture):
             with (
                 patch.object(type(self.provider), "phase_session", capture),
                 patch.object(current, "require_discovery_parents", side_effect=change_source),
-                self.assertRaises((
-                    AuthorizationCeremonyUnavailable, discovery.OAuthDiscoveryUnavailable,
-                    ProfilePreparationChangesUnavailable,
-                )),
+                self.assertRaises(
+                    (
+                        AuthorizationCeremonyUnavailable,
+                        discovery.OAuthDiscoveryUnavailable,
+                        ProfilePreparationChangesUnavailable,
+                    )
+                ),
             ):
                 attempt._check_current()
             self.assertEqual(checked, [True])
@@ -317,7 +331,8 @@ class DiscoveryWriterContract(SelectionFixture):
         with self.presenter(), self.network(), self.attempt() as attempt:
             attempt.read("protected_resource")
             with patch.object(
-                type(attempt._source_confirmation), "observe_phase",
+                type(attempt._source_confirmation),
+                "observe_phase",
                 side_effect=AssertionError("Fixed currentness acquired a second observation"),
             ):
                 attempt._check_current()
@@ -435,7 +450,9 @@ class DiscoveryWriterContract(SelectionFixture):
 
         with (
             patch.object(discovery._DiscoveryAttempt, "_reader", cleanup_read),
-            patch.object(current, "read_callback_current", wraps=current.read_callback_current) as callback,
+            patch.object(
+                current, "read_callback_current", wraps=current.read_callback_current
+            ) as callback,
         ):
             self.complete_initial_sign_in(allow_refresh=True)
         self.assertEqual(callback.call_count, 2)
@@ -462,7 +479,8 @@ class DiscoveryWriterContract(SelectionFixture):
 
         self.select_current()
         with (
-            self.presenter(), self.network(),
+            self.presenter(),
+            self.network(),
             patch.object(discovery, "review_oauth_ceremony", return_value=True),
             self.attempt() as attempt,
         ):
@@ -482,7 +500,8 @@ class DiscoveryWriterContract(SelectionFixture):
 
         self.select_current()
         with (
-            self.presenter(), self.network(),
+            self.presenter(),
+            self.network(),
             patch.object(discovery, "review_oauth_ceremony", return_value=True),
             self.attempt() as attempt,
         ):
@@ -490,8 +509,11 @@ class DiscoveryWriterContract(SelectionFixture):
             attempt.read("authorization_server")
             attempt.approve_ceremony(allow_refresh=True)
             with (
-                patch.object(DeferredStorageSession, "read_oauth_source_current",
-                             side_effect=TransactionRollbackOutcomeUnknownError("lost reply")),
+                patch.object(
+                    DeferredStorageSession,
+                    "read_oauth_source_current",
+                    side_effect=TransactionRollbackOutcomeUnknownError("lost reply"),
+                ),
                 self.assertRaises(discovery.OAuthDiscoveryOutcomeUnknown),
             ):
                 attempt.start_browser()
@@ -543,7 +565,8 @@ class DiscoveryWriterContract(SelectionFixture):
             attempt.read("protected_resource")
             with (
                 patch.object(
-                    DeferredStorageSession, "read_oauth_source_current",
+                    DeferredStorageSession,
+                    "read_oauth_source_current",
                     side_effect=TransactionRollbackOutcomeUnknownError("synthetic lost reply"),
                 ),
                 self.assertRaises(discovery.OAuthDiscoveryOutcomeUnknown),
@@ -563,13 +586,15 @@ class DiscoveryWriterContract(SelectionFixture):
         self.select_current()
         observed = []
         with self.presenter(), self.network(), self.attempt() as attempt:
+
             def inspect_source(store, effects, admission, scope, resolve):
                 self.assertIsNone(scope)
                 projection = store._projection
                 self.assertIsNotNone(projection._source_phase)
                 observed.append(projection)
                 with patch.object(
-                    store, "_connection_store",
+                    store,
+                    "_connection_store",
                     side_effect=AssertionError("Acquired connection was read again"),
                 ):
                     for _ in range(3):
@@ -599,7 +624,8 @@ class DiscoveryWriterContract(SelectionFixture):
             return result
 
         with (
-            self.presenter(), self.network(),
+            self.presenter(),
+            self.network(),
             patch.object(OAuthPublicDnsResolver, "resolve", replace_selection),
             self.assertRaises(discovery.OAuthDiscoveryUnavailable),
             self.attempt() as attempt,
@@ -642,6 +668,7 @@ class DiscoveryWriterContract(SelectionFixture):
 
         self.select_current()
         with self.presenter(), self.network(), self.attempt() as attempt:
+
             def inspect_current(store, *_):
                 first = store.get_current_operation(attempt.operation_id)
                 self.assertIsNotNone(first)
@@ -653,7 +680,8 @@ class DiscoveryWriterContract(SelectionFixture):
                 before = inspect_current(store)
                 _, operation, _ = attempt._current(store)
                 store.cancel_before_exchange(
-                    scope=scope, expected_operation=operation,
+                    scope=scope,
+                    expected_operation=operation,
                     diagnostic_code="interrupted_before_exchange",
                 )
                 after = inspect_current(store)
@@ -721,6 +749,7 @@ class DiscoveryWriterContract(SelectionFixture):
             @contextmanager
             def phase_session(inner, **kwargs):
                 with provider.phase_session(**kwargs) as owner:
+
                     @contextmanager
                     def phase(acquire, confirm, *, writer=False):
                         with owner.observation_phase(acquire, confirm, writer=writer) as result:
@@ -728,6 +757,7 @@ class DiscoveryWriterContract(SelectionFixture):
                         if lose[0]:
                             lose[0] = False
                             raise TransactionCommitOutcomeUnknownError("synthetic_ack_lost")
+
                     class FaultedOwner:
                         observation_phase = staticmethod(phase)
 
@@ -822,10 +852,14 @@ class DiscoveryWriterContract(SelectionFixture):
                 resolve()
                 _, operation, _ = attempt._current(store)
                 store._events.append(
-                    event_type="fixture.unrelated.v1", source="fixture", actor_id=None, payload={},
+                    event_type="fixture.unrelated.v1",
+                    source="fixture",
+                    actor_id=None,
+                    payload={},
                 )
                 return store.cancel_before_exchange(
-                    scope=scope, expected_operation=operation,
+                    scope=scope,
+                    expected_operation=operation,
                     diagnostic_code="interrupted_before_exchange",
                 )
 
@@ -873,7 +907,9 @@ class DiscoveryWriterContract(SelectionFixture):
                 _, operation, approval = attempt._current(store)
                 with patch.object(store, "_parents", changed):
                     store.require_current_parents(
-                        scope=scope, expected_operation=operation, approval=approval,
+                        scope=scope,
+                        expected_operation=operation,
+                        approval=approval,
                     )
 
             with self.assertRaises(AuthorizationCeremonyUnavailable):
@@ -901,11 +937,15 @@ class DiscoveryWriterContract(SelectionFixture):
             def changed(store, effects, admission, scope, resolve):
                 _, operation, _ = attempt._current(store)
                 store.cancel_before_exchange(
-                    scope=scope, expected_operation=operation,
+                    scope=scope,
+                    expected_operation=operation,
                     diagnostic_code="interrupted_before_exchange",
                 )
                 store._events.append(
-                    event_type="fixture.unrelated.v1", source="fixture", actor_id=None, payload={},
+                    event_type="fixture.unrelated.v1",
+                    source="fixture",
+                    actor_id=None,
+                    payload={},
                 )
 
             with self.assertRaises((AuthorizationCeremonyUnavailable, TransactionScopeError)):

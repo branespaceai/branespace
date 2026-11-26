@@ -63,10 +63,14 @@ def _read_current_access(profiles, record, renewal_revision=None):
     with profiles.read() as session:
         if profiles.get(record.profile_id, session=session) != record:
             raise RoutingProfileConflict("routing_profile_revision_changed")
-        return _access_in_snapshot(profiles, record, binding, session, renewal_revision=renewal_revision)
+        return _access_in_snapshot(
+            profiles, record, binding, session, renewal_revision=renewal_revision
+        )
 
 
-def _access_in_snapshot(profiles, record, binding, session, *, renewal_revision=None, destinations=None):
+def _access_in_snapshot(
+    profiles, record, binding, session, *, renewal_revision=None, destinations=None
+):
     binding.require_runtime_current(profiles.home, profiles.roots, storage_session=session)
     binding.require_session_current(session)
     if renewal_revision is not None:
@@ -304,13 +308,19 @@ def routing_profile_readiness(profiles, record):
         with profiles.read() as session:
             if profiles.get(record.profile_id, session=session) != record:
                 raise RoutingProfileConflict("routing_profile_revision_changed")
-            destinations = tuple(review_routing_candidate(candidate, session=session)
-                                 for candidate in record.document.candidates)
+            destinations = tuple(
+                review_routing_candidate(candidate, session=session)
+                for candidate in record.document.candidates
+            )
             if any(target.resolved is None for target in destinations):
                 return "configuration_changed", ()
             if profiles.mounted is not None:
-                binding = profiles.binding(record.document.router_provider_id, storage_session=session)
-                _, access = _access_in_snapshot(profiles, record, binding, session, destinations=destinations)
+                binding = profiles.binding(
+                    record.document.router_provider_id, storage_session=session
+                )
+                _, access = _access_in_snapshot(
+                    profiles, record, binding, session, destinations=destinations
+                )
         if access is None:
             # Loading a detached runtime can open storage. Release the first
             # snapshot before loading it, then check all facts together again.
@@ -324,7 +334,8 @@ def routing_profile_readiness(profiles, record):
     if any(target.resolved is None for target in access.destinations):
         return "configuration_changed", ()
     changed = tuple(
-        target for target in access.destinations
+        target
+        for target in access.destinations
         if target.reason == "routing_destination_tools_changed"
     )
     if changed:
@@ -347,18 +358,25 @@ def routing_review_requirements(record, binding, session, *, destinations=None):
         request_profiles.extend([profile] * len(grants))
         configurations.append((record.profile_id, configuration))
     if destinations is None:
-        destinations = (review_routing_candidate(candidate, session=session)
-                        for candidate in record.document.candidates)
+        destinations = (
+            review_routing_candidate(candidate, session=session)
+            for candidate in record.document.candidates
+        )
     for destination in destinations:
         resolved = destination.resolved
-        if resolved is not None and resolved.family == SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY:
+        if (
+            resolved is not None
+            and resolved.family == SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY
+        ):
             issue = selected_typed_release_issue(
                 resolved.record.document.function_tool_bindings.bindings,
                 binding.runtime.activated_manifest_digests,
             )
             if issue:
                 destination = replace(
-                    destination, reason="routing_destination_tools_changed", repair_plugin_id=issue[1]
+                    destination,
+                    reason="routing_destination_tools_changed",
+                    repair_plugin_id=issue[1],
                 )
         reviewed.append(destination)
         if resolved is not None and resolved.record.document.compaction_provider_id is not None:

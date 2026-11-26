@@ -198,8 +198,11 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
             with self.subTest(memory=memory):
                 harness, service, request, _ = self.setup_review(memory=memory)
                 before = harness.events.list_events()
-                with patch.object(PreparedFunctionToolProfile, "require_current",
-                                  side_effect=AssertionError("Independent review binding read")):
+                with patch.object(
+                    PreparedFunctionToolProfile,
+                    "require_current",
+                    side_effect=AssertionError("Independent review binding read"),
+                ):
                     review = service.inspect(**request)
                 self.assertTrue(review.inspection.requirements)
                 self.assertEqual(harness.events.list_events(), before)
@@ -231,8 +234,10 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
                 yield current
             if captured and not changed:
                 disable_plugin(
-                    home=harness.home, plugin_id=captured[-1].payload["model_provider_plugin_id"],
-                    plugin_source_roots=(harness.root,), command_origin="local.cli",
+                    home=harness.home,
+                    plugin_id=captured[-1].payload["model_provider_plugin_id"],
+                    plugin_source_roots=(harness.root,),
+                    command_origin="local.cli",
                 )
                 changed.append(True)
 
@@ -244,8 +249,12 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
             service.inspect(**request)
         self.assertEqual(changed, [True])
         self.assertFalse(service._reviews)
-        self.assertFalse(any(event.event_type == "kernel.permission.scoped_granted"
-                             for event in harness.events.list_events()[len(before):]))
+        self.assertFalse(
+            any(
+                event.event_type == "kernel.permission.scoped_granted"
+                for event in harness.events.list_events()[len(before) :]
+            )
+        )
         self.assert_released(harness)
 
     def test_memory_callback_checks_share_one_fresh_observation_and_release_it(self):
@@ -268,8 +277,11 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
             self.assertEqual(reads.call_count, count)
 
         with (
-            patch.object(fixed_reads, "observe_preparation_current",
-                         wraps=fixed_reads.observe_preparation_current) as reads,
+            patch.object(
+                fixed_reads,
+                "observe_preparation_current",
+                wraps=fixed_reads.observe_preparation_current,
+            ) as reads,
             patch.object(bindings, "_validate_memory_profile_callback_host", side_effect=validate),
         ):
             self.assertTrue(service.inspect(**request).inspection.requirements)
@@ -310,8 +322,11 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
             self.assertEqual(reads.call_count, count)
 
         with (
-            patch.object(fixed_reads, "observe_preparation_current",
-                         wraps=fixed_reads.observe_preparation_current) as reads,
+            patch.object(
+                fixed_reads,
+                "observe_preparation_current",
+                wraps=fixed_reads.observe_preparation_current,
+            ) as reads,
             patch.object(lanes, "_validate_memory_profile_admitted_lanes", side_effect=validate),
         ):
             self.assertTrue(service.inspect(**request).inspection.requirements)
@@ -365,8 +380,10 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
             finally:
                 release.set()
             first_review, second_review = first.result(10), second.result(10)
-        self.assertNotEqual(first_review.inspection.grant_requirements_snapshot_id,
-                            second_review.inspection.grant_requirements_snapshot_id)
+        self.assertNotEqual(
+            first_review.inspection.grant_requirements_snapshot_id,
+            second_review.inspection.grant_requirements_snapshot_id,
+        )
         self.assertEqual(calls, ["inspect", "inspect"])
         self.assertEqual(service._pending, 0)
         self.assertEqual(harness.events.list_events(), before)
@@ -387,14 +404,20 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
             boundaries.append(None)
             if len(boundaries) == 2:
                 disable_plugin(
-                    home=harness.home, plugin_id=memory_fixture.memory.PROVIDER_ONE_PLUGIN_ID,
-                    plugin_source_roots=(harness.root,), command_origin="local.cli",
+                    home=harness.home,
+                    plugin_id=memory_fixture.memory.PROVIDER_ONE_PLUGIN_ID,
+                    plugin_source_roots=(harness.root,),
+                    command_origin="local.cli",
                 )
                 disabled.append(True)
             return original(**values)
 
         with (
-            patch.object(participants, "_read_prepared_memory_profile_active_generation_pin_database", observe),
+            patch.object(
+                participants,
+                "_read_prepared_memory_profile_active_generation_pin_database",
+                observe,
+            ),
             self.assertRaises(FunctionToolAuthorityUnavailable),
         ):
             service.inspect(**request)
@@ -416,8 +439,10 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
             boundaries.append(None)
             if len(boundaries) == 2:
                 disable_plugin(
-                    home=harness.home, plugin_id=memory_fixture.memory.PROVIDER_ONE_PLUGIN_ID,
-                    plugin_source_roots=(harness.root,), command_origin="local.cli",
+                    home=harness.home,
+                    plugin_id=memory_fixture.memory.PROVIDER_ONE_PLUGIN_ID,
+                    plugin_source_roots=(harness.root,),
+                    command_origin="local.cli",
                 )
             return original(**values)
 
@@ -492,30 +517,57 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
         harness = self.harness()
         registry, _, _, request = self.web_review(harness)
         endpoint = AppFunctionToolGrantReviews(
-            home=harness.home, plugin_source_roots=(harness.root,),
-            mounted_runtime=harness.mounted, remote_catalog=None,
-            presenter_registry=registry, shell_origin=request["shell_origin"],
+            home=harness.home,
+            plugin_source_roots=(harness.root,),
+            mounted_runtime=harness.mounted,
+            remote_catalog=None,
+            presenter_registry=registry,
+            shell_origin=request["shell_origin"],
         )
         self.addCleanup(endpoint.close)
         before = harness.events.list_events()
-        with TestClient(create_asgi_app(services=services(
-            endpoint, verifier=FakeAuthorityVerifier(authority_scope=request["authority_scope"]),
-        ))) as client, patch("socket.getaddrinfo", side_effect=AssertionError("Unexpected discovery")):
+        with (
+            TestClient(
+                create_asgi_app(
+                    services=services(
+                        endpoint,
+                        verifier=FakeAuthorityVerifier(authority_scope=request["authority_scope"]),
+                    )
+                )
+            ) as client,
+            patch("socket.getaddrinfo", side_effect=AssertionError("Unexpected discovery")),
+        ):
             for error, status, detail in (
                 (FunctionToolProfileToolsExpired, 409, "profile_catalog_expired"),
-                (FunctionToolProfileUnavailable, 503, "Function tool profile service is unavailable."),
+                (
+                    FunctionToolProfileUnavailable,
+                    503,
+                    "Function tool profile service is unavailable.",
+                ),
             ):
-                with self.subTest(error=error.__name__), patch(
-                    "branespace.app.services.agents.sessions.runtime."
-                    "function_tool_preparation.prepare_function_tool_profile", side_effect=error,
+                with (
+                    self.subTest(error=error.__name__),
+                    patch(
+                        "branespace.app.services.agents.sessions.runtime."
+                        "function_tool_preparation.prepare_function_tool_profile",
+                        side_effect=error,
+                    ),
                 ):
                     response = client.get(
                         f"{PATH}/{harness.preset.preset_id}/grant-requirements",
-                        headers=AUTHORIZATION | {"Origin": request["shell_origin"],
-                            "Branespace-Presenter-Session-Id": request["presenter_session_id"]},
-                        params={key: request[key] for key in (
-                            "expected_revision", "computer_allowance", "delegation_lifetime_seconds",
-                        )},
+                        headers=AUTHORIZATION
+                        | {
+                            "Origin": request["shell_origin"],
+                            "Branespace-Presenter-Session-Id": request["presenter_session_id"],
+                        },
+                        params={
+                            key: request[key]
+                            for key in (
+                                "expected_revision",
+                                "computer_allowance",
+                                "delegation_lifetime_seconds",
+                            )
+                        },
                     )
                     self.assertEqual(response.status_code, status, response.text)
                     self.assertEqual(response.json(), {"detail": detail})
@@ -722,7 +774,10 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
             raise FunctionToolAuthorityOutcomeUnknown("tool_profile_grant_outcome_unknown")
 
         with (
-            patch("branespace.app.services.agents.sequential_presets.function_tool_authority.grant_writer", lose_ack),
+            patch(
+                "branespace.app.services.agents.sequential_presets.function_tool_authority.grant_writer",
+                lose_ack,
+            ),
             self.assertRaises(FunctionToolAuthorityOutcomeUnknown),
         ):
             service.authorize_all(**command)

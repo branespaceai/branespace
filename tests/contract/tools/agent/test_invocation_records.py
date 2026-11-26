@@ -105,7 +105,9 @@ class ToolInvocationRecordContractTests(unittest.TestCase):
         sys.setprofile(observe)
         try:
             for _ in range(20):
-                self.assertEqual(reservation.approval.payload, reservation.payload["approved_record"])
+                self.assertEqual(
+                    reservation.approval.payload, reservation.payload["approved_record"]
+                )
                 _ = reservation.digest
                 _ = reservation.operation_seal_digest
         finally:
@@ -131,7 +133,9 @@ class ToolInvocationRecordContractTests(unittest.TestCase):
         reservation = ToolInvocationReservation(reservation_payload())
         _ = reservation.operation_seal_digest
         original = ToolOperationApproval.__post_init__
-        with patch.object(ToolOperationApproval, "__post_init__", autospec=True, side_effect=original) as reader:
+        with patch.object(
+            ToolOperationApproval, "__post_init__", autospec=True, side_effect=original
+        ) as reader:
             self.assertEqual(reservation.approval.payload, reservation.payload["approved_record"])
             self.assertEqual(reader.call_count, 1)
         changed = dict(reservation.payload)

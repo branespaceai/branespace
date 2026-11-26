@@ -512,7 +512,8 @@ class _RefreshAttempt:
         if owner is None:
             owner = self._resources.enter_context(
                 self._provider.oauth_refresh_session(
-                    readonly=readonly, expected_history=self._closed_history,
+                    readonly=readonly,
+                    expected_history=self._closed_history,
                 )
             )
             setattr(self, attribute, owner)

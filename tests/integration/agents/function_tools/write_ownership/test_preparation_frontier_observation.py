@@ -33,17 +33,23 @@ class SQLiteWriterFrontierTests(fixture.SelectedJournalFixture, unittest.TestCas
 
         self.arrange_runtime()
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-        with (self.assertRaises(TransactionScopeError),
-              self.run_storage.write("fixture_writer_clock_segments") as phase):
+        with (
+            self.assertRaises(TransactionScopeError),
+            self.run_storage.write("fixture_writer_clock_segments") as phase,
+        ):
             transactions, connection = phase.session.transactions, phase.session._connection
 
             def read(label, *, callback_boundary=False):
                 owner = transactions._storage_phase
-                checkpoint = (transactions.phase_checkpoint(phase.scope) if callback_boundary
-                              else owner.read_checkpoint(phase.scope))
+                checkpoint = (
+                    transactions.phase_checkpoint(phase.scope)
+                    if callback_boundary
+                    else owner.read_checkpoint(phase.scope)
+                )
                 with meter.enabled(), meter.measure(label):
-                    result = read_serialized_clock(phase.session, dialect="sqlite", scope=phase.scope,
-                                                   checkpoint=checkpoint)[1]
+                    result = read_serialized_clock(
+                        phase.session, dialect="sqlite", scope=phase.scope, checkpoint=checkpoint
+                    )[1]
                 if callback_boundary:
                     transactions.require_phase_unchanged(phase.scope, checkpoint)
                 else:
@@ -53,16 +59,18 @@ class SQLiteWriterFrontierTests(fixture.SelectedJournalFixture, unittest.TestCas
             first = read("first")
             self.assertEqual(first, transactions._storage_phase.observation.visit_clock[1])
             self.assertEqual(read("same_cut"), first)
-            phase.session.events.append(event_type="fixture.owned_clock", source="fixture",
-                                         actor_id=None, payload={})
+            phase.session.events.append(
+                event_type="fixture.owned_clock", source="fixture", actor_id=None, payload={}
+            )
             transactions.accept_phase_owned_writes(phase.scope)
             changed = read("owned_write")
             self.assertNotEqual(changed, first)
             self.assertEqual(read("same_owned_cut"), changed)
             self.assertEqual(read("callback_boundary", callback_boundary=True), changed)
             connection.execute("SAVEPOINT clock_callback")
-            phase.session.events.append(event_type="fixture.rolled_clock", source="fixture",
-                                         actor_id=None, payload={})
+            phase.session.events.append(
+                event_type="fixture.rolled_clock", source="fixture", actor_id=None, payload={}
+            )
             connection.execute("ROLLBACK TO clock_callback")
             connection.execute("RELEASE clock_callback")
             self.assertEqual(read("rolled_back_write", callback_boundary=True), changed)
@@ -75,7 +83,9 @@ class SQLiteWriterFrontierTests(fixture.SelectedJournalFixture, unittest.TestCas
     def test_initial_current_head_uses_entry_admission_without_another_statement(self):
         self.arrange_runtime()
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-        with patch.object(history, "_read_current_admission", wraps=history._read_current_admission) as reads:
+        with patch.object(
+            history, "_read_current_admission", wraps=history._read_current_admission
+        ) as reads:
             with self.run_storage.write("fixture_initial_frontier") as phase:
                 initial = reads.call_count
                 self.assertGreater(initial, 0)
@@ -83,12 +93,17 @@ class SQLiteWriterFrontierTests(fixture.SelectedJournalFixture, unittest.TestCas
                 with meter.enabled(), meter.measure("frontier"):
                     for _ in range(8):
                         observed = phase.session.preparation_changes.read(
-                            cursor=original.cursor, runtime_only=True, scope=phase.scope)
+                            cursor=original.cursor, runtime_only=True, scope=phase.scope
+                        )
                         self.assertEqual(observed.cursor, original.cursor)
                         self.assertFalse(observed.invalidate_all or observed.changed_keys)
                 self.assertEqual(reads.call_count, initial)
-            self.assertGreater(reads.call_count, initial)  # Original writer confirmation remains fresh.
-        self.assertEqual(meter.report()["windows"].get("frontier", {}).get("product", {}).get("execute", 0), 0)
+            self.assertGreater(
+                reads.call_count, initial
+            )  # Original writer confirmation remains fresh.
+        self.assertEqual(
+            meter.report()["windows"].get("frontier", {}).get("product", {}).get("execute", 0), 0
+        )
 
     def test_host_runtime_read_observes_the_same_database_cut_as_the_ordinary_read(self):
         from branespace.kernel.ports.substrate.transactions import CorePromptReadObservation
@@ -103,25 +118,32 @@ class SQLiteWriterFrontierTests(fixture.SelectedJournalFixture, unittest.TestCas
         self.assertEqual(observed.cursor, initial.cursor)
         self.assertFalse(observed.changed_keys or observed.invalidate_all)
         with self.provider.session() as session, session.transaction():
-            session.events.append(event_type="fixture.unrelated", source="fixture", actor_id=None, payload={})
+            session.events.append(
+                event_type="fixture.unrelated", source="fixture", actor_id=None, payload={}
+            )
         observed, after = self.provider.host_runtime_changes(self.history, initial.cursor)
         self.assertNotEqual(after, proof)
         with self.run_storage.read("fixture_later_runtime") as phase:
             self.assertEqual(after, phase.session.observe_prompt_reads())
-            self.assertEqual(observed, phase.session.preparation_changes.read(cursor=initial.cursor, runtime_only=True))
+            self.assertEqual(
+                observed,
+                phase.session.preparation_changes.read(cursor=initial.cursor, runtime_only=True),
+            )
 
     def test_acknowledged_write_uses_fresh_admission_and_sees_new_head(self):
         self.arrange_runtime()
         with self.run_storage.write("fixture_written_frontier") as phase:
             before = phase.session.transactions._storage_phase.observation.cursor
             event = phase.session.events.append(
-                event_type="fixture.frontier", source="fixture", actor_id=None, payload={})
+                event_type="fixture.frontier", source="fixture", actor_id=None, payload={}
+            )
             phase.session.transactions.accept_phase_owned_writes(phase.scope)
             self.assertIsNone(observed_preparation_cursor(phase.session.preparation_changes))
             meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
             with meter.enabled(), meter.measure("after_write"):
                 observed = phase.session.preparation_changes.read(
-                    cursor=before, runtime_only=True, scope=phase.scope)
+                    cursor=before, runtime_only=True, scope=phase.scope
+                )
             self.assertEqual(observed.cursor.event_id, event.id)
             self.assertGreater(meter.report()["windows"]["after_write"]["product"]["execute"], 0)
 
@@ -135,15 +157,18 @@ class SQLiteWriterFrontierTests(fixture.SelectedJournalFixture, unittest.TestCas
             identity = initialize_local_identity_in_session(session, scope=scope)
         self.arrange_runtime()
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-        with (self.assertRaises(TransactionScopeError),
-              self.run_storage.write("fixture_post_ack_identity") as current):
+        with (
+            self.assertRaises(TransactionScopeError),
+            self.run_storage.write("fixture_post_ack_identity") as current,
+        ):
             session, scope = current.session, current.scope
             transactions, connection = session.transactions, session._connection
             phase = transactions._storage_phase
             self.assertIsNotNone(transactions._phase_guard)
             self.assertTrue(transactions._phase_guard_active)
-            session.events.append(event_type="fixture.identity_memo", source="fixture",
-                                  actor_id=None, payload={})
+            session.events.append(
+                event_type="fixture.identity_memo", source="fixture", actor_id=None, payload={}
+            )
             transactions.accept_phase_owned_writes(scope)
             accepted = phase._accepted
             with meter.enabled(), meter.measure("first_after_ack"):
@@ -167,7 +192,9 @@ class SQLiteWriterFrontierTests(fixture.SelectedJournalFixture, unittest.TestCas
                 phase.finish()
         windows = meter.report()["windows"]
         self.assertGreater(windows["first_after_ack"]["product"]["execute"], 0)
-        self.assertEqual(windows.get("unchanged_after_ack", {}).get("product", {}).get("execute", 0), 0)
+        self.assertEqual(
+            windows.get("unchanged_after_ack", {}).get("product", {}).get("execute", 0), 0
+        )
         self.assertGreater(windows["after_raw_write"]["product"]["execute"], 0)
 
     def test_post_acknowledgment_raw_write_discards_identity_memo(self):
@@ -179,12 +206,18 @@ class SQLiteWriterFrontierTests(fixture.SelectedJournalFixture, unittest.TestCas
     def test_local_runtime_mutation_cannot_reuse_entry_admission(self):
         self.arrange_runtime()
         mutated, released = [], []
-        with (self.assertRaises(ProfilePreparationChangesUnavailable),
-              self.run_storage.write("fixture_mutated_frontier") as phase):
+        with (
+            self.assertRaises(ProfilePreparationChangesUnavailable),
+            self.run_storage.write("fixture_mutated_frontier") as phase,
+        ):
             cursor = phase.session.transactions._storage_phase.observation.cursor
             phase.session.preparation_changes.read(cursor=cursor, scope=phase.scope)
-            phase.session.events.append(event_type=PLUGIN_DISABLED_EVENT_TYPE,
-                source=PLUGIN_EVENT_SOURCE, actor_id=None, payload={"plugin_id": "fixture.changed"})
+            phase.session.events.append(
+                event_type=PLUGIN_DISABLED_EVENT_TYPE,
+                source=PLUGIN_EVENT_SOURCE,
+                actor_id=None,
+                payload={"plugin_id": "fixture.changed"},
+            )
             mutated.append(True)
             self.assertIsNone(observed_preparation_cursor(phase.session.preparation_changes))
             phase.session.preparation_changes.require_runtime_current(cursor, scope=phase.scope)
@@ -198,8 +231,12 @@ class SQLiteWriterFrontierTests(fixture.SelectedJournalFixture, unittest.TestCas
             "c.execute('UPDATE core_schema_current SET complete=0'); "
             "c.commit(); c.close()"
         )
-        result = subprocess.run([sys.executable, "-c", code, str(database_path(self.home))],
-                                capture_output=True, text=True, timeout=5)
+        result = subprocess.run(
+            [sys.executable, "-c", code, str(database_path(self.home))],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
         if blocked:
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("database is locked", result.stderr)
@@ -209,13 +246,16 @@ class SQLiteWriterFrontierTests(fixture.SelectedJournalFixture, unittest.TestCas
     def test_savepoint_rollback_cannot_restore_initial_writer_admission(self):
         self.arrange_runtime()
         checked = []
-        with (self.assertRaises(TransactionScopeError),
-              self.run_storage.write("fixture_rolled_back_frontier") as phase):
+        with (
+            self.assertRaises(TransactionScopeError),
+            self.run_storage.write("fixture_rolled_back_frontier") as phase,
+        ):
             cursor = phase.session.transactions._storage_phase.observation.cursor
             connection = phase.session._connection
             connection.execute("SAVEPOINT frontier_callback")
             phase.session.events.append(
-                event_type="fixture.rolled_back", source="fixture", actor_id=None, payload={})
+                event_type="fixture.rolled_back", source="fixture", actor_id=None, payload={}
+            )
             connection.execute("ROLLBACK TO frontier_callback")
             connection.execute("RELEASE frontier_callback")
             self.assertIsNone(observed_preparation_cursor(phase.session.preparation_changes))
@@ -233,10 +273,15 @@ class SQLiteWriterFrontierTests(fixture.SelectedJournalFixture, unittest.TestCas
             cursor = phase.session.transactions._storage_phase.observation.cursor
             phase.session.preparation_changes.read(cursor=cursor, scope=phase.scope)
             self.external_mutation(blocked=True)
-            self.assertEqual(phase.session.preparation_changes.read(
-                cursor=cursor, scope=phase.scope).cursor, cursor)
+            self.assertEqual(
+                phase.session.preparation_changes.read(cursor=cursor, scope=phase.scope).cursor,
+                cursor,
+            )
         self.external_mutation()
-        with self.assertRaises(ConversationStorageError), self.run_storage.write("fixture_next_frontier"):
+        with (
+            self.assertRaises(ConversationStorageError),
+            self.run_storage.write("fixture_next_frontier"),
+        ):
             self.fail("A changed storage admission reached the next writer callback.")
 
 
@@ -263,8 +308,9 @@ class SQLiteRunPromptOwnerTests(unittest.TestCase):
             source = consent.conversation_source
             # Web preparation supplies this same explicit owner before initial
             # consent. Keep the real CLI approval and coordinator in this slice.
-            source = replace(source, context_owner=replace(source.context_owner,
-                prompt_observations=observed))
+            source = replace(
+                source, context_owner=replace(source.context_owner, prompt_observations=observed)
+            )
             return replace(consent, conversation_source=source)
 
         self.enterContext(patch.object(case, "prepare_context", prepare_with_owner))
@@ -303,8 +349,10 @@ class SQLiteRunPromptOwnerTests(unittest.TestCase):
             admissions.append(admission)
             return present(**kwargs)
 
-        with (patch.object(PreparationObservations, "bind_session", bound),
-              patch.object(coordinator, "_operation_presenter", presenter)):
+        with (
+            patch.object(PreparationObservations, "bind_session", bound),
+            patch.object(coordinator, "_operation_presenter", presenter),
+        ):
             result = coordinator.execute_function_tool_cli_launch(custody)
         self.assertEqual(result.state, "succeeded", result.reason_code)
         self.assertEqual(len(case.source.requests()), 1)
@@ -313,7 +361,9 @@ class SQLiteRunPromptOwnerTests(unittest.TestCase):
         self.assertTrue(observed._closed)
         self.assertEqual(observed._prompt_answers, {})
         self.assertIsNone(admissions[0]._storage._prompt_observations)
-        self.assertTrue(all(getattr(session, "_prompt_observations", None) is None for session in sessions))
+        self.assertTrue(
+            all(getattr(session, "_prompt_observations", None) is None for session in sessions)
+        )
 
     def test_reused_run_owner_still_refuses_a_revoked_model_grant(self):
         case, owners = self.launch_case()

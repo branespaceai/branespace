@@ -91,14 +91,18 @@ class AcquisitionFence(NativeCallMeter):
         with self._lock:
             if key not in self._violation_keys:
                 self._violation_keys.add(key)
-                self.violations.append(dict(code=code, acquisition=acquisition, call=call, sites=sites))
+                self.violations.append(
+                    dict(code=code, acquisition=acquisition, call=call, sites=sites)
+                )
         if self.strict:
             raise AcquisitionFenceViolation(self.failure_message())
 
     def failure_message(self):
         counts = dict(Counter(row["code"] for row in self.violations))
         first = self.violations[0] if self.violations else {}
-        return f"SQLite acquisition fence: {counts}; first offending stack: {first.get('sites', [])}"
+        return (
+            f"SQLite acquisition fence: {counts}; first offending stack: {first.get('sites', [])}"
+        )
 
     @contextmanager
     def actor(self, name):
@@ -123,8 +127,15 @@ class AcquisitionFence(NativeCallMeter):
         actor = self._actor.get()
         selected = getattr(provider, "connection_owner", None)
         with self._lock:
-            row = dict(id=len(self.operations) + 1, name=name, budget_row=budget_row,
-                       actor=actor, acquisitions=[], cuts=[], outcome="open")
+            row = dict(
+                id=len(self.operations) + 1,
+                name=name,
+                budget_row=budget_row,
+                actor=actor,
+                acquisitions=[],
+                cuts=[],
+                outcome="open",
+            )
             self.operations.append(row)
             # Keep identity references only while running, never in the report.
             self._owners[row["id"]] = (owner, provider, selected)
@@ -140,14 +151,26 @@ class AcquisitionFence(NativeCallMeter):
         finally:
             self._operation.reset(token)
 
-    def _new_acquisition(self, *, path, readonly=None, confirmation=None, source="managed", sites=None):
+    def _new_acquisition(
+        self, *, path, readonly=None, confirmation=None, source="managed", sites=None
+    ):
         operation = self._operation.get()
         sites = self._stack() if sites is None else sites
         with self._lock:
-            row = dict(id=len(self.acquisitions) + 1, operation=None if operation is None else operation["id"],
-                       owner=self._site_owner(sites), actor=self._actor.get(), readonly=readonly,
-                       confirmation=confirmation, sites=sites, cuts=[], audit_seen=False, outcome="open",
-                       source=source, selected_database=path == self._selected)
+            row = dict(
+                id=len(self.acquisitions) + 1,
+                operation=None if operation is None else operation["id"],
+                owner=self._site_owner(sites),
+                actor=self._actor.get(),
+                readonly=readonly,
+                confirmation=confirmation,
+                sites=sites,
+                cuts=[],
+                audit_seen=False,
+                outcome="open",
+                source=source,
+                selected_database=path == self._selected,
+            )
             self.acquisitions.append(row)
             if operation is not None:
                 operation["acquisitions"].append(row["id"])
@@ -216,9 +239,16 @@ class AcquisitionFence(NativeCallMeter):
             acquired_owner = caller.f_locals.get("self")
             expected_owner = self._owners[operation["id"]][2]
             if acquired_owner is not expected_owner or expected_owner is None:
-                self._violate("foreign_acquisition_owner", acquisition=row["id"], sites=row["sites"])
-            prior = [value for value in self.operations if value["actor"] == "turn"
-                     and value["budget_row"] == operation["budget_row"] and value["acquisitions"]]
+                self._violate(
+                    "foreign_acquisition_owner", acquisition=row["id"], sites=row["sites"]
+                )
+            prior = [
+                value
+                for value in self.operations
+                if value["actor"] == "turn"
+                and value["budget_row"] == operation["budget_row"]
+                and value["acquisitions"]
+            ]
             if len(prior) > 1:
                 self._violate("repeated_budget_row", acquisition=row["id"], sites=row["sites"])
         if (readonly, confirmation) != (row["readonly"], row["confirmation"]):
@@ -234,12 +264,20 @@ class AcquisitionFence(NativeCallMeter):
         if not path.is_relative_to(self.root):
             raise ValueError("Native SQL has no inspected repository callsite")
         if path not in self._ast:
-            self._ast[path] = tuple(node for node in ast.walk(ast.parse(path.read_text()))
-                                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute))
-        candidates = [node for node in self._ast[path] if node.func.attr == method
-                      and node.lineno <= frame.f_lineno <= node.end_lineno]
-        node = min(candidates, key=lambda item: (item.end_lineno-item.lineno,
-                                                item.end_col_offset-item.col_offset))
+            self._ast[path] = tuple(
+                node
+                for node in ast.walk(ast.parse(path.read_text()))
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            )
+        candidates = [
+            node
+            for node in self._ast[path]
+            if node.func.attr == method and node.lineno <= frame.f_lineno <= node.end_lineno
+        ]
+        node = min(
+            candidates,
+            key=lambda item: (item.end_lineno - item.lineno, item.end_col_offset - item.col_offset),
+        )
 
         def scalar(value):
             if isinstance(value, ast.Constant):
@@ -247,8 +285,12 @@ class AcquisitionFence(NativeCallMeter):
             if isinstance(value, ast.Name):
                 return frame.f_locals.get(value.id, frame.f_globals.get(value.id))
             if isinstance(value, ast.JoinedStr):
-                return "".join(str(scalar(item.value)) if isinstance(item, ast.FormattedValue)
-                               else str(scalar(item)) for item in value.values)
+                return "".join(
+                    str(scalar(item.value))
+                    if isinstance(item, ast.FormattedValue)
+                    else str(scalar(item))
+                    for item in value.values
+                )
             if isinstance(value, ast.IfExp):
                 condition = scalar(value.test)
                 if type(condition) is not bool:
@@ -270,26 +312,32 @@ class AcquisitionFence(NativeCallMeter):
         direct = self._direct_handles.get(id(connection))
         if method == "close" and event == "c_return" and direct is not None:
             direct["outcome"] = "closed"
-        if event != "c_call" or method not in {
-            "execute", "executemany", "executescript"
-        }:
+        if event != "c_call" or method not in {"execute", "executemany", "executescript"}:
             return
         call = self.calls[-1]
         row = self._acquisition.get()
         if id(connection) in self._direct_handles:
             if direct is None:
-                direct = self._new_acquisition(path=self._paths.get(id(connection)), source="native",
-                                               sites=call["sites"])
+                direct = self._new_acquisition(
+                    path=self._paths.get(id(connection)), source="native", sites=call["sites"]
+                )
                 self._direct_handles[id(connection)] = direct
                 if direct["actor"] == "turn":
-                    self._violate("unmanaged_acquisition", acquisition=direct["id"], sites=call["sites"])
+                    self._violate(
+                        "unmanaged_acquisition", acquisition=direct["id"], sites=call["sites"]
+                    )
             row = direct
         call["acquisition"] = None if row is None else row["id"]
         call["actor"] = self._actor.get()
         if row is None:
             self._violate("native_without_acquisition", call=call["id"], sites=call["sites"])
         elif row["actor"] != call["actor"]:
-            self._violate("acquisition_actor_changed", acquisition=row["id"], call=call["id"], sites=call["sites"])
+            self._violate(
+                "acquisition_actor_changed",
+                acquisition=row["id"],
+                call=call["id"],
+                sites=call["sites"],
+            )
         try:
             sql = self._sql(frame, method)
             if type(sql) is not str:
@@ -304,21 +352,36 @@ class AcquisitionFence(NativeCallMeter):
         if method == "executemany" and not connection.in_transaction:
             self._violate("autocommit_batch", call=call["id"], sites=call["sites"])
         if connection.in_transaction or kind not in {
-            "BEGIN", "SAVEPOINT", "SELECT", "INSERT", "UPDATE", "DELETE", "REPLACE"
+            "BEGIN",
+            "SAVEPOINT",
+            "SELECT",
+            "INSERT",
+            "UPDATE",
+            "DELETE",
+            "REPLACE",
         }:
             return
         with self._lock:
-            cut = dict(id=len(self.cuts)+1, acquisition=None if row is None else row["id"],
-                       call=call["id"],
-                       kind="transaction" if kind in {"BEGIN", "SAVEPOINT"} else "autocommit_statement",
-                       actor=self._actor.get(), sites=call["sites"])
+            cut = dict(
+                id=len(self.cuts) + 1,
+                acquisition=None if row is None else row["id"],
+                call=call["id"],
+                kind="transaction" if kind in {"BEGIN", "SAVEPOINT"} else "autocommit_statement",
+                actor=self._actor.get(),
+                sites=call["sites"],
+            )
             self.cuts.append(cut)
             if row is not None:
                 row["cuts"].append(cut["id"])
                 if row["operation"] is not None:
-                    self.operations[row["operation"]-1]["cuts"].append(cut["id"])
+                    self.operations[row["operation"] - 1]["cuts"].append(cut["id"])
                 if row["actor"] == "turn" and len(row["cuts"]) > 1:
-                    self._violate("extra_snapshot", acquisition=row["id"], call=call["id"], sites=call["sites"])
+                    self._violate(
+                        "extra_snapshot",
+                        acquisition=row["id"],
+                        call=call["id"],
+                        sites=call["sites"],
+                    )
 
     def _profile(self, frame, event, operation):
         if self._enabled:
@@ -341,17 +404,28 @@ class AcquisitionFence(NativeCallMeter):
             sys.addaudithook(_audit)
             _HOOK_INSTALLED = True
         from branespace.data_layer.sqlite.transactions import resources
-        pooled, ordinary = resources.SQLiteConnectionOwner._connection, resources.ordinary_connection
+
+        pooled, ordinary = (
+            resources.SQLiteConnectionOwner._connection,
+            resources.ordinary_connection,
+        )
         # These exact native opener frames identify transport creation, not
         # permission. Every borrower still needs its separate operation permit.
-        self._transport_codes = (resources.SQLiteConnectionOwner._open.__wrapped__.__code__,
-                                 ordinary.__wrapped__.__code__)
+        self._transport_codes = (
+            resources.SQLiteConnectionOwner._open.__wrapped__.__code__,
+            ordinary.__wrapped__.__code__,
+        )
 
         @contextmanager
         def connection(owner, **values):
-            with self._borrow(path=owner._path,
-                              readonly=values.get("readonly", False),
-                              confirmation=values.get("confirmation", False)), pooled(owner, **values) as result:
+            with (
+                self._borrow(
+                    path=owner._path,
+                    readonly=values.get("readonly", False),
+                    confirmation=values.get("confirmation", False),
+                ),
+                pooled(owner, **values) as result,
+            ):
                 yield result
 
         @contextmanager
@@ -360,15 +434,24 @@ class AcquisitionFence(NativeCallMeter):
                 with ordinary(path, owner=owner, **values) as result:
                     yield result
             else:
-                with self._borrow(path=path, readonly=values.get("readonly", False),
-                                  confirmation=values.get("confirmation", False)), ordinary(path, **values) as result:
+                with (
+                    self._borrow(
+                        path=path,
+                        readonly=values.get("readonly", False),
+                        confirmation=values.get("confirmation", False),
+                    ),
+                    ordinary(path, **values) as result,
+                ):
                     yield result
 
         _ACTIVE = self
         try:
-            with super().enabled(), patch.dict(os.environ, {_FLAG: "1"}), patch.object(
-                resources.SQLiteConnectionOwner, "_connection", connection
-            ), patch.object(resources, "ordinary_connection", standalone):
+            with (
+                super().enabled(),
+                patch.dict(os.environ, {_FLAG: "1"}),
+                patch.object(resources.SQLiteConnectionOwner, "_connection", connection),
+                patch.object(resources, "ordinary_connection", standalone),
+            ):
                 yield self
         finally:
             _ACTIVE = None
@@ -390,17 +473,24 @@ class AcquisitionFence(NativeCallMeter):
     def acquisition_report(self):
         acquisitions = [r for r in self.acquisitions if r["actor"] == "turn"]
         return dict(
-            acquisitions=self.acquisitions, operations=self.operations, cuts=self.cuts,
+            acquisitions=self.acquisitions,
+            operations=self.operations,
+            cuts=self.cuts,
             violations=self.violations,
-            counts=dict(acquisitions=len(acquisitions),
-                        database_units=sum(max(1, len(r["cuts"])) for r in acquisitions),
-                        cuts=sum(c["actor"] == "turn" for c in self.cuts),
-                        unattributed=sum(r["owner"] is None for r in acquisitions),
-                        unbudgeted=sum(r["source"] != "managed" or r["operation"] is None or
-                            self.operations[r["operation"]-1]["budget_row"] not in self._budget_rows
-                            for r in acquisitions),
-                        executes=sum(c["method"] == "execute" for c in self.calls),
-                        batches=sum(c["method"] == "executemany" for c in self.calls)),
+            counts=dict(
+                acquisitions=len(acquisitions),
+                database_units=sum(max(1, len(r["cuts"])) for r in acquisitions),
+                cuts=sum(c["actor"] == "turn" for c in self.cuts),
+                unattributed=sum(r["owner"] is None for r in acquisitions),
+                unbudgeted=sum(
+                    r["source"] != "managed"
+                    or r["operation"] is None
+                    or self.operations[r["operation"] - 1]["budget_row"] not in self._budget_rows
+                    for r in acquisitions
+                ),
+                executes=sum(c["method"] == "execute" for c in self.calls),
+                batches=sum(c["method"] == "executemany" for c in self.calls),
+            ),
             by_owner=dict(Counter(r["owner"] for r in acquisitions)),
             observer_errors=dict(self._errors),
         )

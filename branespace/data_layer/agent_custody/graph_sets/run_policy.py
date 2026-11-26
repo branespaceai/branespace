@@ -34,8 +34,10 @@ _FIELDS = {
 
 
 def _query(run_id, dialect):
-    bind = (lambda key: ":" + key) if dialect in ("sqlite", "oracle") else (
-        lambda key: "%(" + key + ")s"
+    bind = (
+        (lambda key: ":" + key)
+        if dialect in ("sqlite", "oracle")
+        else (lambda key: "%(" + key + ")s")
     )
     ctes = ["captured_run AS (SELECT * FROM runs WHERE id=" + bind("run_id") + ")"]
     for role, field in (("run", "id"), ("job", "job_id")):
@@ -77,13 +79,18 @@ def _query(run_id, dialect):
         for field in _FIELDS[role]
     ]
     sql = (
-        "WITH " + ",".join(ctes) + " SELECT k.event_role," + ",".join(fields)
+        "WITH "
+        + ",".join(ctes)
+        + " SELECT k.event_role,"
+        + ",".join(fields)
         + " FROM captured_run r LEFT JOIN jobs j ON j.id=r.job_id "
         "LEFT JOIN captured_events k ON 1=1 LEFT JOIN events e ON e.sequence=k.sequence "
         "ORDER BY k.event_role,e.sequence"
     )
     return sql, {
-        "run_id": run_id, "run_type": RUN_CREATED_EVENT_TYPE, "job_type": JOB_CREATED_EVENT_TYPE,
+        "run_id": run_id,
+        "run_type": RUN_CREATED_EVENT_TYPE,
+        "job_type": JOB_CREATED_EVENT_TYPE,
     }
 
 
@@ -118,10 +125,15 @@ def read_captured_policy(connection, *, run_id, require_capture, dialect):
     decode_run, decode_job, decode_event = _decoders(dialect)
     run, job = decode_run(_value(rows[0], "run")), decode_job(_value(rows[0], "job"))
     return captured_policy_from_roots(
-        job, run,
-        tuple((row["event_role"], _value(row, "event")) for row in rows
-              if row["event_role"] is not None),
-        require_capture=require_capture, decode_event=decode_event,
+        job,
+        run,
+        tuple(
+            (row["event_role"], _value(row, "event"))
+            for row in rows
+            if row["event_role"] is not None
+        ),
+        require_capture=require_capture,
+        decode_event=decode_event,
     )
 
 
@@ -148,9 +160,15 @@ def captured_policy_from_roots(job, run, roots, *, require_capture, decode_event
     if (
         _encoded(run_event.payload)
         != _encoded({"run_id": run.id, "job_id": job.id, "state": "queued"})
-        or _encoded(job_event.payload) != _encoded({
-            "job_id": job.id, "job_type": job.job_type, "state": "queued", "payload": job.payload,
-        })
+        or _encoded(job_event.payload)
+        != _encoded(
+            {
+                "job_id": job.id,
+                "job_type": job.job_type,
+                "state": "queued",
+                "payload": job.payload,
+            }
+        )
         or job_event.sequence >= run_event.sequence
     ):
         raise AgentRunPolicyCaptureError("agent_run_policy_parent_inconsistent")

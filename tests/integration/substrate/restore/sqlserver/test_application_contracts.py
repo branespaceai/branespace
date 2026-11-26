@@ -445,7 +445,9 @@ class SQLServerManagedQueueInspectionTests(ManagedQueueInspectionContract, SQLSe
     prepare_storage = SQLServerManagedContextualHttpTests.prepare_storage
 
 
-class SQLServerManagedMetadataInspectionTests(ManagedMetadataInspectionContract, SQLServerRestoreFixture):
+class SQLServerManagedMetadataInspectionTests(
+    ManagedMetadataInspectionContract, SQLServerRestoreFixture
+):
     prepare_storage = SQLServerManagedContextualHttpTests.prepare_storage
 
 

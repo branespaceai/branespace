@@ -187,7 +187,8 @@ class AppAgentSessionEndpoint:
         try:
             catalog = self._service.session_catalog(limit=limit, include_archived=include_archived)
             return AgentSessionCatalogProjection(
-                tuple(_summary_projection(value) for value in catalog.sessions), catalog.corpus_revision,
+                tuple(_summary_projection(value) for value in catalog.sessions),
+                catalog.corpus_revision,
             )
         except AgentSessionConflict as exc:
             raise AgentSessionEndpointRejected(str(exc)) from None
@@ -481,8 +482,12 @@ class AppAgentSessionEndpoint:
             )
         submit = self._service.submit_turn
         parent = {}
-        if (_routing_parent_key is not None and type(self._service) is AgentSessionService
-                and getattr(submit, "__func__", None) is _SERVICE_SUBMIT and submit.__self__ is self._service):
+        if (
+            _routing_parent_key is not None
+            and type(self._service) is AgentSessionService
+            and getattr(submit, "__func__", None) is _SERVICE_SUBMIT
+            and submit.__self__ is self._service
+        ):
             parent["_routing_parent_key"] = _routing_parent_key
         try:
             result = self._lifecycle_admission.run_agent(
@@ -733,6 +738,7 @@ def _create_projection(value: AgentSessionCreateResult) -> AgentSessionCreatePro
 
 class _LinkedSubmissionProjection(AgentSessionTurnSubmissionProjection):
     """Carry the accepted claim through host presentation, outside the HTTP fields."""
+
     __slots__ = ("_claim", "_route")
 
     def __init__(self, *, turn, source):
@@ -748,8 +754,12 @@ def acknowledged_route(result, expected):
 
 
 def acknowledge_submission(service, item, result):
-    if (type(result) is _LinkedSubmissionProjection
-            and result._claim == (item.session_id, item.input_id, item.revision, result.turn.turn_id)):
+    if type(result) is _LinkedSubmissionProjection and result._claim == (
+        item.session_id,
+        item.input_id,
+        item.revision,
+        result.turn.turn_id,
+    ):
         return True
     return service.acknowledge(item, result.turn.turn_id)
 

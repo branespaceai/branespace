@@ -46,20 +46,36 @@ class TurnSubmissionReceipt:
         return self.registry, self.expected, self.scope, self.key, self.provider, self.now
 
     def acknowledge(self, turn, receipt):
-        expected = replace(self.expected, state=CommandIdempotencyRecordState.COMPLETED, updated_at=self.now,
-                           selected_provider_id=self.provider, invocation_id=turn.turn_id,
-                           trace_event_id=turn.accepted_event_id, trace_event_sequence=turn.accepted_event_sequence)
-        if receipt != expected or receipt.scope != self.scope or receipt.idempotency_key != self.key:
+        expected = replace(
+            self.expected,
+            state=CommandIdempotencyRecordState.COMPLETED,
+            updated_at=self.now,
+            selected_provider_id=self.provider,
+            invocation_id=turn.turn_id,
+            trace_event_id=turn.accepted_event_id,
+            trace_event_sequence=turn.accepted_event_sequence,
+        )
+        if (
+            receipt != expected
+            or receipt.scope != self.scope
+            or receipt.idempotency_key != self.key
+        ):
             raise TransactionScopeError("Queued acceptance returned a different command receipt.")
         self.confirmed = receipt
 
     def complete(self, turn):
         if self.confirmed is not None:
             return self.confirmed
-        return self.registry.complete(scope=self.scope, idempotency_key=self.key,
-            expected_reservation=self.expected, selected_provider_id=self.provider,
-            invocation_id=turn.turn_id, trace_event_id=turn.accepted_event_id,
-            trace_event_sequence=turn.accepted_event_sequence, now=self.now)
+        return self.registry.complete(
+            scope=self.scope,
+            idempotency_key=self.key,
+            expected_reservation=self.expected,
+            selected_provider_id=self.provider,
+            invocation_id=turn.turn_id,
+            trace_event_id=turn.accepted_event_id,
+            trace_event_sequence=turn.accepted_event_sequence,
+            now=self.now,
+        )
 
 
 def record_queued_turn(
@@ -92,8 +108,11 @@ def record_queued_turn(
         preceding = ((turn_id, CORE_CONVERSATION_TURN_BRANE_TYPE),)
     else:
         turn_id = registry.create_brane_in_current_transaction(
-            scope=transaction_scope, brane_type=CORE_CONVERSATION_TURN_BRANE_TYPE, actor_id=actor_id,
+            scope=transaction_scope,
+            brane_type=CORE_CONVERSATION_TURN_BRANE_TYPE,
+            actor_id=actor_id,
         ).id
+
     def acceptance(message_id, object_id):
         fields = dict(
             event_type=AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
@@ -120,7 +139,9 @@ def record_queued_turn(
                     "model_provider_id": selection.model_provider_id,
                     "model_provider_plugin_id": selection.model_provider_plugin_id,
                     "model_id": selection.model_id,
-                    "attachments": [_attachment_event_payload(item) for item in normalized_attachments],
+                    "attachments": [
+                        _attachment_event_payload(item) for item in normalized_attachments
+                    ],
                     "attachment_egress_confirmed": attachment_egress_confirmed,
                     "command_origin": origin,
                 },
@@ -155,16 +176,31 @@ def record_queued_turn(
 
     publish = getattr(type(turns), "publish_turn_message", None)
     if preceding and not normalized_attachments and publish is not None:
-        graph = prepare_turn_message(session_id, stored_input,
-            lambda key: _submission_links(session_id, turn_id, key, ()), preceding_branes=preceding)
+        graph = prepare_turn_message(
+            session_id,
+            stored_input,
+            lambda key: _submission_links(session_id, turn_id, key, ()),
+            preceding_branes=preceding,
+        )
         fields, values = acceptance(graph.message_id, stored_input.object_id.value)
-        arguments = dict(scope=transaction_scope, registry=registry, content_store=content_store,
-                         events=events, message=graph, fields=fields, values=values)
+        arguments = dict(
+            scope=transaction_scope,
+            registry=registry,
+            content_store=content_store,
+            events=events,
+            message=graph,
+            fields=fields,
+            values=values,
+        )
         if queued_claim is not None:
             reserved = getattr(type(turns), "publish_reserved_queued_turn", None)
             if submission_receipt is not None and reserved is not None:
-                result = reserved(turns, **arguments, queued_claim=queued_claim,
-                                  queued_reservation=submission_receipt.coordinates())
+                result = reserved(
+                    turns,
+                    **arguments,
+                    queued_claim=queued_claim,
+                    queued_reservation=submission_receipt.coordinates(),
+                )
                 if result is not NotImplemented:
                     turn, linked, receipt = result
                     submission_receipt.acknowledge(turn, receipt)
@@ -176,9 +212,15 @@ def record_queued_turn(
         if result is not NotImplemented:
             return _linked_result(result, queued_claim)
     message, attachment_relation_ids = record_submission_message(
-        registry=registry, scope=transaction_scope, conversation_id=session_id,
-        turn_id=turn_id, content=stored_input, content_store=content_store,
-        actor_id=actor_id, attachments=normalized_attachments, preceding_branes=preceding,
+        registry=registry,
+        scope=transaction_scope,
+        conversation_id=session_id,
+        turn_id=turn_id,
+        content=stored_input,
+        content_store=content_store,
+        actor_id=actor_id,
+        attachments=normalized_attachments,
+        preceding_branes=preceding,
     )
     fields, values = acceptance(message.message_id, message.content_object_id)
     append = getattr(type(turns), "append_queued_acceptance", None)
@@ -187,10 +229,16 @@ def record_queued_turn(
         if result is not NotImplemented:
             return _linked_result(result, queued_claim)
     event = events.append_in_current_transaction(scope=transaction_scope, **fields)
-    record = turns.insert_queued(AgentSessionTurnRecord(
-        **values, accepted_event_id=event.id, accepted_event_sequence=event.sequence,
-        latest_event_id=event.id, latest_event_sequence=event.sequence,
-    ), attachment_relation_ids=attachment_relation_ids)
+    record = turns.insert_queued(
+        AgentSessionTurnRecord(
+            **values,
+            accepted_event_id=event.id,
+            accepted_event_sequence=event.sequence,
+            latest_event_id=event.id,
+            latest_event_sequence=event.sequence,
+        ),
+        attachment_relation_ids=attachment_relation_ids,
+    )
 
     return _linked_result(record, queued_claim)
 
@@ -204,7 +252,16 @@ def _linked_result(record, queued_claim):
 
 
 def record_submission_message(
-    *, registry, scope, conversation_id, turn_id, content, content_store, actor_id, attachments, preceding_branes=(),
+    *,
+    registry,
+    scope,
+    conversation_id,
+    turn_id,
+    content,
+    content_store,
+    actor_id,
+    attachments,
+    preceding_branes=(),
 ):
     message, relations = record_message_graph_with_links(
         registry=registry,
@@ -223,16 +280,28 @@ def record_submission_message(
 def _submission_links(conversation_id, turn_id, message_id, attachments):
     brane = RelationTargetType.BRANE
     return (
-        RelationDraft(CORE_CONVERSATION_HAS_TURN_RELATION_TYPE, (
-            _participant("conversation", brane, conversation_id, 1),
-            _participant("turn", brane, turn_id, 2),
-        )),
-        RelationDraft(CORE_CONVERSATION_TURN_SUBMITTED_MESSAGE_RELATION_TYPE, (
-            _participant("turn", brane, turn_id, 1),
-            _participant("message", brane, message_id, 2),
-        )),
-        *(RelationDraft(CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE, (
-            _participant("turn", brane, turn_id, 1),
-            _participant("artifact_version", brane, item.artifact_version_id, 2),
-        )) for item in attachments),
+        RelationDraft(
+            CORE_CONVERSATION_HAS_TURN_RELATION_TYPE,
+            (
+                _participant("conversation", brane, conversation_id, 1),
+                _participant("turn", brane, turn_id, 2),
+            ),
+        ),
+        RelationDraft(
+            CORE_CONVERSATION_TURN_SUBMITTED_MESSAGE_RELATION_TYPE,
+            (
+                _participant("turn", brane, turn_id, 1),
+                _participant("message", brane, message_id, 2),
+            ),
+        ),
+        *(
+            RelationDraft(
+                CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,
+                (
+                    _participant("turn", brane, turn_id, 1),
+                    _participant("artifact_version", brane, item.artifact_version_id, 2),
+                ),
+            )
+            for item in attachments
+        ),
     )

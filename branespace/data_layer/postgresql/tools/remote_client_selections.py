@@ -65,13 +65,19 @@ class PostgreSQLRemoteClientSelectionStore:
         require_correlation_id(selection_id)
         with self._read_snapshot():
             return read_graph_observation(
-                self, selection_id, lambda: self._get_snapshot(selection_id),
-                participant="remote_client_selections", implementations=_GRAPH_READERS,
+                self,
+                selection_id,
+                lambda: self._get_snapshot(selection_id),
+                participant="remote_client_selections",
+                implementations=_GRAPH_READERS,
             )
 
     def _get_snapshot(self, selection_id):
         selected = read_selection_snapshot(
-            self, selection_id, dialect="postgresql", implementations=_GRAPH_READERS,
+            self,
+            selection_id,
+            dialect="postgresql",
+            implementations=_GRAPH_READERS,
         )
         if selected is not NotImplemented:
             return selected
@@ -236,7 +242,9 @@ class PostgreSQLRemoteClientSelectionStore:
             relation = self._relations.get_relation(record.relation_id)
         else:
             related, relation, _ = _graph
-            relations = tuple(item for item in related if item.relation_type == REMOTE_CLIENT_SELECTION_RELATION)
+            relations = tuple(
+                item for item in related if item.relation_type == REMOTE_CLIENT_SELECTION_RELATION
+            )
         if (
             len(relations) != 1
             or relation is None
@@ -306,7 +314,9 @@ class PostgreSQLRemoteClientSelectionStore:
                         discard_after_unconfirmed_rollback,
                     )
 
-                    discard_after_unconfirmed_rollback(self._connection, transactions=self._transactions)
+                    discard_after_unconfirmed_rollback(
+                        self._connection, transactions=self._transactions
+                    )
                     raise TransactionRollbackOutcomeUnknownError(
                         "remote_client_selection_rollback_unknown"
                     ) from None
@@ -314,5 +324,8 @@ class PostgreSQLRemoteClientSelectionStore:
 
 
 _GRAPH_READERS = graph_reader_implementations(
-    PostgreSQLRemoteClientSelectionStore, PostgreSQLEventStore, PostgreSQLBraneStore, PostgreSQLRelationStore,
+    PostgreSQLRemoteClientSelectionStore,
+    PostgreSQLEventStore,
+    PostgreSQLBraneStore,
+    PostgreSQLRelationStore,
 )

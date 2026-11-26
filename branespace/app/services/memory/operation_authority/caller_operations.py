@@ -252,9 +252,11 @@ def _joint_outer_prebinding(
     ):
         raise _unavailable()
     outer_prebinding = recall_claim._outer_prebinding_for_joint_finalization(
-        plan=recall_plan, runtime_observation=runtime_observation)
+        plan=recall_plan, runtime_observation=runtime_observation
+    )
     if outer_prebinding is not observe_claim._outer_prebinding_for_joint_finalization(
-        plan=observe_plan, runtime_observation=runtime_observation,
+        plan=observe_plan,
+        runtime_observation=runtime_observation,
     ):
         raise _unavailable()
     return outer_prebinding

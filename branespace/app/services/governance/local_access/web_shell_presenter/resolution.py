@@ -15,21 +15,33 @@ def original_snapshot_resolution(registry):
 
     from .registry import _SNAPSHOT_DISPATCH, InMemoryWebShellPresenterRegistry, _default_utc_now
 
-    if (not _original_dispatch(registry, InMemoryWebShellPresenterRegistry, _SNAPSHOT_DISPATCH)
-            or registry._utc_now is not _default_utc_now):
+    if (
+        not _original_dispatch(registry, InMemoryWebShellPresenterRegistry, _SNAPSHOT_DISPATCH)
+        or registry._utc_now is not _default_utc_now
+    ):
         return False
     if registry._binding_authority_validator is None:
         return True
     reader = registry._binding_snapshot_validator
     gate = getattr(reader, "__self__", None)
-    return (type(gate) is BrowserBindingAuthorityGate and gate._history is not None
-            and getattr(reader, "__func__", None) is _CANONICAL_SNAPSHOT_ALLOWS
-            and type(gate).allows_in_storage is _CANONICAL_SNAPSHOT_ALLOWS)
+    return (
+        type(gate) is BrowserBindingAuthorityGate
+        and gate._history is not None
+        and getattr(reader, "__func__", None) is _CANONICAL_SNAPSHOT_ALLOWS
+        and type(gate).allows_in_storage is _CANONICAL_SNAPSHOT_ALLOWS
+    )
 
 
 def resolve_binding(
-    registry, *, presenter_session_id, shell_origin, actor_id, authority_scope,
-    host_generation_id, minimum_expiry, minimum_remaining_seconds=None,
+    registry,
+    *,
+    presenter_session_id,
+    shell_origin,
+    actor_id,
+    authority_scope,
+    host_generation_id,
+    minimum_expiry,
+    minimum_remaining_seconds=None,
     follow_successors=False,
     preliminary=False,
     storage_session=None,
@@ -58,19 +70,27 @@ def resolve_binding(
         if record is None:
             return None
         binding = record.binding
-        if (binding.shell_origin, binding.actor_id, binding.authority_scope,
-                binding.host_generation_id) != (
-            shell_origin, actor_id, authority_scope, host_generation_id,
+        if (
+            binding.shell_origin,
+            binding.actor_id,
+            binding.authority_scope,
+            binding.host_generation_id,
+        ) != (
+            shell_origin,
+            actor_id,
+            authority_scope,
+            host_generation_id,
         ):
             return None
     if not registry._presenter_authority_is_active(
-        binding, preliminary=preliminary, storage_session=storage_session,
+        binding,
+        preliminary=preliminary,
+        storage_session=storage_session,
     ):
         return None
     with registry._lock:
         now = registry._utc_snapshot()
-        if (registry._live_record(candidate, now=now) is not record
-                or record.binding is not binding):
+        if registry._live_record(candidate, now=now) is not record or record.binding is not binding:
             return None
         if minimum_remaining_seconds is not None:
             threshold = now + timedelta(seconds=minimum_remaining_seconds)

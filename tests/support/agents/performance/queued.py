@@ -15,7 +15,10 @@ class QueuedWorkers:
     def __init__(self, *, provider, home, sessions, tools, routing, worker):
         self.polling = AgentWorkPolling(provider)
         self.pending = AppPendingInputEndpoint(
-            home=home, session=sessions, function_tools=tools, routing=routing,
+            home=home,
+            session=sessions,
+            function_tools=tools,
+            routing=routing,
             work_poll=self.polling.subscribe("pending"),
         )
         self.worker = worker
@@ -45,6 +48,7 @@ class QueuedWorkers:
 
 class _DispatchReceipts:
     """Test-only wait on the real dispatch future, even if its owner drains it."""
+
     def __init__(self, executor):
         self._executor, self._condition, self._futures = executor, Condition(), {}
 
@@ -57,8 +61,9 @@ class _DispatchReceipts:
 
     def wait(self, input_id, deadline):
         with self._condition:
-            if not self._condition.wait_for(lambda: input_id in self._futures,
-                                             timeout=max(0.01, deadline - monotonic())):
+            if not self._condition.wait_for(
+                lambda: input_id in self._futures, timeout=max(0.01, deadline - monotonic())
+            ):
                 raise RuntimeError("Synthetic queue did not dispatch its input.")
             future = self._futures.pop(input_id)
         return future.result(timeout=max(0.01, deadline - monotonic()))
@@ -75,21 +80,31 @@ def submit(fixture, metadata, *, scenario, headers):
     if scenario.startswith("routed_"):
         route = metadata["scenarios"][scenario]
         family = "routing"
-        body.update(router_profile_id=route["profile_id"], expected_revision=route["revision"],
-                    computer_allowance=1, delegation_lifetime_seconds=600)
+        body.update(
+            router_profile_id=route["profile_id"],
+            expected_revision=route["revision"],
+            computer_allowance=1,
+            delegation_lifetime_seconds=600,
+        )
     elif scenario == "fixed_tools":
         family = "function_tools"
-        body.update(preset_id=metadata["scenarios"]["tool_preset_id"],
-                    expected_revision=metadata["scenarios"]["tool_revision"],
-                    computer_allowance=1, delegation_lifetime_seconds=600)
+        body.update(
+            preset_id=metadata["scenarios"]["tool_preset_id"],
+            expected_revision=metadata["scenarios"]["tool_revision"],
+            computer_allowance=1,
+            delegation_lifetime_seconds=600,
+        )
     elif scenario == "fixed_basic":
         family = "ordinary"
         body.update(preset_id=metadata["preset_id"], preset_revision=metadata["preset_revision"])
     else:
         raise ValueError("Unknown queued fixture scenario.")
     input_id = str(uuid4())
-    response = fixture.client.post(path + "/inputs", headers=headers,
-        json=dict(input_id=input_id, mode="queue", family=family, submission=body))
+    response = fixture.client.post(
+        path + "/inputs",
+        headers=headers,
+        json=dict(input_id=input_id, mode="queue", family=family, submission=body),
+    )
     if response.status_code != 202:
         raise RuntimeError(f"Synthetic queue HTTP status {response.status_code}: {response.text}")
     pending, deadline = fixture.lifecycle.pending, monotonic() + 90
@@ -101,10 +116,14 @@ def submit(fixture, metadata, *, scenario, headers):
             thread.join(max(0.01, deadline - monotonic()))
             if thread.is_alive():
                 raise RuntimeError("Synthetic queued router did not settle.")
-        response = fixture.client.get(path + "/routing-turns/submission",
-            headers={**headers, "Idempotency-Key": "pending-input-" + input_id})
+        response = fixture.client.get(
+            path + "/routing-turns/submission",
+            headers={**headers, "Idempotency-Key": "pending-input-" + input_id},
+        )
         if response.status_code != 200 or response.json()["state"] != "submitted":
-            raise RuntimeError("Synthetic queued router did not accept its destination: " + response.text)
+            raise RuntimeError(
+                "Synthetic queued router did not accept its destination: " + response.text
+            )
         return response.json()["submission"]["turn"]["turn_id"]
     # Read the exact input receipt, never infer a new turn from a history page.
     with pending.service.content_transaction(readonly=True) as (_, store):

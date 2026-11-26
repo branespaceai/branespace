@@ -101,11 +101,13 @@ class OraclePluginLifecycleStore:
         self._transactions.require_writable(self._connection)
         plugin_id = validate_lifecycle_identifier("plugin_id", plugin_id)
         self._required(plugin_id)
-        _changed(execute(
-            self._connection,
-            "DELETE FROM plugin_lifecycle WHERE plugin_key=:plugin_key",
-            {"plugin_key": _plugin_key(plugin_id)},
-        ))
+        _changed(
+            execute(
+                self._connection,
+                "DELETE FROM plugin_lifecycle WHERE plugin_key=:plugin_key",
+                {"plugin_key": _plugin_key(plugin_id)},
+            )
+        )
 
     def update_state(self, *, plugin_id, state):
         self._transactions.require_writable(self._connection)
@@ -124,8 +126,13 @@ class OraclePluginLifecycleStore:
         return self._required(plugin_id)
 
     def observed_activation_facts(self, *, storage_session, plugin_ids):
-        return read_activation_configuration(self, storage_session, plugin_ids=plugin_ids,
-            dependencies=_ACTIVATION_READERS, dialect="oracle")
+        return read_activation_configuration(
+            self,
+            storage_session,
+            plugin_ids=plugin_ids,
+            dependencies=_ACTIVATION_READERS,
+            dialect="oracle",
+        )
 
     def current_activation_facts(self, *, plugin_ids=None):
         query, parameters = activation_facts_query(plugin_ids=plugin_ids)

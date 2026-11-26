@@ -73,8 +73,12 @@ class RoutingHttpTests(unittest.TestCase):
         self.assertEqual(pending.json()["state"], "classifying")
         self.assertIsNone(pending.json()["submission"])
         foreign = self.path.replace(self.f.session, self.f.surface["presenter_session_id"])
-        with patch("branespace.app.services.models.context.progress.routing_context_progress") as progress:
-            self.assertEqual(self.client.get(foreign + "/submission", headers=self.headers).status_code, 404)
+        with patch(
+            "branespace.app.services.models.context.progress.routing_context_progress"
+        ) as progress:
+            self.assertEqual(
+                self.client.get(foreign + "/submission", headers=self.headers).status_code, 404
+            )
             progress.assert_not_called()
         final = self.f.wait()
         polled = self.client.get(self.path + "/submission", headers=self.headers)
@@ -114,14 +118,19 @@ class RoutingHttpTests(unittest.TestCase):
                     self.f.owner._owners[attempt] = cancellation, thread, 0
             return observed
 
-        with (patch.object(self.f.owner, "_serve_admitted", side_effect=wait_to_start),
-              patch.object(self.f.owner, "_read_progress", side_effect=start_after_snapshot)):
+        with (
+            patch.object(self.f.owner, "_serve_admitted", side_effect=wait_to_start),
+            patch.object(self.f.owner, "_read_progress", side_effect=start_after_snapshot),
+        ):
             accepted = self.client.post(self.path, headers=self.headers, json=self.body)
             self.assertEqual(accepted.status_code, 202, accepted.text)
             polled = self.client.get(self.path + "/submission", headers=self.headers)
             self.assertEqual(polled.status_code, 200, polled.text)
             expired = polled.json()
-        self.assertEqual((expired["state"], expired["reason_code"]), ("outcome_unknown", "routing_deadline_exceeded"))
+        self.assertEqual(
+            (expired["state"], expired["reason_code"]),
+            ("outcome_unknown", "routing_deadline_exceeded"),
+        )
         self.assertEqual(self.f.wait()["state"], "outcome_unknown")
         self.assertEqual(self.f.service.get_session(session_id=self.f.session).turns, ())
 
@@ -159,7 +168,8 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         remote = fixture.f.f.f
         bindings = tuple(
-            item for item in fixture.f.roles.profile.record.document.function_tool_bindings.bindings
+            item
+            for item in fixture.f.roles.profile.record.document.function_tool_bindings.bindings
             if item.payload["source_class"] == "remote_mcp"
         )
         original = SQLiteCatalogOperationStore.saved_observation_with_readiness_and_authorization
@@ -167,8 +177,12 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
 
         def observe(store, revision, *, readiness_revision=None, selected_definitions=None):
             reads.append((revision, readiness_revision, selected_definitions))
-            return original(store, revision, readiness_revision=readiness_revision,
-                            selected_definitions=selected_definitions)
+            return original(
+                store,
+                revision,
+                readiness_revision=readiness_revision,
+                selected_definitions=selected_definitions,
+            )
 
         before = last_event_sequence(fixture.h.home)
         clock = SimpleNamespace(
@@ -176,17 +190,30 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
             monotonic_ns=time.monotonic_ns,
         )
         with (
-            patch.object(SQLiteCatalogOperationStore,
-                         "saved_observation_with_readiness_and_authorization", observe),
+            patch.object(
+                SQLiteCatalogOperationStore,
+                "saved_observation_with_readiness_and_authorization",
+                observe,
+            ),
             patch.object(saved_observations, "time", clock),
             patch("socket.getaddrinfo", side_effect=AssertionError("Metadata read made DNS")),
         ):
             observed = saved_observations.selected_binding_observations(remote.catalog, bindings)
         self.assertEqual(len(observed), 1)
-        definitions = tuple(sorted({(item.payload["remote_tool_id"],
-                                     item.payload["observed_remote_definition_digest"])
-                                    for item in bindings}))
-        self.assertEqual(reads, [(bindings[0].payload["observed_catalog_revision"], None, definitions)])
+        definitions = tuple(
+            sorted(
+                {
+                    (
+                        item.payload["remote_tool_id"],
+                        item.payload["observed_remote_definition_digest"],
+                    )
+                    for item in bindings
+                }
+            )
+        )
+        self.assertEqual(
+            reads, [(bindings[0].payload["observed_catalog_revision"], None, definitions)]
+        )
         self.assertLessEqual(observed[0].cutoff_ns, time.monotonic_ns())
         self.assertEqual(last_event_sequence(fixture.h.home), before)
 
@@ -205,8 +232,9 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
     def test_slow_acceptance_observes_the_same_owner_after_acknowledgement_timeout(self):
         self.exercise_routed_worker(expired=False, delayed_ack=True)
 
-    def exercise_routed_worker(self, *, expired, delayed_ack=False, image_follow_up=False,
-                               explicit_provider=False):
+    def exercise_routed_worker(
+        self, *, expired, delayed_ack=False, image_follow_up=False, explicit_provider=False
+    ):
         from branespace.app.services.agents.sessions.runtime import function_tool_web
         from tests.integration.agents.function_tools.storage import test_launch
 
@@ -272,12 +300,17 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
             if image_follow_up:
                 command.update(
                     text_blocks=("Put the data points in a table.",),
-                    attachments=[dict(
-                        position=1, artifact_id="00000000-0000-4000-8000-000000000001",
-                        artifact_version_id="00000000-0000-4000-8000-000000000002",
-                        content_object_id="a" * 64, display_name="forecast.png",
-                        media_type="image/png", size_bytes=123,
-                    )],
+                    attachments=[
+                        dict(
+                            position=1,
+                            artifact_id="00000000-0000-4000-8000-000000000001",
+                            artifact_version_id="00000000-0000-4000-8000-000000000002",
+                            content_object_id="a" * 64,
+                            display_name="forecast.png",
+                            media_type="image/png",
+                            size_bytes=123,
+                        )
+                    ],
                     attachment_egress_confirmed=True,
                 )
             command.update(changes)
@@ -387,7 +420,9 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
         if image_follow_up:
             self.assertEqual(route["reason_code"], "routing_images_omitted")
             self.assertEqual(tuple(route["submission"].turn.attachments), ())
-            self.assertEqual(route["submission"].turn.submitted_text_blocks, ("Put the data points in a table.",))
+            self.assertEqual(
+                route["submission"].turn.submitted_text_blocks, ("Put the data points in a table.",)
+            )
 
 
 class RoutingCatalogPreflightTests(unittest.TestCase):
@@ -401,15 +436,26 @@ class RoutingCatalogPreflightTests(unittest.TestCase):
 
         self.readiness = readiness
         self.catalog = object.__new__(RemoteCatalogDiscovery)
-        self.catalog._mounted = SimpleNamespace(loading_result=SimpleNamespace(activated_manifest_digests=()))
+        self.catalog._mounted = SimpleNamespace(
+            loading_result=SimpleNamespace(activated_manifest_digests=())
+        )
         self.fresh, self.calls, self.checked = set(), [], []
-        self.latest = dict(status="observed", dispatch_status="completed", diagnostic_code=None,
-                           operation_deadline_epoch_ms=time.time_ns() // 1_000_000 + 60_000)
+        self.latest = dict(
+            status="observed",
+            dispatch_status="completed",
+            diagnostic_code=None,
+            operation_deadline_epoch_ms=time.time_ns() // 1_000_000 + 60_000,
+        )
         self.deadline_ns = time.monotonic_ns() + 30_000_000_000
         self.bindings = tuple(
-            SimpleNamespace(payload={"source_class": "remote_mcp", "source": source,
-                "observed_catalog_revision": index + 1,
-                "remote_client_options_snapshot_id": source})
+            SimpleNamespace(
+                payload={
+                    "source_class": "remote_mcp",
+                    "source": source,
+                    "observed_catalog_revision": index + 1,
+                    "remote_client_options_snapshot_id": source,
+                }
+            )
             for index, source in enumerate(("first", "second"))
         )
         self.profile = SimpleNamespace(
@@ -534,10 +580,15 @@ class RoutingCatalogPreflightTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def test_expired_pending_catalog_is_reported_without_waiting_or_rediscovery(self):
-        self.latest.update(status="dispatch_started", dispatch_status="started",
-                           operation_deadline_epoch_ms=time.time_ns() // 1_000_000 - 1)
-        with (patch.object(self.readiness.time, "sleep") as sleep,
-              self.assertRaises(self.readiness.RoutingCatalogPreflightFailed) as caught):
+        self.latest.update(
+            status="dispatch_started",
+            dispatch_status="started",
+            operation_deadline_epoch_ms=time.time_ns() // 1_000_000 - 1,
+        )
+        with (
+            patch.object(self.readiness.time, "sleep") as sleep,
+            self.assertRaises(self.readiness.RoutingCatalogPreflightFailed) as caught,
+        ):
             self.run_preflight()
         self.assertEqual(caught.exception.reason_code, "routing_catalog_outcome_unknown")
         sleep.assert_not_called()

@@ -351,8 +351,13 @@ def accept_managed_turn_in_transaction(
         actor_id=actor,
     )
     message, attachment_relation_ids = record_submission_message(
-        registry=registry, scope=scope, conversation_id=conversation_id, turn_id=turn_brane.id,
-        content=stored, content_store=session.structured_content, actor_id=actor,
+        registry=registry,
+        scope=scope,
+        conversation_id=conversation_id,
+        turn_id=turn_brane.id,
+        content=stored,
+        content_store=session.structured_content,
+        actor_id=actor,
         attachments=attachments,
     )
     origin = ManagedAgentRunOrigin(
@@ -511,7 +516,9 @@ def require_managed_turn_facts(session, turn, *, authority, node_id):
 def read_managed_turn_receipt(session, turn, *, authority, node_id):
     ids = (turn.accepted_event_id, turn.latest_event_id)
     read = getattr(session.events, "get_events", None)
-    event, latest = read(ids) if callable(read) else tuple(session.events.get_event(key) for key in ids)
+    event, latest = (
+        read(ids) if callable(read) else tuple(session.events.get_event(key) for key in ids)
+    )
     if (
         event is None
         or event.id != turn.accepted_event_id

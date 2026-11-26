@@ -50,19 +50,33 @@ class WorkAvailabilityContract:
         fixture._cancel_for_history(turn)
         self.assertFalse(self.combined(provider).queued_turns)
         with provider.session() as session, session.transaction():
-            session.events.append(event_type="kernel.conversation.turn.cancelled",
-                actor_id="local.node.operator", source="kernel.conversation.runtime",
-                payload={"schema_version": 1, "conversation_id": turn.conversation_id,
-                         "turn_id": turn.turn_id, "previous_revision": 7})
+            session.events.append(
+                event_type="kernel.conversation.turn.cancelled",
+                actor_id="local.node.operator",
+                source="kernel.conversation.runtime",
+                payload={
+                    "schema_version": 1,
+                    "conversation_id": turn.conversation_id,
+                    "turn_id": turn.turn_id,
+                    "previous_revision": 7,
+                },
+            )
         self.assertTrue(self.combined(provider).queued_turns)
 
     def test_rollback_does_not_publish_work_or_wake_revision(self):
         provider = self.selected_work_provider()
         initial = self.combined(provider)
-        with (self.assertRaisesRegex(RuntimeError, "rollback fixture"),
-              provider.session() as session, session.transaction()):
-            session.events.append(event_type=INPUT_EVENT, actor_id=None,
-                source="test.worker_availability", payload={"malformed": True})
+        with (
+            self.assertRaisesRegex(RuntimeError, "rollback fixture"),
+            provider.session() as session,
+            session.transaction(),
+        ):
+            session.events.append(
+                event_type=INPUT_EVENT,
+                actor_id=None,
+                source="test.worker_availability",
+                payload={"malformed": True},
+            )
             raise RuntimeError("rollback fixture")
         current = self.combined(provider)
         self.assertEqual(current.pending_revision, initial.pending_revision)
@@ -84,12 +98,20 @@ class WorkAvailabilityContract:
         ):
             with self.subTest(kind=kind):
                 with provider.session() as session, session.transaction():
-                    session.events.append(event_type=kind, actor_id=None,
-                        source="test.worker_availability", payload={"malformed": True})
+                    session.events.append(
+                        event_type=kind,
+                        actor_id=None,
+                        source="test.worker_availability",
+                        payload={"malformed": True},
+                    )
                 value = self.combined(provider)
                 self.assertNotEqual(initial.change_clock, value.change_clock)
-                self.assertEqual(initial.pending_revision != value.pending_revision, pending_changed)
-                self.assertEqual(initial.relevance_revision != value.relevance_revision, relevance_changed)
+                self.assertEqual(
+                    initial.pending_revision != value.pending_revision, pending_changed
+                )
+                self.assertEqual(
+                    initial.relevance_revision != value.relevance_revision, relevance_changed
+                )
                 initial = value
 
     def test_empty_workers_observe_new_canonical_work_without_authority_or_retention(self):
@@ -100,11 +122,19 @@ class WorkAvailabilityContract:
         self.assertIs(provider.queued_turn_work_available(), False)
         combined = self.combined(provider)
         self.assertIs(type(combined), AgentWorkAvailability)
-        self.assertFalse(combined.pending_inputs or combined.queued_turns
-            or combined.schedules.due or combined.schedules.active)
+        self.assertFalse(
+            combined.pending_inputs
+            or combined.queued_turns
+            or combined.schedules.due
+            or combined.schedules.active
+        )
         with provider.session() as session, session.transaction():
-            session.events.append(event_type=INPUT_EVENT, actor_id=None,
-                source="test.worker_availability", payload={"malformed": True})
+            session.events.append(
+                event_type=INPUT_EVENT,
+                actor_id=None,
+                source="test.worker_availability",
+                payload={"malformed": True},
+            )
         # Even malformed canonical evidence must take the full validation path.
         self.assertIs(provider.pending_input_work_available(), True)
         self.assertIs(provider.queued_turn_work_available(), False)
@@ -112,8 +142,12 @@ class WorkAvailabilityContract:
         self.assertTrue(combined.pending_inputs)
         self.assertFalse(combined.queued_turns)
         with provider.session() as session, session.transaction():
-            session.events.append(event_type=TURN_EVENT_TYPES[-1], actor_id=None,
-                source="test.worker_availability", payload={"malformed": True})
+            session.events.append(
+                event_type=TURN_EVENT_TYPES[-1],
+                actor_id=None,
+                source="test.worker_availability",
+                payload={"malformed": True},
+            )
         self.assertIs(provider.queued_turn_work_available(), True)
         self.assertTrue(self.combined(provider).queued_turns)
 
@@ -124,14 +158,23 @@ class WorkAvailabilityContract:
         initial = self.combined(provider)
         if initial.pending_revision is None:
             self.skipTest("Adapter uses conservative shared wake observations.")
-        for state, wakes in (("reserved", False), ("classifying", False),
-                             ("selected", False), ("dispatching", False),
-                             ("submitted", True), ("unexpected", True), (None, True)):
+        for state, wakes in (
+            ("reserved", False),
+            ("classifying", False),
+            ("selected", False),
+            ("dispatching", False),
+            ("submitted", True),
+            ("unexpected", True),
+            (None, True),
+        ):
             with self.subTest(state=state):
                 with provider.session() as session, session.transaction():
-                    session.events.append(event_type=ROUTING_ATTEMPT_EVENT,
-                        actor_id="local.node.operator", source="kernel.profile_routing",
-                        payload={"state": state})
+                    session.events.append(
+                        event_type=ROUTING_ATTEMPT_EVENT,
+                        actor_id="local.node.operator",
+                        source="kernel.profile_routing",
+                        payload={"state": state},
+                    )
                 current = self.combined(provider)
                 self.assertEqual(initial.pending_revision != current.pending_revision, wakes)
                 initial = current
@@ -141,13 +184,25 @@ class WorkAvailabilityContract:
         initial = self.combined(provider)
         if initial.pending_revision is None:
             self.skipTest("Adapter uses conservative shared wake observations.")
-        for state, wakes in (("pending", True), ("dispatching", False),
-                             ("running", False), ("applied", False), ("completed", False),
-                             ("held", True), ("removed", True), ("unknown", True), (None, True)):
+        for state, wakes in (
+            ("pending", True),
+            ("dispatching", False),
+            ("running", False),
+            ("applied", False),
+            ("completed", False),
+            ("held", True),
+            ("removed", True),
+            ("unknown", True),
+            (None, True),
+        ):
             with self.subTest(state=state):
                 with provider.session() as session, session.transaction():
-                    session.events.append(event_type=INPUT_EVENT, actor_id="local.node.operator",
-                        source="kernel.conversation_inputs", payload={"state": state})
+                    session.events.append(
+                        event_type=INPUT_EVENT,
+                        actor_id="local.node.operator",
+                        source="kernel.conversation_inputs",
+                        payload={"state": state},
+                    )
                 current = self.combined(provider)
                 self.assertEqual(initial.pending_revision != current.pending_revision, wakes)
                 # The deliberately incomplete event remains candidate work even
@@ -161,14 +216,24 @@ class WorkAvailabilityContract:
 
         def malformed(native, *args, **kwargs):
             rows = native_read(native, *args, **kwargs)
-            return tuple(dict(row, pending_input_work_available=2)
+            return tuple(
+                dict(row, pending_input_work_available=2)
                 if row.get("record_role") == "worker_availability"
-                    or native.dialect == "oracle" and "pending_input_work_available" in row
-                else row for row in rows)
+                or native.dialect == "oracle"
+                and "pending_input_work_available" in row
+                else row
+                for row in rows
+            )
 
-        with patch.object(AvailabilityNative, "read", malformed), self.assertRaises(CoreStorageUnavailable):
+        with (
+            patch.object(AvailabilityNative, "read", malformed),
+            self.assertRaises(CoreStorageUnavailable),
+        ):
             provider.pending_input_work_available()
-        with patch.object(AvailabilityNative, "read", malformed), self.assertRaises(CoreStorageUnavailable):
+        with (
+            patch.object(AvailabilityNative, "read", malformed),
+            self.assertRaises(CoreStorageUnavailable),
+        ):
             self.combined(provider)
 
     def test_unconfirmed_worker_cleanup_never_certifies_no_work(self):
@@ -182,8 +247,11 @@ class WorkAvailabilityContract:
             owner._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
 
         with patch.object(fact_readers, "closed_read_phase", unconfirmed):
-            for read in (provider.pending_input_work_available, provider.queued_turn_work_available,
-                    lambda: self.combined(provider)):
+            for read in (
+                provider.pending_input_work_available,
+                provider.queued_turn_work_available,
+                lambda: self.combined(provider),
+            ):
                 with self.assertRaises(CoreStorageUnavailable):
                     read()
 
@@ -192,7 +260,9 @@ class PostgreSQLWorkAvailabilityTests(WorkAvailabilityContract, PostgreSQLRestor
     pass
 
 
-class SQLiteWorkAvailabilityTests(WorkAvailabilityContract, selection_fixture.SelectionFixture, TestCase):
+class SQLiteWorkAvailabilityTests(
+    WorkAvailabilityContract, selection_fixture.SelectionFixture, TestCase
+):
     reopen = storage.SQLiteConversationStorageTests.reopen
     setUp = selection_fixture.SelectionFixture.sqlite_setup
 

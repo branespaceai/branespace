@@ -145,8 +145,10 @@ class AcceptedRelevanceAdrTests(unittest.TestCase):
         owner = " ".join(next(ADR_DIRECTORY.rglob("ADR-167-*.md")).read_text().split())
         self.assertIn("bounded automatic local recovery", owner)
         self.assertIn("does not settle or rewrite the historical model-effect outcome", owner)
-        self.assertIn("ADR-161/167's owner-approved 2026-11-16 amendment",
-                      (ADR_DIRECTORY / "README.md").read_text())
+        self.assertIn(
+            "ADR-161/167's owner-approved 2026-11-16 amendment",
+            (ADR_DIRECTORY / "README.md").read_text(),
+        )
 
     def test_archival_fences_new_embedding_and_preserves_effect_history(self) -> None:
         adr = RELEVANCE_ADR_FILES["161"].read_text(encoding="utf-8")
@@ -164,7 +166,9 @@ class AcceptedRelevanceAdrTests(unittest.TestCase):
             "Already-sent effects keep their truthful outcomes and uncertainty without replay",
         ):
             self.assertIn(clause, decision)
-        spine = markdown_section((ADR_DIRECTORY / "README.md").read_text(), "Current Decision Spine")
+        spine = markdown_section(
+            (ADR_DIRECTORY / "README.md").read_text(), "Current Decision Spine"
+        )
         self.assertIn("ADR-161's owner-approved 2026-11-07 amendment", spine)
 
     def test_live_no_entry_clarification_preserves_unknown_and_provider_tombstone(self) -> None:
@@ -183,7 +187,9 @@ class AcceptedRelevanceAdrTests(unittest.TestCase):
             "Lost commit, cleanup or retirement acknowledgement retains uncertainty",
         ):
             self.assertIn(clause, decision)
-        spine = markdown_section((ADR_DIRECTORY / "README.md").read_text(), "Current Decision Spine")
+        spine = markdown_section(
+            (ADR_DIRECTORY / "README.md").read_text(), "Current Decision Spine"
+        )
         self.assertIn("ADR-161's 2026-11-08 clarification", spine)
         self.assertNotIn("Normative companion:", markdown_section(adr, "Status"))
 

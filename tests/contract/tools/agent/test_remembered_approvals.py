@@ -229,7 +229,10 @@ class TypedRememberedApprovalTests(unittest.TestCase):
             {"saved_profile_tool_binding_digest": other_binding},
             {"leaf_scope_digest": OTHER_DIGEST},
             {"effect_class": "idempotent_write"},
-            {"destination_model": dict(source["destination_model"]) | {"provider_plugin_id": "fixture.other_model"}},
+            {
+                "destination_model": dict(source["destination_model"])
+                | {"provider_plugin_id": "fixture.other_model"}
+            },
         ):
             with self.subTest(change=change), self.assertRaises(AgentToolContractValidationError):
                 record.require_operation(ToolOperationApproval(derived.payload | change))

@@ -97,8 +97,10 @@ class ProvenSequentialCompletionTests(unittest.TestCase):
         )
 
         require_standard_completion_record(
-            inspection.sequential_inspection, payload=response.payload,
-            invocation_id=invocation_id, execution_profile="agent.run.sequential.trusted_host.v1",
+            inspection.sequential_inspection,
+            payload=response.payload,
+            invocation_id=invocation_id,
+            execution_profile="agent.run.sequential.trusted_host.v1",
         )
 
 

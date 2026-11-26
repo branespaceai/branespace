@@ -169,8 +169,11 @@ class SequentialModelMoveFacts:
             raise TypeError("model facts require one explicit phase ledger factory.")
         custody.child.__post_init__()
         runtime = custody.child._runtime_snapshot
-        if (runtime is None or custody.child._storage_provider is not storage.provider
-                or runtime._publication_metadata.history != storage.history):
+        if (
+            runtime is None
+            or custody.child._storage_provider is not storage.provider
+            or runtime._publication_metadata.history != storage.history
+        ):
             raise SequentialAgentModelCallbackUnavailable("unavailable")
         request = _host_authored_request(
             child=custody.child,
@@ -232,12 +235,15 @@ class SequentialModelMoveFacts:
             app_home=self._custody.app_home,
             plugin_source_roots=self._custody.plugin_source_roots,
             child=self._custody.child,
-            storage_session=storage_phase.session, transaction_scope=scope,
+            storage_session=storage_phase.session,
+            transaction_scope=scope,
             _own_runtime=self._own_runtime,
         )
         if current.state is not _CurrentInferenceChildState.READY:
             raise SequentialAgentModelCallbackUnavailable(
-                "authority_denied" if current.state is _CurrentInferenceChildState.DENIED else "unavailable"
+                "authority_denied"
+                if current.state is _CurrentInferenceChildState.DENIED
+                else "unavailable"
             )
         selection = ledger.append(
             event_type=SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
@@ -261,7 +267,9 @@ class SequentialModelMoveFacts:
             ),
         )
         started = record_model_invocation_started_event_in_current_transaction(
-            events=storage_phase.session.events, context=self._event_context, scope=scope,
+            events=storage_phase.session.events,
+            context=self._event_context,
+            scope=scope,
         )
         self._captured_selection = selection
         self._captured_intent = intent
@@ -335,7 +343,10 @@ class SequentialModelMoveFacts:
                     "sequential model session currentness is uncertain."
                 )
             return self._failed_effect(
-                move=move, intent=intent, reason=session_state, started=started,
+                move=move,
+                intent=intent,
+                reason=session_state,
+                started=started,
             )
         try:
             self._prepare_context(move, current.runtime)
@@ -353,7 +364,9 @@ class SequentialModelMoveFacts:
                 expected_command_origin=self._identity.command_origin,
                 expected_authority_scope=self._custody.child.authority_scope,
                 model_reasoning_effort=(
-                    None if self._context_prepared is None else self._context_prepared.reasoning_effort
+                    None
+                    if self._context_prepared is None
+                    else self._context_prepared.reasoning_effort
                 ),
                 native_model_request=(
                     None
@@ -512,8 +525,10 @@ class SequentialModelMoveFacts:
             )
         if self._context_prepared is not None and terminal_events:
             self._context_journal.record_model_use_in_session(
-                self._context_prepared, terminal_events[0],
-                session=storage_phase.session, scope=scope,
+                self._context_prepared,
+                terminal_events[0],
+                session=storage_phase.session,
+                scope=scope,
             )
         self._captured_terminal = terminal_events
         return SequentialMoveTerminalEvidence(
@@ -636,14 +651,20 @@ class SequentialModelMoveFacts:
                 app_home=self._custody.app_home,
                 plugin_source_roots=self._custody.plugin_source_roots,
                 child=self._custody.child,
-                storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
+                storage_session=storage_phase.session,
+                transaction_scope=storage_phase.scope,
                 _own_runtime=self._own_runtime,
             )
             if current.state is _CurrentInferenceChildState.READY:
-                state = self._session.model_effect_currentness(**values, storage_phase=storage_phase)
+                state = self._session.model_effect_currentness(
+                    **values, storage_phase=storage_phase
+                )
             else:
-                state = ("authority_denied" if current.state is _CurrentInferenceChildState.DENIED
-                         else "unavailable")
+                state = (
+                    "authority_denied"
+                    if current.state is _CurrentInferenceChildState.DENIED
+                    else "unavailable"
+                )
         return current, state
 
     def _failed_effect(

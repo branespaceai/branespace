@@ -88,8 +88,12 @@ class SelectedMessagePagesContract:
     def test_warm_page_coordinates_join_source_promotion_and_plan(self):
         self.prepare_pages()
         self.assertEqual(self.page().status_code, 200)
-        with patch.object(type(self.storage), "phase_session", wraps=self.storage.phase_session) as phases:
-            focus, provider, revision, watermark, presentation = self.endpoint._coordinates(self.focus, None)
+        with patch.object(
+            type(self.storage), "phase_session", wraps=self.storage.phase_session
+        ) as phases:
+            focus, provider, revision, watermark, presentation = self.endpoint._coordinates(
+                self.focus, None
+            )
         self.assertEqual(phases.call_count, 1)
         self.assertEqual(focus.focus_session_id, self.focus)
         self.assertTrue(provider.provider_id and presentation and watermark)
@@ -99,15 +103,19 @@ class SelectedMessagePagesContract:
         self.prepare_pages()
         self.assertEqual(self.page().status_code, 200)
         service = self.composition.query_service
-        with patch.object(type(self.storage), "phase_session", wraps=self.storage.phase_session) as phases:
+        with patch.object(
+            type(self.storage), "phase_session", wraps=self.storage.phase_session
+        ) as phases:
             focus, routes, projections = service._read_query_preparation(
-                focus_session_id=self.focus, focus_turn_id=None,
+                focus_session_id=self.focus,
+                focus_turn_id=None,
                 source_plugin_ids=(MESSAGE_SOURCE_PLUGIN_ID,),
             )
         self.assertEqual(phases.call_count, 1)
         self.assertEqual(focus.focus_session_id, self.focus)
-        self.assertEqual(tuple(route.source.source_plugin_id for route in routes),
-                         (MESSAGE_SOURCE_PLUGIN_ID,))
+        self.assertEqual(
+            tuple(route.source.source_plugin_id for route in routes), (MESSAGE_SOURCE_PLUGIN_ID,)
+        )
         self.assertEqual(tuple(projections), (MESSAGE_SOURCE_PLUGIN_ID,))
         self.assertIsNotNone(projections[MESSAGE_SOURCE_PLUGIN_ID].local_execution_binding)
 
@@ -210,7 +218,9 @@ class SelectedMessagePagesContract:
 
         with (
             patch.object(self.endpoint, "_message_facts", missing_ownership),
-            patch.object(store_type, "read_batch", side_effect=AssertionError("Unowned body probe")) as batch,
+            patch.object(
+                store_type, "read_batch", side_effect=AssertionError("Unowned body probe")
+            ) as batch,
         ):
             response = self.page(page_size=24)
         self.assertEqual(response.status_code, 409, response.text)

@@ -125,9 +125,12 @@ class _ChannelCatalogRefresh:
                 and latest.record.payload["operation_id"] != self._operation_id
             ):
                 raise ChannelCatalogPreflightUnavailable("outcome_unknown")
-            for (revision, _), definitions in selected_definition_groups(self.target.bindings).items():
+            for (revision, _), definitions in selected_definition_groups(
+                self.target.bindings
+            ).items():
                 original, _, _, _ = store.saved_observation_with_readiness_and_authorization(
-                    revision, selected_definitions=definitions,
+                    revision,
+                    selected_definitions=definitions,
                 )
                 value = original.record.payload
                 if (value["authority_scope"]["remote_source_id"], value["connection_id"]) != (

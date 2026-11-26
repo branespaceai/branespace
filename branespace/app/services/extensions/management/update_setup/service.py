@@ -177,8 +177,15 @@ class UpdateSetupInspection:
                 (candidate.family, candidate.preset_id) in unknown_computer
                 for candidate in record.document.candidates
             )
-            affected_destination = any(identity in affected_profile_ids for _, identity, _ in destinations)
-            if not selected(deps) and not stale_destination and not unknown_destination and not affected_destination:
+            affected_destination = any(
+                identity in affected_profile_ids for _, identity, _ in destinations
+            )
+            if (
+                not selected(deps)
+                and not stale_destination
+                and not unknown_destination
+                and not affected_destination
+            ):
                 continue
             selected_routers.append((record, deps))
             # The router may explicitly adopt a new revision. Show that same saved
@@ -266,7 +273,12 @@ class UpdateSetupInspection:
         try:
             results.extend(
                 inspect_relevance_setup(
-                    self, updated_plugin_ids, edges, plugins, focus_session_id, focus_turn_id,
+                    self,
+                    updated_plugin_ids,
+                    edges,
+                    plugins,
+                    focus_session_id,
+                    focus_turn_id,
                     settings_items=settings_items,
                 )
             )
@@ -462,7 +474,10 @@ class UpdateSetupInspection:
                 "available": ("ready", None),
                 "needs_permission": ("permissions", "permissions_required"),
                 "configuration_changed": ("profile_review", "profile_binding_changed"),
-                "destination_tools_changed": ("profile_review", "routing_destination_tools_changed"),
+                "destination_tools_changed": (
+                    "profile_review",
+                    "routing_destination_tools_changed",
+                ),
                 "unavailable": ("unavailable", "review_required"),
             }[routing_profile_availability(profiles, record)]
         except RoutingProfileConflict:

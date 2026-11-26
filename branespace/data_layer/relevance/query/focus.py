@@ -24,8 +24,10 @@ def acquire_relevance_completed_focus(provider, request, *, dialect):
     request = detached(request)
     request.__post_init__()
     with (
-        _query_fact_owner(provider, request.history, dialect=dialect, snapshot=True)
-        as (session, components),
+        _query_fact_owner(provider, request.history, dialect=dialect, snapshot=True) as (
+            session,
+            components,
+        ),
         fixed_read_boundary(session, dialect),
     ):
         session.require_coherent_read()
@@ -41,11 +43,20 @@ def acquire_relevance_completed_focus(provider, request, *, dialect):
         )
         material = TextMaterialComponents(dialect)
         conversations = (request.conversation_id,)
-        sql, values = statement(material.parts(selected, conversation_ids=conversations),
-                                dialect=dialect, maximum_rows=MAX_FACT_ROWS)
+        sql, values = statement(
+            material.parts(selected, conversation_ids=conversations),
+            dialect=dialect,
+            maximum_rows=MAX_FACT_ROWS,
+        )
         rows = components.read(session._connection, sql, values)
-        _, owned = material.decode_rows(session._connection, rows, selected, identity,
-                                        components, conversation_ids=conversations)
+        _, owned = material.decode_rows(
+            session._connection,
+            rows,
+            selected,
+            identity,
+            components,
+            conversation_ids=conversations,
+        )
         ownership = owned.get(request.conversation_id)
         if ownership is None:
             raise CoreStorageUnavailable("Personal relevance conversation is unavailable.")
@@ -53,9 +64,13 @@ def acquire_relevance_completed_focus(provider, request, *, dialect):
         # existing native readers, in the same snapshot as the authority proof.
         count, revision = session.relevance_messages.focus_revision(request.conversation_id)
         feedback = session.feedback.context_revision(
-            actor_id="local.node.operator", authority_id=MESSAGE_SOURCE_AUTHORITY_ID,
-            brane_id=request.conversation_id, kind=CONTEXT_USEFULNESS,
+            actor_id="local.node.operator",
+            authority_id=MESSAGE_SOURCE_AUTHORITY_ID,
+            brane_id=request.conversation_id,
+            kind=CONTEXT_USEFULNESS,
         )
-        result = RelevanceCompletedFocusFacts(request, identity, ownership, count, revision, feedback)
+        result = RelevanceCompletedFocusFacts(
+            request, identity, ownership, count, revision, feedback
+        )
         session.require_coherent_read()
     return detached(result)

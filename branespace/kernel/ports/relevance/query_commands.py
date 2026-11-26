@@ -19,11 +19,20 @@ class QueryCommandIdentityUnavailable(ValueError):
 
 def _inert(value):
     kind = type(value)
-    if value is None or kind in (str, int, bool, RelevanceQueryOperationKind,
-                                  RelevanceQueryOperationState):
+    if value is None or kind in (
+        str,
+        int,
+        bool,
+        RelevanceQueryOperationKind,
+        RelevanceQueryOperationState,
+    ):
         return
-    if kind in (CoreHistoryAdmission, CoreStoreIdentity, PrincipalScope,
-                RelevanceQueryOperationRecord):
+    if kind in (
+        CoreHistoryAdmission,
+        CoreStoreIdentity,
+        PrincipalScope,
+        RelevanceQueryOperationRecord,
+    ):
         for field in fields(value):
             _inert(getattr(value, field.name))
         return
@@ -31,9 +40,11 @@ def _inert(value):
 
 
 def _require(command):
-    if (type(command.expected_history) is not CoreHistoryAdmission
-            or type(command.principal) is not PrincipalScope
-            or type(command.record) is not RelevanceQueryOperationRecord):
+    if (
+        type(command.expected_history) is not CoreHistoryAdmission
+        or type(command.principal) is not PrincipalScope
+        or type(command.record) is not RelevanceQueryOperationRecord
+    ):
         raise ValueError("Query command has foreign selectors.")
     for field in fields(command):
         _inert(getattr(command, field.name))
@@ -53,9 +64,12 @@ class QueryOperationCreation:
 
     def __post_init__(self):
         _require(self)
-        if (self.record.state is not RelevanceQueryOperationState.PREPARED
-                or self.record.authority_scope_digest is not None
-                or self.record.created_at != self.now or self.record.updated_at != self.now):
+        if (
+            self.record.state is not RelevanceQueryOperationState.PREPARED
+            or self.record.authority_scope_digest is not None
+            or self.record.created_at != self.now
+            or self.record.updated_at != self.now
+        ):
             raise ValueError("Query creation requires its exact initial record.")
 
 

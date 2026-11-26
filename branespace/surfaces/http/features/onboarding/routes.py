@@ -55,7 +55,11 @@ async def query_native_tool_options(
         result = await run_in_threadpool(
             _require_reader(services).query_native_tool_options,
             cursor=query.cursor,
-            **({"selections": tuple(item.model_dump() for item in query.selections)} if query.selections else {}),
+            **(
+                {"selections": tuple(item.model_dump() for item in query.selections)}
+                if query.selections
+                else {}
+            ),
             **({"include_evidence": True} if include_evidence else {}),
         )
         response = NativeToolCandidatesResponse(

@@ -83,19 +83,36 @@ class ModelMoveReceiptContract:
         self.assertEqual(facts.run, reader.runtime.get_run(request.run_id))
         self.assertEqual(facts.moves, tuple(reader.runtime.list_moves_for_run(request.run_id)))
         for role, kinds in EVENT_GROUPS.items():
-            if (not request.settled and role in ("terminal", "trace")) or (request.settled and role == "selection"):
+            if (not request.settled and role in ("terminal", "trace")) or (
+                request.settled and role == "selection"
+            ):
                 continue
-            values = {"move_id" if role == "selection" else "invocation_id":
-                      request.move_id if role == "selection" else request.invocation_id}
-            self.assertEqual(getattr(facts, role), reader.events.list_events_by_type(
-                event_types=kinds, limit=3 if role == "selection" else 2, **values,
-            ))
-        self.assertEqual(tuple((kind, target) for kind, target, _ in facts.relations), request.targets)
+            values = {
+                "move_id" if role == "selection" else "invocation_id": request.move_id
+                if role == "selection"
+                else request.invocation_id
+            }
+            self.assertEqual(
+                getattr(facts, role),
+                reader.events.list_events_by_type(
+                    event_types=kinds,
+                    limit=3 if role == "selection" else 2,
+                    **values,
+                ),
+            )
+        self.assertEqual(
+            tuple((kind, target) for kind, target, _ in facts.relations), request.targets
+        )
         for kind, target, relations in facts.relations:
-            self.assertEqual(relations, reader.relations.list_relations_for_target_by_types(
-                target_type=kind, target_id=target,
-                relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,), limit=2,
-            ))
+            self.assertEqual(
+                relations,
+                reader.relations.list_relations_for_target_by_types(
+                    target_type=kind,
+                    target_id=target,
+                    relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
+                    limit=2,
+                ),
+            )
             for relation in relations:
                 self.assertEqual(reader.relations.get_relation(relation.id), relation)
 
@@ -109,7 +126,9 @@ class ModelMoveReceiptContract:
                 self.assertLessEqual(window["product"]["execute"], 4)
         request, facts = captured[-1]
         self.assertEqual(len(facts.relations), 5)
-        self.assertTrue(all(relations == (request.relation,) for _, _, relations in facts.relations))
+        self.assertTrue(
+            all(relations == (request.relation,) for _, _, relations in facts.relations)
+        )
 
     def test_later_duplicate_start_prevents_successful_settlement(self):
         from branespace.kernel.domain.models.model_invocations import (
@@ -118,12 +137,17 @@ class ModelMoveReceiptContract:
 
         def duplicate(phase, request):
             writer = phase.session
-            event, = writer.events.list_events_by_type(
+            (event,) = writer.events.list_events_by_type(
                 event_types=(MODEL_INVOCATION_STARTED_EVENT_TYPE,),
-                invocation_id=request.invocation_id, limit=2,
+                invocation_id=request.invocation_id,
+                limit=2,
             )
-            writer.events.append(event_type=event.event_type, actor_id=event.actor_id,
-                                 source=event.source, payload=event.payload)
+            writer.events.append(
+                event_type=event.event_type,
+                actor_id=event.actor_id,
+                source=event.source,
+                payload=event.payload,
+            )
 
         result, captured, _ = self.launch_receipts(before=duplicate)
         self.assertNotEqual(result.state, "succeeded")
@@ -138,10 +162,17 @@ class ModelMoveReceiptContract:
         result, captured, _ = self.launch_receipts()
         self.assertEqual(result.state, "succeeded", result.reason_code)
         provider, request = self.reopen(), captured[-1][0]
-        foreign = replace(request, history=replace(request.history,
-            identity=replace(request.history.identity, store_id=str(uuid4()))))
-        with (provider.phase_session() as owner, owner.transaction() as (session, scope),
-              self.assertRaises((ValueError, TransactionScopeError, CoreStorageUnavailable))):
+        foreign = replace(
+            request,
+            history=replace(
+                request.history, identity=replace(request.history.identity, store_id=str(uuid4()))
+            ),
+        )
+        with (
+            provider.phase_session() as owner,
+            owner.transaction() as (session, scope),
+            self.assertRaises((ValueError, TransactionScopeError, CoreStorageUnavailable)),
+        ):
             session.inspect_model_move_receipt(foreign, scope=scope)
         with self.assertRaises(TransactionScopeError):
             session.inspect_model_move_receipt(request, scope=scope)
@@ -153,12 +184,16 @@ class ModelMoveReceiptContract:
             if not request.settled:
                 return
             writer = phase.session
-            service = RuntimeService(runtime=writer.runtime, events=writer.events,
-                                     transactions=writer.transactions)
+            service = RuntimeService(
+                runtime=writer.runtime, events=writer.events, transactions=writer.transactions
+            )
             current = request.expected_moves[-1]
             service.create_move_in_current_transaction(
-                scope=phase.scope, run_id=request.run_id, move_type=current.move_type,
-                payload=current.payload, actor_id="fixture.receipt",
+                scope=phase.scope,
+                run_id=request.run_id,
+                move_type=current.move_type,
+                payload=current.payload,
+                actor_id="fixture.receipt",
             )
 
         result, captured, _ = self.launch_receipts(before=add_tail)
@@ -177,15 +212,24 @@ class ModelMoveReceiptContract:
                 return
             writer = phase.session
             relation = request.relation
-            selection, = writer.events.list_events_by_type(
-                event_types=(SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,), move_id=request.move_id, limit=2,
+            (selection,) = writer.events.list_events_by_type(
+                event_types=(SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,),
+                move_id=request.move_id,
+                limit=2,
             )
-            registry = BraneRegistryService(branes=writer.branes, relations=writer.relations,
-                events=writer.events, transactions=writer.transactions)
+            registry = BraneRegistryService(
+                branes=writer.branes,
+                relations=writer.relations,
+                events=writer.events,
+                transactions=writer.transactions,
+            )
             registry.create_relation_in_current_transaction(
-                scope=phase.scope, relation_type=relation.relation_type,
-                participants=(*relation.participants[:-1],
-                    replace(relation.participants[-1], target_id=selection.id)),
+                scope=phase.scope,
+                relation_type=relation.relation_type,
+                participants=(
+                    *relation.participants[:-1],
+                    replace(relation.participants[-1], target_id=selection.id),
+                ),
                 actor_id="fixture.receipt",
             )
 
@@ -223,7 +267,9 @@ class SQLiteModelReceiptTests(ModelMoveReceiptContract, ModelReceiptFixture, uni
         self.setup_worker(test_profile.SQLiteProfileTests.setUp)
 
 
-@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required")
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
 class PostgreSQLModelReceiptTests(ModelMoveReceiptContract, ModelReceiptFixture, unittest.TestCase):
     dialect = "postgresql"
     reopen = test_profile.PostgreSQLProfileTests.reopen
@@ -232,19 +278,26 @@ class PostgreSQLModelReceiptTests(ModelMoveReceiptContract, ModelReceiptFixture,
         self.setup_worker(test_profile.PostgreSQLProfileTests.setUp)
 
 
-class MySQLModelReceiptTests(_NativeFactsFixture, ModelMoveReceiptContract, ModelReceiptFixture, MySQLRestoreFixture):
+class MySQLModelReceiptTests(
+    _NativeFactsFixture, ModelMoveReceiptContract, ModelReceiptFixture, MySQLRestoreFixture
+):
     dialect = "mysql"
     fixture_type = MySQLRestoreFixture
     reopen = test_launch.MySQLLaunchTests.reopen
 
 
-class OracleModelReceiptTests(_NativeFactsFixture, ModelMoveReceiptContract, ModelReceiptFixture, OracleRestoreFixture):
+class OracleModelReceiptTests(
+    _NativeFactsFixture, ModelMoveReceiptContract, ModelReceiptFixture, OracleRestoreFixture
+):
     dialect = "oracle"
     fixture_type = OracleRestoreFixture
 
 
 class SQLServerModelReceiptTests(
-    _NativeFactsFixture, ModelMoveReceiptContract, ModelReceiptFixture, SQLServerRestoreFixture,
+    _NativeFactsFixture,
+    ModelMoveReceiptContract,
+    ModelReceiptFixture,
+    SQLServerRestoreFixture,
 ):
     dialect = "sqlserver"
     fixture_type = SQLServerRestoreFixture
@@ -287,7 +340,9 @@ class SelectedReceiptPageContract(SelectedHostFixture):
         receipts = self.job_page(result.job_id)
         self.assertEqual(receipts.known_attempt_count, 1)
         self.assertEqual(receipts.known_unsuccessful_count, 0)
-        with patch.object(evidence, "_require_context", wraps=evidence._require_context) as validate:
+        with patch.object(
+            evidence, "_require_context", wraps=evidence._require_context
+        ) as validate:
             turn = self.turn_page()
         self.assertEqual(validate.call_count, 1)
         self.assertEqual(turn["known_attempt_count"], 1)
@@ -390,8 +445,14 @@ class SelectedReceiptPageContract(SelectedHostFixture):
 
         result = self.completed_tool_run()
         # Inject corrupt history beyond the resource projection's append-time rejection.
-        with self.reopen().session() as storage, storage.transaction(), patch.object(
-            import_module(type(storage.events).__module__), "project_resource_event", return_value=None
+        with (
+            self.reopen().session() as storage,
+            storage.transaction(),
+            patch.object(
+                import_module(type(storage.events).__module__),
+                "project_resource_event",
+                return_value=None,
+            ),
         ):
             (invocation,) = storage.tool_invocations.list_for_run(result.run_id)
             event = storage.events.get_event(invocation.settlement_event_id)

@@ -65,8 +65,15 @@ class PostgreSQLEventStore(ObservedEventCommands):
     def read_context_record_window(self, *, namespace, event_type, before_sequence=None):
         from branespace.data_layer.agent_custody.context_journal.records import read_record_window
 
-        return read_record_window(self._connection, namespace=namespace, event_type=event_type,
-                                  before_sequence=before_sequence, store=self, dialect="postgresql", decode=_event)
+        return read_record_window(
+            self._connection,
+            namespace=namespace,
+            event_type=event_type,
+            before_sequence=before_sequence,
+            store=self,
+            dialect="postgresql",
+            decode=_event,
+        )
 
     def head_sequence(self) -> int:
         row = self._connection.execute(
@@ -75,7 +82,12 @@ class PostgreSQLEventStore(ObservedEventCommands):
         return int(row["sequence"])
 
     def append(
-        self, *, event_type: str, actor_id: str | None, source: str, payload: Mapping[str, Any],
+        self,
+        *,
+        event_type: str,
+        actor_id: str | None,
+        source: str,
+        payload: Mapping[str, Any],
         _resource_projection=None,
     ) -> Event:
         self._transactions.require_writable(self._connection)
@@ -92,16 +104,25 @@ class PostgreSQLEventStore(ObservedEventCommands):
             allow_nan=False,
         )
         if _resource_projection is not None:
-            require_direct_projection_witness(_resource_projection, self._connection,
-                event_type=event_type, actor_id=actor_id, source=source,
-                payload=payload, dialect="postgresql")
+            require_direct_projection_witness(
+                _resource_projection,
+                self._connection,
+                event_type=event_type,
+                actor_id=actor_id,
+                source=source,
+                payload=payload,
+                dialect="postgresql",
+            )
         rejected = recipient_rejection_candidate(event_type, payload)
         resource = resource_event_candidate(event_type, payload)
         routing = source == ROUTING_PROFILE_EVENT_SOURCE
         projected = rejected or resource or routing or event_type in ACTIVATION_EVENT_TYPES
-        with (self._prompt_event_write(event_type, source, payload),
-              self._projection_boundary(_resource_projection, self._recipient_mutation)
-              if projected else nullcontext()):
+        with (
+            self._prompt_event_write(event_type, source, payload),
+            self._projection_boundary(_resource_projection, self._recipient_mutation)
+            if projected
+            else nullcontext(),
+        ):
             binding = self._rejection_binding(event_type, source, payload) if rejected else None
             row = self._connection.execute(
                 "INSERT INTO events (id, event_type, actor_id, source, payload_json) "
@@ -118,8 +139,9 @@ class PostgreSQLEventStore(ObservedEventCommands):
             if event_type in ACTIVATION_EVENT_TYPES:
                 project_activation_event(self._connection, result)
             if resource:
-                project_resource_event(self._connection, result, dialect="postgresql",
-                    _witness=_resource_projection)
+                project_resource_event(
+                    self._connection, result, dialect="postgresql", _witness=_resource_projection
+                )
             if routing:
                 project_routing_event(self._connection, result, dialect="postgresql")
             return result
@@ -164,7 +186,9 @@ class PostgreSQLEventStore(ObservedEventCommands):
     def read_agent_relation_events(self, targets):
         from branespace.data_layer.agent_custody.graph_sets.events import read_agent_relation_events
 
-        return read_agent_relation_events(self._connection, targets, dialect="postgresql", decode=_event)
+        return read_agent_relation_events(
+            self._connection, targets, dialect="postgresql", decode=_event
+        )
 
     def read_model_run_candidates(self, runtime, roots, child_types, *, relations, move_id):
         from branespace.data_layer.agent_custody.terminal.run_events import model_run_candidates
@@ -175,24 +199,26 @@ class PostgreSQLEventStore(ObservedEventCommands):
         ):
             return NotImplemented
         return model_run_candidates(
-            self._connection, runtime, roots, child_types, relations=relations, move_id=move_id,
-            dialect="postgresql", decode=_event,
+            self._connection,
+            runtime,
+            roots,
+            child_types,
+            relations=relations,
+            move_id=move_id,
+            dialect="postgresql",
+            decode=_event,
         )
 
     def read_event_windows(self, windows):
         from branespace.data_layer.agent_custody.graph_sets.events import read_event_windows
 
-        return read_event_windows(
-            self._connection, windows, dialect='postgresql', decode=_event
-        )
+        return read_event_windows(self._connection, windows, dialect="postgresql", decode=_event)
 
     @retain_event_read
     def get_events(self, event_ids):
         from branespace.data_layer.agent_custody.graph_sets.read import read_exact_events
 
-        return read_exact_events(
-            self._connection, event_ids, dialect='postgresql', decode=_event
-        )
+        return read_exact_events(self._connection, event_ids, dialect="postgresql", decode=_event)
 
     @retain_event_read
     def get_event(self, event_id: str) -> Event | None:
@@ -361,8 +387,12 @@ _SCALAR_EVENT_READ = PostgreSQLEventStore.get_event
 
 _MODEL_EVENT_STORE = PostgreSQLEventStore
 _MODEL_EVENT_READERS = tuple(
-    (name, getattr(PostgreSQLEventStore, name)) for name in (
-        "read_event_windows", "list_events_by_type", "get_event", "read_agent_relation_events",
+    (name, getattr(PostgreSQLEventStore, name))
+    for name in (
+        "read_event_windows",
+        "list_events_by_type",
+        "get_event",
+        "read_agent_relation_events",
         "read_model_run_candidates",
     )
 )

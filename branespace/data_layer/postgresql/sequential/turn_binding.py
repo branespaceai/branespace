@@ -20,7 +20,18 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
 class PostgreSQLFunctionToolTurnStore:
-    def __init__(self, connection, transactions, *, turns, events, branes, relations, challenges, consent_reader=None):
+    def __init__(
+        self,
+        connection,
+        transactions,
+        *,
+        turns,
+        events,
+        branes,
+        relations,
+        challenges,
+        consent_reader=None,
+    ):
         self._connection, self._transactions = connection, transactions
         self._turns, self._events = turns, events
         self._branes, self._relations, self._challenges = branes, relations, challenges
@@ -48,14 +59,21 @@ class PostgreSQLFunctionToolTurnStore:
         return read_turn_consent(self, turn_id, caller_session=caller_session)
 
     def consent_facts_for_claim(self, turn_id, *, caller_session, claimed, grants=()):
-        return read_turn_consent(self, turn_id, caller_session=caller_session, hint=claimed, grants=grants)
+        return read_turn_consent(
+            self, turn_id, caller_session=caller_session, hint=claimed, grants=grants
+        )
 
     def by_id(self, turn_id):
         turn_id = validate_uuid("turn_id", turn_id)
         with history_snapshot(self._connection):
             current = self._require_participants()
-            return read_function_turn(self._connection, dialect="postgresql",
-                                      turn_id=turn_id, turns=self._turns, current=current)
+            return read_function_turn(
+                self._connection,
+                dialect="postgresql",
+                turn_id=turn_id,
+                turns=self._turns,
+                current=current,
+            )
 
     def for_run(self, *, job_id, run_id):
         job_id, run_id = validate_uuid("job_id", job_id), validate_uuid("run_id", run_id)
@@ -72,7 +90,10 @@ class PostgreSQLFunctionToolTurnStore:
         with history_snapshot(self._connection):
             self._require_participants()
             identity = read_run_turn_id(
-                self._connection, dialect="postgresql", job_id=job_id, run_id=run_id,
+                self._connection,
+                dialect="postgresql",
+                job_id=job_id,
+                run_id=run_id,
             )
             return None if identity is None else self.by_id(identity)
 
@@ -126,8 +147,9 @@ class PostgreSQLFunctionToolTurnStore:
             )
         ):
             raise AgentSessionTurnValidationError("function-tool turn binding is not current.")
-        with repository_write(self, scope,
-                              history_unchanged=expected.state is AgentSessionTurnState.RUNNING):
+        with repository_write(
+            self, scope, history_unchanged=expected.state is AgentSessionTurnState.RUNNING
+        ):
             return self._turns._change(
                 expected.turn_id,
                 expected.revision,

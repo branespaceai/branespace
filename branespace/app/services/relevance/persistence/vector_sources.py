@@ -73,9 +73,7 @@ def require_material_sources_current(*, source, items, tombstones, storage):
         for item, tombstone in grouped[identity]:
             if not tombstone:
                 if message.eligible is False:
-                    raise RelevanceMaterialIneligible(
-                        "relevance source material is ineligible"
-                    )
+                    raise RelevanceMaterialIneligible("relevance source material is ineligible")
                 if message.eligible is not True:
                     raise RelevanceHostProjectionMaintenanceUnavailable(
                         "source eligibility is unavailable"
@@ -183,15 +181,14 @@ def capture_vector_sources(*, source, activated_records, target_authority_id, it
         ):
             raise ProjectionStorageUnavailable("Selected vector material differs.")
     read = getattr(storage.source, "current_message_rows", None)
-    current = (
-        read(tuple(item["target"]["brane_id"] for item in items)) if callable(read) else None
-    )
+    current = read(tuple(item["target"]["brane_id"] for item in items)) if callable(read) else None
     messages = []
     for item in items:
         target, facet = item["target"], item["facet"]
         message = (
             storage.source.messages.get(target["brane_id"])
-            if current is None else current.get(target["brane_id"])
+            if current is None
+            else current.get(target["brane_id"])
         )
         if message is None or message.reference != target:
             raise ProjectionStorageUnavailable("Exact message source changed.")

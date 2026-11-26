@@ -149,7 +149,11 @@ class InitializedSequentialAgentSessionPredicate:
         )
 
     def accept_callback_settlement(
-        self, *, role: SequentialMoveRole, callback_ordinal: int, move: Move,
+        self,
+        *,
+        role: SequentialMoveRole,
+        callback_ordinal: int,
+        move: Move,
     ) -> bool:
         """Keep exact acknowledged host facts; destination admission remains fresh."""
         self._require_thread()

@@ -100,8 +100,10 @@ class RemoteContextRuntimeTests(unittest.TestCase):
         def cancel_before_publication(**values):
             claimed = values["claimed"]
             result = f.sessions.cancel_turn(
-                session_id=claimed.conversation_id, turn_id=claimed.turn_id,
-                command_origin="local.cli", authority_scope=f"app_home:{f.h.home}",
+                session_id=claimed.conversation_id,
+                turn_id=claimed.turn_id,
+                command_origin="local.cli",
+                authority_scope=f"app_home:{f.h.home}",
                 idempotency_key=str(uuid4()),
             )
             self.assertEqual(result.turn.state, "cancellation_requested")

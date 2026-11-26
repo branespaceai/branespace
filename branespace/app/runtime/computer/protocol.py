@@ -241,7 +241,8 @@ def _receive_worker_launch(
     )
     _require_exact_fields(
         body,
-        _LAUNCH_FIELDS | ({"confined_posix_folder_reads"} & body.keys())
+        _LAUNCH_FIELDS
+        | ({"confined_posix_folder_reads"} & body.keys())
         | (
             {"artifact_acquisition_provider_id"}
             if "artifact_acquisition_provider_id" in body

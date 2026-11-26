@@ -130,15 +130,22 @@ def _current_memory_profile_runtime_evidence(
 ) -> _MemoryRuntimeEvidence:
     if runtime_observation is None:
         published = provider_currentness._published
-        publications = (*fence.admission_lease._runtime_publications(),
-                        None if published is None else published[0])
-        boundary = (observe_runtime_publications(publications) if host_observations is None
-                    else host_observations.host_runtime(publications))
+        publications = (
+            *fence.admission_lease._runtime_publications(),
+            None if published is None else published[0],
+        )
+        boundary = (
+            observe_runtime_publications(publications)
+            if host_observations is None
+            else host_observations.host_runtime(publications)
+        )
     else:
         boundary = nullcontext(runtime_observation)
     with boundary as observation:
         fence.revalidate(runtime_observation=observation)
-        current = _memory_profile_runtime_evidence(fence, provider_currentness, _source_discovery, observation)
+        current = _memory_profile_runtime_evidence(
+            fence, provider_currentness, _source_discovery, observation
+        )
         fence.revalidate(runtime_observation=observation)
         return current
 
@@ -213,23 +220,33 @@ class _MemoryProfileCallbackCurrentness:
 
     def publications(self):
         published = self.provider_currentness._published
-        return (*self.fence.admission_lease._runtime_publications(), None if published is None else published[0])
+        return (
+            *self.fence.admission_lease._runtime_publications(),
+            None if published is None else published[0],
+        )
 
     def require_observed(self, observation):
         _validate_memory_profile_callback_host(
-            fence=self.fence, selection=self.selection, provider_currentness=self.provider_currentness,
-            retention_currentness=self.retention_currentness, evidence=self.evidence,
-            selected_resolver=self.selected_resolver, selected_resolver_callable=self.selected_resolver_callable,
+            fence=self.fence,
+            selection=self.selection,
+            provider_currentness=self.provider_currentness,
+            retention_currentness=self.retention_currentness,
+            evidence=self.evidence,
+            selected_resolver=self.selected_resolver,
+            selected_resolver_callable=self.selected_resolver_callable,
             runtime_observation=observation,
         )
 
     def require_in_session(self, session):
         _revalidate_memory_profile_callback_host(
-            fence=self.fence, selection=self.selection,
+            fence=self.fence,
+            selection=self.selection,
             provider_currentness=self.provider_currentness,
-            retention_currentness=self.retention_currentness, evidence=self.evidence,
+            retention_currentness=self.retention_currentness,
+            evidence=self.evidence,
             selected_resolver=self.selected_resolver,
-            selected_resolver_callable=self.selected_resolver_callable, storage_session=session,
+            selected_resolver_callable=self.selected_resolver_callable,
+            storage_session=session,
         )
 
     def __call__(self):
@@ -251,16 +268,24 @@ def _revalidate_memory_profile_callback_host(
     """Revalidate the complete callback-free host route at a plugin boundary."""
 
     published = provider_currentness._published
-    publications = (*fence.admission_lease._runtime_publications(),
-                    None if published is None else published[0])
+    publications = (
+        *fence.admission_lease._runtime_publications(),
+        None if published is None else published[0],
+    )
     if host_observations is not None and storage_session is not None:
         raise _pin_unavailable()
-    boundary = (observe_runtime_publications(publications, storage_session=storage_session)
-                if host_observations is None else host_observations.host_runtime(publications))
+    boundary = (
+        observe_runtime_publications(publications, storage_session=storage_session)
+        if host_observations is None
+        else host_observations.host_runtime(publications)
+    )
     with boundary as observation:
         _validate_memory_profile_callback_host(
-            fence=fence, selection=selection, provider_currentness=provider_currentness,
-            retention_currentness=retention_currentness, evidence=evidence,
+            fence=fence,
+            selection=selection,
+            provider_currentness=provider_currentness,
+            retention_currentness=retention_currentness,
+            evidence=evidence,
             selected_resolver=selected_resolver,
             selected_resolver_callable=selected_resolver_callable,
             runtime_observation=observation,
@@ -268,16 +293,28 @@ def _revalidate_memory_profile_callback_host(
 
 
 def _validate_memory_profile_callback_host(
-    *, fence, selection, provider_currentness, retention_currentness, evidence,
-    selected_resolver, selected_resolver_callable, runtime_observation,
+    *,
+    fence,
+    selection,
+    provider_currentness,
+    retention_currentness,
+    evidence,
+    selected_resolver,
+    selected_resolver_callable,
+    runtime_observation,
 ) -> None:
     """Pure host validation; the observation cannot escape this boundary."""
 
     fence.revalidate(runtime_observation=runtime_observation)
     publication = fence.runtime._publication_metadata
-    discovery = (discover_source_plugins(fence.plugin_source_roots) if publication is None
-                 else publication.host_source_inputs()[0])
-    current = _memory_profile_runtime_evidence(fence, provider_currentness, discovery, runtime_observation)
+    discovery = (
+        discover_source_plugins(fence.plugin_source_roots)
+        if publication is None
+        else publication.host_source_inputs()[0]
+    )
+    current = _memory_profile_runtime_evidence(
+        fence, provider_currentness, discovery, runtime_observation
+    )
     if current != evidence:
         raise _pin_unavailable()
     _require_memory_profile_selected_resolver_current(
@@ -818,12 +855,19 @@ def _resolve_desired_embedding_selection(
             _memory_model_selection_in_storage,
         )
 
-        with (publication.storage_provider.phase_session(readonly=True, expected_history=publication.history) as owner,
-              owner.admitted_read() as (session, _)):
+        with (
+            publication.storage_provider.phase_session(
+                readonly=True, expected_history=publication.history
+            ) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             selector, revision = _memory_model_selection_in_storage(
-                home=home, source_roots=plugin_source_roots,
-                memory_activation=evidence.provider_activation, capability_name=MODEL_EMBED_CAPABILITY_NAME,
-                runtime_snapshot=runtime_snapshot, session=session,
+                home=home,
+                source_roots=plugin_source_roots,
+                memory_activation=evidence.provider_activation,
+                capability_name=MODEL_EMBED_CAPABILITY_NAME,
+                runtime_snapshot=runtime_snapshot,
+                session=session,
             )
         return selector.provider_id, selector.model_id, revision
     provider = None if publication is None else publication.storage_provider

@@ -338,8 +338,11 @@ class SequentialRunLineage:
 
     def __init__(self, job, run, delegation, binding, authority_scope):
         encoded = _lineage_bytes(
-            job=job, run=run, delegation=delegation,
-            binding=binding, authority_scope=authority_scope,
+            job=job,
+            run=run,
+            delegation=delegation,
+            binding=binding,
+            authority_scope=authority_scope,
         )
         # Validate the same private snapshot retained below, without rereading
         # caller containers during the joins or retaining any mutable DTO.
@@ -382,40 +385,72 @@ class SequentialRunLineage:
         object.__setattr__(self, "_encoded", encoded)
 
     def matches(
-        self, *, captured_job, captured_run, captured_delegation,
-        binding, authority_scope, job, run, delegation,
+        self,
+        *,
+        captured_job,
+        captured_run,
+        captured_delegation,
+        binding,
+        authority_scope,
+        job,
+        run,
+        delegation,
     ):
         try:
-            if _lineage_bytes(
-                job=job, run=run, delegation=delegation,
-                binding=binding, authority_scope=authority_scope,
-            ) != self._encoded:
+            if (
+                _lineage_bytes(
+                    job=job,
+                    run=run,
+                    delegation=delegation,
+                    binding=binding,
+                    authority_scope=authority_scope,
+                )
+                != self._encoded
+            ):
                 return False
             if job is captured_job and run is captured_run and delegation is captured_delegation:
                 return True
-            return _lineage_bytes(
-                job=captured_job, run=captured_run, delegation=captured_delegation,
-                binding=binding, authority_scope=authority_scope,
-            ) == self._encoded
+            return (
+                _lineage_bytes(
+                    job=captured_job,
+                    run=captured_run,
+                    delegation=captured_delegation,
+                    binding=binding,
+                    authority_scope=authority_scope,
+                )
+                == self._encoded
+            )
         except Exception:
             return False
 
 
 def _lineage_bytes(*, job, run, delegation, binding, authority_scope):
-    if (type(job) is not Job or type(run) is not Run
-            or type(delegation) is not SequentialRunDelegation
-            or type(delegation.scope) is not SequentialRunDelegationScope
-            or type(binding) is not SequentialAgentRunBinding
-            or type(authority_scope) is not SequentialAgentRunAuthorityScope):
+    if (
+        type(job) is not Job
+        or type(run) is not Run
+        or type(delegation) is not SequentialRunDelegation
+        or type(delegation.scope) is not SequentialRunDelegationScope
+        or type(binding) is not SequentialAgentRunBinding
+        or type(authority_scope) is not SequentialAgentRunAuthorityScope
+    ):
         raise ValueError("Sequential Run lineage requires exact domain values.")
-    return canonical_json_bytes({
-        "job": {"id": job.id, "job_type": job.job_type,
-                "created_at": job.created_at, "payload": job.payload},
-        "run": {"id": run.id, "job_id": run.job_id, "created_at": run.created_at},
-        "delegation": {"scope": delegation.scope.payload, "digest": delegation.delegation_scope_digest},
-        "binding": binding.payload,
-        "authority_scope": authority_scope.payload,
-    })
+    return canonical_json_bytes(
+        {
+            "job": {
+                "id": job.id,
+                "job_type": job.job_type,
+                "created_at": job.created_at,
+                "payload": job.payload,
+            },
+            "run": {"id": run.id, "job_id": run.job_id, "created_at": run.created_at},
+            "delegation": {
+                "scope": delegation.scope.payload,
+                "digest": delegation.delegation_scope_digest,
+            },
+            "binding": binding.payload,
+            "authority_scope": authority_scope.payload,
+        }
+    )
 
 
 def _phase_states_match(
@@ -425,8 +460,10 @@ def _phase_states_match(
     run: Run,
     delegation: SequentialRunDelegation,
 ) -> bool:
-    if phase in {SequentialExecutionLifecycleCurrentnessPhase.CANCELLATION_TRANSACTION,
-                 SequentialExecutionLifecycleCurrentnessPhase.INITIALIZATION}:
+    if phase in {
+        SequentialExecutionLifecycleCurrentnessPhase.CANCELLATION_TRANSACTION,
+        SequentialExecutionLifecycleCurrentnessPhase.INITIALIZATION,
+    }:
         return (
             job.state is JobState.RUNNING
             and run.state is RunState.RUNNING

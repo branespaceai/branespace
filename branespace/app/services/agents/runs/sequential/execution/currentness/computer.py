@@ -194,7 +194,8 @@ class SequentialFixtureComputerCurrentnessProof:
         output_flow_id: str,
         cancellation_active_operation_id: str | None = None,
         runtime_observation=None,
-        storage_session=None, transaction_scope=None,
+        storage_session=None,
+        transaction_scope=None,
         resolve_resource=True,
     ) -> SequentialExecutionCurrentnessResult:
         if (
@@ -247,7 +248,8 @@ class SequentialFixtureComputerCurrentnessProof:
                 owned_active_operation_id=cancellation_active_operation_id,
                 enforce_shared_quarantine=(cancellation_active_operation_id is not None),
                 runtime_observation=runtime_observation,
-                storage_session=storage_session, transaction_scope=transaction_scope,
+                storage_session=storage_session,
+                transaction_scope=transaction_scope,
                 resolve_resource=resolve_resource,
                 inspect_namespace=resolve_resource,
             )
@@ -282,8 +284,10 @@ class SequentialFixtureComputerCurrentnessProof:
                 else:
                     storage_phase.require()
                     resource = self._run_resource
-                    if (storage_phase.owner.provider is not resource._storage_provider
-                            or storage_phase.owner.history != resource._storage_history):
+                    if (
+                        storage_phase.owner.provider is not resource._storage_provider
+                        or storage_phase.owner.history != resource._storage_history
+                    ):
                         return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
                     session = storage_phase.session
                     policy = session.computer_delegation_policy.inspect()
@@ -305,8 +309,10 @@ class SequentialFixtureComputerCurrentnessProof:
                 # The initializer resolves before opening its writer. Recheck
                 # durable and local identity here without calling the plugin.
                 return self._inspect_mounted_resource(
-                    enforce_shared_quarantine=False, resolve_resource=False,
-                    storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
+                    enforce_shared_quarantine=False,
+                    resolve_resource=False,
+                    storage_session=storage_phase.session,
+                    transaction_scope=storage_phase.scope,
                     inspect_namespace=False,
                 )
             return self._inspect_mounted_resource(enforce_shared_quarantine=True)
@@ -325,29 +331,40 @@ class SequentialFixtureComputerCurrentnessProof:
             raise RuntimeError("sequential computer operation preparation is unavailable.")
         with plugin_runtime_callback_gate(), self._lock:
             resource = self._run_resource
-            if (storage.provider is not resource._storage_provider
-                    or storage.history != resource._storage_history):
+            if (
+                storage.provider is not resource._storage_provider
+                or storage.history != resource._storage_history
+            ):
                 raise RuntimeError("sequential computer operation preparation is unavailable.")
             with storage.read("computer_resource.prepare") as phase:
                 current = self.inspect_fixture_computer_currentness(
-                    binding=self._binding, authority_scope=self._authority_scope,
-                    delegation=delegation, run_id=run_id,
+                    binding=self._binding,
+                    authority_scope=self._authority_scope,
+                    delegation=delegation,
+                    run_id=run_id,
                     host_generation_id=self._direct_binding.host_generation_id,
                     output_flow_id=SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
-                    storage_session=phase.session, resolve_resource=False,
+                    storage_session=phase.session,
+                    resolve_resource=False,
                 )
                 if current is not SEQUENTIAL_EXECUTION_CURRENT:
                     raise RuntimeError("sequential computer operation preparation is unavailable.")
                 phase.session.computer_delegation_policy.inspect().policy.require_permits(
                     computer_allowance=self._run_policy.payload["computer_allowance"],
-                    delegation_lifetime_seconds=self._run_policy.payload["delegation_lifetime_seconds"],
+                    delegation_lifetime_seconds=self._run_policy.payload[
+                        "delegation_lifetime_seconds"
+                    ],
                 )
-                quarantine = phase.session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
+                quarantine = (
+                    phase.session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
+                )
             prepared = self._prepare_mounted_resource(durable_quarantine_ids=quarantine)
             try:
                 if not _prepared_resource_matches_sealed_run_profile(
-                    prepared=prepared, direct_binding=self._direct_binding,
-                    run_binding=self._run_binding, run_policy=self._run_policy,
+                    prepared=prepared,
+                    direct_binding=self._direct_binding,
+                    run_binding=self._run_binding,
+                    run_policy=self._run_policy,
                     run_limits=self._run_limits,
                 ):
                     raise RuntimeError("sequential computer operation preparation is unavailable.")
@@ -355,8 +372,10 @@ class SequentialFixtureComputerCurrentnessProof:
                 if remote is not None:
                     remote.require_current()
                 return resource._fresh_operation_from(
-                    prepared_resource=prepared, delegation_id=delegation.delegation_id,
-                    operation_id=operation_id, lock=self._lock,
+                    prepared_resource=prepared,
+                    delegation_id=delegation.delegation_id,
+                    operation_id=operation_id,
+                    lock=self._lock,
                 )
             except BaseException:
                 self._catalog.revoke_prepared_resource(prepared)
@@ -387,7 +406,8 @@ class SequentialFixtureComputerCurrentnessProof:
         owned_active_operation_id: str | None = None,
         enforce_shared_quarantine: bool,
         runtime_observation=None,
-        storage_session=None, transaction_scope=None,
+        storage_session=None,
+        transaction_scope=None,
         resolve_resource=True,
         inspect_namespace=True,
     ) -> SequentialExecutionCurrentnessResult:
@@ -405,14 +425,17 @@ class SequentialFixtureComputerCurrentnessProof:
                     with ExitStack() as read:
                         runtime_session = storage_session
                         owns_preparation_read = (
-                            enforce_shared_quarantine and owned_active_operation_id is None
+                            enforce_shared_quarantine
+                            and owned_active_operation_id is None
                             and storage_session is None
                         )
                         if owns_preparation_read:
                             resource = self._run_resource
-                            phase = read.enter_context(resource._storage_provider.phase_session(
-                                expected_history=resource._storage_history,
-                            ))
+                            phase = read.enter_context(
+                                resource._storage_provider.phase_session(
+                                    expected_history=resource._storage_history,
+                                )
+                            )
                             runtime_session, _ = read.enter_context(phase.admitted_read())
                         fresh_runtime = _require_mounted_runtime_current(
                             home=self._app_home,
@@ -420,17 +443,24 @@ class SequentialFixtureComputerCurrentnessProof:
                             mounted_runtime=self._mounted_runtime,
                             selected_plugin_ids=(self._direct_binding.provider_plugin_id,),
                             require_unchanged_activation_namespace=inspect_namespace,
-                            **({} if runtime_observation is None else {
-                                "runtime_observation": runtime_observation,
-                            }),
-                            **({} if runtime_session is None else {
-                                "storage_session": runtime_session, "transaction_scope": transaction_scope,
-                            }),
+                            **(
+                                {}
+                                if runtime_observation is None
+                                else {
+                                    "runtime_observation": runtime_observation,
+                                }
+                            ),
+                            **(
+                                {}
+                                if runtime_session is None
+                                else {
+                                    "storage_session": runtime_session,
+                                    "transaction_scope": transaction_scope,
+                                }
+                            ),
                         )
                         if enforce_shared_quarantine and owned_active_operation_id is None:
-                            preparation_quarantine_ids = (
-                                runtime_session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
-                            )
+                            preparation_quarantine_ids = runtime_session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
                     # No storage phase may span the resource resolver below.
                 except _MountedRuntimeNamespaceChanged:
                     if storage_session is not None:
@@ -473,7 +503,8 @@ class SequentialFixtureComputerCurrentnessProof:
                         delegation=delegation,
                         run_id=run_id,
                         operation_id=owned_active_operation_id,
-                        storage_session=storage_session, transaction_scope=transaction_scope,
+                        storage_session=storage_session,
+                        transaction_scope=transaction_scope,
                     )
                     if owned_active_operation_id is not None
                     else preparation_quarantine_ids
@@ -484,12 +515,18 @@ class SequentialFixtureComputerCurrentnessProof:
                 if physical_lock_id in durable_quarantine_ids:
                     return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
                 if not resolve_resource:
-                    if (self._run_resource._direct_binding_for_currentness() != self._direct_binding
-                            or not _sequential_binding_matches_direct(
-                                sequential=self._binding.computer_binding, direct=self._direct_binding)
-                            or not sequential_run_computer_resource_matches_profile(
-                                self._run_resource, binding=self._run_binding,
-                                policy=self._run_policy, limits=self._run_limits)):
+                    if (
+                        self._run_resource._direct_binding_for_currentness() != self._direct_binding
+                        or not _sequential_binding_matches_direct(
+                            sequential=self._binding.computer_binding, direct=self._direct_binding
+                        )
+                        or not sequential_run_computer_resource_matches_profile(
+                            self._run_resource,
+                            binding=self._run_binding,
+                            policy=self._run_policy,
+                            limits=self._run_limits,
+                        )
+                    ):
                         return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
                     return SEQUENTIAL_EXECUTION_CURRENT
                 prepared = self._catalog.inspect_bound_resource(
@@ -517,7 +554,7 @@ class SequentialFixtureComputerCurrentnessProof:
                     return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
             except PluginRuntimeArtifactError, RuntimeArtifactValidationError:
                 return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-            except (_ComputerRuntimeIdentityDrift, _MountedRuntimeParticipantChanged):
+            except _ComputerRuntimeIdentityDrift, _MountedRuntimeParticipantChanged:
                 return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
             except Exception:
                 return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
@@ -532,7 +569,8 @@ class SequentialFixtureComputerCurrentnessProof:
         delegation: SequentialRunDelegation | None,
         run_id: str | None,
         operation_id: str,
-        storage_session, transaction_scope=None,
+        storage_session,
+        transaction_scope=None,
     ) -> tuple[str, ...]:
         """Exclude only this Run's coherently proven, exact active T1 owner."""
 
@@ -578,7 +616,8 @@ class SequentialFixtureComputerCurrentnessProof:
             candidate.payload.get("operation_id") == operation_id
             for candidate in event_store.list_events_by_type(
                 event_types=(SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,),
-                operation_id=operation_id, limit=1,
+                operation_id=operation_id,
+                limit=1,
             )
         ):
             raise ValueError("active computer operation already has terminal evidence.")
@@ -603,8 +642,10 @@ class SequentialFixtureComputerCurrentnessProof:
             run_id=run_id,
         )
         quarantine = session.computer_quarantine
-        return quarantine.list_quarantining_physical_resource_lock_ids_excluding_exact_run_operation(
-            operation=operation,
+        return (
+            quarantine.list_quarantining_physical_resource_lock_ids_excluding_exact_run_operation(
+                operation=operation,
+            )
         )
 
     def _require_exact_active_operation_move(
@@ -982,8 +1023,10 @@ def _canonical_source_roots(value: Any) -> tuple[Path, ...]:
 
 
 _CURRENTNESS_INSPECTION_IMPLEMENTATIONS = tuple(
-    (name, getattr(SequentialComputerCurrentnessProof, name)) for name in (
-        "inspect_fixture_computer_currentness", "_inspect_mounted_resource",
+    (name, getattr(SequentialComputerCurrentnessProof, name))
+    for name in (
+        "inspect_fixture_computer_currentness",
+        "_inspect_mounted_resource",
         "_prepare_mounted_resource",
     )
 )

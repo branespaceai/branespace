@@ -40,9 +40,7 @@ class PostgreSQLReadObservationTests(unittest.TestCase):
         )
         self.addCleanup(self.connection.close)
         self.namespace = "read_observation_" + uuid4().hex
-        self.connection.execute(
-            sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(self.namespace))
-        )
+        self.connection.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(self.namespace)))
         self.addCleanup(self.cleanup_schema)
         self.connection.execute(
             sql.SQL("SET search_path TO {},pg_catalog").format(sql.Identifier(self.namespace))
@@ -80,7 +78,9 @@ class PostgreSQLReadObservationTests(unittest.TestCase):
                     connection.execute("ROLLBACK TO SAVEPOINT denied_change")
                     connection.execute("RELEASE SAVEPOINT denied_change")
                     self.assertIs(manager._observation_witness(), witness)
-            self.assertEqual(connection.execute("SELECT value FROM evidence").fetchone()["value"], 1)
+            self.assertEqual(
+                connection.execute("SELECT value FROM evidence").fetchone()["value"], 1
+            )
 
     def test_replacement_transaction_retires_read_owner_even_after_savepoint_rollback(self):
         connection = self.connection
@@ -256,7 +256,9 @@ class PostgreSQLReadObservationTests(unittest.TestCase):
                         with self.assertRaises(DivisionByZero):
                             connection.execute("SELECT 1/0")
                 self.assertEqual(scope.outcome, "unknown")
-                self.assertEqual(connection.execute("SELECT value FROM evidence").fetchone()["value"], 2)
+                self.assertEqual(
+                    connection.execute("SELECT value FROM evidence").fetchone()["value"], 2
+                )
                 with self.assertRaises(TransactionScopeError), manager.transaction():
                     self.fail("The replaced writer owner was reused.")
 
@@ -303,4 +305,6 @@ class PostgreSQLReadObservationTests(unittest.TestCase):
                     else:
                         connection.execute("SELECT 1/0")
                 self.assertEqual(scope.outcome, "rolled_back")
-                self.assertEqual(connection.execute("SELECT value FROM evidence").fetchone()["value"], 1)
+                self.assertEqual(
+                    connection.execute("SELECT value FROM evidence").fetchone()["value"], 1
+                )

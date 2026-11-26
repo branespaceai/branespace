@@ -730,7 +730,9 @@ def _read_current_admission(
         cursor=cursor,
     )
     ctes, keys, columns, joins, parameters = (
-        include_visit_parts(parts, "sqlserver", include_visit_heads) if include_visit_heads else parts
+        include_visit_parts(parts, "sqlserver", include_visit_heads)
+        if include_visit_heads
+        else parts
     )
     statement = (
         "WITH "
@@ -753,4 +755,8 @@ def _read_current_admission(
         schema_manifest=schema_manifest,
     )
     require_physical_schema(connection, observation)
-    return with_visit_heads(observation, records, include_visit_heads) if include_visit_heads else observation
+    return (
+        with_visit_heads(observation, records, include_visit_heads)
+        if include_visit_heads
+        else observation
+    )

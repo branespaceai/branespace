@@ -71,12 +71,16 @@ class SelectionStoreContract(SelectionFixture):
             return (
                 session.remote_sources.get(source_id),
                 session.connections.get_active_with_event_revision(self.connection.connection_id),
-                session.registration_store(require_origin_current=self.deny_admission)
-                .get_registration(registration_id),
+                session.registration_store(
+                    require_origin_current=self.deny_admission
+                ).get_registration(registration_id),
                 self.inspect(session).get_selection(selection_id),
             )
 
-        with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+        with (
+            self.provider.phase_session(readonly=True) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             expected = read(session)
             returned = read(session)
             self.assertEqual(returned, expected)
@@ -86,15 +90,23 @@ class SelectionStoreContract(SelectionFixture):
             # An externally substituted reader cannot consume the native
             # memo, even when an identical factory already populated it.
             store = self.inspect(session)
-            with (patch.object(store, "_read_selection", side_effect=RuntimeError("replacement")),
-                  self.assertRaisesRegex(RuntimeError, "replacement")):
+            with (
+                patch.object(store, "_read_selection", side_effect=RuntimeError("replacement")),
+                self.assertRaisesRegex(RuntimeError, "replacement"),
+            ):
                 store.get_selection(selection_id)
 
         with self.provider.session() as session, session.transaction():
-            self.fixture_execute(session, "DELETE FROM relations WHERE relation_type="
-                "'connection.authorization.oauth.client_registration_selection.registration.v1'")
-        with (self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _),
-              self.assertRaises(RegistrationSelectionUnavailable)):
+            self.fixture_execute(
+                session,
+                "DELETE FROM relations WHERE relation_type="
+                "'connection.authorization.oauth.client_registration_selection.registration.v1'",
+            )
+        with (
+            self.provider.phase_session(readonly=True) as owner,
+            owner.admitted_read() as (session, _),
+            self.assertRaises(RegistrationSelectionUnavailable),
+        ):
             read(session)
 
     def test_writer_phase_does_not_reuse_selection_after_graph_mutation(self):
@@ -102,8 +114,11 @@ class SelectionStoreContract(SelectionFixture):
         with self.provider.phase_session() as owner, owner.transaction() as (session, _):
             store = self.inspect(session)
             self.assertEqual(store.get_selection(selected.payload["selection_id"]), selected)
-            self.fixture_execute(session, "DELETE FROM relations WHERE relation_type="
-                "'connection.authorization.oauth.client_registration_selection.registration.v1'")
+            self.fixture_execute(
+                session,
+                "DELETE FROM relations WHERE relation_type="
+                "'connection.authorization.oauth.client_registration_selection.registration.v1'",
+            )
             with self.assertRaises(RegistrationSelectionUnavailable):
                 store.get_selection(selected.payload["selection_id"])
 
@@ -257,7 +272,9 @@ class SQLiteSelectionStoreTests(SelectionStoreContract, unittest.TestCase):
             record = registration.get_registration(selected.payload["registration_id"])
             self.assertEqual(record.payload["registration_id"], selected.payload["registration_id"])
             self.assertFalse(session._connection.in_transaction)
-            self.assertEqual(self.inspect(session).get_current(selected.payload["slot_digest"]), selected)
+            self.assertEqual(
+                self.inspect(session).get_current(selected.payload["slot_digest"]), selected
+            )
             self.assertFalse(session._connection.in_transaction)
 
     setUp = SelectionFixture.sqlite_setup

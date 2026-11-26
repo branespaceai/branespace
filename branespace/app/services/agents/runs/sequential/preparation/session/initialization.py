@@ -252,15 +252,23 @@ class InitializedSequentialAgentSessionCustody:
         """Transfer acknowledged metadata; actual disclosure observes current facts."""
         self._require_thread()
         receipt = self._function_tool_readback
-        if (self._claimed or type(receipt) is not tuple or len(receipt) != 3
-                or receipt[0] is not consent
-                or type(receipt[1]) is not SequentialRunSupervisedChallenge
-                or receipt[1] != challenge or type(receipt[2]) is not AgentSessionTurnRecord):
+        if (
+            self._claimed
+            or type(receipt) is not tuple
+            or len(receipt) != 3
+            or receipt[0] is not consent
+            or type(receipt[1]) is not SequentialRunSupervisedChallenge
+            or receipt[1] != challenge
+            or type(receipt[2]) is not AgentSessionTurnRecord
+        ):
             raise RuntimeError("Initialized function-tool turn receipt is unavailable.")
         turn = receipt[2]
-        if (turn.job_id != self._job.id or turn.run_id != self._run.id
-                or turn.move_id is not None
-                or turn.agent_run_invocation_id != challenge.payload["invocation_id"]):
+        if (
+            turn.job_id != self._job.id
+            or turn.run_id != self._run.id
+            or turn.move_id is not None
+            or turn.agent_run_invocation_id != challenge.payload["invocation_id"]
+        ):
             raise RuntimeError("Initialized function-tool turn receipt is inexact.")
         self._function_tool_readback = None
         return turn
@@ -532,15 +540,19 @@ def _initialize_sequential_agent_session(
                     session.require_participants(transaction_scope)
                 elif invalidated_challenge is None:
                     session.require_participants(transaction_scope)
-                    consent = (None if sealed_authority is None else
-                               sealed_authority.function_tool_consent)
+                    consent = (
+                        None if sealed_authority is None else sealed_authority.function_tool_consent
+                    )
                     if consent is not None and consent.memory_owner is not None:
                         # This exact Run-creation writer owns both consumption
                         # checks. No earlier allow or read snapshot is carried in.
                         consent.memory_owner.claim_for_consumption(
-                            challenge=durable_challenge, prepare_result=prepare_result,
-                            binding=binding, authority_scope=authority_scope,
-                            storage_session=session, transaction_scope=transaction_scope,
+                            challenge=durable_challenge,
+                            prepare_result=prepare_result,
+                            binding=binding,
+                            authority_scope=authority_scope,
+                            storage_session=session,
+                            transaction_scope=transaction_scope,
                         )
                     session.computer_delegation_policy.inspect().policy.require_permits(
                         computer_allowance=computer_policy.payload["computer_allowance"],
@@ -584,7 +596,7 @@ def _initialize_sequential_agent_session(
                             authority=sealed_authority,
                         )
             committed = True
-    except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
+    except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
         return SequentialAgentSessionInitializationResult(
             state="outcome_unknown",
             reason=SEQUENTIAL_SESSION_INITIALIZATION_OUTCOME_UNKNOWN_REASON,
@@ -615,10 +627,13 @@ def _initialize_sequential_agent_session(
 
     if invalidated_challenge is not None:
         try:
-            with (closing(RunStorage(provider, expected_history)) as owner,
-                  owner.read("sequential.initialize_confirmation") as phase):
+            with (
+                closing(RunStorage(provider, expected_history)) as owner,
+                owner.read("sequential.initialize_confirmation") as phase,
+            ):
                 durable_invalidated = _strict_sequential_run_challenge_readback(
-                    expected=invalidated_challenge, storage_phase=phase,
+                    expected=invalidated_challenge,
+                    storage_phase=phase,
                 )
         except Exception:
             return SequentialAgentSessionInitializationResult(
@@ -645,8 +660,10 @@ def _initialize_sequential_agent_session(
     durable_consumed: SequentialRunSupervisedChallenge | None = None
     confirmed_turn = None
     try:
-        with (closing(RunStorage(provider, expected_history)) as owner,
-              owner.read("sequential.initialize_confirmation") as phase):
+        with (
+            closing(RunStorage(provider, expected_history)) as owner,
+            owner.read("sequential.initialize_confirmation") as phase,
+        ):
             readback = _strict_session_initialization_readback(
                 storage_phase=phase,
                 expected_job=job,
@@ -687,8 +704,9 @@ def _initialize_sequential_agent_session(
             binding=binding,
             authority_scope=authority_scope,
             _function_tool_readback=(
-                None if confirmed_turn is None else
-                (sealed_authority.function_tool_consent, durable_consumed, confirmed_turn)
+                None
+                if confirmed_turn is None
+                else (sealed_authority.function_tool_consent, durable_consumed, confirmed_turn)
             ),
         ),
         consumed_challenge=durable_consumed,

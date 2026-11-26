@@ -112,15 +112,23 @@ class SQLiteRoutingAttemptStore:
         from branespace.data_layer.transactions.admission_rows import read_observed_record
 
         def read():
-            return bool(self._db.execute(
-                "SELECT history_transition_id IS " + _CURRENT_TRANSITION
-                + " FROM conversation_routing_attempts WHERE attempt_id = ?", (record.attempt_id,),
-            ).fetchone()[0])
+            return bool(
+                self._db.execute(
+                    "SELECT history_transition_id IS "
+                    + _CURRENT_TRANSITION
+                    + " FROM conversation_routing_attempts WHERE attempt_id = ?",
+                    (record.attempt_id,),
+                ).fetchone()[0]
+            )
 
         if not _ROUTING_READS.eligible(self):
             return read()
-        return read_observed_record(self, participant="routing_attempts", key=("current_history", record.attempt_id),
-                                    read=read)
+        return read_observed_record(
+            self,
+            participant="routing_attempts",
+            key=("current_history", record.attempt_id),
+            read=read,
+        )
 
     def _records(
         self, projected, canonical, values=(), *, limit=2, descending=False, current_only=False
@@ -226,7 +234,9 @@ class SQLiteRoutingAttemptStore:
         from branespace.data_layer.agent_custody.inputs.routing_reads import observed_active_route
 
         if _ROUTING_READS.eligible(self):
-            record = observed_active_route(self, session_id, lambda: self._active_for_conversation(session_id))
+            record = observed_active_route(
+                self, session_id, lambda: self._active_for_conversation(session_id)
+            )
         else:
             record = self._active_for_conversation(session_id)
         if record is not None and (
@@ -285,7 +295,9 @@ class SQLiteRoutingAttemptStore:
         with repository_write(self, scope):
             event = self._append(record)
             self._branes.create_brane(
-                brane_id=record.attempt_id, brane_type=ROUTING_ATTEMPT_BRANE, source_event_id=event.id
+                brane_id=record.attempt_id,
+                brane_type=ROUTING_ATTEMPT_BRANE,
+                source_event_id=event.id,
             )
             self._db.execute(
                 """INSERT INTO conversation_routing_attempts
@@ -407,8 +419,8 @@ class SQLiteRoutingAttemptStore:
             raise RoutingAttemptConflict("routing_attempt_relation_invalid")
 
 
-
 _ROUTING_READS = RoutingReadAdapter(
-    SQLiteRoutingAttemptStore, "sqlite",
+    SQLiteRoutingAttemptStore,
+    "sqlite",
     write_stores=(SQLiteEventStore, SQLiteBraneStore, SQLiteRelationStore),
 )

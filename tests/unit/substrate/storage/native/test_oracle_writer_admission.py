@@ -44,9 +44,11 @@ class OracleWriterAdmissionTests(TestCase):
     def test_expired_writer_never_enters_and_removes_only_its_ticket(self):
         queue = OracleWriterAdmission(service_seconds=0.01)
         with queue.turn(wait=True), ThreadPoolExecutor(1) as workers:
+
             def contended_visit():
                 with queue.turn(wait=True):
                     self.fail("Expired writer entered its body")
+
             with self.assertRaises(TransactionAdmissionBusy):
                 workers.submit(contended_visit).result(2)
             self.assertEqual(len(queue._tickets), 1)

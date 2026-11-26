@@ -184,7 +184,16 @@ def _roots(current):
 class ResourcePhaseReader:
     """Acquire one current resource closure with one bounded raw-fact retention slot."""
 
-    __slots__ = ("_reader", "_selectors", "_thread", "_decoder", "_closed", "_retained", "_pending", "_untrack")
+    __slots__ = (
+        "_reader",
+        "_selectors",
+        "_thread",
+        "_decoder",
+        "_closed",
+        "_retained",
+        "_pending",
+        "_untrack",
+    )
 
     def __init__(self, session, components):
         require_components(components)
@@ -201,8 +210,17 @@ class ResourcePhaseReader:
         require_components(self._reader._components)
 
     def acquire(
-        self, storage, *, connection_type_id, invocation_id, caller_plugin_id,
-        capability_name, plugin_ids, runtime_cursor, cursor=None, _projection=False,
+        self,
+        storage,
+        *,
+        connection_type_id,
+        invocation_id,
+        caller_plugin_id,
+        capability_name,
+        plugin_ids,
+        runtime_cursor,
+        cursor=None,
+        _projection=False,
     ):
         self._require(storage)
         components = self._reader._components
@@ -211,10 +229,15 @@ class ResourcePhaseReader:
             witness = components.mutation_witness(storage._connection, storage.transactions)
         try:
             try:
-                return self._acquire(storage,
-                    connection_type_id=connection_type_id, invocation_id=invocation_id,
-                    caller_plugin_id=caller_plugin_id, capability_name=capability_name,
-                    plugin_ids=plugin_ids, runtime_cursor=runtime_cursor, cursor=cursor,
+                return self._acquire(
+                    storage,
+                    connection_type_id=connection_type_id,
+                    invocation_id=invocation_id,
+                    caller_plugin_id=caller_plugin_id,
+                    capability_name=capability_name,
+                    plugin_ids=plugin_ids,
+                    runtime_cursor=runtime_cursor,
+                    cursor=cursor,
                     clock_eligible=components.mutation_witness is None or witness is not None,
                     projection=_projection,
                 )
@@ -222,16 +245,24 @@ class ResourcePhaseReader:
                 # A stale candidate is discarded; this only repeats a pure
                 # read, never an invocation or a possibly completed effect.
                 self._retained = self._pending = None
-                return self._acquire(storage, connection_type_id=connection_type_id,
-                    invocation_id=invocation_id, caller_plugin_id=caller_plugin_id,
-                    capability_name=capability_name, plugin_ids=plugin_ids,
-                    runtime_cursor=runtime_cursor, cursor=cursor,
+                return self._acquire(
+                    storage,
+                    connection_type_id=connection_type_id,
+                    invocation_id=invocation_id,
+                    caller_plugin_id=caller_plugin_id,
+                    capability_name=capability_name,
+                    plugin_ids=plugin_ids,
+                    runtime_cursor=runtime_cursor,
+                    cursor=cursor,
                     clock_eligible=components.mutation_witness is None or witness is not None,
-                    projection=_projection)
+                    projection=_projection,
+                )
         finally:
             if witness is not None:
                 components.mutation_require_witness(
-                    storage._connection, storage.transactions, witness,
+                    storage._connection,
+                    storage.transactions,
+                    witness,
                 )
 
     def _acquire(
@@ -273,7 +304,8 @@ class ResourcePhaseReader:
             self._retained = None
         checkpoint = (
             (components.mutation_parts(),)
-            if clock_eligible and components.mutation_parts is not None
+            if clock_eligible
+            and components.mutation_parts is not None
             and storage.transactions._scope is None
             else ()
         )
@@ -286,7 +318,9 @@ class ResourcePhaseReader:
         retained = self._retained
         if retained is not None:
             if checkpoint:
-                observed, revision = admission(self._reader, storage, runtime_cursor, committed_change=True)
+                observed, revision = admission(
+                    self._reader, storage, runtime_cursor, committed_change=True
+                )
             else:
                 observed = admission(self._reader, storage, runtime_cursor)
             selected_proof = authorization_proof(self._reader, storage, observed, revision)
@@ -302,7 +336,8 @@ class ResourcePhaseReader:
         )
         clob_parameters = (
             ("resource_permission_caller_plugin_id", "resource_permission_capability_name")
-            if access.dialect == "oracle" else ()
+            if access.dialect == "oracle"
+            else ()
         )
         if self._selectors is None:
             options = self._options(None, runtime_cursor, plugin_ids)
@@ -310,11 +345,13 @@ class ResourcePhaseReader:
             # The ceremony's default locator already binds this parameter. The
             # staged native profiles bind it separately for their final query.
             initial_default = (
-                default_part if access.dialect in ("mysql", "oracle", "sqlserver")
+                default_part
+                if access.dialect in ("mysql", "oracle", "sqlserver")
                 else (*default_part[:4], {})
             )
             observed, rows, events, graph, grouped, _ = self._reader._read(
-                storage._connection, options,
+                storage._connection,
+                options,
                 (
                     initial_default,
                     roots_parts(dialect=access.dialect),
@@ -323,10 +360,19 @@ class ResourcePhaseReader:
                     binding_resource_parts(invocation_id, bind=access.bind, dialect=access.dialect),
                     grants_part,
                     *checkpoint,
-                    *((before_append_parts(invocation_id, None,
-                        bind=access.bind, dialect=access.dialect),) if projection else ()),
+                    *(
+                        (
+                            before_append_parts(
+                                invocation_id, None, bind=access.bind, dialect=access.dialect
+                            ),
+                        )
+                        if projection
+                        else ()
+                    ),
                 ),
-                cursor=cursor, clob_parameters=clob_parameters, closure=closure,
+                cursor=cursor,
+                clob_parameters=clob_parameters,
+                closure=closure,
             )
             ceremony, candidate = self._ceremony(observed, rows, events, graph, access, closure)
             current = AuthorizationCurrentFacts.from_state(
@@ -352,10 +398,19 @@ class ResourcePhaseReader:
                     ),
                     grants_part,
                     *checkpoint,
-                    *((before_append_parts(invocation_id, binding,
-                        bind=access.bind, dialect=access.dialect),) if projection else ()),
+                    *(
+                        (
+                            before_append_parts(
+                                invocation_id, binding, bind=access.bind, dialect=access.dialect
+                            ),
+                        )
+                        if projection
+                        else ()
+                    ),
                 ),
-                cursor=cursor, clob_parameters=clob_parameters, closure=closure,
+                cursor=cursor,
+                clob_parameters=clob_parameters,
+                closure=closure,
             )
             ceremony, candidate = self._ceremony(observed, rows, events, graph, access, closure)
             current = AuthorizationCurrentFacts.from_state(
@@ -382,14 +437,23 @@ class ResourcePhaseReader:
         invocation = decode_resource(
             grouped["resource"], invocation_id=invocation_id, event=components.event
         )
-        projected = decode_before_append(
-            grouped["projection"], invocation=invocation,
-            invocation_id=invocation_id, binding_digest=binding,
-        ) if projection else None
+        projected = (
+            decode_before_append(
+                grouped["projection"],
+                invocation=invocation,
+                invocation_id=invocation_id,
+                binding_digest=binding,
+            )
+            if projection
+            else None
+        )
         if not projection and grouped["projection"]:
             raise AuthorizationCeremonyUnavailable
         permissions = decode_permissions(
-            grouped["permission"], storage.permissions, caller_plugin_id, capability_name,
+            grouped["permission"],
+            storage.permissions,
+            caller_plugin_id,
+            capability_name,
             dialect=access.dialect,
         )
         self._require(storage)
@@ -435,7 +499,9 @@ class ResourcePhaseReader:
             closure = decode_closure(rows, events, graph, bind=access.bind, dialect=access.dialect)
         if closure is None:
             raise AuthorizationCeremonyUnavailable
-        return CeremonyPhaseFacts._from_closure(storage_observation=observed, closure=closure), closure
+        return CeremonyPhaseFacts._from_closure(
+            storage_observation=observed, closure=closure
+        ), closure
 
     def discard(self):
         self._decoder.clear()
@@ -507,18 +573,26 @@ class ResourcePhaseReader:
             # Confirmation runs only after the entry phase's native validation
             # and cleanup. Its fresh proof may reuse that private inert seed;
             # no result is published to the logical owner before confirmation.
-            reader._retained = ((pending[0], pending[2])
-                if pending is not None and pending[1]() is facts else self._retained)
+            reader._retained = (
+                (pending[0], pending[2])
+                if pending is not None and pending[1]() is facts
+                else self._retained
+            )
             reader.accept_selectors(facts)
+
             def acquire(storage, scope):
                 if scope is not None or storage is not session:
                     raise AuthorizationCeremonyUnavailable
-                return reader.acquire(storage,
+                return reader.acquire(
+                    storage,
                     connection_type_id=facts.connection_type_id,
                     invocation_id=facts.invocation_id,
                     caller_plugin_id=facts.caller_plugin_id,
                     capability_name=facts.capability_name,
-                    plugin_ids=plugin_ids, runtime_cursor=facts.runtime_cursor, cursor=cursor)
+                    plugin_ids=plugin_ids,
+                    runtime_cursor=facts.runtime_cursor,
+                    cursor=cursor,
+                )
 
             # Use the existing native acquisition owner; it retains the
             # original entry/exit witness before the phase is installed. This

@@ -135,7 +135,9 @@ def _binding_unavailable(action, owner, runtime):
 def _observation_detail(operation, diagnostic_code, outcome):
     if diagnostic_code == "operation_failed" and outcome == "outcome_unknown":
         if operation == "model.embed":
-            return "Core could not confirm whether the model produced an embedding for this request."
+            return (
+                "Core could not confirm whether the model produced an embedding for this request."
+            )
         return "Core could not confirm whether the provider completed this request."
     return _DETAILS[diagnostic_code]
 
@@ -184,7 +186,9 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
         else _observation_detail(failure.operation, failure.diagnostic_code, failure.outcome)
     )
     check = check_status_context(owner.session, failure)
-    choose_model = check is not None and failure.diagnostic_code == "resource_unavailable" and not unknown
+    choose_model = (
+        check is not None and failure.diagnostic_code == "resource_unavailable" and not unknown
+    )
     if choose_model:
         detail = (
             "The provider reported that the requested resource was unavailable during this check. "
@@ -232,8 +236,11 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
         navigation = (("open_profiles", "Open profiles", "settings"), *navigation[:1])
     actions.extend(
         {
-            "id": action_id, "label": label, "kind": kind,
-            "available": True, "unavailable_reason": None,
+            "id": action_id,
+            "label": label,
+            "kind": kind,
+            "available": True,
+            "unavailable_reason": None,
         }
         for action_id, label, kind in navigation
     )
@@ -282,7 +289,9 @@ def _history_item(event, session):
     if kind == "observed":
         observation = payload["observation"]
         detail = _observation_detail(
-            observation["operation"], observation["diagnostic_code"], observation.get("outcome", "failed"),
+            observation["operation"],
+            observation["diagnostic_code"],
+            observation.get("outcome", "failed"),
         )
     elif kind == "resolved" and is_cleared_check_warning(session, event):
         detail = "The editor check finished with a rejection. Its warning was cleared using the saved result."
@@ -304,7 +313,9 @@ def _history_item(event, session):
 
 def _reconcile_existing_failures(provider, history):
     for reconcile in (
-        reconcile_existing_tool_failures, reconcile_existing_query_failures, reconcile_compatibility_check_warnings,
+        reconcile_existing_tool_failures,
+        reconcile_existing_query_failures,
+        reconcile_compatibility_check_warnings,
     ):
         reconcile(storage_provider=provider, expected_history=history)
 
@@ -371,14 +382,19 @@ class AppOperationalEndpoint:
             result = {
                 "mode": "alternate" if total else "normal",
                 "unresolved_count": total,
-                "projection": {"history_id": reporting_history_digest(owner.history),
-                               "revision": store.projection_revision()},
+                "projection": {
+                    "history_id": reporting_history_digest(owner.history),
+                    "revision": store.projection_revision(),
+                },
                 "observed_at": datetime.now(UTC).isoformat(),
                 "failures": [
                     _failure_view(
-                        f, owner=owner, mounted_runtime=self.mounted,
+                        f,
+                        owner=owner,
+                        mounted_runtime=self.mounted,
                         lifecycle=lifecycles[f.plugin_id],
-                    ) for f in failures
+                    )
+                    for f in failures
                 ],
                 "next_cursor": failures[-1].failure_id if more else None,
             }
@@ -401,16 +417,23 @@ class AppOperationalEndpoint:
 
     def acknowledge_reporting_gap(self, *, gap_id, history_digest):
         gap = read_reporting_gap(self.home)
-        if (gap is None or gap.identity != gap_id
-                or reporting_history_digest(self._history) != history_digest):
+        if (
+            gap is None
+            or gap.identity != gap_id
+            or reporting_history_digest(self._history) != history_digest
+        ):
             raise OperationalRequestConflict
         try:
             # These existing owners inspect retained facts, never dispatch work.
             _reconcile_existing_failures(self._provider, self._history)
             with self._storage() as owner:
-                acknowledge_coverage(owner, home=self.home, gap_id=gap_id,
-                                     expected_history_digest=history_digest,
-                                     check_current=self._reporting_revision)
+                acknowledge_coverage(
+                    owner,
+                    home=self.home,
+                    gap_id=gap_id,
+                    expected_history_digest=history_digest,
+                    check_current=self._reporting_revision,
+                )
             self._projection_audit_failed = False
         except OperationalFailureConflict:
             raise OperationalRequestConflict from None
@@ -445,7 +468,9 @@ class AppOperationalEndpoint:
             raise OperationalNotFound from None
         with self._storage(readonly=True) as owner, owner.snapshot():
             view = _failure_view(
-                outcome.failure, owner=owner, mounted_runtime=self.mounted,
+                outcome.failure,
+                owner=owner,
+                mounted_runtime=self.mounted,
                 lifecycle=owner.lifecycle.get(outcome.failure.plugin_id),
             )
         return {

@@ -29,8 +29,13 @@ class CapabilityProviderInvocationResult:
     response_error: str | None
     _storage_provider: Any | None = field(default=None, repr=False, compare=False, kw_only=True)
     _storage_history: Any | None = field(default=None, repr=False, compare=False, kw_only=True)
-    _open_trace_storage: Callable[[Path], AbstractContextManager[ConversationStorageProvider]] | None = field(
-        default=None, repr=False, compare=False, kw_only=True,
+    _open_trace_storage: (
+        Callable[[Path], AbstractContextManager[ConversationStorageProvider]] | None
+    ) = field(
+        default=None,
+        repr=False,
+        compare=False,
+        kw_only=True,
     )
     _direct_resource_invocation: bool = field(
         default=False, repr=False, compare=False, kw_only=True

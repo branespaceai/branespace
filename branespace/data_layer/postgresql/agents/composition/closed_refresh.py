@@ -33,8 +33,9 @@ def refresh_session(provider, *, readonly=False, wait_for_locks=True):
         from branespace.data_layer.postgresql.transactions.fixed_reads import resource_phase
 
         pin = RefreshNamespacePin(provider.destination.database, provider.destination.namespace)
-        with resource_phase(provider, expected_history=provider.expected_history,
-                namespace_pin=pin) as owner:
+        with resource_phase(
+            provider, expected_history=provider.expected_history, namespace_pin=pin
+        ) as owner:
             owner.restrict_to_oauth_refresh()
             yield owner
         return

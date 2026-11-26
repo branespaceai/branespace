@@ -63,9 +63,15 @@ class OracleEventStore(ObservedEventCommands):
     def read_context_record_window(self, *, namespace, event_type, before_sequence=None):
         from branespace.data_layer.agent_custody.context_journal.records import read_record_window
 
-        return read_record_window(self._connection, namespace=namespace, event_type=event_type,
-                                  before_sequence=before_sequence, store=self,
-                                  dialect="oracle", decode=_decode_event_record)
+        return read_record_window(
+            self._connection,
+            namespace=namespace,
+            event_type=event_type,
+            before_sequence=before_sequence,
+            store=self,
+            dialect="oracle",
+            decode=_decode_event_record,
+        )
 
     def head_sequence(self) -> int:
         return int(
@@ -73,7 +79,12 @@ class OracleEventStore(ObservedEventCommands):
         )
 
     def append(
-        self, *, event_type: str, actor_id: str | None, source: str, payload: Mapping[str, Any],
+        self,
+        *,
+        event_type: str,
+        actor_id: str | None,
+        source: str,
+        payload: Mapping[str, Any],
         _resource_projection=None,
     ) -> Event:
         self._transactions.require_writable(self._connection)
@@ -91,16 +102,25 @@ class OracleEventStore(ObservedEventCommands):
             allow_nan=False,
         )
         if _resource_projection is not None:
-            require_direct_projection_witness(_resource_projection, self._connection,
-                event_type=event_type, actor_id=actor_id, source=source,
-                payload=payload, dialect="oracle")
+            require_direct_projection_witness(
+                _resource_projection,
+                self._connection,
+                event_type=event_type,
+                actor_id=actor_id,
+                source=source,
+                payload=payload,
+                dialect="oracle",
+            )
         rejected = recipient_rejection_candidate(event_type, payload)
         resource = resource_event_candidate(event_type, payload)
         routing = source == ROUTING_PROFILE_EVENT_SOURCE
         projected = rejected or resource or routing or event_type in ACTIVATION_EVENT_TYPES
-        with (self._prompt_event_write(event_type, source, payload),
-              self._projection_boundary(_resource_projection, self._transactions.savepoint)
-              if projected else nullcontext()):
+        with (
+            self._prompt_event_write(event_type, source, payload),
+            self._projection_boundary(_resource_projection, self._transactions.savepoint)
+            if projected
+            else nullcontext(),
+        ):
             binding = self._rejection_binding(event_type, source, payload) if rejected else None
             parameters = {
                 "id": event_id,
@@ -134,8 +154,9 @@ class OracleEventStore(ObservedEventCommands):
             if event_type in ACTIVATION_EVENT_TYPES:
                 project_activation_event(self._connection, result)
             if resource:
-                project_resource_event(self._connection, result, dialect="oracle",
-                    _witness=_resource_projection)
+                project_resource_event(
+                    self._connection, result, dialect="oracle", _witness=_resource_projection
+                )
             if routing:
                 project_routing_event(self._connection, result, dialect="oracle")
             return result
@@ -158,7 +179,9 @@ class OracleEventStore(ObservedEventCommands):
     def read_agent_relation_events(self, targets):
         from branespace.data_layer.agent_custody.graph_sets.events import read_agent_relation_events
 
-        return read_agent_relation_events(self._connection, targets, dialect="oracle", decode=_decode_event_record)
+        return read_agent_relation_events(
+            self._connection, targets, dialect="oracle", decode=_decode_event_record
+        )
 
     def read_model_run_candidates(self, runtime, roots, child_types, *, relations, move_id):
         from branespace.data_layer.agent_custody.terminal.run_events import model_run_candidates
@@ -170,8 +193,14 @@ class OracleEventStore(ObservedEventCommands):
             return NotImplemented
         self._transactions.require_readable(self._connection)
         return model_run_candidates(
-            self._connection, runtime, roots, child_types, relations=relations, move_id=move_id,
-            dialect="oracle", decode=_decode_event_record,
+            self._connection,
+            runtime,
+            roots,
+            child_types,
+            relations=relations,
+            move_id=move_id,
+            dialect="oracle",
+            decode=_decode_event_record,
         )
 
     def read_event_windows(self, windows):
@@ -181,7 +210,7 @@ class OracleEventStore(ObservedEventCommands):
             return ()
         self._transactions.require_readable(self._connection)
         return read_event_windows(
-            self._connection, windows, dialect='oracle', decode=_decode_event_record
+            self._connection, windows, dialect="oracle", decode=_decode_event_record
         )
 
     @retain_event_read
@@ -190,7 +219,7 @@ class OracleEventStore(ObservedEventCommands):
 
         self._transactions.require_readable(self._connection)
         return read_exact_events(
-            self._connection, event_ids, dialect='oracle', decode=_decode_event_record
+            self._connection, event_ids, dialect="oracle", decode=_decode_event_record
         )
 
     @retain_event_read
@@ -379,8 +408,12 @@ _SCALAR_EVENT_READ = OracleEventStore.get_event
 
 _MODEL_EVENT_STORE = OracleEventStore
 _MODEL_EVENT_READERS = tuple(
-    (name, getattr(OracleEventStore, name)) for name in (
-        "read_event_windows", "list_events_by_type", "get_event", "read_agent_relation_events",
+    (name, getattr(OracleEventStore, name))
+    for name in (
+        "read_event_windows",
+        "list_events_by_type",
+        "get_event",
+        "read_agent_relation_events",
         "read_model_run_candidates",
     )
 )

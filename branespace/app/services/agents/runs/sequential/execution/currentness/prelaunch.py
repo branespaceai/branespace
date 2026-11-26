@@ -171,7 +171,9 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
         ):
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
         try:
-            with _currentness_snapshot(self._storage_provider, self._history, storage_phase=storage_phase):
+            with _currentness_snapshot(
+                self._storage_provider, self._history, storage_phase=storage_phase
+            ):
                 pass
         except Exception:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
@@ -240,14 +242,16 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
                     binding=self._binding,
                     recipe=self._recipe,
                     model_child=self._model_child,
-                    storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
+                    storage_session=storage_phase.session,
+                    transaction_scope=storage_phase.scope,
                 ),
                 _inspect_sequential_model_runtime_currentness(
                     app_home=self._app_home,
                     source_roots=self._source_roots,
                     binding=self._binding,
                     child=self._model_child,
-                    storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
+                    storage_session=storage_phase.session,
+                    transaction_scope=storage_phase.scope,
                 ),
                 self._inspect_memory_currentness(run_id=run.id, storage_phase=storage_phase),
                 self._inspect_computer_currentness(
@@ -300,7 +304,8 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
                 authority_scope=self._authority_scope,
                 run_id=run_id,
                 host_generation_id=self._host_generation_id,
-                storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
+                storage_session=storage_phase.session,
+                transaction_scope=storage_phase.scope,
             )
         except Exception:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
@@ -320,7 +325,8 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
                 delegation=delegation,
                 run_id=run_id,
                 host_generation_id=self._host_generation_id,
-                storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
+                storage_session=storage_phase.session,
+                transaction_scope=storage_phase.scope,
                 output_flow_id=SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
                 resolve_resource=False,
             )

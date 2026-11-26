@@ -359,13 +359,18 @@ def _invoke_untyped_prepared_capability_provider(
 
     runtime = prepared.runtime_loading_result
     if revalidate and pre_handler_check is None and type(runtime) is PluginRuntimeLoadingResult:
-        handler_ref = selected_provider_handler(runtime.provider_handlers, request_envelope=request_envelope)
+        handler_ref = selected_provider_handler(
+            runtime.provider_handlers, request_envelope=request_envelope
+        )
         if handler_ref is not None:
             from .oauth import invoke_oauth_provider_if_selected
 
             oauth_result = invoke_oauth_provider_if_selected(
-                prepared=prepared, runtime=runtime, handler=handler_ref,
-                pre_handler_check=None, _entry_revalidation_deferred=True,
+                prepared=prepared,
+                runtime=runtime,
+                handler=handler_ref,
+                pre_handler_check=None,
+                _entry_revalidation_deferred=True,
             )
             if oauth_result is not None:
                 return oauth_result
@@ -613,8 +618,11 @@ def _invoke_typed_model_inference_provider(
             "connection_type_id"
         ],
         provider_exception_is_outcome_unknown=True,
-        pre_handler_check=(observe_dispatch if native_model_request is not None
-                           or before_provider_dispatch is not None else None),
+        pre_handler_check=(
+            observe_dispatch
+            if native_model_request is not None or before_provider_dispatch is not None
+            else None
+        ),
         native_model_request=native_model_request,
         model_reasoning_effort=model_reasoning_effort,
         operation_authority_guard=operation_authority_guard,
@@ -710,15 +718,20 @@ def _invoke_typed_model_embedding_provider(
             )
 
             selected_identity = (
-                binding.provider_id, binding.provider_plugin_id, MODEL_EMBED_CAPABILITY_NAME,
+                binding.provider_id,
+                binding.provider_plugin_id,
+                MODEL_EMBED_CAPABILITY_NAME,
             )
 
             def selected_entry(entries, expected_type):
                 try:
                     return _exact_selected_route_entry(
-                        entries, expected_type=expected_type,
+                        entries,
+                        expected_type=expected_type,
                         identity=lambda item: (
-                            item.provider_id, item.provider_plugin_id, item.capability_name,
+                            item.provider_id,
+                            item.provider_plugin_id,
+                            item.capability_name,
                         ),
                         identity_fields=("provider_id", "provider_plugin_id", "capability_name"),
                         selected_identity=selected_identity,
@@ -727,16 +740,20 @@ def _invoke_typed_model_embedding_provider(
                     raise ValueError("Embedding dispatch route changed.") from None
 
             resolver_ref = selected_entry(
-                runtime.model_provider_option_resolvers, ModelProviderOptionsResolverReference,
+                runtime.model_provider_option_resolvers,
+                ModelProviderOptionsResolverReference,
             )
             handler_callable, resolver_callable = handler_ref.handler, resolver_ref.resolver
 
             def dispatch_route_unchanged():
                 return (
-                    selected_entry(runtime.provider_handlers, ProviderHandlerReference) is handler_ref
+                    selected_entry(runtime.provider_handlers, ProviderHandlerReference)
+                    is handler_ref
                     and selected_entry(
-                        runtime.model_provider_option_resolvers, ModelProviderOptionsResolverReference,
-                    ) is resolver_ref
+                        runtime.model_provider_option_resolvers,
+                        ModelProviderOptionsResolverReference,
+                    )
+                    is resolver_ref
                     and handler_ref.handler is handler_callable
                     and handler_ref.accepts_context is True
                     and resolver_ref.resolver is resolver_callable
@@ -781,8 +798,12 @@ def _invoke_typed_model_embedding_provider(
         _entry_observation=_entry_observation,
         operation_authority_guard=operation_authority_guard,
         pre_handler_check=prepare_dispatch
-        if (before_provider_dispatch is not None or claim_dispatch is not None
-            or _after_dispatch_child_check is not None) else None,
+        if (
+            before_provider_dispatch is not None
+            or claim_dispatch is not None
+            or _after_dispatch_child_check is not None
+        )
+        else None,
     )
 
 

@@ -509,7 +509,10 @@ class LifecycleStorageContract:
 
         def start(scope, child):
             return append_model_start_in_current_transaction(
-                session=self.session, scope=scope, context=child, intent_payload=intent,
+                session=self.session,
+                scope=scope,
+                context=child,
+                intent_payload=intent,
             )
 
         with self.assertRaises(ValueError), self.session.transactions.transaction() as scope:
@@ -574,8 +577,8 @@ class SQLiteLifecycleStorageTests(LifecycleStorageContract, unittest.TestCase):
 class PostgreSQLLifecycleStorageTests(LifecycleStorageContract, unittest.TestCase):
     def setUp(self):
         from branespace.data_layer.postgresql.agents.composition.provider import (
-    PostgreSQLConversationProofProvider,
-)
+            PostgreSQLConversationProofProvider,
+        )
         from branespace.data_layer.postgresql.database.connection import PostgreSQLDestination
         from branespace.data_layer.postgresql.database.schema import initialize_conversation_proof
 

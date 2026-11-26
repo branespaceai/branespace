@@ -41,7 +41,8 @@ class _DirectProjectionWitness:
         from .projection_query import _BeforeAppend
 
         if (
-            type(phase) is not _ClosedCommandPhase or type(facts) is not ResourcePhaseFacts
+            type(phase) is not _ClosedCommandPhase
+            or type(facts) is not ResourcePhaseFacts
             or type(facts._projection) is not _BeforeAppend
             or facts.storage_observation is not phase.observation
             or trace["invocation_id"] != facts.invocation_id
@@ -59,9 +60,12 @@ class _DirectProjectionWitness:
 
         self.phase.require_scope(self.phase.scope)
         if (
-            self._state != "ready" or connection is not self.phase.session._connection
-            or dialect != self.phase._dialect or event_type != DIRECT_EVENT
-            or source != SOURCE or actor_id != self.trace["caller_plugin_id"]
+            self._state != "ready"
+            or connection is not self.phase.session._connection
+            or dialect != self.phase._dialect
+            or event_type != DIRECT_EVENT
+            or source != SOURCE
+            or actor_id != self.trace["caller_plugin_id"]
             or payload != self.trace
         ):
             raise OAuthResourceUseUnavailable
@@ -72,10 +76,14 @@ class _DirectProjectionWitness:
 
         self.phase.require_scope(self.phase.scope)
         if (
-            self._state != "appending" or connection is not self.phase.session._connection
-            or dialect != self.phase._dialect or event.event_type != DIRECT_EVENT
-            or event.source != SOURCE or event.actor_id != self.trace["caller_plugin_id"]
-            or event.payload != self.trace or event.sequence <= self.before.head["last_sequence"]
+            self._state != "appending"
+            or connection is not self.phase.session._connection
+            or dialect != self.phase._dialect
+            or event.event_type != DIRECT_EVENT
+            or event.source != SOURCE
+            or event.actor_id != self.trace["caller_plugin_id"]
+            or event.payload != self.trace
+            or event.sequence <= self.before.head["last_sequence"]
         ):
             raise OAuthResourceUseUnavailable
         self._state = "consumed"
@@ -89,8 +97,15 @@ class _DirectProjectionWitness:
         tails = ({"id": event.id, "sequence": event.sequence},)
         if previous["last_event_id"] is not None:
             tails += ({"id": previous["last_event_id"], "sequence": previous["last_sequence"]},)
-        return previous, tails, (*self.prefix, event), (
-            self.before.current, self.before.binding, first,
+        return (
+            previous,
+            tails,
+            (*self.prefix, event),
+            (
+                self.before.current,
+                self.before.binding,
+                first,
+            ),
         )
 
     def require_consumed(self, event):
@@ -99,8 +114,9 @@ class _DirectProjectionWitness:
             raise OAuthResourceUseUnavailable
 
 
-def require_direct_projection_witness(witness, connection, *, event_type, actor_id,
-                                      source, payload, dialect):
+def require_direct_projection_witness(
+    witness, connection, *, event_type, actor_id, source, payload, dialect
+):
     if type(witness) is not _DirectProjectionWitness:
         raise OAuthResourceUseUnavailable
     witness.require_append(connection, event_type, actor_id, source, payload, dialect)
@@ -233,11 +249,15 @@ def _resource_changes(access, event, events, *, observed=None):
     coordinate = resource_coordinate(event)
     before = resource_current_fact(events[:-1]) if len(events) > 1 else None
     after = resource_current_fact(events)
-    actual = observed[0] if observed is not None else _single(
-        access,
-        CURRENT,
-        "resource_kind=" + access.bind("kind") + " AND resource_id=" + access.bind("identity"),
-        dict(kind=coordinate[0], identity=coordinate[1]),
+    actual = (
+        observed[0]
+        if observed is not None
+        else _single(
+            access,
+            CURRENT,
+            "resource_kind=" + access.bind("kind") + " AND resource_id=" + access.bind("identity"),
+            dict(kind=coordinate[0], identity=coordinate[1]),
+        )
     )
     if actual != (None if before is None else before.row()):
         raise OAuthResourceUseUnavailable
@@ -245,11 +265,15 @@ def _resource_changes(access, event, events, *, observed=None):
         if before is not None:
             raise OAuthResourceUseUnavailable
         return ()
-    row = observed[1] if observed is not None else _single(
-        access,
-        BINDINGS,
-        "binding_digest=" + access.bind("binding"),
-        {"binding": after.binding_digest},
+    row = (
+        observed[1]
+        if observed is not None
+        else _single(
+            access,
+            BINDINGS,
+            "binding_digest=" + access.bind("binding"),
+            {"binding": after.binding_digest},
+        )
     )
     if row is None:
         if before is not None:
@@ -257,16 +281,20 @@ def _resource_changes(access, event, events, *, observed=None):
         # Missing aggregates cannot be reconstructed opportunistically after
         # earlier resources disappeared. Only the first canonical reservation
         # for this binding may introduce the row.
-        first = observed[2] if observed is not None else access.read(
-            _bound(
-                "SELECT id FROM events WHERE oauth_use_binding="
-                + access.bind("binding")
-                + " ORDER BY sequence",
+        first = (
+            observed[2]
+            if observed is not None
+            else access.read(
+                _bound(
+                    "SELECT id FROM events WHERE oauth_use_binding="
+                    + access.bind("binding")
+                    + " ORDER BY sequence",
+                    1,
+                    access.dialect,
+                ),
+                {"binding": after.binding_digest},
                 1,
-                access.dialect,
-            ),
-            {"binding": after.binding_digest},
-            1,
+            )
         )
         if len(first) != 1 or first[0]["id"] != after.reservation_event_id:
             raise OAuthResourceUseUnavailable
@@ -285,10 +313,21 @@ def _resource_changes(access, event, events, *, observed=None):
     )
     if min(updated) < 0 or updated[1] > updated[0]:
         raise OAuthResourceUseUnavailable
-    binding = dict(zip(BINDING_COLUMNS, (
-        after.binding_digest, first_event, after.resource_kind, after.resource_id,
-        event.id, event.sequence, *updated,
-    ), strict=True))
+    binding = dict(
+        zip(
+            BINDING_COLUMNS,
+            (
+                after.binding_digest,
+                first_event,
+                after.resource_kind,
+                after.resource_id,
+                event.id,
+                event.sequence,
+                *updated,
+            ),
+            strict=True,
+        )
+    )
     return ((CURRENT, actual, after.row()), (BINDINGS, row, binding))
 
 
@@ -402,7 +441,9 @@ def _complete_projection(connection, *, dialect, require_custody, rebuild):
                     1,
                 ):
                     raise OAuthResourceUseUnavailable
-                for change in _resource_changes(access, event, _lineage(access, coordinate, through=event.sequence)):
+                for change in _resource_changes(
+                    access, event, _lineage(access, coordinate, through=event.sequence)
+                ):
                     _persist(access, *change)
                 last = event
             if len(selected) < 128:

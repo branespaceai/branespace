@@ -84,7 +84,9 @@ class AgentRunCompositionPresetResponse(BaseModel):
     deleted_at: str | None
     availability: Literal["available", "unavailable", "indeterminate"]
     availability_reason: str | None
-    supports_image_input: bool | None = Field(default=None, strict=True, exclude_if=lambda v: v is None)
+    supports_image_input: bool | None = Field(
+        default=None, strict=True, exclude_if=lambda v: v is None
+    )
 
     @classmethod
     def from_projection(

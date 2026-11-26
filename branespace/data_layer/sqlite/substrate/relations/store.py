@@ -47,7 +47,9 @@ class SQLiteRelationStore:
                 "AND p.target_id COLLATE BINARY = ?) "
                 "ORDER BY r.created_at COLLATE BINARY, r.id COLLATE BINARY LIMIT ?",
                 (target_type, target_id, limit),
-                dialect="sqlite", decode=_relation_read_result, collation=" COLLATE BINARY",
+                dialect="sqlite",
+                decode=_relation_read_result,
+                collation=" COLLATE BINARY",
             )
         except sqlite3.Error, OSError, OverflowError:
             raise RelationReadError(RELATION_READ_FAILED_REASON) from None
@@ -68,7 +70,9 @@ class SQLiteRelationStore:
                 f"FROM relations WHERE relation_type IN ({placeholders}) "
                 "ORDER BY created_at COLLATE BINARY, id COLLATE BINARY LIMIT ?",
                 (*types, limit),
-                dialect="sqlite", decode=_relation_read_result, collation=" COLLATE BINARY",
+                dialect="sqlite",
+                decode=_relation_read_result,
+                collation=" COLLATE BINARY",
             )
         except sqlite3.Error, OSError, OverflowError:
             raise RelationReadError(RELATION_READ_FAILED_REASON) from None
@@ -131,7 +135,8 @@ class SQLiteRelationStore:
         from branespace.kernel.ports.substrate.relations import RelationProjection
 
         projection = RelationProjection(
-            require_non_empty("relation_id", relation_id), require_non_empty("source_event_id", source_event_id),
+            require_non_empty("relation_id", relation_id),
+            require_non_empty("source_event_id", source_event_id),
             RelationDraft(relation_type, tuple(participants), weight, schema_version),
         )
         try:
@@ -143,7 +148,7 @@ class SQLiteRelationStore:
         from branespace.data_layer.agent_custody.graph_sets.read import read_relation_matches
 
         return read_relation_matches(
-            self._connection, selectors, store=self, dialect='sqlite', decode=relation_from_rows
+            self._connection, selectors, store=self, dialect="sqlite", decode=relation_from_rows
         )
 
     def get_relations(self, relation_ids) -> dict[str, Relation]:
@@ -195,8 +200,11 @@ class SQLiteRelationStore:
 
     def get_relation(self, relation_id: str) -> Relation | None:
         records = read_relation_page(
-            self._connection, "SELECT * FROM relations WHERE id=?", (relation_id,),
-            dialect="sqlite", decode=relation_from_rows,
+            self._connection,
+            "SELECT * FROM relations WHERE id=?",
+            (relation_id,),
+            dialect="sqlite",
+            decode=relation_from_rows,
         )
         return records[0] if records else None
 
@@ -218,7 +226,8 @@ class SQLiteRelationStore:
             ORDER BY r.created_at, r.id
             """,
             (brane_id,),
-            dialect="sqlite", decode=relation_from_rows,
+            dialect="sqlite",
+            decode=relation_from_rows,
         )
 
     def list_relations_for_target_by_types(
@@ -263,7 +272,8 @@ class SQLiteRelationStore:
                 *normalized_relation_types,
                 normalized_limit,
             ),
-            dialect="sqlite", decode=relation_from_rows,
+            dialect="sqlite",
+            decode=relation_from_rows,
         )
 
     def find_relation_by_type_and_participants(
@@ -326,7 +336,8 @@ class SQLiteRelationStore:
                 len(normalized_participants),
                 *participant_parameters,
             ),
-            dialect="sqlite", decode=relation_from_rows,
+            dialect="sqlite",
+            decode=relation_from_rows,
         )
         return records[0] if records else None
 
@@ -564,7 +575,8 @@ def read_relations_for_target(
                 LIMIT ?
                 """,
                 (target_type, target_id, limit),
-                dialect="sqlite", decode=relation_from_rows,
+                dialect="sqlite",
+                decode=relation_from_rows,
             )
         finally:
             connection.close()
@@ -600,7 +612,9 @@ def read_relation_results_for_target(
                 LIMIT ?
                 """,
                 (target_type, target_id, limit),
-                dialect="sqlite", decode=_relation_read_result, collation=" COLLATE BINARY",
+                dialect="sqlite",
+                decode=_relation_read_result,
+                collation=" COLLATE BINARY",
             )
         finally:
             connection.close()
@@ -653,7 +667,9 @@ def read_relation_results_for_target_by_types(
                     *normalized_relation_types,
                     normalized_limit,
                 ),
-                dialect="sqlite", decode=_relation_read_result, collation=" COLLATE BINARY",
+                dialect="sqlite",
+                decode=_relation_read_result,
+                collation=" COLLATE BINARY",
             )
         finally:
             connection.close()
@@ -697,7 +713,9 @@ def read_relation_results_by_types(
                     *normalized_relation_types,
                     normalized_limit,
                 ),
-                dialect="sqlite", decode=_relation_read_result, collation=" COLLATE BINARY",
+                dialect="sqlite",
+                decode=_relation_read_result,
+                collation=" COLLATE BINARY",
             )
         finally:
             connection.close()
@@ -874,7 +892,9 @@ def rollback_savepoint(connection: sqlite3.Connection, savepoint_name: str) -> N
 
 _MODEL_RELATION_STORE = SQLiteRelationStore
 _MODEL_RELATION_READERS = tuple(
-    (name, getattr(SQLiteRelationStore, name)) for name in (
-        "read_matches", "list_relations_for_target_by_types",
+    (name, getattr(SQLiteRelationStore, name))
+    for name in (
+        "read_matches",
+        "list_relations_for_target_by_types",
     )
 )

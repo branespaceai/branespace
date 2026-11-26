@@ -206,9 +206,13 @@ class ManagedInputApplication:
         try:
             if type(self) is ManagedInputApplication and self.clock is time.time:
                 return execute_managed_conversation(
-                    storage=self.storage, namespace=self.namespace,
-                    authentication=self.authentication, expected_contract=contract,
-                    conversation_id=conversation_id, operation=run, **authority,
+                    storage=self.storage,
+                    namespace=self.namespace,
+                    authentication=self.authentication,
+                    expected_contract=contract,
+                    conversation_id=conversation_id,
+                    operation=run,
+                    **authority,
                 )
             return execute_managed_human(
                 storage=self.storage,
@@ -265,7 +269,6 @@ class ManagedInputApplication:
             raise ManagedEndpointError("not_found")
         return inspected.input, inspected.capture
 
-
     def list(self, *, conversation_id, **authority):
         def read(session, scope, _membership, _proof):
             _latest, values = self._reconcile(
@@ -299,7 +302,6 @@ class ManagedInputApplication:
             }
 
         return self._execute(conversation_id=conversation_id, operation=read, **authority)
-
 
     def detail(self, *, conversation_id, input_id, **authority):
         def read(session, scope, _membership, _proof):
@@ -610,7 +612,9 @@ class ManagedInputApplication:
                 self._pause(session, scope, conversation_id, authority.principal_scope)
 
         settled = []
-        for inspected in session.pending_inputs.list_active_inspections(conversation_id, scope=scope):
+        for inspected in session.pending_inputs.list_active_inspections(
+            conversation_id, scope=scope
+        ):
             fact, capture = inspected.input, inspected.capture
             if fact.record.state != "running":
                 settled.append(inspected)
@@ -633,7 +637,6 @@ class ManagedInputApplication:
             if updated.record.state in ACTIVE_INPUT_STATES:
                 settled.append(PendingInputInspection(updated, capture))
         return latest, tuple(settled)
-
 
     @staticmethod
     def _pause(session, scope, conversation_id, principal_scope):

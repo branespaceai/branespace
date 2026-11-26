@@ -318,9 +318,14 @@ def read_current_admission(
     if connection.info.transaction_status != TransactionStatus.INTRANS:
         raise CoreStorageUnavailable("Current storage observation requires an owned snapshot.")
     return _read_current_admission(
-        connection, expected_store_id=expected_store_id, expected_identity=expected_identity,
-        expected_revision=expected_revision, expected_history=expected_history, cursor=cursor,
-        migrations=migrations, admission_migration_digest=admission_migration_digest,
+        connection,
+        expected_store_id=expected_store_id,
+        expected_identity=expected_identity,
+        expected_revision=expected_revision,
+        expected_history=expected_history,
+        cursor=cursor,
+        migrations=migrations,
+        admission_migration_digest=admission_migration_digest,
         include_visit_heads=include_visit_heads,
     )
 
@@ -329,8 +334,15 @@ _CURRENT_ADMISSION_READER = read_current_admission
 
 
 def _read_current_admission(
-    connection, *, expected_store_id=None, expected_identity=None, expected_revision=None,
-    expected_history=None, cursor=None, migrations=None, admission_migration_digest=None,
+    connection,
+    *,
+    expected_store_id=None,
+    expected_identity=None,
+    expected_revision=None,
+    expected_history=None,
+    cursor=None,
+    migrations=None,
+    admission_migration_digest=None,
     include_visit_heads=False,
 ):
     """Complete single-statement evidence for owned snapshots and fixed host reads."""
@@ -348,7 +360,9 @@ def _read_current_admission(
         cursor=cursor,
     )
     ctes, keys, columns, joins, parameters = (
-        include_visit_parts(parts, "postgresql", include_visit_heads) if include_visit_heads else parts
+        include_visit_parts(parts, "postgresql", include_visit_heads)
+        if include_visit_heads
+        else parts
     )
     statement = (
         "WITH "
@@ -371,7 +385,11 @@ def _read_current_admission(
         schema_manifest=schema_manifest,
     )
     require_physical_schema(connection, observation)
-    return with_visit_heads(observation, records, include_visit_heads) if include_visit_heads else observation
+    return (
+        with_visit_heads(observation, records, include_visit_heads)
+        if include_visit_heads
+        else observation
+    )
 
 
 def _current_admission_from_observation(

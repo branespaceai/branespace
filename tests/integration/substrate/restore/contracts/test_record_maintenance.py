@@ -28,7 +28,8 @@ class PersonalRecordMaintenanceContract:
         from branespace.bootstrap.storage.runtime import personal_storage_runtime
 
         fixture = import_module(
-            "tests.support.substrate." + ("oracle_identity" if self.dialect == "oracle" else self.dialect)
+            "tests.support.substrate."
+            + ("oracle_identity" if self.dialect == "oracle" else self.dialect)
         )
         native = fixture.initialize_fixture(self, initialize=False)
         self.operator, self.runtime = native.owner, native.runtime
@@ -39,22 +40,31 @@ class PersonalRecordMaintenanceContract:
             self.prefix + "CoreDestination",
         )
         values = dict(
-            host=self.operator.host, port=self.operator.port,
-            runtime_user=self.runtime.user, operator_user=self.operator.user,
-            runtime_secret_ref="env:TEST_RUNTIME", operator_secret_ref="env:TEST_OPERATOR",
+            host=self.operator.host,
+            port=self.operator.port,
+            runtime_user=self.runtime.user,
+            operator_user=self.operator.user,
+            runtime_secret_ref="env:TEST_RUNTIME",
+            operator_secret_ref="env:TEST_OPERATOR",
         )
         if self.dialect == "mysql":
             values.update(
-                database=self.operator.database, runtime_account_host="%", operator_account_host="%",
+                database=self.operator.database,
+                runtime_account_host="%",
+                operator_account_host="%",
                 tls_root_certificate=str(self.operator.tls_root_certificate),
                 tls_root_sha256=self.operator.tls_root_sha256,
             )
         elif self.dialect == "oracle":
-            values.update(namespace=self.operator.namespace, service_name=self.operator.service_name,
-                          transport="local-tcp")
+            values.update(
+                namespace=self.operator.namespace,
+                service_name=self.operator.service_name,
+                transport="local-tcp",
+            )
         else:
             values.update(
-                namespace=self.operator.namespace, database=self.operator.database,
+                namespace=self.operator.namespace,
+                database=self.operator.database,
                 transport="local-tcp" if self.operator.local_tcp else "tls",
                 tls_server_name="" if self.operator.local_tcp else "localhost",
             )
@@ -66,12 +76,17 @@ class PersonalRecordMaintenanceContract:
         )
         with personal_storage_runtime(self.home):
             _initialize_admitted_core(
-                self.home, admitted_provider(engine=self.dialect),
-                destination=self.target.to_bytes(), vault=self.vault,
+                self.home,
+                admitted_provider(engine=self.dialect),
+                destination=self.target.to_bytes(),
+                vault=self.vault,
             )
         self.selected = select_core_storage(self.home, vault=self.vault)
         self.addCleanup(self.selected.close)
-        with self.selected.conversation_storage().session() as session, session.transaction() as scope:
+        with (
+            self.selected.conversation_storage().session() as session,
+            session.transaction() as scope,
+        ):
             initialize_local_identity_in_session(session, scope=scope)
 
     def test_explicit_retry_rechecks_inputs_without_replaying_settled_native_effects(self):

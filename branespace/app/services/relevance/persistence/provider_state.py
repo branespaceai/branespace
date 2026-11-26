@@ -380,7 +380,9 @@ class _ProjectionStateTransaction:
         return self.__invoke(inherit, writing=True)
 
     def no_entry_confirmed(self):
-        return self.__invoke(lambda _session, _scope: self.__owner._no_entry_confirmed, writing=False)
+        return self.__invoke(
+            lambda _session, _scope: self.__owner._no_entry_confirmed, writing=False
+        )
 
     def save_operation(self, record, *, previous):
         def save(session, scope):
@@ -390,9 +392,15 @@ class _ProjectionStateTransaction:
                 owner._phase == "abandon_generation"
                 or type(record) is not ProjectionOperationRecord
                 or record.job_id != owner._record.job_id
-                or (record.state is ProjectionOperationState.ABORTED and record.embedding_was_dispatched
-                    and (not owner._no_entry_confirmed or previous is None
-                         or previous.state is not ProjectionOperationState.EMBEDDING_DISPATCHED))
+                or (
+                    record.state is ProjectionOperationState.ABORTED
+                    and record.embedding_was_dispatched
+                    and (
+                        not owner._no_entry_confirmed
+                        or previous is None
+                        or previous.state is not ProjectionOperationState.EMBEDDING_DISPATCHED
+                    )
+                )
                 or record.operation != owner._record.inflight_operation
                 or (record.recovery_request_digest if recovery else record.execute_request_digest)
                 != owner._request_digest

@@ -49,8 +49,12 @@ class _MemoryProviderSessionAuthority:
         )
 
         if (
-            type(prepared) not in (_PreparedMemoryProviderDatabase, _PreparedMemoryProfileProviderDatabase,
-                                   _PreparedMemoryProfileActiveGenerationPinDatabase)
+            type(prepared)
+            not in (
+                _PreparedMemoryProviderDatabase,
+                _PreparedMemoryProfileProviderDatabase,
+                _PreparedMemoryProfileActiveGenerationPinDatabase,
+            )
             or type(scope) is not PluginRuntimeOperationScope
             or type(prepared) is _PreparedMemoryProfileActiveGenerationPinDatabase
             and not callable(lane_authority)
@@ -70,9 +74,11 @@ class _MemoryProviderSessionAuthority:
             revalidate_memory_provider_database_binding(self._prepared.binding)
         if type(self._prepared) is _PreparedMemoryProfileProviderDatabase:
             _require_memory_profile_database_binding(self._prepared)
-        if (provider is not self._provider
-                or self._prepared._mounted_runtime.loading_result is not self._runtime
-                or self._runtime._publication_metadata is not self._publication):
+        if (
+            provider is not self._provider
+            or self._prepared._mounted_runtime.loading_result is not self._runtime
+            or self._runtime._publication_metadata is not self._publication
+        ):
             raise unavailable()
 
     @contextmanager
@@ -117,8 +123,10 @@ class _MemoryProviderSessionAuthority:
         if cleanup is not None and cleanup.confirmed is not True:
             raise TransactionOutcomeUnknownError("Memory read cleanup is unconfirmed.")
         completion.owner_closed = True
-        if (self._prepared._mounted_runtime.loading_result is not runtime
-                or runtime._publication_metadata is not publication):
+        if (
+            self._prepared._mounted_runtime.loading_result is not runtime
+            or runtime._publication_metadata is not publication
+        ):
             raise unavailable()
         self.require_selected_provider(provider)
 
@@ -140,10 +148,13 @@ class _MemoryProviderSessionAuthority:
 
             publication = self._prepared._provider_currentness._published[0]
             with observe_runtime_publications(
-                (publication,), storage_session=session, transaction_scope=scope,
+                (publication,),
+                storage_session=session,
+                transaction_scope=scope,
             ) as observed:
                 _revalidate_prepared_memory_profile_provider_database(
-                    self._prepared, runtime_observation=observed,
+                    self._prepared,
+                    runtime_observation=observed,
                 )
         else:
             _revalidate_prepared_memory_provider_database(self._prepared, storage_session=session)
@@ -185,7 +196,9 @@ class MemoryProviderDatabaseOperation:
         "_lane_authority",
     )
 
-    def __init__(self, prepared: _PreparedMemoryProviderDatabase, *, corpus_binding, lane_authority=None) -> None:
+    def __init__(
+        self, prepared: _PreparedMemoryProviderDatabase, *, corpus_binding, lane_authority=None
+    ) -> None:
         self._closed = False
         if type(corpus_binding) not in {
             MemoryCorpusOperationBinding,
@@ -284,7 +297,9 @@ class MemoryProviderDatabaseOperation:
                 revalidate_in_session(None)
 
             revalidate_in_session = _MemoryProviderSessionAuthority(
-                self._prepared, scope, lane_authority=self._lane_authority,
+                self._prepared,
+                scope,
+                lane_authority=self._lane_authority,
             )
 
             controller = self._open_controller(
@@ -419,7 +434,9 @@ def _open_memory_profile_provider_database(
     """Create an unentered Task-7 operation for one exact profile preparation."""
 
     return _MemoryProfileProviderDatabaseOperation(
-        prepared, corpus_binding=corpus_binding, lane_authority=lane_authority,
+        prepared,
+        corpus_binding=corpus_binding,
+        lane_authority=lane_authority,
     )
 
 

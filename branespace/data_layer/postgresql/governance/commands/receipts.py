@@ -34,9 +34,10 @@ from branespace.kernel.domain.governance.command_idempotency import (
 _CANONICAL_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
-_RECEIPT_OPERATIONS = MappingProxyType({
-    "prune": "DELETE FROM command_idempotency WHERE expires_at <= %s",
-    "reserve": """
+_RECEIPT_OPERATIONS = MappingProxyType(
+    {
+        "prune": "DELETE FROM command_idempotency WHERE expires_at <= %s",
+        "reserve": """
         INSERT INTO command_idempotency (
             command_name, command_origin, authority_scope, profile_namespace,
             caller_plugin_id, capability_name, requested_provider_id,
@@ -51,7 +52,7 @@ _RECEIPT_OPERATIONS = MappingProxyType({
         ) DO NOTHING
         RETURNING *
         """,
-    "finish": """
+        "finish": """
         UPDATE command_idempotency
         SET state = %s,
             selected_provider_id = %s,
@@ -82,7 +83,8 @@ _RECEIPT_OPERATIONS = MappingProxyType({
             AND expires_at = %s
         RETURNING *
         """,
-})
+    }
+)
 
 
 class PostgreSQLCommandIdempotencyRegistry:
@@ -136,9 +138,7 @@ class PostgreSQLCommandIdempotencyRegistry:
             updated_at=normalized_now,
             expires_at=normalized_expires_at,
         )
-        self._write(
-            "prune", (normalized_now,)
-        )
+        self._write("prune", (normalized_now,))
         row = self._write(
             "reserve",
             (

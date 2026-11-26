@@ -121,16 +121,25 @@ class NativeRoutingDestinationTests(unittest.TestCase):
         return result
 
     def test_router_memory_labels_require_an_exact_bound_destination_and_skip_basic_reads(self):
-        with (self.f.service._execution.provider.session(readonly=True) as storage,
-              storage.read_snapshot()):
+        with (
+            self.f.service._execution.provider.session(readonly=True) as storage,
+            storage.read_snapshot(),
+        ):
             record = storage.agent_profile_presets.get(self.target.preset_id)
-        memory = replace(record.document, memory_mode="bound", memory_plugin_id="test.memory",
-                         memory_recall_provider_id="test.recall", memory_observe_provider_id="test.observe",
-                         memory_scope_id="personal")
+        memory = replace(
+            record.document,
+            memory_mode="bound",
+            memory_plugin_id="test.memory",
+            memory_recall_provider_id="test.recall",
+            memory_observe_provider_id="test.observe",
+            memory_scope_id="personal",
+        )
         session = Mock()
         session.agent_profile_presets.get.return_value = replace(record, document=memory)
         stale = replace(self.candidate, alias="stale", preset_revision="rev_" + "1" * 32)
-        aliases = memory_candidate_aliases((self.f.candidate, stale, self.candidate), session=session)
+        aliases = memory_candidate_aliases(
+            (self.f.candidate, stale, self.candidate), session=session
+        )
         self.assertEqual(aliases, ("agent",))
         session.agent_profile_presets.get.assert_called_once_with(self.target.preset_id)
         session.presets.get.assert_not_called()

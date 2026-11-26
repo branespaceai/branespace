@@ -234,6 +234,7 @@ class PostgreSQLMessageCardinalityTests(PostgreSQLRestoreFixture):
 class PostgreSQLSessionTitlePageTests(PostgreSQLRestoreFixture):
     def test_first_submission_page_preserves_native_content_and_bounds(self):
         from tests.support.agents.runs.session_service import verify_native_session_title_page
+
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         with self.provider().session(readonly=True) as session, session.read_snapshot():
             history = session.history.current()

@@ -34,8 +34,7 @@ def bounded_selects(sql):
                 elif char == ";" and depth == 0:
                     end = index
                     break
-        sql = (sql[:top.start()] + "SELECT " + sql[top.end():end]
-               + " LIMIT " + top[1] + sql[end:])
+        sql = sql[: top.start()] + "SELECT " + sql[top.end() : end] + " LIMIT " + top[1] + sql[end:]
     return re.sub(r" FETCH FIRST (:\w+|\d+) ROWS ONLY", r" LIMIT \1", sql)
 
 
@@ -85,10 +84,15 @@ class NativeRegistrationCurrentReadParityTests(unittest.TestCase):
             self.assertIs(connection, database)
             if engine == "oracle":
                 expression = "(" + modules["registrations"].REGISTRATION_ID_EXPRESSION + ")"
-                qualified = expression.replace("event_type", "e.event_type").replace("payload_json", "e.payload_json")
+                qualified = expression.replace("event_type", "e.event_type").replace(
+                    "payload_json", "e.payload_json"
+                )
                 statement = statement.replace(expression, "oauth_registration_id").replace(
-                    qualified, "e.oauth_registration_id")
-            statement = re.sub(r"COLLATE (utf8mb4_0900_bin|Latin1_General_100_BIN2)", "COLLATE BINARY", statement)
+                    qualified, "e.oauth_registration_id"
+                )
+            statement = re.sub(
+                r"COLLATE (utf8mb4_0900_bin|Latin1_General_100_BIN2)", "COLLATE BINARY", statement
+            )
             statement = bounded_selects(statement).replace(" FROM dual", "")
             statement = re.sub(r"OFFSET 0 ROWS FETCH NEXT (\d+) ROWS ONLY", r"LIMIT \1", statement)
             statement = re.sub(r"%\(\d+\)s|:\d+", "?", statement)
@@ -116,9 +120,14 @@ class NativeRegistrationCurrentReadParityTests(unittest.TestCase):
         selection._registrations = registration
         selection._snapshot = selection._boundary
         with ExitStack() as stack:
-            native_statements = importlib.import_module(f"branespace.data_layer.{engine}.database.statements")
-            stack.enter_context(patch.object(native_statements, "iter_rows",
-                                             lambda *args: (value for value in rows(*args))))
+            native_statements = importlib.import_module(
+                f"branespace.data_layer.{engine}.database.statements"
+            )
+            stack.enter_context(
+                patch.object(
+                    native_statements, "iter_rows", lambda *args: (value for value in rows(*args))
+                )
+            )
             for module in modules.values():
                 stack.enter_context(patch.object(module, "native_rows", rows))
                 stack.enter_context(patch.object(module, "native_row", row))
@@ -181,9 +190,16 @@ class NativeRegistrationCurrentReadParityTests(unittest.TestCase):
                             roles = {(row["request_ordinal"], row["parent_role"]) for row in rows}
                             self.assertEqual(len(roles), len(rows))
                             self.assertLessEqual(len({ordinal for ordinal, _ in roles}), 3)
-                            self.assertLessEqual({role for _, role in roles}, {
-                                "registration", "registration_head", "connection", "connection_head", "source",
-                            })
+                            self.assertLessEqual(
+                                {role for _, role in roles},
+                                {
+                                    "registration",
+                                    "registration_head",
+                                    "connection",
+                                    "connection_head",
+                                    "source",
+                                },
+                            )
                         else:
                             self.assertLessEqual(len(rows), 3)
                     if version == 1:
@@ -609,7 +625,9 @@ class NativeRecipientProjectionTests(unittest.TestCase):
             # This fake executes the portable compare-and-set statements individually.
             # Native procedure execution is covered by the disposable database suites.
             stack.enter_context(
-                patch.object(ProjectionAccess, "write", autospec=True, side_effect=ProjectionAccess.write)
+                patch.object(
+                    ProjectionAccess, "write", autospec=True, side_effect=ProjectionAccess.write
+                )
             )
             if engine != "postgresql":
                 statements = importlib.import_module(

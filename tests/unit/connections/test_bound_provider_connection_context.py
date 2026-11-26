@@ -221,24 +221,35 @@ class CapturedConnectionValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             preparation, request = invocation_inputs(Path(directory))
             preparation.capability_name = "model.infer"
-            request = replace(request, capability_name="model.infer", selected_capability_name="model.infer")
+            request = replace(
+                request, capability_name="model.infer", selected_capability_name="model.infer"
+            )
             native = prepared_native_model_request(
-                core_request=request.payload, native_request=request.payload,
+                core_request=request.payload,
+                native_request=request.payload,
                 facts=ModelContextFacts("fixture", context_window_tokens=1000),
-                input_tokens=10, kind="estimated", method="fixture",
+                input_tokens=10,
+                kind="estimated",
+                method="fixture",
             )
             result = _invoke_provider_handler_membrane(
-                preparation=preparation, request_envelope=request,
+                preparation=preparation,
+                request_envelope=request,
                 handler_ref=ProviderHandlerReference(
-                    provider_id=PROVIDER_ID, provider_plugin_id=PROVIDER_PLUGIN_ID,
-                    capability_name="model.infer", handler=handle,
+                    provider_id=PROVIDER_ID,
+                    provider_plugin_id=PROVIDER_PLUGIN_ID,
+                    capability_name="model.infer",
+                    handler=handle,
                 ),
-                plugin_source_roots=(), vault=SimpleNamespace(read_secret=read_secret),
+                plugin_source_roots=(),
+                vault=SimpleNamespace(read_secret=read_secret),
                 operation_authority_guard=guard,
                 connection_record_validator=connection_queries._ConnectionValidationAuthority(
-                    guard, lambda _: None,
+                    guard,
+                    lambda _: None,
                 ),
-                native_model_request=native, provider_exception_is_outcome_unknown=True,
+                native_model_request=native,
+                provider_exception_is_outcome_unknown=True,
             )
         self.assertEqual(calls, [True, True, True, False])
         self.assertEqual(released, [])
@@ -304,9 +315,16 @@ class CapturedConnectionValidationTests(unittest.TestCase):
         )
 
     def resolve(self, record):
-        self.enterContext(patch.object(connection_queries, "connection_storage", return_value=MagicMock()))
-        self.enterContext(patch.object(connection_queries, "resolve_activated_connection_type_in_session",
-            return_value=SimpleNamespace(plugin_id=PROVIDER_PLUGIN_ID)))
+        self.enterContext(
+            patch.object(connection_queries, "connection_storage", return_value=MagicMock())
+        )
+        self.enterContext(
+            patch.object(
+                connection_queries,
+                "resolve_activated_connection_type_in_session",
+                return_value=SimpleNamespace(plugin_id=PROVIDER_PLUGIN_ID),
+            )
+        )
         return self.enterContext(
             patch.object(
                 connection_queries,

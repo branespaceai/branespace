@@ -162,8 +162,9 @@ class SelectedInboxContract:
 
         notice = self.publish(storage_provider=OwnedWriter())
         self.assertEqual(len(acquisitions), 1)
-        self.assertEqual(self.endpoint().notifications()["items"][0]["notification_id"],
-                         notice.notification_id)
+        self.assertEqual(
+            self.endpoint().notifications()["items"][0]["notification_id"], notice.notification_id
+        )
         self.assertEqual(sum(event.event_type == PUBLISHED for event in self.events()), 1)
 
     def test_pinned_corpus_and_notification_reads_require_history_and_cleanup(self):
@@ -185,19 +186,28 @@ class SelectedInboxContract:
                 session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
 
         for label, read, error in (
-            ("corpus", lambda owner, pin: read_agent_session_corpus_revision_details(
-                app_home=self.home, storage_provider=owner, expected_history=pin
-            ), AgentSessionUnavailable),
-            ("notifications", lambda owner, pin: AppNotificationCenterEndpoint(
-                app_home=self.home, storage_provider=owner, expected_history=pin
-            ).notifications(), NotificationCenterUnavailable),
+            (
+                "corpus",
+                lambda owner, pin: read_agent_session_corpus_revision_details(
+                    app_home=self.home, storage_provider=owner, expected_history=pin
+                ),
+                AgentSessionUnavailable,
+            ),
+            (
+                "notifications",
+                lambda owner, pin: AppNotificationCenterEndpoint(
+                    app_home=self.home, storage_provider=owner, expected_history=pin
+                ).notifications(),
+                NotificationCenterUnavailable,
+            ),
         ):
             with self.subTest(owner=label):
                 self.assertIsNotNone(read(provider, history))
                 with self.assertRaises(error):
-                    read(provider, replace(
-                        history, identity=replace(history.identity, store_id=str(uuid4()))
-                    ))
+                    read(
+                        provider,
+                        replace(history, identity=replace(history.identity, store_id=str(uuid4()))),
+                    )
                 with self.assertRaises(error):
                     read(UnconfirmedRelease(), history)
 
@@ -216,7 +226,9 @@ class SelectedInboxContract:
                 raise AssertionError("A caller callback must keep its original storage boundary.")
 
         with notification_session(
-            CallbackProvider(), readonly=True, expected_history=history,
+            CallbackProvider(),
+            readonly=True,
+            expected_history=history,
             require_active=lambda: calls.append("current"),
         ) as (service, scope):
             self.assertIsNone(scope)
@@ -401,9 +413,7 @@ class SelectedInboxContract:
             def phase_session(self, **kwargs):
                 with (
                     provider.phase_session(**kwargs) as owner,
-                    patch.object(
-                        owner._session.notifications, "put", side_effect=fail_projection
-                    ),
+                    patch.object(owner._session.notifications, "put", side_effect=fail_projection),
                 ):
                     acquisitions.append("writer")
                     yield owner
@@ -621,12 +631,17 @@ class SelectedInboxContract:
                     # Writer admission owns history validation. Change its
                     # captured pin instead of patching an obsolete helper read.
                     storage._expected_history = replace(
-                        storage.history.current(), history_id=str(uuid4()),
+                        storage.history.current(),
+                        history_id=str(uuid4()),
                     )
                 else:
-                    stack.enter_context(patch.object(
-                        storage.history, "require_current", side_effect=ValueError("history lost"),
-                    ))
+                    stack.enter_context(
+                        patch.object(
+                            storage.history,
+                            "require_current",
+                            side_effect=ValueError("history lost"),
+                        )
+                    )
                 return result
 
             stack.enter_context(patch.object(storage.notifications, name, lose_history))
@@ -752,7 +767,10 @@ class PostgreSQLInboxTests(SelectedInboxContract, unittest.TestCase):
         # Runtime DML has no CREATE/TRUNCATE authority; setup retains the exact
         # operator only for explicit disposable corruption, never runtime access.
         self.provider = select_initialized_native_provider(
-            self, native.provider(), engine="postgresql", identity=native.identity,
+            self,
+            native.provider(),
+            engine="postgresql",
+            identity=native.identity,
         )
         self.initialize()
 

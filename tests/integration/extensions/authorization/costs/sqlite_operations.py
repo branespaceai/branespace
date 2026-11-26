@@ -26,10 +26,16 @@ def operation_ledger(raw):
     def begin(call, kind, *, inherited=False):
         phase = phases.get(call["phases"][-1]) if call["phases"] else None
         row = dict(
-            id=len(rows) + 1, kind=kind, connection=call["connection"],
+            id=len(rows) + 1,
+            kind=kind,
+            connection=call["connection"],
             owner=None if phase is None else phase["name"],
-            workflow_step=call.get("step"), inherited=inherited,
-            first_call=call["id"], last_call=call["id"], calls=[], outcome="open",
+            workflow_step=call.get("step"),
+            inherited=inherited,
+            first_call=call["id"],
+            last_call=call["id"],
+            calls=[],
+            outcome="open",
         )
         rows.append(row)
         return row
@@ -61,14 +67,21 @@ def operation_ledger(raw):
             row["last_call"] = call["id"]
             if active.get(connection) is row and after is False:
                 row["outcome"] = (
-                    kind.lower() if kind in {"COMMIT", "ROLLBACK"}
-                    else method if method in {"commit", "rollback"}
-                    else "closed"
-                ) if call["outcome"] == "returned" else "raised"
+                    (
+                        kind.lower()
+                        if kind in {"COMMIT", "ROLLBACK"}
+                        else method
+                        if method in {"commit", "rollback"}
+                        else "closed"
+                    )
+                    if call["outcome"] == "returned"
+                    else "raised"
+                )
                 del active[connection]
 
     return dict(
-        counts=dict(Counter(row["kind"] for row in rows)), acquisitions=rows,
+        counts=dict(Counter(row["kind"] for row in rows)),
+        acquisitions=rows,
         protocol_calls=protocol,
         unclosed=[row["id"] for row in active.values()],
         inherited=[row["id"] for row in rows if row["inherited"]],

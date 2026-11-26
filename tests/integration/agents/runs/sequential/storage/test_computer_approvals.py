@@ -85,7 +85,10 @@ class SelectedApprovalContract:
                     "uuid",
                     SimpleNamespace(
                         uuid4=Mock(
-                            side_effect=(UUID(self.active.scope.job_id), UUID(self.active.scope.run_id))
+                            side_effect=(
+                                UUID(self.active.scope.job_id),
+                                UUID(self.active.scope.run_id),
+                            )
                         )
                     ),
                 ),
@@ -98,13 +101,19 @@ class SelectedApprovalContract:
                     actor_id="local.node.operator",
                 )
                 runtime.transition_job_in_current_transaction(
-                    scope=scope, job_id=job.id, state=JobState.RUNNING, actor_id="local.node.operator"
+                    scope=scope,
+                    job_id=job.id,
+                    state=JobState.RUNNING,
+                    actor_id="local.node.operator",
                 )
                 run = runtime.create_run_in_current_transaction(
                     scope=scope, job_id=job.id, actor_id="local.node.operator"
                 )
                 runtime.transition_run_in_current_transaction(
-                    scope=scope, run_id=run.id, state=RunState.RUNNING, actor_id="local.node.operator"
+                    scope=scope,
+                    run_id=run.id,
+                    state=RunState.RUNNING,
+                    actor_id="local.node.operator",
                 )
                 delegations.create(scope=scope, delegation=self.active)
         self.run_storage = self.enterContext(closing(RunStorage(self.storage, self.history)))
@@ -134,26 +143,36 @@ class SelectedApprovalContract:
         )
         with self.run_storage.write("fixture.approval.record") as phase:
             scope = phase.scope
-            phase.session.sequential_computer_approvals.create_prepared(scope=scope, approval=prepared)
+            phase.session.sequential_computer_approvals.create_prepared(
+                scope=scope, approval=prepared
+            )
             phase.session.sequential_computer_approvals.compare_and_set(
-                scope=scope, expected=prepared, replacement=approved,
+                scope=scope,
+                expected=prepared,
+                replacement=approved,
             )
         return approved
 
     def test_atomic_consumption_rollback(self):
         approved = self.approve()
         reserved = reserve_sequential_run_delegation_operation(
-            self.active, expected_revision=self.active.revision,
-            operation_id=approved.payload["operation_id"], transitioned_at="2026-07-26T12:03:00Z",
+            self.active,
+            expected_revision=self.active.revision,
+            operation_id=approved.payload["operation_id"],
+            transitioned_at="2026-07-26T12:03:00Z",
         )
 
         def consume(phase):
             consumed = phase.session.sequential_computer_approvals.consume_in_current_transaction(
-                scope=phase.scope, expected=approved, transitioned_at="2026-07-26T12:03:00Z",
+                scope=phase.scope,
+                expected=approved,
+                transitioned_at="2026-07-26T12:03:00Z",
             )
             persisted = phase.session.sequential_delegations.compare_and_set(
-                scope=phase.scope, expected_revision=self.active.revision,
-                expected_state=self.active.state, replacement=reserved,
+                scope=phase.scope,
+                expected_revision=self.active.revision,
+                expected_state=self.active.state,
+                replacement=reserved,
             )
             return consumed, persisted
 
@@ -192,13 +211,17 @@ class SelectedApprovalContract:
         prepared = self.prepared()
         with self.run_storage.write("fixture.approval.record") as phase:
             scope = phase.scope
-            phase.session.sequential_computer_approvals.create_prepared(scope=scope, approval=prepared)
+            phase.session.sequential_computer_approvals.create_prepared(
+                scope=scope, approval=prepared
+            )
         with (
             self.assertRaises(SequentialComputerOperationApprovalActiveError),
             self.run_storage.write("fixture.approval.record") as phase,
         ):
             scope = phase.scope
-            phase.session.sequential_computer_approvals.create_prepared(scope=scope, approval=self.prepared(2))
+            phase.session.sequential_computer_approvals.create_prepared(
+                scope=scope, approval=self.prepared(2)
+            )
         self.assertEqual(self._count("agent_run_sequential_computer_operation_approvals"), 1)
 
     def test_delegation_revision_change_prevents_consumption(self):
@@ -235,9 +258,13 @@ class SelectedApprovalContract:
                 actor_id="local.node.operator",
             )
         for action in (
-            lambda scope: phase.session.sequential_computer_approvals.create_prepared(scope=scope, approval=prepared),
-            lambda scope: phase.session.sequential_computer_approvals.consume_in_current_transaction(
-                scope=scope, expected=approved, transitioned_at="2026-07-26T12:03:00Z"
+            lambda scope: phase.session.sequential_computer_approvals.create_prepared(
+                scope=scope, approval=prepared
+            ),
+            lambda scope: (
+                phase.session.sequential_computer_approvals.consume_in_current_transaction(
+                    scope=scope, expected=approved, transitioned_at="2026-07-26T12:03:00Z"
+                )
             ),
         ):
             with (
@@ -365,14 +392,18 @@ class SelectedApprovalContract:
         )
         with self.run_storage.write("fixture.approval.record") as phase:
             scope = phase.scope
-            phase.session.sequential_computer_approvals.create_prepared(scope=scope, approval=prepared)
+            phase.session.sequential_computer_approvals.create_prepared(
+                scope=scope, approval=prepared
+            )
         with (
             self.assertRaises(SequentialComputerOperationApprovalPersistenceError),
             self.run_storage.write("fixture.approval.record") as phase,
         ):
             scope = phase.scope
             phase.session.sequential_computer_approvals.compare_and_set(
-                scope=scope, expected=prepared, replacement=replacement,
+                scope=scope,
+                expected=prepared,
+                replacement=replacement,
             )
         self.assertEqual(self._read_approval(prepared.approval_id), prepared)
         self._assert_no_t1_facts()
@@ -409,7 +440,8 @@ class PostgreSQLSelectedComputerApprovalTests(
             patch.object(phase.session.sequential_computer_approvals, "_expected_history", foreign),
         ):
             phase.session.sequential_computer_approvals.create_prepared(
-                scope=phase.scope, approval=self.prepared(),
+                scope=phase.scope,
+                approval=self.prepared(),
             )
 
     def test_foreign_delegation_participant_cannot_prepare(self):
@@ -421,7 +453,8 @@ class PostgreSQLSelectedComputerApprovalTests(
             patch.object(phase.session.sequential_computer_approvals, "_delegations", foreign),
         ):
             phase.session.sequential_computer_approvals.create_prepared(
-                scope=phase.scope, approval=self.prepared(),
+                scope=phase.scope,
+                approval=self.prepared(),
             )
 
     def test_foreign_read_participant_preserves_persistence_error_contract(self):

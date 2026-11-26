@@ -208,7 +208,9 @@ def configuration_facts_for_home(app_home, *, storage_provider=None, plugin_ids=
             session.read_snapshot(),
         ):
             try:
-                lifecycle, statuses = configuration_facts_for_session(session, plugin_ids=plugin_ids)
+                lifecycle, statuses = configuration_facts_for_session(
+                    session, plugin_ids=plugin_ids
+                )
             except (ValueError, KeyError, TypeError) as exc:
                 # An exact selected-owner read must not expand into an unrelated
                 # catalog acquisition when its own canonical facts are invalid.

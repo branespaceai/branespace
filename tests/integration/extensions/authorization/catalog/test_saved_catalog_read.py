@@ -79,8 +79,11 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
 
         with (
             patch.object(SQLiteAuthorizationCeremonyStore, "get_catalog_source_inputs", observe),
-            patch.object(SQLiteAuthorizationCeremonyStore, "authorization_id_for_connection",
-                         side_effect=AssertionError("repeated connection authorization lookup")),
+            patch.object(
+                SQLiteAuthorizationCeremonyStore,
+                "authorization_id_for_connection",
+                side_effect=AssertionError("repeated connection authorization lookup"),
+            ),
         ):
             observed = self.read(maintenance=True, readiness_revision=self.revision)
         self.assertEqual(observed.journal, self.journal)
@@ -89,7 +92,9 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
 
     def test_oauth_selected_equivalence_retains_lineage_and_rejects_change_back(self):
         selected = (("saved", self.journal.terminal_fact["tool_definition_digests"][0]),)
-        with fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool("saved"), tool("extra")]})):
+        with fault_server(
+            self.f.http, lambda body, _: reply(body, {"tools": [tool("saved"), tool("extra")]})
+        ):
             refreshed = self.f.discover()
         self.assertEqual(refreshed.status, "observed")
         with patch("socket.getaddrinfo", side_effect=AssertionError("Readiness rediscovered")):
@@ -99,11 +104,15 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
         # The unselected addition is harmless, but description remains part of
         # the exact reviewed definition and its change cannot be erased later.
         changed = tool("saved") | {"description": "A changed remote tool description"}
-        with fault_server(self.f.http, lambda body, _: reply(body, {"tools": [changed, tool("extra")]})):
+        with fault_server(
+            self.f.http, lambda body, _: reply(body, {"tools": [changed, tool("extra")]})
+        ):
             self.assertEqual(self.f.discover().status, "observed")
         with self.assertRaises(discovery.RemoteCatalogObservationChanged):
             self.read(_selected_definitions=selected)
-        with fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool("saved"), tool("extra")]})):
+        with fault_server(
+            self.f.http, lambda body, _: reply(body, {"tools": [tool("saved"), tool("extra")]})
+        ):
             self.assertEqual(self.f.discover().status, "observed")
         with self.assertRaises(discovery.RemoteCatalogObservationChanged):
             self.read(_selected_definitions=selected)

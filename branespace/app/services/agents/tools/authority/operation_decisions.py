@@ -46,6 +46,7 @@ def decide_from_controlling_terminal(self):
         expiry.start()
         try:
             from .binding_observation import discard_admission_observations
+
             discard_admission_observations(self._admission)
             approved = _confirm_exact_cli_review(current, interruption_event=interrupted)
         except (
@@ -103,6 +104,7 @@ def decide_from_remote_channel(self):
             with self._snapshot() as phase:
                 event_id = phase.session.tool_approvals.source_event_id(current.approval)
             from .binding_observation import discard_admission_observations
+
             discard_admission_observations(self._admission)
             decision = self._remote.present(
                 operation_id=current.approval.payload["approval_id"],
@@ -152,8 +154,11 @@ def decide_cas(
     pending = self._pending
     if pending is None or expected != pending.review.approval:
         raise FunctionToolOperationApprovalUnavailable("tool_operation_review_changed")
-    if (cli_decision is None and remember_scope != "once"
-            and remember_scope not in pending.review.remember_scopes):
+    if (
+        cli_decision is None
+        and remember_scope != "once"
+        and remember_scope not in pending.review.remember_scopes
+    ):
         raise FunctionToolAdmissionError("remembered_consent_unavailable")
     attempted = False
     try:
@@ -162,20 +167,29 @@ def decide_cas(
             if cli_decision is None:
                 self._require_pending(pending, phase=phase, scope=scope)
             else:
-                if (self._presenter_origin != "local.cli" or replacement is not None
-                        or remote_decision is not None or cli_decision not in {"approved", "denied"}):
+                if (
+                    self._presenter_origin != "local.cli"
+                    or replacement is not None
+                    or remote_decision is not None
+                    or cli_decision not in {"approved", "denied"}
+                ):
                     raise FunctionToolOperationApprovalUnavailable("tool_operation_review_changed")
                 # After human reentry, this writer owns the same exact record,
                 # presenter, deadline, rendering and authority checks as refresh.
                 # No human callback or decision proof verification runs in this branch.
                 require_pending_observation(self, phase=phase)
-                if remember_scope != "once" and remember_scope not in pending.review.remember_scopes:
+                if (
+                    remember_scope != "once"
+                    and remember_scope not in pending.review.remember_scopes
+                ):
                     raise FunctionToolAdmissionError("remembered_consent_unavailable")
                 timestamp = self._journal._now()
                 if expiry := self._pending_expiry(pending):
                     raise _ApprovalObservationInvalidated(expiry, "approval_expired")
                 replacement = expected.transition(
-                    cli_decision, expected_revision=expected.payload["revision"], now=timestamp,
+                    cli_decision,
+                    expected_revision=expected.payload["revision"],
+                    now=timestamp,
                 )
             if expected.remote:
                 if (
@@ -200,9 +214,15 @@ def decide_cas(
             elif remote_decision is not None:
                 raise FunctionToolAdmissionError("tool_remote_decision_unavailable")
             attempted = True
-            remembered = _write_decision(self, phase, pending, expected, replacement, timestamp, remember_scope)
+            remembered = _write_decision(
+                self, phase, pending, expected, replacement, timestamp, remember_scope
+            )
     except Exception as error:
-        if attempted or cli_decision is not None and isinstance(error, TransactionOutcomeUnknownError):
+        if (
+            attempted
+            or cli_decision is not None
+            and isinstance(error, TransactionOutcomeUnknownError)
+        ):
             self._uncertain()
         raise
     return _confirm_decision(self, replacement, remembered)
@@ -212,12 +232,22 @@ def _write_decision(self, phase, pending, expected, replacement, timestamp, choi
     from .remembered_consent import publish_remembered_consent
 
     result = phase.session.tool_approvals.compare_and_set(
-        scope=phase.scope, expected=expected, replacement=replacement, transitioned_at=timestamp,
+        scope=phase.scope,
+        expected=expected,
+        replacement=replacement,
+        transitioned_at=timestamp,
     )
     if result != replacement:
         raise ValueError
-    return publish_remembered_consent(self, pending, replacement, choice=choice, phase=phase,
-                                     scope=phase.scope, timestamp=timestamp)
+    return publish_remembered_consent(
+        self,
+        pending,
+        replacement,
+        choice=choice,
+        phase=phase,
+        scope=phase.scope,
+        timestamp=timestamp,
+    )
 
 
 def _confirm_decision(self, replacement, remembered):
@@ -226,9 +256,7 @@ def _confirm_decision(self, replacement, remembered):
         try:
             with self._snapshot() as phase:
                 if (
-                    phase.session.tool_approvals.remembered.get(
-                        remembered.payload["consent_id"]
-                    )
+                    phase.session.tool_approvals.remembered.get(remembered.payload["consent_id"])
                     != remembered
                 ):
                     raise ValueError
@@ -253,15 +281,18 @@ def has_web_decision_writer(owner, proof):
     from .operation_approval import _PENDING_FACTS_DISPATCH, FunctionToolOperationApprovals
     from .pending_facts import _capture
 
-    if (proof.payload["presenter_session_id"] != owner._presenter_id or owner._remote is not None
-            or owner._pending.review.approval.remote
-            or not _original_dispatch(owner, FunctionToolOperationApprovals, _PENDING_FACTS_DISPATCH)
-            or not has_native_phase_reader(owner._journal._storage.provider)
-            or not original_decision_writer(owner._presenters)):
+    if (
+        proof.payload["presenter_session_id"] != owner._presenter_id
+        or owner._remote is not None
+        or owner._pending.review.approval.remote
+        or not _original_dispatch(owner, FunctionToolOperationApprovals, _PENDING_FACTS_DISPATCH)
+        or not has_native_phase_reader(owner._journal._storage.provider)
+        or not original_decision_writer(owner._presenters)
+    ):
         return False
     try:
         return _capture(owner, owner._pending) is not None
-    except (AttributeError, KeyError, TypeError, ValueError):
+    except AttributeError, KeyError, TypeError, ValueError:
         return False
 
 
@@ -282,7 +313,9 @@ def web_decision_writer(owner, proof, resolve):
             def check():
                 owner._check_pending_sources(pending, phase=phase, scope=scope, sources=sources)
 
-            require_pending_observation(owner, phase=phase, resolve_presenter=resolve, check_pending=check)
+            require_pending_observation(
+                owner, phase=phase, resolve_presenter=resolve, check_pending=check
+            )
             checkpoint = tx.phase_checkpoint(scope)
 
             def cas(expected, result, timestamp):
@@ -300,7 +333,9 @@ def web_decision_writer(owner, proof, resolve):
                 readers.close()
                 attempted = True
                 replacement = result
-                remembered = _write_decision(owner, phase, pending, expected, result, timestamp, choice)
+                remembered = _write_decision(
+                    owner, phase, pending, expected, result, timestamp, choice
+                )
                 return result
 
             replacement = remembered = None

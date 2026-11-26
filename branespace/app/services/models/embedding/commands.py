@@ -282,21 +282,36 @@ def _invoke_model_embedding(
         plugin_source_roots=source_roots,
     )
     result = None
-    _runtime_owners.enter_context(runtime_result_scope(
-        admission.runtime_loading_result, owned=True,
-        preserve_result=lambda: isinstance(result, CapabilityProviderInvocationResult),
-    ))
+    _runtime_owners.enter_context(
+        runtime_result_scope(
+            admission.runtime_loading_result,
+            owned=True,
+            preserve_result=lambda: isinstance(result, CapabilityProviderInvocationResult),
+        )
+    )
     result = _invoke_admitted_model_embedding(
-        admission=admission, decision=decision, caller_plugin_id=caller_plugin_id,
-        provider_id=provider_id, payload=payload, model_id=model_id,
-        source_roots=source_roots, vault=vault,
+        admission=admission,
+        decision=decision,
+        caller_plugin_id=caller_plugin_id,
+        provider_id=provider_id,
+        payload=payload,
+        model_id=model_id,
+        source_roots=source_roots,
+        vault=vault,
     )
     return result
 
 
 def _invoke_admitted_model_embedding(
-    *, admission, decision, caller_plugin_id, provider_id, payload, model_id,
-    source_roots, vault,
+    *,
+    admission,
+    decision,
+    caller_plugin_id,
+    provider_id,
+    payload,
+    model_id,
+    source_roots,
+    vault,
 ):
     early_state = _admission_failure_state(admission)
     if early_state is not None:

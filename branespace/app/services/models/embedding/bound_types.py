@@ -145,8 +145,13 @@ class _BoundModelEmbeddingInvocationResult:
                 not in (ModelEmbeddingResponse, ModelMultimodalEmbeddingResponse)
             )
             or (self.invocation_state != "succeeded" and self.response is not None)
-            or (self.no_entry is not None and (type(self.no_entry) is not _EmbeddingNoEntryProof
-                                              or self.invocation_state != "unavailable"))
+            or (
+                self.no_entry is not None
+                and (
+                    type(self.no_entry) is not _EmbeddingNoEntryProof
+                    or self.invocation_state != "unavailable"
+                )
+            )
         ):
             raise ValueError(_BOUND_EMBEDDING_UNAVAILABLE_REASON)
 

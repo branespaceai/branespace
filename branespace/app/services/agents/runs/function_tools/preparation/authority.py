@@ -66,47 +66,63 @@ def _capture(prepared):
     profile, readiness = prepared.profile, []
     history = profile.agent.generation._publication_metadata.history
     observed = initial_prompt_observations(profile, prepared.conversation_source)
-    with (closing(RunStorage(provider, history)) as storage,
-          nullcontext() if observed is None else storage.observe_prompt(observed),
-          storage.read("initial.authority") as phase):
+    with (
+        closing(RunStorage(provider, history)) as storage,
+        nullcontext() if observed is None else storage.observe_prompt(observed),
+        storage.read("initial.authority") as phase,
+    ):
         profile._require_captured_binding(
-            prepared.binding, computer=prepared.computer, memory=prepared.memory,
+            prepared.binding,
+            computer=prepared.computer,
+            memory=prepared.memory,
             storage_session=phase.session,
         )
         authority = FunctionToolProfileAuthority.from_initial_consent(
-            prepared, _storage_session=phase.session, _readiness=readiness,
+            prepared,
+            _storage_session=phase.session,
+            _readiness=readiness,
         )
         try:
-            if (_consumption_provider(prepared) is not provider
-                    or not original_initial_authority_dispatch(authority)
-                    or authority._binding != prepared.binding):
+            if (
+                _consumption_provider(prepared) is not provider
+                or not original_initial_authority_dispatch(authority)
+                or authority._binding != prepared.binding
+            ):
                 raise ValueError
             # Select the activation rows by the prepared tool coordinates.
             # The closing consent check below resolves each source live in
             # this same read before any of these facts can leave the owner.
-            source_owners = {tool._operation_id: tool._source_owner_plugin_id for tool in profile.remote_tools}
+            source_owners = {
+                tool._operation_id: tool._source_owner_plugin_id for tool in profile.remote_tools
+            }
             captured = _capture_facts(
-                prepared, authority, provider, phase,
+                prepared,
+                authority,
+                provider,
+                phase,
                 participant_activations=_participants(prepared, source_owners=source_owners),
                 **_memory_expectations(prepared),
             )
             current = []
-            prepared.require_current(_storage_session=phase.session, _readiness=current,
-                                     _require_remote_credentials=True)
+            prepared.require_current(
+                _storage_session=phase.session, _readiness=current, _require_remote_credentials=True
+            )
             if source_owners != {
-                item.journal.record.payload["operation_id"]: item.selection.source_binding.payload["owner_plugin_id"]
+                item.journal.record.payload["operation_id"]: item.selection.source_binding.payload[
+                    "owner_plugin_id"
+                ]
                 for item in current
             }:
                 raise ValueError("remote_tool_source_owner_changed")
             readiness.extend(current)
-            if (_consumption_provider(prepared) is not provider
-                    or not original_initial_authority_dispatch(authority)):
+            if _consumption_provider(
+                prepared
+            ) is not provider or not original_initial_authority_dispatch(authority):
                 raise ValueError
             phase.require(scope=None)
         finally:
             authority.close()
-    if (_consumption_provider(prepared) is not provider
-            or not original_initial_authority_dispatch()):
+    if _consumption_provider(prepared) is not provider or not original_initial_authority_dispatch():
         raise ValueError
     require_profile_readiness_after_read(profile, readiness)
     return captured
@@ -114,7 +130,9 @@ def _capture(prepared):
 
 def _capture_separately(prepared):
     prepared.profile._require_captured_binding(
-        prepared.binding, computer=prepared.computer, memory=prepared.memory,
+        prepared.binding,
+        computer=prepared.computer,
+        memory=prepared.memory,
     )
     authority = FunctionToolProfileAuthority.from_initial_consent(prepared)
     try:
@@ -132,19 +150,27 @@ def _capture_separately(prepared):
                 observe=observe,
                 invalidation_code=SequentialRunSupervisedChallengeInvalidationCode.MEMORY_OWNER_UNAVAILABLE,
             )
-        provider = runtime_storage_provider(prepared.profile.home, prepared.profile.agent.generation)
+        provider = runtime_storage_provider(
+            prepared.profile.home, prepared.profile.agent.generation
+        )
         history = prepared.profile.agent.generation._publication_metadata.history
         # These may be supplied readers. Finish their own admission/cleanup
         # before the fixed Core snapshot; no callback borrows its SQL lifetime.
         participants = _participants(prepared)
         observed = initial_prompt_observations(prepared.profile, prepared.conversation_source)
-        with (closing(RunStorage(provider, history)) as storage,
-              nullcontext() if observed is None else storage.observe_prompt(observed),
-              storage.read("initial.authority") as phase):
+        with (
+            closing(RunStorage(provider, history)) as storage,
+            nullcontext() if observed is None else storage.observe_prompt(observed),
+            storage.read("initial.authority") as phase,
+        ):
             captured = _capture_facts(
-                prepared, authority, provider, phase,
+                prepared,
+                authority,
+                provider,
+                phase,
                 participant_activations=participants,
-                memory_activations=memory_activations, memory_grants=memory_grants,
+                memory_activations=memory_activations,
+                memory_grants=memory_grants,
             )
         prepared.require_current()
         return captured
@@ -156,24 +182,33 @@ def _memory_expectations(prepared):
     if prepared.memory_owner is None:
         return {}
     recall, observe = prepared.memory_owner._exact_plans_for_consumption_fence(
-        prepare_result=prepared.prepare_result, binding=prepared.binding,
+        prepare_result=prepared.prepare_result,
+        binding=prepared.binding,
         authority_scope=prepared.authority,
     )
     activations, grants = _memory_authority_expectations(
-        recall=recall, observe=observe,
+        recall=recall,
+        observe=observe,
         invalidation_code=SequentialRunSupervisedChallengeInvalidationCode.MEMORY_OWNER_UNAVAILABLE,
     )
     return {"memory_activations": activations, "memory_grants": grants}
 
 
 def _capture_facts(
-    prepared, authority, provider, phase, *, participant_activations,
-    memory_activations=(), memory_grants=(),
+    prepared,
+    authority,
+    provider,
+    phase,
+    *,
+    participant_activations,
+    memory_activations=(),
+    memory_grants=(),
 ):
     code = SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED
     return _capture_sequential_run_consumption_authority_snapshot(
         app_home=prepared.profile.home,
-        storage_provider=provider, storage_phase=phase,
+        storage_provider=provider,
+        storage_phase=phase,
         activations=(*participant_activations, *memory_activations),
         grants=tuple(
             _SequentialConsumptionGrantExpectation(
@@ -182,7 +217,8 @@ def _capture_facts(
                 invalidation_code=code,
             )
             for item in authority._requirements
-        ) + tuple(memory_grants),
+        )
+        + tuple(memory_grants),
         binding_digest=prepared.binding.digest,
         physical_resource_lock_id=prepared.computer.physical_resource_lock_id,
         function_tool_consent=prepared,

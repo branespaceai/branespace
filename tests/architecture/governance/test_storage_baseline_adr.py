@@ -11,23 +11,30 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         for number in ("071", "159", "160", "161", "162", "175"):
             self.assertIn("2026-11-12", records[number])
         self.assertIn("fixed constraints and accounting method during registration", records["071"])
-        self.assertIn("guarded native measurement which must confirm the declaration", records["071"])
+        self.assertIn(
+            "guarded native measurement which must confirm the declaration", records["071"]
+        )
         for clause in (
             "no local commit touched their complete dependencies",
             "protected database change counter excludes an intervening other-process write",
-            "Without that proof it reads again", "A time limit alone does not require a reread",
+            "Without that proof it reads again",
+            "A time limit alone does not require a reread",
             "fence publication through commit/rollback settlement",
             "No observation survives a human wait or a rolled-back transaction",
             "Stored message content is verified on its first read in a prompt",
             "again in the build making the model request",
             "read fresh the rows directly authorizing it",
             "grant, consent, binding, turn state and cancellation",
-            "Native transaction checks", "custody/path checks and public plugin edges remain unchanged",
+            "Native transaction checks",
+            "custody/path checks and public plugin edges remain unchanged",
             "Ambiguous allocation provenance prevents retention",
         ):
             self.assertIn(clause, " ".join(records[number] for number in ("175", "159", "071")))
-        for clause in ("two seconds from read start", "Proof consumption",
-                       "No cached answer grants proof, session or effect authority"):
+        for clause in (
+            "two seconds from read start",
+            "Proof consumption",
+            "No cached answer grants proof, session or effect authority",
+        ):
             self.assertIn(clause, records["162"])
         for number in ("159", "160", "175"):
             self.assertIn("2026-11-16", records[number])
@@ -57,7 +64,9 @@ class StorageBaselineDecisionTests(unittest.TestCase):
             "At every irreversible exit, read fresh the rows directly authorizing it",
         ):
             self.assertIn(clause, records["175"])
-        self.assertIn("2026-11-18 native visit amendment", (ADR_DIRECTORY / "README.md").read_text())
+        self.assertIn(
+            "2026-11-18 native visit amendment", (ADR_DIRECTORY / "README.md").read_text()
+        )
 
     def test_memory_coordination_is_not_an_independent_database(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
@@ -73,7 +82,9 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
-        self.assertIn("reporting-construction clarification", (ADR_DIRECTORY / "README.md").read_text())
+        self.assertIn(
+            "reporting-construction clarification", (ADR_DIRECTORY / "README.md").read_text()
+        )
         self.assertIn("constructing a reporter grants no effect authority", records["167"])
         self.assertIn("Each later failure write admits that exact history", records["167"])
         self.assertIn("recovery retains its prior-revision capture and comparison", records["175"])
@@ -82,10 +93,14 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
-        self.assertIn("Context-construction clarification", (ADR_DIRECTORY / "README.md").read_text())
+        self.assertIn(
+            "Context-construction clarification", (ADR_DIRECTORY / "README.md").read_text()
+        )
         self.assertIn("captured Profile metadata without opening storage", records["095"])
         self.assertIn("first preparation or retention boundary", records["095"])
-        self.assertIn("compaction constructors use captured Context Profile metadata", records["175"])
+        self.assertIn(
+            "compaction constructors use captured Context Profile metadata", records["175"]
+        )
 
     def test_canonical_commands_share_admission_without_accepting_callback_writes(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
@@ -93,7 +108,9 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         self.assertIn("canonical-command clarification", (ADR_DIRECTORY / "README.md").read_text())
         for clause in (
-            "materialize caller inputs", "existing kernel domain services", "arbitrary callback",
+            "materialize caller inputs",
+            "existing kernel domain services",
+            "arbitrary callback",
         ):
             self.assertIn(clause, records["175"])
         self.assertIn("relation-set clarification", (ADR_DIRECTORY / "README.md").read_text())
@@ -115,11 +132,18 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
-        self.assertIn("local session bookkeeping accepts the exact validated terminal Move", records["123"])
-        self.assertIn("actual worker frame and subsequent model or remote disclosures", records["159"])
+        self.assertIn(
+            "local session bookkeeping accepts the exact validated terminal Move", records["123"]
+        )
+        self.assertIn(
+            "actual worker frame and subsequent model or remote disclosures", records["159"]
+        )
         self.assertIn("Revocation after settlement still blocks disclosure", records["175"])
-        companion = (ADR_DIRECTORY / "companions" /
-            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        companion = (
+            ADR_DIRECTORY
+            / "companions"
+            / "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md"
+        ).read_text()
         self.assertIn("2026-11-04 host-handoff clarification", companion)
         self.assertIn("host-handoff clarification", (ADR_DIRECTORY / "README.md").read_text())
 
@@ -130,9 +154,14 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         self.assertIn("cannot be acknowledged from a provisional writer", records["123"])
         self.assertIn("dispatch does not reread that immutable fact", records["121"])
         self.assertIn("without a separate runtime observation", records["175"])
-        self.assertIn("Later effects and destination disclosures retain fresh admission", records["175"])
-        companion = (ADR_DIRECTORY / "companions" /
-            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        self.assertIn(
+            "Later effects and destination disclosures retain fresh admission", records["175"]
+        )
+        companion = (
+            ADR_DIRECTORY
+            / "companions"
+            / "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md"
+        ).read_text()
         self.assertIn("2026-11-04 Recall ownership clarification", companion)
         self.assertIn("Recall ownership clarification", (ADR_DIRECTORY / "README.md").read_text())
 
@@ -140,15 +169,22 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
-        self.assertIn("Inert Run/model owner constructors validate captured identity", records["123"])
+        self.assertIn(
+            "Inert Run/model owner constructors validate captured identity", records["123"]
+        )
         self.assertIn("initialization does not invoke the Computer resolver again", records["175"])
         for number in ("123", "175"):
             self.assertIn("without independent Profile or turn reads", records[number])
         self.assertIn("constructing the transfer opens no independent observation", records["121"])
-        companion = (ADR_DIRECTORY / "companions" /
-            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        companion = (
+            ADR_DIRECTORY
+            / "companions"
+            / "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md"
+        ).read_text()
         self.assertIn("2026-11-04 worker-initialization clarification", companion)
-        self.assertIn("worker-initialization clarification", (ADR_DIRECTORY / "README.md").read_text())
+        self.assertIn(
+            "worker-initialization clarification", (ADR_DIRECTORY / "README.md").read_text()
+        )
 
     def test_admitted_read_snapshot_and_explicit_completion_are_distinct(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
@@ -156,8 +192,10 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         self.assertIn("Its observation point is that snapshot, not release time", records["175"])
         self.assertIn("without a second admission-header acquisition", records["175"])
-        self.assertIn("Explicit committed-prefix completion or a supplied independent confirmation",
-                      records["175"])
+        self.assertIn(
+            "Explicit committed-prefix completion or a supplied independent confirmation",
+            records["175"],
+        )
         self.assertIn("admitted-read clarification", (ADR_DIRECTORY / "README.md").read_text())
 
     def test_memory_corpus_writer_owns_participant_authority_after_waiting(self):
@@ -166,8 +204,13 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         self.assertIn("selected writer owns participant authority", records["121"])
         self.assertIn("outer caller's custody check remains separate", records["121"])
-        self.assertIn("exact committed Memory intents support inert handle construction", records["175"])
-        self.assertIn("Provider disclosure, Recall release and independent intent owners retain", records["175"])
+        self.assertIn(
+            "exact committed Memory intents support inert handle construction", records["175"]
+        )
+        self.assertIn(
+            "Provider disclosure, Recall release and independent intent owners retain",
+            records["175"],
+        )
         self.assertIn("Memory-callback clarification", (ADR_DIRECTORY / "README.md").read_text())
 
     def test_preparation_return_is_data_and_steering_belongs_to_model_claim(self):
@@ -178,8 +221,11 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         self.assertIn("internal value acceptance does not authorize a later effect", records["095"])
         self.assertIn("model claim also owns the local steering-queue observation", records["123"])
         self.assertIn("selected transaction's existing private-input port", records["175"])
-        companion = (ADR_DIRECTORY / "companions" /
-            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        companion = (
+            ADR_DIRECTORY
+            / "companions"
+            / "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md"
+        ).read_text()
         self.assertIn("2026-11-04 preparation clarification", companion)
         self.assertIn("preparation-result amendment", (ADR_DIRECTORY / "README.md").read_text())
 
@@ -187,20 +233,31 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
-        self.assertIn("a local cancellation reservation does not suppress normal terminalization", records["123"])
+        self.assertIn(
+            "a local cancellation reservation does not suppress normal terminalization",
+            records["123"],
+        )
         self.assertIn("classification or bounded publication wait", records["123"])
-        companion = (ADR_DIRECTORY / "companions" /
-            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        companion = (
+            ADR_DIRECTORY
+            / "companions"
+            / "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md"
+        ).read_text()
         self.assertIn("External attempts remain closed", companion)
-        self.assertIn("cancellation-completion clarification", (ADR_DIRECTORY / "README.md").read_text())
+        self.assertIn(
+            "cancellation-completion clarification", (ADR_DIRECTORY / "README.md").read_text()
+        )
 
     def test_known_authority_failure_is_not_erased_by_reapproval(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         self.assertIn("Later reapproval cannot erase that fatal attempt", records["123"])
-        companion = (ADR_DIRECTORY / "companions" /
-            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        companion = (
+            ADR_DIRECTORY
+            / "companions"
+            / "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md"
+        ).read_text()
         self.assertIn("unavailable authority evidence still forbids closure", companion)
         self.assertIn("known-denial clarification", (ADR_DIRECTORY / "README.md").read_text())
 
@@ -208,8 +265,12 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
-        self.assertIn("request consumption again requires current model/Context authority", records["071"])
-        self.assertIn("Prepared-request consumption also requires current authority", records["095"])
+        self.assertIn(
+            "request consumption again requires current model/Context authority", records["071"]
+        )
+        self.assertIn(
+            "Prepared-request consumption also requires current authority", records["095"]
+        )
         self.assertIn("native-handoff correction", (ADR_DIRECTORY / "README.md").read_text())
         for number in ("071", "095"):
             self.assertIn("without repeating Computer resolution", records[number])
@@ -219,11 +280,16 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
-        self.assertIn("model settlement owns its terminal facts, Context-generation use", records["123"])
+        self.assertIn(
+            "model settlement owns its terminal facts, Context-generation use", records["123"]
+        )
         self.assertIn("revocation or cancellation cannot erase its provenance", records["095"])
         self.assertIn("Native guards protect pure receipt validation", records["175"])
-        companion = (ADR_DIRECTORY / "companions" /
-            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        companion = (
+            ADR_DIRECTORY
+            / "companions"
+            / "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md"
+        ).read_text()
         self.assertIn("2026-11-04 settlement amendment", companion)
         self.assertIn("model-settlement amendment", (ADR_DIRECTORY / "README.md").read_text())
 
@@ -231,22 +297,34 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         self.assertIn("Sealed metadata is never a retained permission verdict", records["121"])
         self.assertIn("no provider call spans either transaction", records["175"])
-        self.assertIn("Subsequent credential/effect callbacks still acquire their own current authority",
-                      records["175"])
-        self.assertIn("Unknown commit or cleanup never grants dispatch, release or replay", records["175"])
+        self.assertIn(
+            "Subsequent credential/effect callbacks still acquire their own current authority",
+            records["175"],
+        )
+        self.assertIn(
+            "Unknown commit or cleanup never grants dispatch, release or replay", records["175"]
+        )
 
     def test_aggregate_terminal_writer_owns_cancellation_revision_and_receipt(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
-        self.assertIn("Aggregate Run completion applies the same writer-owned receipt rule", records["123"])
-        self.assertIn("Explicit cancellation callers still supply their exact reserved revision", records["123"])
+        self.assertIn(
+            "Aggregate Run completion applies the same writer-owned receipt rule", records["123"]
+        )
+        self.assertIn(
+            "Explicit cancellation callers still supply their exact reserved revision",
+            records["123"],
+        )
         self.assertIn("Frozen local records cannot repair lost acknowledgements", records["123"])
         self.assertIn("without a second scan", records["123"])
         self.assertIn("Receipt validation shares that detached evidence", records["175"])
         self.assertIn("Requested cancellation causes rollback and transfer", records["175"])
-        companion = (ADR_DIRECTORY / "companions" /
-            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        companion = (
+            ADR_DIRECTORY
+            / "companions"
+            / "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md"
+        ).read_text()
         self.assertIn("aggregate-terminal amendment", companion)
         self.assertIn("repeat a consumed validation", companion)
         self.assertIn("aggregate-prefix clarification", (ADR_DIRECTORY / "README.md").read_text())
@@ -257,10 +335,15 @@ class StorageBaselineDecisionTests(unittest.TestCase):
 
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         self.assertIn("including the complete bounded Move prefix", records["123"])
-        self.assertIn("local cancellation lock spans the final decision and bounded enqueue", records["123"])
+        self.assertIn(
+            "local cancellation lock spans the final decision and bounded enqueue", records["123"]
+        )
         self.assertIn("does not borrow model-admission policy", records["175"])
-        companion = (ADR_DIRECTORY / "companions" /
-            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        companion = (
+            ADR_DIRECTORY
+            / "companions"
+            / "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md"
+        ).read_text()
         self.assertIn("post-resolver authority", companion)
         self.assertIn("delivery clarification", (ADR_DIRECTORY / "README.md").read_text())
 
@@ -283,9 +366,14 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         self.assertIn("Observe claim and terminal receipts are validated inside", records["123"])
         self.assertIn("aggregate Run receipts, current effect authority", records["123"])
-        self.assertIn("Observe claim/terminal writers follow the same acknowledgement rule", records["175"])
-        companion = (ADR_DIRECTORY / "companions" /
-            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        self.assertIn(
+            "Observe claim/terminal writers follow the same acknowledgement rule", records["175"]
+        )
+        companion = (
+            ADR_DIRECTORY
+            / "companions"
+            / "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md"
+        ).read_text()
         self.assertIn("2026-11-03 Observe-receipt amendment", companion)
         self.assertIn("Observe-receipt amendment", (ADR_DIRECTORY / "README.md").read_text())
 
@@ -293,12 +381,17 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         self.assertIn("Context preparation validates current Run/delegation", records["095"])
         self.assertIn("does not re-resolve a Computer resource", records["095"])
-        self.assertIn("Computer resource resolution belongs to actual role admission", records["123"])
+        self.assertIn(
+            "Computer resource resolution belongs to actual role admission", records["123"]
+        )
         self.assertIn("a cache miss does not open a second visibility cut", records["175"])
 
     def test_inert_plugin_database_handles_do_not_acquire_authority(self):
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
-        self.assertIn("creating or checking a handle grants no data access and opens no storage", records["175"])
+        self.assertIn(
+            "creating or checking a handle grants no data access and opens no storage",
+            records["175"],
+        )
         self.assertIn("each actual callback acquires fresh authority after waiting", records["121"])
 
     def test_owned_metadata_observations_preserve_transaction_and_plugin_boundaries(self):
@@ -317,8 +410,11 @@ class StorageBaselineDecisionTests(unittest.TestCase):
 
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         self.assertIn("no storage acquisition or grant of effect authority", records["123"])
-        companion = (ADR_DIRECTORY / "companions" /
-            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        companion = (
+            ADR_DIRECTORY
+            / "companions"
+            / "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md"
+        ).read_text()
         self.assertIn("excluded from Section 9's durable role-callback checks", companion)
 
     def test_canonical_event_command_acknowledgement_is_distinct_from_cleanup(self):
@@ -331,9 +427,12 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         ):
             self.assertIn(clause, records["175"])
         self.assertIn(
-            "Receipt validators cannot mutate storage, including through rolled-back savepoints", records["123"]
+            "Receipt validators cannot mutate storage, including through rolled-back savepoints",
+            records["123"],
         )
-        self.assertIn("custody acknowledgement follows commit and confirmed cleanup", records["123"])
+        self.assertIn(
+            "custody acknowledgement follows commit and confirmed cleanup", records["123"]
+        )
         self.assertIn("Direct-supervised execution is unchanged", records["122"])
 
     def test_atomic_model_start_requires_acknowledged_commit_and_cleanup(self):
@@ -342,8 +441,11 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         self.assertIn("unknown commit or failed cleanup forbids dispatch and retry", records["123"])
         self.assertIn("canonical-event, model-start and shared Move T1/T2 owners", records["175"])
-        companion = (ADR_DIRECTORY / "companions" /
-            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        companion = (
+            ADR_DIRECTORY
+            / "companions"
+            / "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md"
+        ).read_text()
         self.assertIn("Terminal provenance remains a later operation", companion)
         self.assertIn("2026-11-03 model-start amendment", (ADR_DIRECTORY / "README.md").read_text())
 

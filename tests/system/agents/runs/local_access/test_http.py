@@ -82,7 +82,9 @@ class LocalHttpAgentRunTests(unittest.TestCase):
                         return self._visit(self.wrapped.session(readonly=readonly), readonly)
 
                     def phase_session(self, *, readonly=False, **options):
-                        return self._visit(self.wrapped.phase_session(readonly=readonly, **options), readonly)
+                        return self._visit(
+                            self.wrapped.phase_session(readonly=readonly, **options), readonly
+                        )
 
                     @contextmanager
                     def _visit(self, boundary, readonly):

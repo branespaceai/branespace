@@ -39,12 +39,21 @@ def _key(kind: str, *parts: str) -> str:
 
 
 def capability_failure_keys(
-    caller_plugin_id, provider_plugin_id, provider_id, capability_name, connection_type_id,
+    caller_plugin_id,
+    provider_plugin_id,
+    provider_id,
+    capability_name,
+    connection_type_id,
     operation_identity,
 ):
     scope = _key(
-        "capability-scope-v2", caller_plugin_id, provider_plugin_id, provider_id,
-        capability_name, connection_type_id or "none", operation_identity,
+        "capability-scope-v2",
+        caller_plugin_id,
+        provider_plugin_id,
+        provider_id,
+        capability_name,
+        connection_type_id or "none",
+        operation_identity,
     )
     return scope, _key("capability-v2", scope)
 
@@ -148,15 +157,20 @@ def _missing_reporter(home, error):
     actual failure. A successful invocation needs no new failure observation;
     missing optional recovery proof simply leaves any older episode unresolved.
     """
+
     def report(state: str, code: str | None = None) -> None:
         if home is not None and state in {
-            "provider_failed", "response_invalid", "outcome_unknown",
-            "provider_outcome_unknown", "handler_missing",
+            "provider_failed",
+            "response_invalid",
+            "outcome_unknown",
+            "provider_outcome_unknown",
+            "handler_missing",
         }:
             with suppress(Exception):
                 from .commands import report_publication_failure
 
                 report_publication_failure(home, error, stage="capture")
+
     return report
 
 
@@ -184,11 +198,16 @@ def _capture_invocation(
         fixed = (
             type(expected_history) is CoreHistoryAdmission
             and type(request) is CapabilityInvocationRequestEnvelope
-            and all(type(value) is str for value in (
-                request.invocation_id, request.caller_plugin_id,
-                request.selected_provider_plugin_id, request.selected_provider_id,
-                request.selected_capability_name,
-            ))
+            and all(
+                type(value) is str
+                for value in (
+                    request.invocation_id,
+                    request.caller_plugin_id,
+                    request.selected_provider_plugin_id,
+                    request.selected_provider_id,
+                    request.selected_capability_name,
+                )
+            )
             and (connection_type_id is None or type(connection_type_id) is str)
         )
         if storage_session is not None and not fixed:
@@ -237,7 +256,8 @@ def _capture_invocation(
             history, prior = expected_history, None
         elif fixed:
             history, prior = _capture_prior_in_history(
-                storage_provider, expected_history,
+                storage_provider,
+                expected_history,
                 problem_key,
             )
         else:

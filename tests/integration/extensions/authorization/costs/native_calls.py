@@ -128,8 +128,12 @@ class NativeCallMeter(SQLiteMeter):
 
     @contextmanager
     def fixture(self, name):
-        row = dict(name=name, first_call=len(self.calls) + 1,
-                   parent=self._fixture.get(), window=self.active_window_name)
+        row = dict(
+            name=name,
+            first_call=len(self.calls) + 1,
+            parent=self._fixture.get(),
+            window=self.active_window_name,
+        )
         with self._lock:
             before = self._lifecycle.copy()
         self.exclusions.append(row)

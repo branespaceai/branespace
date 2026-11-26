@@ -143,6 +143,7 @@ _RECOVERY_OUTCOME_FIELDS = frozenset(
     }
 )
 
+
 class RelevanceHostProjectionWorkerProofInvalid(RelevanceHostProjectionMaintenanceUnavailable):
     """Raised only after a worker returned an invalid receipt or recovery proof."""
 
@@ -179,7 +180,11 @@ class RelevanceHostProjectionWorkerInvoker:
         retirement_lookup: bool = False,
         _no_entry=None,
         _retirement_authority=None,
-    ) -> ValidatedRelevanceHostProjectionReceipt | ValidatedRelevanceHostProjectionRecoveryOutcome | None:
+    ) -> (
+        ValidatedRelevanceHostProjectionReceipt
+        | ValidatedRelevanceHostProjectionRecoveryOutcome
+        | None
+    ):
         """Withhold a completed receipt if its final authority check must wait for storage."""
         recovery = type(prepared) is PreparedRelevanceHostProjectionRecovery
         retirement = request.payload["phase"] == "abandon_generation"
@@ -195,11 +200,16 @@ class RelevanceHostProjectionWorkerInvoker:
             )
         current_request = self._current_operation_request(record, prepared, retirement=retirement)
         if not recovery:
-            current_request = replace(current_request, material=text_material_request(
-                source=prepared.source, items=request.payload.get("items", ()),
-                tombstones=request.payload.get("tombstones", ()),
-                principal=self._storage.principal, history=self._storage.history,
-            ))
+            current_request = replace(
+                current_request,
+                material=text_material_request(
+                    source=prepared.source,
+                    items=request.payload.get("items", ()),
+                    tombstones=request.payload.get("tombstones", ()),
+                    principal=self._storage.principal,
+                    history=self._storage.history,
+                ),
+            )
 
         def require_current() -> None:
             if _retirement_authority is not None:
@@ -259,10 +269,16 @@ class RelevanceHostProjectionWorkerInvoker:
         @contextmanager
         def embedding_parent_writer():
             with self._storage.write_operation(current_request) as (session, scope, current):
-                selected = self._storage.bind_session(session, scope=scope, current_operation=current)
+                selected = self._storage.bind_session(
+                    session, scope=scope, current_operation=current
+                )
                 with claim_storage.bind(selected):
-                    yield session, scope, lambda: embedding_revalidation(
-                        lambda: observe_selected_current(session, current, scope=scope)
+                    yield (
+                        session,
+                        scope,
+                        lambda: embedding_revalidation(
+                            lambda: observe_selected_current(session, current, scope=scope)
+                        ),
                     )
 
         vector_space = (
@@ -273,7 +289,9 @@ class RelevanceHostProjectionWorkerInvoker:
 
         def observe_selected_current(session, current_operation=None, *, scope=None):
             selected = self._storage.bind_session(
-                session, scope=scope, current_operation=current_operation,
+                session,
+                scope=scope,
+                current_operation=current_operation,
             )
             durable = require_database_effect_current(selected)
             require_material_authority(selected)
@@ -295,19 +313,37 @@ class RelevanceHostProjectionWorkerInvoker:
                 )
             parent = _EmbeddingParentRead(
                 embedding_parent_inputs,
-                acquire_writer=(embedding_parent_writer
-                    if uses_original_projection_operation(self._storage) else None),
+                acquire_writer=(
+                    embedding_parent_writer
+                    if uses_original_projection_operation(self._storage)
+                    else None
+                ),
                 bracket_before_dispatch=True,
             )
-            inputs = None if material_inputs is not None else claim_inputs(
-                invoker=self, record=record, prepared=prepared, current_request=current_request,
-                child=prepared.provider_plan.document_embedding_child, parent=parent,
-                selected_storage=claim_storage.selected,
-                require_current_facts=lambda storage, authorization: require_operation_current_facts(self,
-                    storage, authorization, record=record, prepared=prepared, operation=operation,
-                    require_exact_target=require_exact_target,
-                    require_material_authority=require_material_authority,
-                ),
+            inputs = (
+                None
+                if material_inputs is not None
+                else claim_inputs(
+                    invoker=self,
+                    record=record,
+                    prepared=prepared,
+                    current_request=current_request,
+                    child=prepared.provider_plan.document_embedding_child,
+                    parent=parent,
+                    selected_storage=claim_storage.selected,
+                    require_current_facts=lambda storage, authorization: (
+                        require_operation_current_facts(
+                            self,
+                            storage,
+                            authorization,
+                            record=record,
+                            prepared=prepared,
+                            operation=operation,
+                            require_exact_target=require_exact_target,
+                            require_material_authority=require_material_authority,
+                        )
+                    ),
+                )
             )
             if inputs is None:
                 require_current()
@@ -344,7 +380,8 @@ class RelevanceHostProjectionWorkerInvoker:
                 before_provider_dispatch=before_dispatch,
             )
             result = _invoke_presealed_model_embedding(
-                **arguments, **({} if inputs is None else {"_operation_inputs": inputs}),
+                **arguments,
+                **({} if inputs is None else {"_operation_inputs": inputs}),
             )
             if result is NotImplemented:
                 # Only a clean, untouched claim can request ordinary preparation.
@@ -352,7 +389,10 @@ class RelevanceHostProjectionWorkerInvoker:
                 require_current()
                 result = _invoke_presealed_model_embedding(**arguments)
             if type(result) is _BoundModelEmbeddingInvocationResult and result.no_entry is not None:
-                if result.no_entry.binding_digest != prepared.provider_plan.document_embedding_child.binding.digest:
+                if (
+                    result.no_entry.binding_digest
+                    != prepared.provider_plan.document_embedding_child.binding.digest
+                ):
                     raise RelevanceHostProjectionMaintenanceUnavailable("child binding changed")
                 no_entry_child = result.no_entry
             if result.invocation_state != "succeeded" or result.response is None:
@@ -508,7 +548,9 @@ class RelevanceHostProjectionWorkerInvoker:
                 finally:
                     scope.revoke()
             if worker_failed and no_entry_child is not None:
-                raise ProjectionChildNotEntered(record, self._storage.history, no_entry_child) from None
+                raise ProjectionChildNotEntered(
+                    record, self._storage.history, no_entry_child
+                ) from None
 
     def _require_operation_current(
         self,
@@ -537,13 +579,20 @@ class RelevanceHostProjectionWorkerInvoker:
         if current_request is None:
             current_request = expected_request
         elif replace(current_request, material=None) != expected_request:
-            raise RelevanceHostProjectionMaintenanceUnavailable("current operation selectors changed")
+            raise RelevanceHostProjectionMaintenanceUnavailable(
+                "current operation selectors changed"
+            )
         checked = False
 
         def require_current_facts(storage, authorization):
             nonlocal checked
-            require_operation_current_facts(self,
-                storage, authorization, record=record, prepared=prepared, operation=operation,
+            require_operation_current_facts(
+                self,
+                storage,
+                authorization,
+                record=record,
+                prepared=prepared,
+                operation=operation,
                 require_exact_target=require_exact_target,
                 require_material_authority=require_material_authority,
             )
@@ -583,8 +632,11 @@ class RelevanceHostProjectionWorkerInvoker:
         return require_operation_authority_current(
             storage_owner=self._storage,
             request=self._current_operation_request(record, prepared, retirement=retirement),
-            record=record, prepared=prepared, operation=operation,
-            retirement=retirement, selected=selected,
+            record=record,
+            prepared=prepared,
+            operation=operation,
+            retirement=retirement,
+            selected=selected,
         )
 
     @staticmethod

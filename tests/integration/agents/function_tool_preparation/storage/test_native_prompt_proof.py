@@ -30,20 +30,28 @@ from tests.support.substrate.database import process_destination
 
 
 def _write_projection(session, dialect, message, replacement):
-    table = "[__core__].relation_participants" if dialect == "sqlserver" else "relation_participants"
+    table = (
+        "[__core__].relation_participants" if dialect == "sqlserver" else "relation_participants"
+    )
     marker = (lambda name: ":" + name) if dialect == "oracle" else lambda name: "%(" + name + ")s"
-    sql = (f"UPDATE {table} SET target_id={marker('new')} "
-           f"WHERE target_id={marker('old')} AND role='message'")
+    sql = (
+        f"UPDATE {table} SET target_id={marker('new')} "
+        f"WHERE target_id={marker('old')} AND role='message'"
+    )
     values = {"new": replacement, "old": message}
     if dialect == "postgresql":
         session._connection.execute(sql, values).close()
     else:
         import_module(f"branespace.data_layer.{dialect}.database.statements").execute(
-            session._connection, sql, values,
+            session._connection,
+            sql,
+            values,
         )
 
 
-def _foreign_write(dialect, kind, destination, store_id, revision, history, message, replacement, result):
+def _foreign_write(
+    dialect, kind, destination, store_id, revision, history, message, replacement, result
+):
     """Fresh process and owner; fixture credentials stay in inherited references."""
     provider = resources = None
     try:
@@ -52,9 +60,12 @@ def _foreign_write(dialect, kind, destination, store_id, revision, history, mess
             from branespace.data_layer.sqlserver.transactions.ownership import (
                 SQLServerRuntimeConnections,
             )
+
             resources = SQLServerRuntimeConnections(destination)
             options["connections"] = resources
-        provider = kind(destination, store_id, expected_revision=revision, expected_history=history, **options)
+        provider = kind(
+            destination, store_id, expected_revision=revision, expected_history=history, **options
+        )
         with provider.session() as session, session.transaction():
             _write_projection(session, dialect, message, replacement)
         result.put(None)
@@ -79,10 +90,18 @@ class PromptProofContract(fixture.ProfileFixture):
         self.consent = self.prepare_context()
         self.observed = self.enterContext(PreparationObservations.for_profile(self.profile))
         source = self.consent.conversation_source
-        self.consent = replace(self.consent, conversation_source=replace(source,
-            context_owner=replace(source.context_owner, prompt_observations=self.observed)))
-        self.reads = self.enterContext(patch.object(context, "materialize_turn_history",
-                                                   wraps=context.materialize_turn_history))
+        self.consent = replace(
+            self.consent,
+            conversation_source=replace(
+                source,
+                context_owner=replace(source.context_owner, prompt_observations=self.observed),
+            ),
+        )
+        self.reads = self.enterContext(
+            patch.object(
+                context, "materialize_turn_history", wraps=context.materialize_turn_history
+            )
+        )
         self.history_read()
         self.history_read()
         # An adapter without protected proof must take the ordinary full path.
@@ -99,9 +118,20 @@ class PromptProofContract(fixture.ProfileFixture):
             process = multiprocessing.get_context("spawn")
             results = process.Queue()
             with process_destination(provider.destination) as destination:
-                child = process.Process(target=_foreign_write, args=(self.engine, type(provider),
-                    destination, provider.expected_store_id, provider.expected_revision,
-                    self.observed.history, message, self.turn.submitted_message_id, results))
+                child = process.Process(
+                    target=_foreign_write,
+                    args=(
+                        self.engine,
+                        type(provider),
+                        destination,
+                        provider.expected_store_id,
+                        provider.expected_revision,
+                        self.observed.history,
+                        message,
+                        self.turn.submitted_message_id,
+                        results,
+                    ),
+                )
                 child.start()
             child.join(45)
             if child.is_alive():
@@ -144,8 +174,11 @@ class PromptProofContract(fixture.ProfileFixture):
 
     def test_rollback_and_human_wait_cannot_lend_an_earlier_observation(self):
         self.warm()
-        with (self.assertRaisesRegex(RuntimeError, "fixture rollback"),
-              self.observed.provider.session() as session, session.transaction()):
+        with (
+            self.assertRaisesRegex(RuntimeError, "fixture rollback"),
+            self.observed.provider.session() as session,
+            session.transaction(),
+        ):
             raise RuntimeError("fixture rollback")
         # No owner/proof means no retained answer in the first place.
         self.assertFalse(self.observed._prompt_answers)
@@ -156,7 +189,9 @@ class PromptProofContract(fixture.ProfileFixture):
         self.assertEqual(self.reads.call_count, before + 1)
 
 
-@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required")
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
 class PostgreSQLPromptProofTests(PromptProofContract, unittest.TestCase):
     engine = "postgresql"
     setUp = test_profile.PostgreSQLProfileTests.setUp
@@ -176,7 +211,6 @@ class OraclePromptProofTests(_NativePromptFixture, OracleRestoreFixture):
     engine = "oracle"
     fixture_type = OracleRestoreFixture
 
-
     def test_background_commit_during_quarantine_read_allows_initial_consumption(self):
         history_fixture.consume_during_background_commit(self, self.warm)
 
@@ -185,7 +219,9 @@ class OracleWriterHistoryObservationTests(OracleRestoreFixture):
     def selected(self):
         from tests.integration.relevance.storage.fixture import select_initialized_native_provider
 
-        return select_initialized_native_provider(self, self.provider(), engine="oracle", identity=self.identity)
+        return select_initialized_native_provider(
+            self, self.provider(), engine="oracle", identity=self.identity
+        )
 
     def test_locked_entry_reads_each_check_the_native_writer_once_and_refuse_rollback_drift(self):
         from branespace.data_layer.oracle.database.statements import execute
@@ -199,18 +235,30 @@ class OracleWriterHistoryObservationTests(OracleRestoreFixture):
         self.assertIsNotNone(expected)
         self.addCleanup(provider.local_changes.track_prompt_history())
         reached_rollback = False
-        with (self.assertRaises(TransactionScopeError), provider.phase_session() as owner,
-              owner.admitted_transaction() as (session, scope, _)):
+        with (
+            self.assertRaises(TransactionScopeError),
+            provider.phase_session() as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
             timer = StageTimer()
             timer.watch(OracleUnitOfWork._native_witness, kind="count", label="writer_check")
             with timer:
                 for _ in range(3):
                     self.assertEqual(session.observe_prompt_reads(dependency="history"), expected)
-            self.assertEqual(sum(item["calls"] for item in timer.snapshot()["calls"]
-                                 if item["boundary"] == "writer_check"), 3)
+            self.assertEqual(
+                sum(
+                    item["calls"]
+                    for item in timer.snapshot()["calls"]
+                    if item["boundary"] == "writer_check"
+                ),
+                3,
+            )
             checkpoint = session.transactions.phase_checkpoint(scope)
             execute(session._connection, "SAVEPOINT prompt_read_guard")
-            execute(session._connection, "UPDATE relation_participants SET target_id=target_id WHERE ROWNUM=1")
+            execute(
+                session._connection,
+                "UPDATE relation_participants SET target_id=target_id WHERE ROWNUM=1",
+            )
             execute(session._connection, "ROLLBACK TO prompt_read_guard")
             reached_rollback = True
             proof = session.observe_prompt_reads(dependency="history")
@@ -251,20 +299,30 @@ class OracleWriterHistoryObservationTests(OracleRestoreFixture):
         for write, expected in ((False, 1), (True, 2)):
             timer = StageTimer()
             timer.watch(read_current_admission, kind="count", label="canonical")
-            with (self.subTest(write=write), provider.phase_session() as owner, timer,
-                  owner.admitted_transaction() as (session, scope, _)):
+            with (
+                self.subTest(write=write),
+                provider.phase_session() as owner,
+                timer,
+                owner.admitted_transaction() as (session, scope, _),
+            ):
                 self.assertIsNotNone(session.transactions._prompt_write_interval)
                 if write:
                     session.runtime_commands.create_job_in_current_transaction(
-                        scope=scope, job_type="fixture.prompt", payload={}, actor_id=None)
-            self.assertEqual(sum(item["calls"] for item in timer.snapshot()["calls"]
-                                 if item["boundary"] == "canonical"), expected)
+                        scope=scope, job_type="fixture.prompt", payload={}, actor_id=None
+                    )
+            self.assertEqual(
+                sum(
+                    item["calls"]
+                    for item in timer.snapshot()["calls"]
+                    if item["boundary"] == "canonical"
+                ),
+                expected,
+            )
 
     def test_first_history_observation_inside_callback_keeps_original_phase(self):
         provider = self.selected()
         self.assertFalse(provider.local_changes.prompt_reads_active)
-        with (provider.phase_session() as owner,
-                owner.admitted_transaction() as (session, scope, _)):
+        with provider.phase_session() as owner, owner.admitted_transaction() as (session, scope, _):
             checkpoint = session.transactions.phase_checkpoint(scope)
             first = session.observe_prompt_reads(dependency="history")
             self.assertIsNotNone(first)
@@ -278,14 +336,16 @@ class OracleWriterHistoryObservationTests(OracleRestoreFixture):
             first = session.observe_prompt_reads(dependency="history")
         remove = provider.local_changes.track_prompt_history()
         self.addCleanup(remove)
-        with (provider.phase_session() as owner,
-                owner.admitted_transaction() as (session, scope, _)):
+        with provider.phase_session() as owner, owner.admitted_transaction() as (session, scope, _):
             self.assertIsNotNone(session.transactions._prompt_write_interval)
             checkpoint = session.transactions.phase_checkpoint(scope)
             self.assertEqual(session.observe_prompt_reads(dependency="history"), first)
             session.transactions.require_phase_unchanged(scope, checkpoint)
             session.runtime_commands.create_job_in_current_transaction(
-                scope=scope, job_type="fixture.prompt.proof", payload={}, actor_id=None,
+                scope=scope,
+                job_type="fixture.prompt.proof",
+                payload={},
+                actor_id=None,
             )
             self.assertEqual(session.observe_prompt_reads(dependency="history"), first)
         with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
@@ -298,16 +358,18 @@ class OracleWriterHistoryObservationTests(OracleRestoreFixture):
         provider = self.selected()
         for rollback in (False, True):
             reached_mutation = False
-            with (self.subTest(rollback=rollback), self.assertRaises(TransactionScopeError),
-                    provider.phase_session() as owner,
-                    owner.admitted_transaction() as (session, scope, _)):
+            with (
+                self.subTest(rollback=rollback),
+                self.assertRaises(TransactionScopeError),
+                provider.phase_session() as owner,
+                owner.admitted_transaction() as (session, scope, _),
+            ):
                 checkpoint = session.transactions.phase_checkpoint(scope)
                 session.observe_prompt_reads(dependency="history")
                 session.transactions.require_phase_unchanged(scope, checkpoint)
                 if rollback:
                     execute(session._connection, "SAVEPOINT callback_write")
-                execute(session._connection,
-                        "UPDATE relation_participants SET target_id=target_id")
+                execute(session._connection, "UPDATE relation_participants SET target_id=target_id")
                 reached_mutation = True
                 if rollback:
                     execute(session._connection, "ROLLBACK TO callback_write")
@@ -337,30 +399,54 @@ class PromptDomainContract:
             self.fixture_type.setUp(self)
             provider = self.fixture_type.provider(self)
             self.provider = select_initialized_native_provider(
-                self, provider, engine=self.engine, identity=self.identity,
+                self,
+                provider,
+                engine=self.engine,
+                identity=self.identity,
             )
         self.connection_id = "conn_" + "a" * 32
         with self.provider.session() as session, session.transaction():
-            session.connections.create(connection_id=self.connection_id, display_name="1",
-                connection_type_id="fixture.prompt", declaring_plugin_id="fixture.prompt",
-                connection_type_digest="sha256:" + "a" * 64, settings={}, secret_refs={})
-        with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (_, history):
-            self.observed = self.enterContext(PreparationObservations(
-                provider=self.provider, history=history, require_local=lambda: None,
-            ))
+            session.connections.create(
+                connection_id=self.connection_id,
+                display_name="1",
+                connection_type_id="fixture.prompt",
+                declaring_plugin_id="fixture.prompt",
+                connection_type_digest="sha256:" + "a" * 64,
+                settings={},
+                secret_refs={},
+            )
+        with (
+            self.provider.phase_session(readonly=True) as owner,
+            owner.admitted_read() as (_, history),
+        ):
+            self.observed = self.enterContext(
+                PreparationObservations(
+                    provider=self.provider,
+                    history=history,
+                    require_local=lambda: None,
+                )
+            )
         self.sql_reads = dict.fromkeys(("catalog", "authorization"), 0)
 
     def read(self, session=None):
         if session is None:
-            with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            with (
+                self.provider.phase_session(readonly=True) as owner,
+                owner.admitted_read() as (session, _),
+            ):
                 return self.read(session)
         result = {}
         for dependency in self.sql_reads:
+
             def acquire(dependency=dependency):
                 self.sql_reads[dependency] += 1
                 return int(session.connections.get(self.connection_id).display_name)
+
             result[dependency] = self.observed.read_in_session(
-                session, dependency, acquire, dependency=dependency,
+                session,
+                dependency,
+                acquire,
+                dependency=dependency,
             )
         return result
 
@@ -373,9 +459,15 @@ class PromptDomainContract:
 
     def mutation(self, value):
         table = "[__core__].connections" if self.engine == "sqlserver" else "connections"
-        marker = (lambda name: ":" + name) if self.engine in {"sqlite", "oracle"} else lambda name: "%(" + name + ")s"
-        return (f"UPDATE {table} SET display_name={marker('value')} WHERE connection_id={marker('identity')}",
-                {"value": str(value), "identity": self.connection_id})
+        marker = (
+            (lambda name: ":" + name)
+            if self.engine in {"sqlite", "oracle"}
+            else lambda name: "%(" + name + ")s"
+        )
+        return (
+            f"UPDATE {table} SET display_name={marker('value')} WHERE connection_id={marker('identity')}",
+            {"value": str(value), "identity": self.connection_id},
+        )
 
     def raw_change(self, session, value):
         statement, parameters = self.mutation(value)
@@ -383,7 +475,9 @@ class PromptDomainContract:
             session._connection.execute(statement, parameters).close()
         else:
             import_module(f"branespace.data_layer.{self.engine}.database.statements").execute(
-                session._connection, statement, parameters,
+                session._connection,
+                statement,
+                parameters,
             )
 
     def test_bounded_history_counts_preserve_independent_windows_and_dispatch(self):
@@ -394,21 +488,33 @@ class PromptDomainContract:
         from branespace.kernel.ports.substrate.relations import RelationMatch, RelationTargetWindow
 
         with self.provider.session() as session, session.transaction() as scope:
+
             def brane(kind):
                 return session.brane_commands.create_brane_in_current_transaction(
-                    scope=scope, brane_type=kind, actor_id=None).id
+                    scope=scope, brane_type=kind, actor_id=None
+                ).id
+
             parent, child = brane("fixture.parent"), brane("fixture.child")
-            members = (RelationParticipant("conversation", RelationTargetType.BRANE, parent, 1),
-                       RelationParticipant("turn", RelationTargetType.BRANE, child, 2))
+            members = (
+                RelationParticipant("conversation", RelationTargetType.BRANE, parent, 1),
+                RelationParticipant("turn", RelationTargetType.BRANE, child, 2),
+            )
             session.brane_commands.create_relation_in_current_transaction(
-                scope=scope, relation_type="fixture.has_turn", participants=members, actor_id=None)
+                scope=scope, relation_type="fixture.has_turn", participants=members, actor_id=None
+            )
         kind = "fixture.has_turn"
         required = ((parent, "fixture.parent"), (child, "fixture.child"))
-        selectors = (RelationMatch(kind, members), RelationTargetWindow("brane", child, (kind,), 2),
-                     RelationTargetWindow("brane", child, ("fixture.no_output",), 1))
+        selectors = (
+            RelationMatch(kind, members),
+            RelationTargetWindow("brane", child, (kind,), 2),
+            RelationTargetWindow("brane", child, ("fixture.no_output",), 1),
+        )
         expected = ((1, "match", None), (1, "window", members), (0, "window", None))
 
-        with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+        with (
+            self.provider.phase_session(readonly=True) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             source = session.branes.get_brane(child).source_event_id
             self.assertIsNotNone(session.events.get_events((source,))[0])
             with patch.object(session.events, "get_event", return_value=None) as supplied:
@@ -419,13 +525,19 @@ class PromptDomainContract:
             self.assertEqual(session.history_graph_counts(required, selectors, expected), (2, 3))
             wrong = ((parent, "fixture.child"), required[1])
             self.assertEqual(session.history_graph_counts(wrong, selectors, expected), (1, 3))
-            with patch.object(session.relations, "read_matches", wraps=session.relations.read_matches):
+            with patch.object(
+                session.relations, "read_matches", wraps=session.relations.read_matches
+            ):
                 self.assertIsNone(session.history_graph_counts(required, selectors, expected))
 
         with self.provider.session() as session, session.transaction() as scope:
             session.brane_commands.create_relation_in_current_transaction(
-                scope=scope, relation_type=kind, participants=members, actor_id=None)
-        with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+                scope=scope, relation_type=kind, participants=members, actor_id=None
+            )
+        with (
+            self.provider.phase_session(readonly=True) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             self.assertEqual(tuple(map(len, session.relations.read_matches(selectors))), (1, 2, 0))
             self.assertEqual(session.history_graph_counts(required, selectors, expected), (2, 1))
 
@@ -436,15 +548,26 @@ class PromptDomainContract:
         self.read()
         dependencies = ("history", "catalog", "authorization")
         for writer in (False, True):
-            with self.subTest(writer=writer), self.provider.phase_session(readonly=not writer) as owner:
+            with (
+                self.subTest(writer=writer),
+                self.provider.phase_session(readonly=not writer) as owner,
+            ):
                 boundary = owner.admitted_transaction() if writer else owner.admitted_read()
                 with boundary as captured:
                     session = captured[0]
-                    expected = {key: session.observe_prompt_reads(dependency=key) for key in dependencies}
+                    expected = {
+                        key: session.observe_prompt_reads(dependency=key) for key in dependencies
+                    }
                     timer = StageTimer()
-                    timer.watch(observations._acquire_prompt_observations, kind="count", label="proof_set")
-                    timer.watch(fact_readers.read_committed_revision, kind="count", label="read_clock")
-                    timer.watch(observations.read_serialized_clock, kind="count", label="writer_clock")
+                    timer.watch(
+                        observations._acquire_prompt_observations, kind="count", label="proof_set"
+                    )
+                    timer.watch(
+                        fact_readers.read_committed_revision, kind="count", label="read_clock"
+                    )
+                    timer.watch(
+                        observations.read_serialized_clock, kind="count", label="writer_clock"
+                    )
                     if self.engine == "oracle" and writer:
                         from branespace.data_layer.oracle.transactions.prompt_clock import (
                             entry_prompt_versions,
@@ -466,20 +589,32 @@ class PromptDomainContract:
         from branespace.data_layer.transactions import observations
 
         dependencies = ("history", "catalog", "authorization")
-        with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+        with (
+            self.provider.phase_session(readonly=True) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             marker = object()
             with patch.object(session, "observe_prompt_reads", return_value=marker) as supplied:
-                self.assertEqual(session._observe_prompt_read_set(dependencies),
-                                 dict.fromkeys(dependencies, marker))
+                self.assertEqual(
+                    session._observe_prompt_read_set(dependencies),
+                    dict.fromkeys(dependencies, marker),
+                )
                 self.assertEqual(supplied.call_count, len(dependencies))
-            with patch.object(observations, "observe_prompt_reads", return_value=marker) as supplied:
-                self.assertEqual(session._observe_prompt_read_set(dependencies),
-                                 dict.fromkeys(dependencies, marker))
+            with patch.object(
+                observations, "observe_prompt_reads", return_value=marker
+            ) as supplied:
+                self.assertEqual(
+                    session._observe_prompt_read_set(dependencies),
+                    dict.fromkeys(dependencies, marker),
+                )
                 self.assertEqual(supplied.call_count, len(dependencies))
 
     def test_prompt_domain_set_refuses_mixed_local_writer_generation(self):
         self.read()
-        with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+        with (
+            self.provider.phase_session(readonly=True) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             reference = session.observe_prompt_reads(dependency="catalog")
             if reference is None:
                 self.assertEqual(session._observe_prompt_read_set(("catalog", "authorization")), {})
@@ -495,7 +630,9 @@ class PromptDomainContract:
 
             try:
                 with patch.object(changes, "prompt_dependency_version", side_effect=changed):
-                    self.assertEqual(session._observe_prompt_read_set(("catalog", "authorization")), {})
+                    self.assertEqual(
+                        session._observe_prompt_read_set(("catalog", "authorization")), {}
+                    )
             finally:
                 for token in tokens:
                     changes.settle(token, outcome="rolled_back")
@@ -503,9 +640,15 @@ class PromptDomainContract:
     def test_known_job_writer_preserves_admitted_domains_and_reads_actual_values(self):
         self.assertEqual(self.read(), {"catalog": 1, "authorization": 1})
         before = self.sql_reads.copy()
-        with self.provider.phase_session() as owner, owner.admitted_transaction() as (session, scope, _):
+        with (
+            self.provider.phase_session() as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
             session.runtime_commands.create_job_in_current_transaction(
-                scope=scope, job_type="fixture.prompt.proof", payload={}, actor_id=None,
+                scope=scope,
+                job_type="fixture.prompt.proof",
+                payload={},
+                actor_id=None,
             )
             self.assertEqual(self.read(session), {"catalog": 1, "authorization": 1})
         self.assert_preserved(before)
@@ -516,7 +659,10 @@ class PromptDomainContract:
         with self.provider.session() as session, session.transaction() as scope:
             self.raw_change(session, 0)
             session.runtime_commands.create_job_in_current_transaction(
-                scope=scope, job_type="fixture.prompt.proof", payload={}, actor_id=None,
+                scope=scope,
+                job_type="fixture.prompt.proof",
+                payload={},
+                actor_id=None,
             )
         self.assertEqual(self.read(), {"catalog": 0, "authorization": 0})
         self.assertTrue(all(self.sql_reads[kind] > before[kind] for kind in before))
@@ -532,23 +678,36 @@ class PromptDomainContract:
             import subprocess
             import sys
 
-            result = subprocess.run([sys.executable, "-c",
-                "import sqlite3,sys,json; db=sqlite3.connect(sys.argv[1]); "
-                "db.execute(sys.argv[2],json.loads(sys.argv[3])); db.commit(); db.close()",
-                str(self.provider.path), statement, json.dumps(parameters)],
-                capture_output=True, text=True, timeout=10)
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    "import sqlite3,sys,json; db=sqlite3.connect(sys.argv[1]); "
+                    "db.execute(sys.argv[2],json.loads(sys.argv[3])); db.commit(); db.close()",
+                    str(self.provider.path),
+                    statement,
+                    json.dumps(parameters),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
             self.assertEqual(result.returncode, 0, result.stderr)
         else:
-            mutate_native_from_process(self, self.provider, dialect=self.engine,
-                                       statement=statement, parameters=parameters)
+            mutate_native_from_process(
+                self, self.provider, dialect=self.engine, statement=statement, parameters=parameters
+            )
         self.assertEqual(self.read(), {"catalog": 0, "authorization": 0})
         self.assertTrue(all(self.sql_reads[kind] > before[kind] for kind in before))
 
     def test_rollback_without_dml_discards_both_domains(self):
         self.read()
         before = self.sql_reads.copy()
-        with (self.assertRaisesRegex(RuntimeError, "fixture rollback"),
-              self.provider.session() as session, session.transaction()):
+        with (
+            self.assertRaisesRegex(RuntimeError, "fixture rollback"),
+            self.provider.session() as session,
+            session.transaction(),
+        ):
             raise RuntimeError("fixture rollback")
         self.assertFalse(self.observed._prompt_answers)
         self.assertEqual(self.read(), {"catalog": 1, "authorization": 1})
@@ -563,8 +722,12 @@ class PromptDomainContract:
         from branespace.data_layer.transactions import event_commands
 
         with self.provider.session() as session, session.transaction():
-            event = session.events.append(event_type="fixture.prompt.event-decode", actor_id=None,
-                source="test.native-prompt", payload={"nested": ["original"]})
+            event = session.events.append(
+                event_type="fixture.prompt.event-decode",
+                actor_id=None,
+                source="test.native-prompt",
+                payload={"nested": ["original"]},
+            )
         storage = RunStorage(self.provider, self.observed.history)
         self.addCleanup(storage.close)
         self.enterContext(storage.observe_prompt(self.observed))
@@ -572,15 +735,16 @@ class PromptDomainContract:
         code = event_commands._decode_stored_event.__code__
 
         def observe(frame, kind, argument):
-            if (kind == "call" and frame.f_code is code
-                    and frame.f_locals["columns"][1] == event.id):
+            if kind == "call" and frame.f_code is code and frame.f_locals["columns"][1] == event.id:
                 decodes.append(True)
             if previous is not None:
                 previous(frame, kind, argument)
 
         def read():
             with storage.read("fixture_native_event_decode") as phase:
-                rows = phase.session.events.list_events_by_type(event_types=(event.event_type,), limit=1)
+                rows = phase.session.events.list_events_by_type(
+                    event_types=(event.event_type,), limit=1
+                )
                 self.assertEqual(len(rows), 1)
                 self.assertEqual(rows[0], event)
                 rows[0].payload["nested"]._values = ("caller mutation",)
@@ -594,8 +758,11 @@ class PromptDomainContract:
             self.assertFalse(self.observed._event_decoding._rows._entries)
             read()
             self.assertEqual(len(decodes), 2)
-            with (self.assertRaisesRegex(RuntimeError, "fixture decode rollback"),
-                  self.provider.session() as session, session.transaction()):
+            with (
+                self.assertRaisesRegex(RuntimeError, "fixture decode rollback"),
+                self.provider.session() as session,
+                session.transaction(),
+            ):
                 raise RuntimeError("fixture decode rollback")
             self.assertFalse(self.observed._event_decoding._rows._entries)
             # That session has its own unbound admission/head decoding. The
@@ -616,37 +783,64 @@ class PromptDomainContract:
         from tests.support.substrate.database import mutate_native_from_process
 
         with self.provider.session() as session, session.transaction():
-            original = session.events.append(event_type="fixture.prompt.foreign-event", actor_id=None,
-                source="test.native-prompt", payload={"nested": ["original"]})
+            original = session.events.append(
+                event_type="fixture.prompt.foreign-event",
+                actor_id=None,
+                source="test.native-prompt",
+                payload={"nested": ["original"]},
+            )
         storage = RunStorage(self.provider, self.observed.history)
         self.addCleanup(storage.close)
         self.enterContext(storage.observe_prompt(self.observed))
 
         def read():
             with storage.read("fixture_foreign_event_decode") as phase:
-                return phase.session.events.list_events_by_type(event_types=(original.event_type,), limit=2)[-1]
+                return phase.session.events.list_events_by_type(
+                    event_types=(original.event_type,), limit=2
+                )[-1]
 
         self.assertEqual(read(), original)
         self.assertTrue(self.observed._event_decoding._rows._entries)
         table = "[__core__].events" if self.engine == "sqlserver" else "events"
-        marker = (lambda name: ":" + name) if self.engine in {"sqlite", "oracle"} else lambda name: "%(" + name + ")s"
-        parameters = {"id": str(uuid4()), "event_type": original.event_type,
-                      "source": original.source, "payload_json": '{"nested":["foreign"]}'}
-        statement = (f"INSERT INTO {table} (id,event_type,source,payload_json) VALUES ("
-                     + ",".join(marker(name) for name in parameters) + ")")
+        marker = (
+            (lambda name: ":" + name)
+            if self.engine in {"sqlite", "oracle"}
+            else lambda name: "%(" + name + ")s"
+        )
+        parameters = {
+            "id": str(uuid4()),
+            "event_type": original.event_type,
+            "source": original.source,
+            "payload_json": '{"nested":["foreign"]}',
+        }
+        statement = (
+            f"INSERT INTO {table} (id,event_type,source,payload_json) VALUES ("
+            + ",".join(marker(name) for name in parameters)
+            + ")"
+        )
         if self.engine == "sqlite":
             import subprocess
             import sys
 
-            result = subprocess.run([sys.executable, "-c",
-                "import sqlite3,sys,json; db=sqlite3.connect(sys.argv[1]); "
-                "db.execute(sys.argv[2],json.loads(sys.argv[3])); db.commit(); db.close()",
-                str(self.provider.path), statement, json.dumps(parameters)],
-                capture_output=True, text=True, timeout=10)
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    "import sqlite3,sys,json; db=sqlite3.connect(sys.argv[1]); "
+                    "db.execute(sys.argv[2],json.loads(sys.argv[3])); db.commit(); db.close()",
+                    str(self.provider.path),
+                    statement,
+                    json.dumps(parameters),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
             self.assertEqual(result.returncode, 0, result.stderr)
         else:
-            mutate_native_from_process(self, self.provider, dialect=self.engine,
-                                       statement=statement, parameters=parameters)
+            mutate_native_from_process(
+                self, self.provider, dialect=self.engine, statement=statement, parameters=parameters
+            )
         fresh = read()
         self.assertEqual(fresh.id, parameters["id"])
         self.assertEqual(fresh.payload["nested"], ["foreign"])
@@ -656,11 +850,16 @@ class PromptDomainContract:
         from branespace.kernel.ports.substrate.transactions import TransactionError
 
         self.read()
-        with (self.assertRaises(TransactionError), self.provider.phase_session() as owner,
-              owner.admitted_transaction() as (session, _, __)):
+        with (
+            self.assertRaises(TransactionError),
+            self.provider.phase_session() as owner,
+            owner.admitted_transaction() as (session, _, __),
+        ):
+
             def mutation():
                 self.raw_change(session, 0)
                 return "obsolete"
+
             self.observed.read_in_session(session, "callback", mutation, dependency="catalog")
         self.assertNotIn("callback", self.observed._prompt_answers)
         self.assertEqual(self.read(), {"catalog": 1, "authorization": 1})
@@ -676,18 +875,34 @@ class PromptDomainContract:
             ScopedPermissionGrantService,
         )
 
-        grant = ScopedPermissionGrant("fixture.domain", "fixture.domain.read", "low",
-                                      "fixture.domain.scope", scoped_authority_scope_digest({}))
+        grant = ScopedPermissionGrant(
+            "fixture.domain",
+            "fixture.domain.read",
+            "low",
+            "fixture.domain.scope",
+            scoped_authority_scope_digest({}),
+        )
+
         def service(session):
-            return ScopedPermissionGrantService(grants=session.scoped_permissions,
-                events=session.events, transactions=session)
+            return ScopedPermissionGrantService(
+                grants=session.scoped_permissions, events=session.events, transactions=session
+            )
+
         with self.provider.session() as session:
             service(session).grant(**asdict(grant), authority_scope={}, actor_id="fixture")
+
         def status():
-            with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
-                return self.observed.read_in_session(session, "grant", lambda:
-                    session.scoped_permissions.get(**asdict(grant)).status.value,
-                    dependency="authorization")
+            with (
+                self.provider.phase_session(readonly=True) as owner,
+                owner.admitted_read() as (session, _),
+            ):
+                return self.observed.read_in_session(
+                    session,
+                    "grant",
+                    lambda: session.scoped_permissions.get(**asdict(grant)).status.value,
+                    dependency="authorization",
+                )
+
         self.assertEqual(status(), "active")
         self.read()
         with self.provider.session() as session:
@@ -707,15 +922,21 @@ class PromptDomainContract:
         before = self.sql_reads.copy()
         journal = case.begin()
         self.assert_preserved(before)
-        publication = journal.publish((case.original,), (), case.measurement,
-            budget=case.budget, validate_source=case.validate,
-            require_authority=lambda session, **_: session.require_coherent_read())
+        publication = journal.publish(
+            (case.original,),
+            (),
+            case.measurement,
+            budget=case.budget,
+            validate_source=case.validate,
+            require_authority=lambda session, **_: session.require_coherent_read(),
+        )
         generation, units, _ = read_generation(journal, read_source=case.read_source)
         self.assertEqual((generation, units), (publication.generation_id, (case.original,)))
         self.assert_preserved(before)
         with _journal_transaction(self.provider, admitted=True) as (session, scope):
             retained = session.apply_context_tool_sources(
-                test_tool_retention.ToolSourceContract.command(case), scope=scope,
+                test_tool_retention.ToolSourceContract.command(case),
+                scope=scope,
             )
         self.assertEqual(len(retained), 2)
         self.assert_preserved(before)
@@ -734,14 +955,22 @@ class PromptDomainContract:
         case.home, case.storage = self.home, self.provider
         case.initialize()
         record = case.record()
-        inputs = PendingInputs(self.home, execution=PersonalExecutionStorage(
-            self.provider, expected_history=self.provider.expected_history,
-        ))
+        inputs = PendingInputs(
+            self.home,
+            execution=PersonalExecutionStorage(
+                self.provider,
+                expected_history=self.provider.expected_history,
+            ),
+        )
         self.addCleanup(inputs.close)
         self.read()
         before = self.sql_reads.copy()
-        queued = inputs.enqueue(session_id=record.session_id, input_id=record.input_id,
-                                mode="queue", command=json.loads(case.input_content))
+        queued = inputs.enqueue(
+            session_id=record.session_id,
+            input_id=record.input_id,
+            mode="queue",
+            command=json.loads(case.input_content),
+        )
         self.assertEqual(queued.state, "pending")
         self.assert_preserved(before)
         claimed = inputs.claim(record.session_id)
@@ -779,14 +1008,29 @@ class OraclePromptDomainTests(PromptDomainContract, OracleRestoreFixture):
         timer = StageTimer()
         timer.watch(finish_prompt_write_interval, kind="stage", label="sealed_interval_finish")
         timer.watch(OracleUnitOfWork._native_witness, kind="count", label="native_witness")
-        with timer, self.provider.phase_session() as owner, owner.admitted_transaction() as (session, scope, _):
+        with (
+            timer,
+            self.provider.phase_session() as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
             session.runtime_commands.create_job_in_current_transaction(
-                scope=scope, job_type="fixture.prompt.sealed-exit", payload={}, actor_id=None,
+                scope=scope,
+                job_type="fixture.prompt.sealed-exit",
+                payload={},
+                actor_id=None,
             )
         calls = timer.snapshot()["calls"]
-        self.assertEqual(sum(row["calls"] for row in calls if row["boundary"] == "sealed_interval_finish"), 1)
-        self.assertEqual(sum(row["calls"] for row in calls if row["stage"] == "sealed_interval_finish"
-                             and row["boundary"] == "native_witness"), 0)
+        self.assertEqual(
+            sum(row["calls"] for row in calls if row["boundary"] == "sealed_interval_finish"), 1
+        )
+        self.assertEqual(
+            sum(
+                row["calls"]
+                for row in calls
+                if row["stage"] == "sealed_interval_finish" and row["boundary"] == "native_witness"
+            ),
+            0,
+        )
         self.assertEqual(self.read(), {"catalog": 1, "authorization": 1})
 
     def test_substituted_finish_cannot_write_or_commit_after_the_seal(self):
@@ -798,27 +1042,40 @@ class OraclePromptDomainTests(PromptDomainContract, OracleRestoreFixture):
             with self.subTest(mutation=mutation):
                 self.read()
                 called = []
+
                 def supplied(interval, *, mutation=mutation, called=called):
                     result = original(interval)
                     called.append(True)
                     if mutation == "commit":
                         interval.session._connection.commit()
                     elif mutation == "savepoint_rollback":
-                        with (self.assertRaisesRegex(RuntimeError, "fixture savepoint"),
-                              interval.transactions.savepoint()):
+                        with (
+                            self.assertRaisesRegex(RuntimeError, "fixture savepoint"),
+                            interval.transactions.savepoint(),
+                        ):
                             self.raw_change(interval.session, 0)
                             raise RuntimeError("fixture savepoint")
                     else:
                         self.raw_change(interval.session, 0)
                     return result
-                with (patch.object(_PromptWriteInterval, "finish", supplied), self.assertRaises(TransactionError),
-                      self.provider.phase_session() as owner, owner.admitted_transaction() as (session, scope, _)):
+
+                with (
+                    patch.object(_PromptWriteInterval, "finish", supplied),
+                    self.assertRaises(TransactionError),
+                    self.provider.phase_session() as owner,
+                    owner.admitted_transaction() as (session, scope, _),
+                ):
                     session.runtime_commands.create_job_in_current_transaction(
-                        scope=scope, job_type="fixture.prompt.sealed-exit", payload={}, actor_id=None,
+                        scope=scope,
+                        job_type="fixture.prompt.sealed-exit",
+                        payload={},
+                        actor_id=None,
                     )
                 self.assertEqual(called, [True])
                 self.assertFalse(self.observed._prompt_answers)
-                self.assertEqual(scope.outcome, "unknown" if mutation == "commit" else "rolled_back")
+                self.assertEqual(
+                    scope.outcome, "unknown" if mutation == "commit" else "rolled_back"
+                )
                 self.assertEqual(self.read(), {"catalog": 1, "authorization": 1})
 
 

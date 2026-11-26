@@ -157,9 +157,17 @@ class AuthorityStorageContract:
         )
 
         first = self.grant_scoped()
-        wanted = (first.to_grant(), ScopedPermissionGrant(**(SCOPED_KEY | {
-            "caller_plugin_id": "Fixture.agent",
-        })))
+        wanted = (
+            first.to_grant(),
+            ScopedPermissionGrant(
+                **(
+                    SCOPED_KEY
+                    | {
+                        "caller_plugin_id": "Fixture.agent",
+                    }
+                )
+            ),
+        )
         with self.session.transaction():
             store = self.session.scoped_grants
             expected = tuple(store.get_current_with_event_revision(**asdict(key)) for key in wanted)
@@ -184,10 +192,16 @@ class AuthorityStorageContract:
         records = []
         for index in range(17):
             payload = {**SCOPE, "model": f"fixture-{index}"}
-            records.append(self.service("scoped").grant(
-                **(SCOPED_KEY | {"authority_scope_digest": scoped_authority_scope_digest(payload)}),
-                authority_scope=payload, actor_id="owner",
-            ))
+            records.append(
+                self.service("scoped").grant(
+                    **(
+                        SCOPED_KEY
+                        | {"authority_scope_digest": scoped_authority_scope_digest(payload)}
+                    ),
+                    authority_scope=payload,
+                    actor_id="owner",
+                )
+            )
         wanted = tuple(record.to_grant() for record in reversed(records))
         store = self.session.scoped_grants
         with self.session.transaction():
@@ -200,15 +214,23 @@ class AuthorityStorageContract:
             self.assertTrue(report["valid"])
             self.assertEqual(report["windows"]["grant_set"]["product"]["execute"], 3)
         for invalid in (list(wanted), wanted[:1] * 2, (None,)):
-            with self.subTest(kind=type(invalid).__name__), self.assertRaises(ScopedPermissionGrantReadError):
+            with (
+                self.subTest(kind=type(invalid).__name__),
+                self.assertRaises(ScopedPermissionGrantReadError),
+            ):
                 store.get_current_set_with_event_revisions(grants=invalid)
 
     def test_scoped_set_preserves_a_substituted_single_key_reader(self):
         first = self.grant_scoped()
         store = self.session.scoped_grants
-        with self.session.read_snapshot(), patch.object(
-            store, "get_current_with_event_revision", wraps=store.get_current_with_event_revision,
-        ) as reader:
+        with (
+            self.session.read_snapshot(),
+            patch.object(
+                store,
+                "get_current_with_event_revision",
+                wraps=store.get_current_with_event_revision,
+            ) as reader,
+        ):
             result = store.get_current_set_with_event_revisions(grants=(first.to_grant(),))
             self.assertEqual(result[0][0], first)
             reader.assert_called_once_with(**SCOPED_KEY)
@@ -220,8 +242,11 @@ class AuthorityStorageContract:
             foreign = other.scoped_grants
         refused = (ScopedPermissionGrantReadError, TransactionScopeError)
         with self.session.read_snapshot():
-            for name in ("get_current_with_event_revision", "_read_current_grant",
-                         "_read_current_with_event_revision"):
+            for name in (
+                "get_current_with_event_revision",
+                "_read_current_grant",
+                "_read_current_with_event_revision",
+            ):
                 if not hasattr(store, name):
                     continue
                 with self.subTest(reader=name), patch.object(store, name, getattr(foreign, name)):
@@ -242,9 +267,17 @@ class AuthorityStorageContract:
         first = self.grant_scoped()
         key = SCOPED_KEY | {"caller_plugin_id": "fixture.orphan"}
         with self.session.transaction():
-            orphan = self.session.scoped_grants.grant(**key, authority_scope=SCOPE, granted_by="owner")
-        for wanted in ((first.to_grant(), orphan.to_grant()), (orphan.to_grant(), first.to_grant())):
-            with self.subTest(first=wanted[0].caller_plugin_id), self.assertRaises(ScopedPermissionGrantReadError):
+            orphan = self.session.scoped_grants.grant(
+                **key, authority_scope=SCOPE, granted_by="owner"
+            )
+        for wanted in (
+            (first.to_grant(), orphan.to_grant()),
+            (orphan.to_grant(), first.to_grant()),
+        ):
+            with (
+                self.subTest(first=wanted[0].caller_plugin_id),
+                self.assertRaises(ScopedPermissionGrantReadError),
+            ):
                 self.session.scoped_grants.get_current_set_with_event_revisions(grants=wanted)
 
     def test_scoped_enumeration_filters_exactly_and_returns_bounded_canonical_order(self):

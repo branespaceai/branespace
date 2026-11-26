@@ -323,11 +323,13 @@ def require_projection_maintenance_grant(record, authority_scope):
     if type(authority_scope) is not RelevanceHostProjectionMaintenanceAuthorityScope:
         raise ValueError("Projection maintenance authority is unavailable.")
     expected = authority_scope.grant
-    if (type(record) is not ScopedPermissionGrantRecord
-            or record.status is not ScopedPermissionGrantStatus.ACTIVE
-            or record.to_grant() != expected
-            or record.authority_scope != authority_scope.payload
-            or record.authority_scope_digest != authority_scope.digest):
+    if (
+        type(record) is not ScopedPermissionGrantRecord
+        or record.status is not ScopedPermissionGrantStatus.ACTIVE
+        or record.to_grant() != expected
+        or record.authority_scope != authority_scope.payload
+        or record.authority_scope_digest != authority_scope.digest
+    ):
         raise ValueError("Projection maintenance permission is inconsistent.")
     return expected
 

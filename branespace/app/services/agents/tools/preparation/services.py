@@ -49,7 +49,8 @@ class PreparedToolServices:
     def require_current(self, *, storage_session=None, transaction_scope=None) -> None:
         for _, service in self.services:
             service.require_current(
-                storage_session=storage_session, transaction_scope=transaction_scope,
+                storage_session=storage_session,
+                transaction_scope=transaction_scope,
             )
 
 
@@ -156,7 +157,11 @@ def prepare_profile_tool_services(profile, *, storage_session=None) -> tuple:
 
 
 def require_profile_tool_services(
-    profile, *, selected=None, storage_session=None, transaction_scope=None,
+    profile,
+    *,
+    selected=None,
+    storage_session=None,
+    transaction_scope=None,
 ) -> None:
     """Recheck live service authority without rebuilding immutable record schemas."""
     expected = {
@@ -188,19 +193,27 @@ def require_profile_tool_services(
         ):
             raise ValueError("tool_host_service_binding_changed")
         prepared.require_current(
-            storage_session=storage_session, transaction_scope=transaction_scope,
+            storage_session=storage_session,
+            transaction_scope=transaction_scope,
         )
 
 
 def _require_typed_authorizations(
-    profile, *, selected=None, storage_session=None, transaction_scope=None, provider_read=None,
+    profile,
+    *,
+    selected=None,
+    storage_session=None,
+    transaction_scope=None,
+    provider_read=None,
 ):
     from branespace.app.services.governance.authorizations.lifecycle.readiness import (
         resolve_oauth_typed_binding_authorization,
     )
 
     require_profile_tool_services(
-        profile, selected=selected, storage_session=storage_session,
+        profile,
+        selected=selected,
+        storage_session=storage_session,
         transaction_scope=transaction_scope,
     )
     for binding in profile.record.document.function_tool_bindings.bindings:
@@ -227,12 +240,18 @@ def _require_typed_authorizations(
 def original_service_preparation():
     from branespace.app.services.extensions.domain_records import tool_service
 
-    return (all(globals().get(name) is value for name, value in _PREPARATION_READERS)
-            and all(vars(tool_service).get(name) is value
-                    for name, value in tool_service._PREPARATION_READERS)
-            and all(kind.__dict__.get(name) is value
-                    for kind, dispatch in tool_service._PREPARATION_DISPATCH
-                    for name, value in dispatch))
+    return (
+        all(globals().get(name) is value for name, value in _PREPARATION_READERS)
+        and all(
+            vars(tool_service).get(name) is value
+            for name, value in tool_service._PREPARATION_READERS
+        )
+        and all(
+            kind.__dict__.get(name) is value
+            for kind, dispatch in tool_service._PREPARATION_DISPATCH
+            for name, value in dispatch
+        )
+    )
 
 
 def original_profile_services(profile, provider):
@@ -252,30 +271,49 @@ def original_profile_services(profile, provider):
         return False
     dispatch = dict(_PREPARATION_DISPATCH)
     for _, prepared in profile._host_tool_services:
-        if (not _original_dispatch(prepared, PreparedToolServices, _SERVICE_DISPATCH)
-                or not _plain_fields(prepared, ("services", "_owner", "_saved_bindings"))
-                or type(prepared.services) is not tuple):
+        if (
+            not _original_dispatch(prepared, PreparedToolServices, _SERVICE_DISPATCH)
+            or not _plain_fields(prepared, ("services", "_owner", "_saved_bindings"))
+            or type(prepared.services) is not tuple
+        ):
             return False
         for identity, service in prepared.services:
-            if (identity != "domain.records.service.v1"
-                    or not _original_dispatch(service, PreparedDomainRecordService,
-                                              dispatch[PreparedDomainRecordService])
-                    or not _plain_fields(service, ("_storage", "_runtime", "_source", "_home", "_roots"))
-                    or service._runtime is not profile.mounted_runtime
-                    or service._home != profile.home or service._roots != profile.source_roots
-                    or type(service._source) is not _Source
-                    or not service._source.selected.is_core_local
-                    or not _original_dispatch(service._storage, CoreLocalRecordStorage,
-                                              dispatch[CoreLocalRecordStorage])
-                    or service._storage.provider is not provider
-                    or service._storage.history != profile.agent.generation._publication_metadata.history):
+            if (
+                identity != "domain.records.service.v1"
+                or not _original_dispatch(
+                    service, PreparedDomainRecordService, dispatch[PreparedDomainRecordService]
+                )
+                or not _plain_fields(
+                    service, ("_storage", "_runtime", "_source", "_home", "_roots")
+                )
+                or service._runtime is not profile.mounted_runtime
+                or service._home != profile.home
+                or service._roots != profile.source_roots
+                or type(service._source) is not _Source
+                or not service._source.selected.is_core_local
+                or not _original_dispatch(
+                    service._storage, CoreLocalRecordStorage, dispatch[CoreLocalRecordStorage]
+                )
+                or service._storage.provider is not provider
+                or service._storage.history
+                != profile.agent.generation._publication_metadata.history
+            ):
                 return False
     return True
 
 
-_SERVICE_DISPATCH = tuple((name, value) for name, value in vars(PreparedToolServices).items()
-                         if isinstance(value, (FunctionType, staticmethod, classmethod, property)))
-_PREPARATION_READERS = tuple((name, globals()[name]) for name in (
-    "prepare_domain_record_service", "prepare_tool_services", "prepare_profile_tool_services",
-    "require_profile_tool_services", "_require_typed_authorizations",
-))
+_SERVICE_DISPATCH = tuple(
+    (name, value)
+    for name, value in vars(PreparedToolServices).items()
+    if isinstance(value, (FunctionType, staticmethod, classmethod, property))
+)
+_PREPARATION_READERS = tuple(
+    (name, globals()[name])
+    for name in (
+        "prepare_domain_record_service",
+        "prepare_tool_services",
+        "prepare_profile_tool_services",
+        "require_profile_tool_services",
+        "_require_typed_authorizations",
+    )
+)

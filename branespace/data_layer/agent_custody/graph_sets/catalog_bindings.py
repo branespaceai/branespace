@@ -28,10 +28,17 @@ def _latest(identity_field, key, kinds, *, dialect):
         native = import_module(f"branespace.data_layer.{dialect}.database.event_queries")
         match = native.identity_match(identity_field, key)
     kinds = ",".join("'" + kind + "'" for kind in kinds)
-    query = (f"SELECT * FROM {_table(dialect, 'events')} WHERE event_type IN ({kinds}) "
-             f"AND ({match}) ORDER BY sequence DESC")
-    return query + (" FETCH FIRST 1 ROWS ONLY" if dialect == "oracle" else
-                    " OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY" if dialect == "sqlserver" else " LIMIT 1")
+    query = (
+        f"SELECT * FROM {_table(dialect, 'events')} WHERE event_type IN ({kinds}) "
+        f"AND ({match}) ORDER BY sequence DESC"
+    )
+    return query + (
+        " FETCH FIRST 1 ROWS ONLY"
+        if dialect == "oracle"
+        else " OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY"
+        if dialect == "sqlserver"
+        else " LIMIT 1"
+    )
 
 
 def _binding_context(store, *, dialect, implementations):
@@ -53,20 +60,31 @@ def _binding_context(store, *, dialect, implementations):
         return None
     catalog_fields = object.__getattribute__(store, "__dict__")
     selection_fields = object.__getattribute__(selections, "__dict__")
-    owners = (store, *(catalog_fields[name] for name in ("_events", "_branes", "_relations")),
-              selections, *(selection_fields[name] for name in ("_events", "_branes", "_relations")), connections)
+    owners = (
+        store,
+        *(catalog_fields[name] for name in ("_events", "_branes", "_relations")),
+        selections,
+        *(selection_fields[name] for name in ("_events", "_branes", "_relations")),
+        connections,
+    )
     if not _saved_readers_match(owners, readers, dependencies, connection):
         return None
     catalog = modules[type(store).__module__]
     if dialect == "sqlite" and not (
         store._memo_eligible()
         and type(catalog.native_sqlite_connection(connection)) is catalog.sqlite3.Connection
-        and connection.row_factory is catalog.sqlite3.Row and connection.text_factory is str
+        and connection.row_factory is catalog.sqlite3.Row
+        and connection.text_factory is str
     ):
         return None
-    if (session.catalog_operations is not store or session.transactions is not transactions
-            or session._connection is not connection or transactions._connection is not connection
-            or selections._transactions is not transactions or connections._transactions is not transactions):
+    if (
+        session.catalog_operations is not store
+        or session.transactions is not transactions
+        or session._connection is not connection
+        or transactions._connection is not connection
+        or selections._transactions is not transactions
+        or connections._transactions is not transactions
+    ):
         raise ValueError("Catalog binding rows belong to another storage owner.")
     phase.require_scope(phase.scope)
     return connection, connections
@@ -79,15 +97,40 @@ def binding_guard_ready(store, *, dialect, implementations):
 
 def _current_grant_owner(components, grant):
     ctes, keys, fields, joins, params = components.grants.current_grant_query_parts(grant)
-    fields = (*fields, "k.record_role AS direct_role", "k.record_key AS direct_key",
-              "k.record_position AS direct_position")
-    return (*ctes, "catalog_grant_key(record_role,record_key,record_position) AS (" + " UNION ".join(keys) + ")",
-            "catalog_client_grant AS (SELECT " + ",".join(fields) + " FROM catalog_grant_key k "
-            + " ".join(joins) + ")"), tuple(field.rsplit(" AS ", 1)[1] for field in fields), params
+    fields = (
+        *fields,
+        "k.record_role AS direct_role",
+        "k.record_key AS direct_key",
+        "k.record_position AS direct_position",
+    )
+    return (
+        (
+            *ctes,
+            "catalog_grant_key(record_role,record_key,record_position) AS ("
+            + " UNION ".join(keys)
+            + ")",
+            "catalog_client_grant AS (SELECT "
+            + ",".join(fields)
+            + " FROM catalog_grant_key k "
+            + " ".join(joins)
+            + ")",
+        ),
+        tuple(field.rsplit(" AS ", 1)[1] for field in fields),
+        params,
+    )
 
 
-def acquire_client_selection(store, source_id, connection_id, *, dialect, implementations, include_saved=True,
-                             grant=None, include_binding=False):
+def acquire_client_selection(
+    store,
+    source_id,
+    connection_id,
+    *,
+    dialect,
+    implementations,
+    include_saved=True,
+    grant=None,
+    include_binding=False,
+):
     """Read the active connection, optional custom source and requested saved intent together."""
     from branespace.data_layer.authorization_journal.source import remote_graph
     from branespace.data_layer.authorization_journal.source.provenance import (
@@ -128,10 +171,13 @@ def acquire_client_selection(store, source_id, connection_id, *, dialect, implem
     if custom is not None:
         source_module = modules[type(sources).__module__]
         source_program = getattr(source_module, "_GRAPH_READERS", None)
-        if (source_program is None or sources._connection is not connection
-                or sources._transactions is not store._transactions
-                or not remote_graph.source_graph_eligible(sources, source_program)
-                or not provenance_readers_match(source_module._SOURCE_DEPENDENCIES)):
+        if (
+            source_program is None
+            or sources._connection is not connection
+            or sources._transactions is not store._transactions
+            or not remote_graph.source_graph_eligible(sources, source_program)
+            or not provenance_readers_match(source_module._SOURCE_DEPENDENCIES)
+        ):
             return NotImplemented
     selected = phase.graph_participant("remote_client_selections")
     identity = remote_client_selection_id(source_id=source_id, connection_id=connection_id)
@@ -139,23 +185,42 @@ def acquire_client_selection(store, source_id, connection_id, *, dialect, implem
 
     def acquire():
         cut = phase.read_checkpoint(phase.scope)
-        ctes, source_fields = ((), ()) if custom is None else remote_graph.source_graph_parts(dialect)
+        ctes, source_fields = (
+            ((), ()) if custom is None else remote_graph.source_graph_parts(dialect)
+        )
         head = _connection_head(dialect, conn_module._LATEST_EVENT)
         prefix = (*ctes, "current_client_connection AS (" + head + ")")
         connection_fields = tuple(f"p.{name} AS conn_{name}" for name in _CONNECTION_FIELDS)
         event_fields = tuple(f"e.{name} AS parent_{name}" for name in _EVENT)
         fields = (*connection_fields, *event_fields, *source_fields)
-        values = dict(connection_id=connection_id, source=conn_module.CONNECTION_EVENT_SOURCE,
-                      created=conn_module.CONNECTION_CREATED_EVENT_TYPE,
-                      updated=conn_module.CONNECTION_UPDATED_EVENT_TYPE,
-                      disabled=conn_module.CONNECTION_DISABLED_EVENT_TYPE,
-                      deleted=conn_module.CONNECTION_DELETED_EVENT_TYPE)
+        values = dict(
+            connection_id=connection_id,
+            source=conn_module.CONNECTION_EVENT_SOURCE,
+            created=conn_module.CONNECTION_CREATED_EVENT_TYPE,
+            updated=conn_module.CONNECTION_UPDATED_EVENT_TYPE,
+            disabled=conn_module.CONNECTION_DISABLED_EVENT_TYPE,
+            deleted=conn_module.CONNECTION_DELETED_EVENT_TYPE,
+        )
         binding_join = ""
         if include_binding:
-            selection = _latest("selection_id", "binding_selection_id", REMOTE_CLIENT_SELECTION_EVENTS, dialect=dialect)
-            source = _latest("source_brane_id", "binding_source_id", REMOTE_SOURCE_EVENTS, dialect=dialect)
-            prefix += ("binding_selection AS (" + selection + ")", "binding_source AS (" + source + ")")
-            fields += tuple(f"{alias}.{name} AS binding_{alias}_{name}" for alias in ("s", "r") for name in _EVENT)
+            selection = _latest(
+                "selection_id",
+                "binding_selection_id",
+                REMOTE_CLIENT_SELECTION_EVENTS,
+                dialect=dialect,
+            )
+            source = _latest(
+                "source_brane_id", "binding_source_id", REMOTE_SOURCE_EVENTS, dialect=dialect
+            )
+            prefix += (
+                "binding_selection AS (" + selection + ")",
+                "binding_source AS (" + source + ")",
+            )
+            fields += tuple(
+                f"{alias}.{name} AS binding_{alias}_{name}"
+                for alias in ("s", "r")
+                for name in _EVENT
+            )
             binding_join = " LEFT JOIN binding_selection s ON 1=1 LEFT JOIN binding_source r ON 1=1"
             values.update(binding_selection_id=identity, binding_source_id=source_id)
         if custom is not None:
@@ -169,12 +234,22 @@ def acquire_client_selection(store, source_id, connection_id, *, dialect, implem
             grant_join = " CROSS JOIN catalog_client_grant cg"
         prefix = ",".join(prefix)
         names = tuple(field.rsplit(" AS ", 1)[1] for field in fields)
-        data = ("SELECT p.connection_id AS id," + ",".join(fields) + " FROM " + _table(dialect, "connections")
-                + " p LEFT JOIN current_client_connection e ON 1=1" + binding_join + grant_join
-                + " WHERE p.connection_id=" + _bind(dialect, "connection_id"))
+        data = (
+            "SELECT p.connection_id AS id,"
+            + ",".join(fields)
+            + " FROM "
+            + _table(dialect, "connections")
+            + " p LEFT JOIN current_client_connection e ON 1=1"
+            + binding_join
+            + grant_join
+            + " WHERE p.connection_id="
+            + _bind(dialect, "connection_id")
+        )
         if include_saved:
             query, args, event = selections._selection_query(
-                identity, dialect, catalog_parts=(prefix, data, names, values),
+                identity,
+                dialect,
+                catalog_parts=(prefix, data, names, values),
             )
         else:
             from .rowsets import event_decoder
@@ -189,33 +264,61 @@ def acquire_client_selection(store, source_id, connection_id, *, dialect, implem
             raw = tuple(islice(rows, 257))
         if len(raw) > 256:
             return NotImplemented
-        headers = [row for row in raw if row["record_role"] == "cs_catalog"] if include_saved else raw
+        headers = (
+            [row for row in raw if row["record_role"] == "cs_catalog"] if include_saved else raw
+        )
         if len(headers) != 1:
             return NotImplemented
-        header = {name: headers[0]["cs_catalog_" + name] for name in names} if include_saved else headers[0]
+        header = (
+            {name: headers[0]["cs_catalog_" + name] for name in names}
+            if include_saved
+            else headers[0]
+        )
         decoder = conn_module.record_from_row if dialect == "sqlite" else conn_module._record
         active = conn_module._active_record(
             decoder({name: header["conn_" + name] for name in _CONNECTION_FIELDS}),
-            None if header["parent_sequence"] is None else {name: header["parent_" + name] for name in _EVENT},
+            None
+            if header["parent_sequence"] is None
+            else {name: header["parent_" + name] for name in _EVENT},
         )
-        graph = (None if custom is None else remote_graph.decode_source_graph(
-            sources, custom, remote_graph.source_graph_groups(header, dialect), event=event, with_head=True))
+        graph = (
+            None
+            if custom is None
+            else remote_graph.decode_source_graph(
+                sources,
+                custom,
+                remote_graph.source_graph_groups(header, dialect),
+                event=event,
+                with_head=True,
+            )
+        )
         intent = NotImplemented
         if include_saved:
             with suppress(ValueError, TypeError, KeyError, RemoteClientSelectionPersistenceError):
-                intent = selections._decode_selection_rows(selected, identity,
-                    (row for row in raw if row["record_role"] != "cs_catalog"), dialect=dialect, event=event)
+                intent = selections._decode_selection_rows(
+                    selected,
+                    identity,
+                    (row for row in raw if row["record_role"] != "cs_catalog"),
+                    dialect=dialect,
+                    event=event,
+                )
         current_grant = None
         if grant_owner is not None:
             record = {name: header[name] for name in grant_names}
-            record.update(record_role=header["direct_role"], record_key=header["direct_key"],
-                          record_position=header["direct_position"])
+            record.update(
+                record_role=header["direct_role"],
+                record_key=header["direct_key"],
+                record_position=header["direct_position"],
+            )
             current_grant = components.grants.decode_current_grant_records((record,), grant)
         binding = None
         if include_binding:
             # The exact raw column order is shared with _binding_statement.
             heads = tuple(header["conn_" + name] for name in _CONNECTION_FIELDS) + tuple(
-                header[prefix + name] for prefix in ("parent_", "binding_s_", "binding_r_") for name in _EVENT)
+                header[prefix + name]
+                for prefix in ("parent_", "binding_s_", "binding_r_")
+                for name in _EVENT
+            )
             binding = CatalogBindingRows(*active, heads)
         phase.require_read_unchanged(phase.scope, cut)
         return active, graph, intent, current_grant, binding
@@ -228,7 +331,10 @@ def acquire_client_selection(store, source_id, connection_id, *, dialect, implem
         if binding is not None:
             shared[("catalog_operations", ("saved_binding", source_id, connection_id))] = binding
         if grant is not None:
-            shared[("catalog_operations", ("direct_authority", connection_id, grant))] = active, current_grant
+            shared[("catalog_operations", ("direct_authority", connection_id, grant))] = (
+                active,
+                current_grant,
+            )
         if graph is not None:
             shared[("remote_sources", ("source", source_id))] = graph.source
             shared[("remote_sources", ("source_facts", source_id))] = graph
@@ -254,9 +360,14 @@ def current_catalog_authority(store, record, *, dialect, implementations):
     if components is None:
         return NotImplemented
     retained = phase_record_observations(store._transactions._storage_phase)
-    key = ("catalog_operations", ("direct_authority", record.payload["connection_id"], record.grant))
+    key = (
+        "catalog_operations",
+        ("direct_authority", record.payload["connection_id"], record.grant),
+    )
+
     def acquire():
         return _read_direct_authority(connection, connections, components, record, dialect)
+
     return acquire() if retained is None else retained.read(key, acquire)
 
 
@@ -269,29 +380,47 @@ def _read_direct_authority(connection, connections, components, record, dialect)
     bind = _bind(dialect, "connection_id")
     part = (
         ["catalog_connection_event AS (" + _connection_head(dialect, module._LATEST_EVENT) + ")"],
-        ["SELECT 'catalog_connection' AS record_role,'1' AS record_key,NULL AS record_position"
-         + (" FROM DUAL" if dialect == "oracle" else "")],
+        [
+            "SELECT 'catalog_connection' AS record_role,'1' AS record_key,NULL AS record_position"
+            + (" FROM DUAL" if dialect == "oracle" else "")
+        ],
         ["c." + name + " AS catalog_conn_" + name for name in _CONNECTION_FIELDS]
         + ["e." + name + " AS catalog_event_" + name for name in _EVENT],
-        ["LEFT JOIN " + _table(dialect, "connections") + " c ON k.record_role='catalog_connection' "
-         "AND c.connection_id=" + bind,
-         "LEFT JOIN catalog_connection_event e ON k.record_role='catalog_connection'"],
-        dict(connection_id=record.payload["connection_id"], source=module.CONNECTION_EVENT_SOURCE,
-             created=module.CONNECTION_CREATED_EVENT_TYPE, updated=module.CONNECTION_UPDATED_EVENT_TYPE,
-             disabled=module.CONNECTION_DISABLED_EVENT_TYPE, deleted=module.CONNECTION_DELETED_EVENT_TYPE),
+        [
+            "LEFT JOIN "
+            + _table(dialect, "connections")
+            + " c ON k.record_role='catalog_connection' "
+            "AND c.connection_id=" + bind,
+            "LEFT JOIN catalog_connection_event e ON k.record_role='catalog_connection'",
+        ],
+        dict(
+            connection_id=record.payload["connection_id"],
+            source=module.CONNECTION_EVENT_SOURCE,
+            created=module.CONNECTION_CREATED_EVENT_TYPE,
+            updated=module.CONNECTION_UPDATED_EVENT_TYPE,
+            disabled=module.CONNECTION_DISABLED_EVENT_TYPE,
+            deleted=module.CONNECTION_DELETED_EVENT_TYPE,
+        ),
     )
-    sql, values = statement((part, components.grants.current_grant_query_parts(record.grant)),
-                            dialect=dialect, maximum_rows=2)
+    sql, values = statement(
+        (part, components.grants.current_grant_query_parts(record.grant)),
+        dialect=dialect,
+        maximum_rows=2,
+    )
     rows = components.read(connection, sql, values)
     (row,) = (item for item in rows if item["record_role"] == "catalog_connection")
     decoder = module.record_from_row if dialect == "sqlite" else module._record
     active = module._active_record(
-        None if row["catalog_conn_connection_id"] is None else
-        decoder({name: row["catalog_conn_" + name] for name in _CONNECTION_FIELDS}),
-        None if row["catalog_event_sequence"] is None else {name: row["catalog_event_" + name] for name in _EVENT},
+        None
+        if row["catalog_conn_connection_id"] is None
+        else decoder({name: row["catalog_conn_" + name] for name in _CONNECTION_FIELDS}),
+        None
+        if row["catalog_event_sequence"] is None
+        else {name: row["catalog_event_" + name] for name in _EVENT},
     )
     grant = components.grants.decode_current_grant_records(
-        tuple(item for item in rows if item["record_role"] != "catalog_connection"), record.grant)
+        tuple(item for item in rows if item["record_role"] != "catalog_connection"), record.grant
+    )
     return active, grant
 
 
@@ -310,10 +439,16 @@ def saved_binding_guard(store, original, *, dialect, implementations):
     records = phase_record_observations(phase)
     if records is None:
         return acquire()
-    return records.read(("catalog_operations", ("saved_binding", source_id, connection_id)),
-        acquire, related=lambda facts: {
-            ("connections", ("active_revision", connection_id)): (facts.connection, facts.connection_revision),
-        })
+    return records.read(
+        ("catalog_operations", ("saved_binding", source_id, connection_id)),
+        acquire,
+        related=lambda facts: {
+            ("connections", ("active_revision", connection_id)): (
+                facts.connection,
+                facts.connection_revision,
+            ),
+        },
+    )
 
 
 def _read_binding_rows(store, original, *, context, dialect):
@@ -343,7 +478,9 @@ def _read_binding_rows(store, original, *, context, dialect):
         if len(rows) != 1:
             raise ValueError("Current catalog binding is unavailable.")
         row = rows[0]
-        decoder = connection_module.record_from_row if dialect == "sqlite" else connection_module._record
+        decoder = (
+            connection_module.record_from_row if dialect == "sqlite" else connection_module._record
+        )
         current, revision = connection_module._active_record(
             decoder({name: row["connection_" + name] for name in _CONNECTION_FIELDS}),
             None if row["c_sequence"] is None else {name: row["c_" + name] for name in _EVENT},
@@ -352,11 +489,16 @@ def _read_binding_rows(store, original, *, context, dialect):
 
 
 def _binding_parameters(module, source_id, connection_id):
-    return dict(connection_id=connection_id, source_id=source_id,
-                selection_id=remote_client_selection_id(source_id=source_id, connection_id=connection_id),
-                source=module.CONNECTION_EVENT_SOURCE, created=module.CONNECTION_CREATED_EVENT_TYPE,
-                updated=module.CONNECTION_UPDATED_EVENT_TYPE, disabled=module.CONNECTION_DISABLED_EVENT_TYPE,
-                deleted=module.CONNECTION_DELETED_EVENT_TYPE)
+    return dict(
+        connection_id=connection_id,
+        source_id=source_id,
+        selection_id=remote_client_selection_id(source_id=source_id, connection_id=connection_id),
+        source=module.CONNECTION_EVENT_SOURCE,
+        created=module.CONNECTION_CREATED_EVENT_TYPE,
+        updated=module.CONNECTION_UPDATED_EVENT_TYPE,
+        disabled=module.CONNECTION_DISABLED_EVENT_TYPE,
+        deleted=module.CONNECTION_DELETED_EVENT_TYPE,
+    )
 
 
 def readback_binding_part(dialect, coordinate, connections):
@@ -364,12 +506,16 @@ def readback_binding_part(dialect, coordinate, connections):
     parameters = _binding_parameters(connections, *coordinate)
     definitions = (*ctes, "visit_saved_binding AS (" + selection + ")")
     for key in sorted(parameters, key=len, reverse=True):
-        definitions = tuple(query.replace(_bind(dialect, key), _bind(dialect, "visit_binding_" + key))
-                            for query in definitions)
+        definitions = tuple(
+            query.replace(_bind(dialect, key), _bind(dialect, "visit_binding_" + key))
+            for query in definitions
+        )
     return (
         definitions,
-        ("SELECT 'visit_saved_binding' AS record_role,'1' AS record_key,"
-         "0 AS record_position FROM visit_saved_binding",),
+        (
+            "SELECT 'visit_saved_binding' AS record_role,'1' AS record_key,"
+            "0 AS record_position FROM visit_saved_binding",
+        ),
         tuple("binding." + field + " AS visit_binding_" + field for field in fields),
         ("LEFT JOIN visit_saved_binding binding ON k.record_role='visit_saved_binding'",),
         {"visit_binding_" + key: value for key, value in parameters.items()},
@@ -390,18 +536,31 @@ def _binding_statement(dialect, connection_head):
     from .catalogs import _CONNECTION_FIELDS, _EVENT
 
     connection_head = _connection_head(dialect, connection_head)
-    selection_head = _latest("selection_id", "selection_id", REMOTE_CLIENT_SELECTION_EVENTS, dialect=dialect)
+    selection_head = _latest(
+        "selection_id", "selection_id", REMOTE_CLIENT_SELECTION_EVENTS, dialect=dialect
+    )
     source_head = _latest("source_brane_id", "source_id", REMOTE_SOURCE_EVENTS, dialect=dialect)
     columns = tuple("connection_" + name for name in _CONNECTION_FIELDS) + tuple(
         alias + "_" + name for alias in ("c", "s", "r") for name in _EVENT
     )
-    ctes = ("binding_connection AS (" + connection_head + ")", "binding_selection AS (" + selection_head + ")",
-            "binding_source AS (" + source_head + ")")
-    query = ("SELECT "
-             + ",".join("p." + name + " AS connection_" + name for name in _CONNECTION_FIELDS)
-             + "," + ",".join(alias + "." + name + " AS " + alias + "_" + name
-                                 for alias in ("c", "s", "r") for name in _EVENT)
-             + " FROM " + _table(dialect, "connections") + " p "
-             "LEFT JOIN binding_connection c ON 1=1 LEFT JOIN binding_selection s ON 1=1 "
-             "LEFT JOIN binding_source r ON 1=1 WHERE p.connection_id=" + _bind(dialect, "connection_id"))
+    ctes = (
+        "binding_connection AS (" + connection_head + ")",
+        "binding_selection AS (" + selection_head + ")",
+        "binding_source AS (" + source_head + ")",
+    )
+    query = (
+        "SELECT "
+        + ",".join("p." + name + " AS connection_" + name for name in _CONNECTION_FIELDS)
+        + ","
+        + ",".join(
+            alias + "." + name + " AS " + alias + "_" + name
+            for alias in ("c", "s", "r")
+            for name in _EVENT
+        )
+        + " FROM "
+        + _table(dialect, "connections")
+        + " p "
+        "LEFT JOIN binding_connection c ON 1=1 LEFT JOIN binding_selection s ON 1=1 "
+        "LEFT JOIN binding_source r ON 1=1 WHERE p.connection_id=" + _bind(dialect, "connection_id")
+    )
     return ctes, query, columns

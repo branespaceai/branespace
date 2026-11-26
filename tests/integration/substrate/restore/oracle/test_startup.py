@@ -475,18 +475,33 @@ class OracleAgentRunStatisticsTests(OracleRestoreFixture):
         session.events.append(event_type=kind, source=source, actor_id="fixture", payload=payload)
 
     def _intent(self, session, scope, child, *, summary=False, source=None):
-        self._event(session,
-            "kernel.context.summary.requested" if summary
+        self._event(
+            session,
+            "kernel.context.summary.requested"
+            if summary
             else "kernel.agent.move.model_inference.intent_recorded",
             source or ("kernel.context" if summary else "kernel.agent.runtime"),
-            {"invocation_id": scope.invocation_id, "job_id": scope.job_id,
-             "run_id": scope.run_id, "child_model_invocation_id": child,
-             "model_provider_id": "provider.model", "model_provider_plugin_id": "plugin.model"})
+            {
+                "invocation_id": scope.invocation_id,
+                "job_id": scope.job_id,
+                "run_id": scope.run_id,
+                "child_model_invocation_id": child,
+                "model_provider_id": "provider.model",
+                "model_provider_plugin_id": "plugin.model",
+            },
+        )
 
     def _start(self, session, child, *, provider="provider.model"):
-        self._event(session, "kernel.model.invocation.started", "kernel.model.invocation",
-            {"invocation_id": child, "selected_provider_id": provider,
-             "selected_provider_plugin_id": "plugin.model"})
+        self._event(
+            session,
+            "kernel.model.invocation.started",
+            "kernel.model.invocation",
+            {
+                "invocation_id": child,
+                "selected_provider_id": provider,
+                "selected_provider_plugin_id": "plugin.model",
+            },
+        )
 
     def test_run_counts_keep_full_identities_duplicates_and_missing_reports(self):
         from branespace.kernel.domain.substrate.native_stats import (
@@ -521,23 +536,39 @@ class OracleAgentRunStatisticsTests(OracleRestoreFixture):
             self._intent(session, long_scope, observation_prefix + "other")
             self._start(session, observation_prefix + "other")
             # Exact root/job/run attribution still excludes nearby identities.
-            for scope in (replace(selected, invocation_id=selected.invocation_id + "x"),
-                          replace(selected, job_id=selected.job_id + "x"),
-                          replace(selected, run_id=selected.run_id + "x")):
+            for scope in (
+                replace(selected, invocation_id=selected.invocation_id + "x"),
+                replace(selected, job_id=selected.job_id + "x"),
+                replace(selected, run_id=selected.run_id + "x"),
+            ):
                 self._intent(session, scope, child)
         repository = self.statistics_repository()
-        for identity, metrics in ((child, {INPUT_TOKENS: 100, OUTPUT_TOKENS: 25}),
-                                  (partial, {INPUT_TOKENS: 0}),
-                                  (observation_prefix, {INPUT_TOKENS: 888}),
-                                  (wrong_source, {INPUT_TOKENS: 999})):
-            repository.record(NativeStatsObservation(identity, "plugin.agent", "model.infer",
-                "provider.model", "plugin.model", metrics))
-        self.assertEqual(repository.read_agent_runs((selected, long_scope, absent)), {
-            selected.invocation_id: NativeStatsAggregate(
-                {INPUT_TOKENS: 100, OUTPUT_TOKENS: 25}, 3, 2, 2),
-            long_scope.invocation_id: NativeStatsAggregate({}, 2, 0, 2),
-            absent.invocation_id: NativeStatsAggregate({}, 0, 0, 0),
-        })
+        for identity, metrics in (
+            (child, {INPUT_TOKENS: 100, OUTPUT_TOKENS: 25}),
+            (partial, {INPUT_TOKENS: 0}),
+            (observation_prefix, {INPUT_TOKENS: 888}),
+            (wrong_source, {INPUT_TOKENS: 999}),
+        ):
+            repository.record(
+                NativeStatsObservation(
+                    identity,
+                    "plugin.agent",
+                    "model.infer",
+                    "provider.model",
+                    "plugin.model",
+                    metrics,
+                )
+            )
+        self.assertEqual(
+            repository.read_agent_runs((selected, long_scope, absent)),
+            {
+                selected.invocation_id: NativeStatsAggregate(
+                    {INPUT_TOKENS: 100, OUTPUT_TOKENS: 25}, 3, 2, 2
+                ),
+                long_scope.invocation_id: NativeStatsAggregate({}, 2, 0, 2),
+                absent.invocation_id: NativeStatsAggregate({}, 0, 0, 0),
+            },
+        )
 
     def test_run_batch_does_not_compare_every_intent_with_every_start(self):
         from time import perf_counter
@@ -548,8 +579,16 @@ class OracleAgentRunStatisticsTests(OracleRestoreFixture):
         repository = self.statistics_repository()
         # Real unrelated reports make the invocation join's access path visible.
         for _ in range(32):
-            repository.record(NativeStatsObservation(str(uuid4()), "plugin.agent", "model.infer",
-                "provider.model", "plugin.model", {INPUT_TOKENS: 1}))
+            repository.record(
+                NativeStatsObservation(
+                    str(uuid4()),
+                    "plugin.agent",
+                    "model.infer",
+                    "provider.model",
+                    "plugin.model",
+                    {INPUT_TOKENS: 1},
+                )
+            )
         with self.provider().session() as session, session.transaction():
             for _ in range(1000):
                 child = str(uuid4())
@@ -566,8 +605,14 @@ class OracleAgentRunStatisticsTests(OracleRestoreFixture):
             elapsed = (perf_counter() - started) * 1000
         self.assertEqual(read.call_count, 1)
         self.assertEqual(len(result), 20)
-        self.assertTrue(all(row.attempted_calls == row.incomplete_calls == 2
-                            and row.reported_calls == 0 and not row.values for row in result.values()))
+        self.assertTrue(
+            all(
+                row.attempted_calls == row.incomplete_calls == 2
+                and row.reported_calls == 0
+                and not row.values
+                for row in result.values()
+            )
+        )
         # The status route must seek each selected Job, not revisit the whole
         # intent family. Inspect the plan actually used by this disposable schema.
         with self.native.admin() as connection, connection.cursor() as cursor:
@@ -576,15 +621,28 @@ class OracleAgentRunStatisticsTests(OracleRestoreFixture):
                 "ON p.sql_id=s.sql_id AND p.child_number=s.child_number "
                 "WHERE s.parsing_schema_name=:owner "
                 "AND LTRIM(s.sql_text,CHR(10)||CHR(13)||' ') LIKE :prefix",
-                owner=self.operator.namespace, prefix="WITH requested AS (%",
+                owner=self.operator.namespace,
+                prefix="WITH requested AS (%",
             )
             plan = cursor.fetchall()
-        self.assertTrue(any((operation, options, name) == ("INDEX", "RANGE SCAN", "EVENTS_JOB_IDENTITY")
-                            for operation, options, name, _ in plan), plan)
-        self.assertFalse(any("FULL" in (options or "")
-                             and (name in {"EVENTS", "NATIVE_STAT_OBSERVATIONS"}
-                                  or (alias or "").startswith('"O"@'))
-                             for operation, options, name, alias in plan), plan)
+        self.assertTrue(
+            any(
+                (operation, options, name) == ("INDEX", "RANGE SCAN", "EVENTS_JOB_IDENTITY")
+                for operation, options, name, _ in plan
+            ),
+            plan,
+        )
+        self.assertFalse(
+            any(
+                "FULL" in (options or "")
+                and (
+                    name in {"EVENTS", "NATIVE_STAT_OBSERVATIONS"}
+                    or (alias or "").startswith('"O"@')
+                )
+                for operation, options, name, alias in plan
+            ),
+            plan,
+        )
         print(f"oracle_run_statistics_20_scopes_ms={elapsed:.3f}")
 
 
@@ -692,7 +750,8 @@ class OracleAuthorizationQueryPlanTests(unittest.TestCase):
                 "ON p.sql_id=s.sql_id AND p.child_number=s.child_number "
                 "WHERE s.parsing_schema_name=:owner "
                 "AND DBMS_LOB.INSTR(s.sql_fulltext,:fragment)>0",
-                owner=fixture.operator.namespace, fragment=fragment,
+                owner=fixture.operator.namespace,
+                fragment=fragment,
             )
             plan = cursor.fetchall()
         self.assertTrue(plan)
@@ -705,23 +764,49 @@ class OracleAuthorizationQueryPlanTests(unittest.TestCase):
             current = fixture.store(session, historical=True).get_current(prepared.authorization_id)
         fixture.assert_current_matches_history(fixture.read(), current)
         plan = self.plan(fixture, "selected_keys")
-        self.assertFalse(any(operation == "TABLE ACCESS" and options == "FULL"
-                             and name in {"BRANES", "EVENTS", "RELATIONS", "RELATION_PARTICIPANTS"}
-                             for operation, options, name, _ in plan), plan)
+        self.assertFalse(
+            any(
+                operation == "TABLE ACCESS"
+                and options == "FULL"
+                and name in {"BRANES", "EVENTS", "RELATIONS", "RELATION_PARTICIPANTS"}
+                for operation, options, name, _ in plan
+            ),
+            plan,
+        )
 
     def test_source_slot_heads_do_not_scan_the_event_identity_index(self):
         fixture = self.fixture("OracleDiscoveryWriterTests")
         fixture.test_fixed_source_read_composes_ceremony_and_source_evidence()
         plan = self.plan(fixture, "input_registration_head_keys")
-        self.assertTrue(any(operation == "INDEX" and "RANGE SCAN" in (options or "")
-                            and name == "OAUTH_SLOT_HEAD_IDX"
-                            for operation, options, name, _ in plan), plan)
-        self.assertFalse(any("FULL" in (options or "") and (
-                                 name in {"EVENTS", "BRANES", "RELATIONS", "RELATION_PARTICIPANTS"}
-                                 or any('"' + selected + '"@' in (alias or "")
-                                        for selected in ("INPUT_HIT", "INPUT_EVENT", "EVENTS",
-                                                         "RELATIONS", "RELATION_PARTICIPANTS")))
-                             for operation, options, name, alias in plan), plan)
+        self.assertTrue(
+            any(
+                operation == "INDEX"
+                and "RANGE SCAN" in (options or "")
+                and name == "OAUTH_SLOT_HEAD_IDX"
+                for operation, options, name, _ in plan
+            ),
+            plan,
+        )
+        self.assertFalse(
+            any(
+                "FULL" in (options or "")
+                and (
+                    name in {"EVENTS", "BRANES", "RELATIONS", "RELATION_PARTICIPANTS"}
+                    or any(
+                        '"' + selected + '"@' in (alias or "")
+                        for selected in (
+                            "INPUT_HIT",
+                            "INPUT_EVENT",
+                            "EVENTS",
+                            "RELATIONS",
+                            "RELATION_PARTICIPANTS",
+                        )
+                    )
+                )
+                for operation, options, name, alias in plan
+            ),
+            plan,
+        )
 
 
 class OracleInputPrefixTests(InputPrefixContract, unittest.TestCase):
@@ -746,14 +831,36 @@ class OracleInputPrefixTests(InputPrefixContract, unittest.TestCase):
                 "ON p.sql_id=s.sql_id AND p.child_number=s.child_number "
                 "WHERE s.parsing_schema_name=:owner "
                 "AND DBMS_LOB.INSTR(s.sql_fulltext,:fragment)>0",
-                owner=fixture.operator.namespace, fragment="input_projection_change_revision",
+                owner=fixture.operator.namespace,
+                fragment="input_projection_change_revision",
             )
             plan = cursor.fetchall()
         self.assertTrue(plan)
-        for index in ("EVENTS_EVENT_TYPE_IDX", "INPUT_PROJECTION_CHANGE_REVISION", "INPUT_WORKER_STATE_LOOKUP"):
-            self.assertTrue(any(operation == "INDEX" and "RANGE SCAN" in (options or "") and name == index
-                                for operation, options, name in plan), plan)
-        self.assertFalse(any("FULL" in (options or "") and name in {
-            "EVENTS", "INPUT_PROJECTION_CHANGES", "CONVERSATION_PENDING_INPUTS",
-            "EVENTS_EVENT_TYPE_IDX", "INPUT_PROJECTION_CHANGE_REVISION", "INPUT_WORKER_STATE_LOOKUP",
-        } for _, options, name in plan), plan)
+        for index in (
+            "EVENTS_EVENT_TYPE_IDX",
+            "INPUT_PROJECTION_CHANGE_REVISION",
+            "INPUT_WORKER_STATE_LOOKUP",
+        ):
+            self.assertTrue(
+                any(
+                    operation == "INDEX" and "RANGE SCAN" in (options or "") and name == index
+                    for operation, options, name in plan
+                ),
+                plan,
+            )
+        self.assertFalse(
+            any(
+                "FULL" in (options or "")
+                and name
+                in {
+                    "EVENTS",
+                    "INPUT_PROJECTION_CHANGES",
+                    "CONVERSATION_PENDING_INPUTS",
+                    "EVENTS_EVENT_TYPE_IDX",
+                    "INPUT_PROJECTION_CHANGE_REVISION",
+                    "INPUT_WORKER_STATE_LOOKUP",
+                }
+                for _, options, name in plan
+            ),
+            plan,
+        )

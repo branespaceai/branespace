@@ -26,8 +26,12 @@ class SQLiteRoutingProfileStore:
         self._fields = RoutingProfileFields(connection)
         access = RoutingAccess(connection, "sqlite")
         self._current = RoutingCurrentProjection(
-            connection, self._fields, dialect="sqlite",
-            read=access.read, execute=access.write, event=access.event,
+            connection,
+            self._fields,
+            dialect="sqlite",
+            read=access.read,
+            execute=access.write,
+            event=access.event,
         )
 
     def _snapshot(self):

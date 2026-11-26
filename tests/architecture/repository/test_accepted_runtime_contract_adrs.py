@@ -613,8 +613,10 @@ recorded_at
 
         self.assertIn("cancellation-authority amendment", companion)
         self.assertIn("After the delegation CAS", markdown_section(adr, "Status"))
-        self.assertIn("cancellation-authority amendment",
-                      (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8"))
+        self.assertIn(
+            "cancellation-authority amendment",
+            (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8"),
+        )
         self.assertEqual(adr_status(adr), "Accepted")
         self.assertEqual(
             adr_declared_amendment_targets(adr),

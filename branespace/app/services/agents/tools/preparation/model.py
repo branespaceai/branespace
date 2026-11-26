@@ -241,7 +241,9 @@ def _prepare_current(
         or option.availability != "available"
     ):
         raise ValueError
-    observation = tool_value_digest("model.provider_options.observation.v1", option.binding_observation())
+    observation = tool_value_digest(
+        "model.provider_options.observation.v1", option.binding_observation()
+    )
     if mounted.loading_result_for_host(app_home=home, source_roots=roots) is not generation:
         raise ValueError
     if any(

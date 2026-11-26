@@ -36,8 +36,11 @@ class NativeRequestBudget:
     def __init__(self, measurement, initial_payload):
         self.measurement = measurement
         discovery = getattr(measurement, "discover_facts", None)
-        self.facts = (measurement.prepare(initial_payload).facts if discovery is None
-                      else discovery(initial_payload))
+        self.facts = (
+            measurement.prepare(initial_payload).facts
+            if discovery is None
+            else discovery(initial_payload)
+        )
         self.target = measurement.target
         self.policy = self.budget = None
         self._last_key = self._last_plan = None
@@ -91,7 +94,8 @@ class NativeRequestBudget:
 
     def require_current(self, plan, *, model_guard=None):
         self.measurement.require_dispatch(
-            plan, **({} if model_guard is None else {"model_guard": model_guard}),
+            plan,
+            **({} if model_guard is None else {"model_guard": model_guard}),
         )
         self._require_target()
 
@@ -124,7 +128,8 @@ class PreparedContextRequest:
 
     def require_dispatch(self, *, model_guard=None):
         self._budget_session.require_current(
-            self.native_request, **({} if model_guard is None else {"model_guard": model_guard}),
+            self.native_request,
+            **({} if model_guard is None else {"model_guard": model_guard}),
         )
         return self._require_payload_and_budget()
 
@@ -150,12 +155,16 @@ class PreparedContextRequest:
         from .measurement import ModelMeasurementSession
 
         budget = self._budget_session
-        if (type(budget) is not NativeRequestBudget
-                or type(budget.measurement) is not ModelMeasurementSession
-                or not _same_authority_guard(fallback, budget.measurement.validate_connection)):
+        if (
+            type(budget) is not NativeRequestBudget
+            or type(budget.measurement) is not ModelMeasurementSession
+            or not _same_authority_guard(fallback, budget.measurement.validate_connection)
+        ):
             return fallback
         self.require_identity()
-        return _ConnectionValidationAuthority(authority_guard, budget.measurement._connection_record)
+        return _ConnectionValidationAuthority(
+            authority_guard, budget.measurement._connection_record
+        )
 
     def _require_payload_and_budget(self):
         self.native_request.require_core_request(self.payload)
@@ -262,10 +271,9 @@ def prepare_context_request(
         if value.phase is CompactionPhase.COMPLETED:
             # Publication already committed this exact terminal fact. Reporting
             # its receipt needs no new transaction or current authority decision.
-            if (
-                type(publication) is not ContextPublication
-                or replace(publication.completion, revision=None) != replace(value, revision=None)
-            ):
+            if type(publication) is not ContextPublication or replace(
+                publication.completion, revision=None
+            ) != replace(value, revision=None):
                 raise ContextBudgetError("context completion differs from publication")
             recorded = publication.completion
         else:

@@ -98,17 +98,28 @@ class _PublishedRuntimeParticipant:
             yield
 
     def _require_current(
-        self, *, runtime_snapshot, home, plugin_source_roots, storage_session=None,
-        runtime_observation=None, transaction_scope=None,
+        self,
+        *,
+        runtime_snapshot,
+        home,
+        plugin_source_roots,
+        storage_session=None,
+        runtime_observation=None,
+        transaction_scope=None,
     ):
         if runtime_observation is not None:
             from .observations import RuntimePublicationObservation
 
-            if (storage_session is not None or transaction_scope is not None
-                    or type(runtime_observation) is not RuntimePublicationObservation):
+            if (
+                storage_session is not None
+                or transaction_scope is not None
+                or type(runtime_observation) is not RuntimePublicationObservation
+            ):
                 raise ValueError("mounted_runtime_currentness_unavailable")
             return runtime_observation.require_current(
-                self, runtime_snapshot=runtime_snapshot, home=home,
+                self,
+                runtime_snapshot=runtime_snapshot,
+                home=home,
                 plugin_source_roots=plugin_source_roots,
             )
         if self._mounted is None:
@@ -134,7 +145,9 @@ class _PublishedRuntimeParticipant:
                 )
             )
 
-    def _require_borrowed_current(self, runtime, home, roots, storage_session, transaction_scope=None):
+    def _require_borrowed_current(
+        self, runtime, home, roots, storage_session, transaction_scope=None
+    ):
         self._require_reader_owner()
         self._require_runtime_current(
             runtime_snapshot=runtime,
@@ -169,14 +182,23 @@ class _PublishedRuntimeParticipant:
             raise ValueError("mounted_runtime_currentness_unavailable")
 
     def _require_runtime_current(
-        self, *, runtime_snapshot, home, plugin_source_roots, storage_session=None,
+        self,
+        *,
+        runtime_snapshot,
+        home,
+        plugin_source_roots,
+        storage_session=None,
         transaction_scope=None,
     ):
         self._require_runtime_identity(
             runtime_snapshot=runtime_snapshot, home=home, plugin_source_roots=plugin_source_roots
         )
-        self._state.require_current(self._selected, strict=False, storage_session=storage_session,
-                                    transaction_scope=transaction_scope)
+        self._state.require_current(
+            self._selected,
+            strict=False,
+            storage_session=storage_session,
+            transaction_scope=transaction_scope,
+        )
 
     def _require_local_identity(self, *, runtime_snapshot, home, plugin_source_roots):
         """Check host lifetime only; the caller still owes a fresh canonical read.
@@ -268,23 +290,40 @@ class _PublishedRuntimeParticipant:
 
 
 def _capture_published_runtime_participant(
-    *, home, plugin_source_roots, runtime_snapshot, selected_plugin_ids, mounted_runtime=None,
-    storage_session=None, transaction_scope=None,
+    *,
+    home,
+    plugin_source_roots,
+    runtime_snapshot,
+    selected_plugin_ids,
+    mounted_runtime=None,
+    storage_session=None,
+    transaction_scope=None,
 ):
     proof = _retain_published_runtime_participant(
-        home=home, plugin_source_roots=plugin_source_roots, runtime_snapshot=runtime_snapshot,
-        selected_plugin_ids=selected_plugin_ids, mounted_runtime=mounted_runtime,
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        runtime_snapshot=runtime_snapshot,
+        selected_plugin_ids=selected_plugin_ids,
+        mounted_runtime=mounted_runtime,
     )
     if proof is not None:
         proof._require_current(
-            runtime_snapshot=runtime_snapshot, home=home, plugin_source_roots=plugin_source_roots,
-            storage_session=storage_session, transaction_scope=transaction_scope,
+            runtime_snapshot=runtime_snapshot,
+            home=home,
+            plugin_source_roots=plugin_source_roots,
+            storage_session=storage_session,
+            transaction_scope=transaction_scope,
         )
     return proof
 
 
 def _retain_published_runtime_participant(
-    *, home, plugin_source_roots, runtime_snapshot, selected_plugin_ids, mounted_runtime=None,
+    *,
+    home,
+    plugin_source_roots,
+    runtime_snapshot,
+    selected_plugin_ids,
+    mounted_runtime=None,
 ):
     """Bind loaded metadata locally; actual use still requires current facts."""
     if type(runtime_snapshot) is not PluginRuntimeLoadingResult:
@@ -332,7 +371,9 @@ def _retain_published_runtime_participant(
         reader_owner,
     )
     proof._require_local_identity(
-        runtime_snapshot=runtime_snapshot, home=home, plugin_source_roots=plugin_source_roots,
+        runtime_snapshot=runtime_snapshot,
+        home=home,
+        plugin_source_roots=plugin_source_roots,
     )
     return proof
 
@@ -346,7 +387,8 @@ def _require_mounted_runtime_current(
     require_unchanged_activation_namespace: bool = False,
     _source_discovery: SourcePluginDiscovery | None = None,
     runtime_observation=None,
-    storage_session=None, transaction_scope=None,
+    storage_session=None,
+    transaction_scope=None,
 ) -> PluginRuntimeLoadingResult:
     """Validate selected executable participants at this caller's boundary.
 
@@ -372,13 +414,21 @@ def _require_mounted_runtime_current(
             if runtime_observation is not None:
                 from .observations import _RuntimeNamespaceObservation
 
-                if (type(runtime_observation) is not _RuntimeNamespaceObservation
-                        or _source_discovery is not None or storage_session is not None):
+                if (
+                    type(runtime_observation) is not _RuntimeNamespaceObservation
+                    or _source_discovery is not None
+                    or storage_session is not None
+                ):
                     raise ValueError("mounted_runtime_currentness_unavailable")
-                return scope._run_while_active(lambda: runtime_observation.consume(
-                    home=home, roots=plugin_source_roots, mounted=mounted_runtime,
-                    selected=selected_plugin_ids, strict=require_unchanged_activation_namespace,
-                ))
+                return scope._run_while_active(
+                    lambda: runtime_observation.consume(
+                        home=home,
+                        roots=plugin_source_roots,
+                        mounted=mounted_runtime,
+                        selected=selected_plugin_ids,
+                        strict=require_unchanged_activation_namespace,
+                    )
+                )
             return scope._run_while_active(
                 lambda: _inspect(
                     home,
@@ -387,7 +437,8 @@ def _require_mounted_runtime_current(
                     selected_plugin_ids,
                     require_unchanged_activation_namespace=require_unchanged_activation_namespace,
                     source_discovery=_source_discovery,
-                    storage_session=storage_session, transaction_scope=transaction_scope,
+                    storage_session=storage_session,
+                    transaction_scope=transaction_scope,
                 )
             )
         except (
@@ -412,7 +463,8 @@ def _inspect(
     *,
     require_unchanged_activation_namespace,
     source_discovery=None,
-    storage_session=None, transaction_scope=None,
+    storage_session=None,
+    transaction_scope=None,
 ):
     runtime = mounted.loading_result_for_host(app_home=home, source_roots=roots)
     if type(runtime) is not PluginRuntimeLoadingResult or not runtime.active_capabilities.sealed:
@@ -430,7 +482,8 @@ def _inspect(
             runtime,
             selected_plugin_ids,
             require_unchanged_activation_namespace=require_unchanged_activation_namespace,
-            storage_session=storage_session, transaction_scope=transaction_scope,
+            storage_session=storage_session,
+            transaction_scope=transaction_scope,
         )
         if mounted.loading_result_for_host(app_home=home, source_roots=roots) is not runtime:
             raise ValueError("mounted_runtime_generation_changed")
@@ -600,7 +653,9 @@ class _PublishedCurrentness:
             if storage_session is not None:
                 storage_session.require_observed_history(self.publication.history)
                 changes = storage_session.preparation_changes.read(
-                    cursor=before, runtime_only=True, scope=transaction_scope,
+                    cursor=before,
+                    runtime_only=True,
+                    scope=transaction_scope,
                 )
             else:
                 changes = (
@@ -615,8 +670,9 @@ class _PublishedCurrentness:
         with self.lock:
             self._require_namespace_inputs()
             if storage_session is not None:
-                require_observed_namespace_changes(self, selected, strict=strict,
-                                                   before=before, changes=changes)
+                require_observed_namespace_changes(
+                    self, selected, strict=strict, before=before, changes=changes
+                )
                 return
             # A broken/departed canonical prefix is itself sticky invalidation;
             # its cursor need not extend the last successfully observed prefix.
@@ -653,8 +709,11 @@ class _PublishedCurrentness:
             raise _MountedRuntimeNamespaceChanged("mounted_runtime_namespace_requires_reload")
         for plugin_id in selected:
             dependencies = self.dependencies.get(plugin_id)
-            if (self.invalidate_all or dependencies is None
-                    or not self.invalidated.isdisjoint(dependencies)):
+            if (
+                self.invalidate_all
+                or dependencies is None
+                or not self.invalidated.isdisjoint(dependencies)
+            ):
                 raise _MountedRuntimeParticipantChanged("mounted_runtime_participant_changed")
 
     def require_observed_current(self, selected, *, strict, before, changes):
@@ -666,17 +725,28 @@ class _PublishedCurrentness:
                 raise ValueError("runtime_observation_owner_changed")
             # Keep sticky invalidations and any newer concurrent frontier.
             # This immediate consumer does not advance the shared reader.
-            require_observed_namespace_changes(self, selected, strict=strict,
-                                               before=before, changes=changes)
+            require_observed_namespace_changes(
+                self, selected, strict=strict, before=before, changes=changes
+            )
 
 
 def _require_published_currentness(
-    home, mounted, runtime, selected, *, require_unchanged_activation_namespace,
-    storage_session=None, transaction_scope=None,
+    home,
+    mounted,
+    runtime,
+    selected,
+    *,
+    require_unchanged_activation_namespace,
+    storage_session=None,
+    transaction_scope=None,
 ):
     state = _mounted_publication_state(home, mounted, runtime)
-    state.require_current(selected, strict=require_unchanged_activation_namespace,
-                          storage_session=storage_session, transaction_scope=transaction_scope)
+    state.require_current(
+        selected,
+        strict=require_unchanged_activation_namespace,
+        storage_session=storage_session,
+        transaction_scope=transaction_scope,
+    )
 
 
 def _mounted_publication_state(home, mounted, runtime):
@@ -828,7 +898,12 @@ def _borrow_independent_runtime_sources(*, home, plugin_source_roots, mounted_ru
 
 @contextmanager
 def _borrow_observed_runtime_sources(
-    *, home, plugin_source_roots, mounted_runtime, runtime, include_source_inputs=True,
+    *,
+    home,
+    plugin_source_roots,
+    mounted_runtime,
+    runtime,
+    include_source_inputs=True,
 ):
     """Lend publication inputs while a host phase independently observes storage.
 
@@ -881,13 +956,15 @@ def _borrow_observed_runtime_sources(
     with mounted_runtime.open_operation_scope() as scope:
         scope._run_while_active(current)
         borrowed = _ObservedRuntimeSources(
-            publication.host_source_inputs()
-            if include_source_inputs else None,
+            publication.host_source_inputs() if include_source_inputs else None,
             plugin_ids,
             publication.cursor,
             publication.history,
             lambda: scope._run_while_active(current),
-            home, plugin_source_roots, mounted_runtime, runtime,
+            home,
+            plugin_source_roots,
+            mounted_runtime,
+            runtime,
         )
         borrowed.require_current()
         try:

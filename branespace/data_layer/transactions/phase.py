@@ -162,23 +162,33 @@ class _ClosedCommandPhase:
 
     def __init__(self, session, scope, observation, dialect, *, parent=None):
         if parent is not None and (
-            type(parent) is not StorageObservationPhase or parent.session is not session
-            or parent.scope is not scope or parent.observation is not observation
+            type(parent) is not StorageObservationPhase
+            or parent.session is not session
+            or parent.scope is not scope
+            or parent.observation is not observation
             or session.transactions._storage_phase is not parent
         ):
             raise TransactionScopeError("The fixed command requires its enclosing writer.")
         self.parent = parent
         self.session, self.scope, self.observation = session, scope, observation
         self._dialect, self._thread, self._closed = dialect, get_ident(), False
-        self._exit_owner = None if dialect == "sqlite" else _ClosedWriterExit(
-            session.transactions, scope,
+        self._exit_owner = (
+            None
+            if dialect == "sqlite"
+            else _ClosedWriterExit(
+                session.transactions,
+                scope,
+            )
         )
 
     def require_scope(self, scope):
         transactions = self.session.transactions
         if (
-            self._closed or scope is not self.scope or scope is None
-            or self._thread != get_ident() or transactions._storage_phase is not self
+            self._closed
+            or scope is not self.scope
+            or scope is None
+            or self._thread != get_ident()
+            or transactions._storage_phase is not self
         ):
             raise TransactionScopeError("Closed resource writer is unavailable.")
         transactions.require_active(scope)
@@ -192,8 +202,10 @@ class _ClosedCommandPhase:
     def witness(self):
         self.finish()
         transactions = self.session.transactions
-        value = transactions.mutation_witness() if self._dialect == "sqlite" else (
-            transactions._callback_witness()
+        value = (
+            transactions.mutation_witness()
+            if self._dialect == "sqlite"
+            else (transactions._callback_witness())
         )
         if value is None:
             raise ValueError("oauth_direct_native_witness_unavailable")
@@ -222,9 +234,14 @@ class _ClosedCommandPhase:
         from .canonical_commands import FixedPromptObservation
 
         loan = getattr(self, "_prompt_observation_loan", None)
-        if (type(loan) is FixedPromptObservation and current[1] is None
-                and checkpoint == (self, loan, current[2]) and loan.active
-                and not loan.writing and loan.interval.depth == 1):
+        if (
+            type(loan) is FixedPromptObservation
+            and current[1] is None
+            and checkpoint == (self, loan, current[2])
+            and loan.active
+            and not loan.writing
+            and loan.interval.depth == 1
+        ):
             proof = loan.proofs.get("authorization")
             if proof is not None and proof.local_owner.prompt_generation != loan.generation:
                 return
@@ -234,7 +251,6 @@ class _ClosedCommandPhase:
         self._closed = True
         if self._exit_owner is not None:
             self._exit_owner.close()
-
 
 
 def closed_writer_lifetime_active(transactions, scope):
@@ -404,7 +420,8 @@ class DeferredStorageSession:
     """
 
     __slots__ = (
-        "_selection_namespace", "_tool_readback_id",
+        "_selection_namespace",
+        "_tool_readback_id",
         "_session",
         "_closed",
         "_entered",
@@ -443,14 +460,28 @@ class DeferredStorageSession:
     def select_context_selection_window(self, conversation_id):
         from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
 
-        if (self._closed or self._entered or self._used or self._refresh_only or self._source_only
-                or self._resource_only or self._thread != get_ident()):
+        if (
+            self._closed
+            or self._entered
+            or self._used
+            or self._refresh_only
+            or self._source_only
+            or self._resource_only
+            or self._thread != get_ident()
+        ):
             raise TransactionScopeError("Context selection requires an unopened storage phase.")
         self._selection_namespace = validate_uuid("conversation_id", conversation_id)
 
     def select_worker_candidates(self):
-        if (self._closed or self._entered or self._used or self._refresh_only or self._source_only
-                or self._resource_only or self._thread != get_ident()):
+        if (
+            self._closed
+            or self._entered
+            or self._used
+            or self._refresh_only
+            or self._source_only
+            or self._resource_only
+            or self._thread != get_ident()
+        ):
             raise TransactionScopeError("Worker candidates require an unopened storage phase.")
         self._worker_read = True
 
@@ -461,8 +492,16 @@ class DeferredStorageSession:
     def select_private_conversation(self, request):
         from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
 
-        if (type(request) is not PersonalConversationRead or self._closed or self._entered or self._used
-                or self._refresh_only or self._source_only or self._resource_only or self._thread != get_ident()):
+        if (
+            type(request) is not PersonalConversationRead
+            or self._closed
+            or self._entered
+            or self._used
+            or self._refresh_only
+            or self._source_only
+            or self._resource_only
+            or self._thread != get_ident()
+        ):
             raise TransactionScopeError("Private conversation requires an unopened storage phase.")
         self._private_read = request
 
@@ -475,8 +514,12 @@ class DeferredStorageSession:
         callback checkpoints retain their ordinary transaction semantics.
         """
         if (
-            self._closed or self._entered or self._refresh_only
-            or self._source_only or self._resource_only or self._thread != get_ident()
+            self._closed
+            or self._entered
+            or self._refresh_only
+            or self._source_only
+            or self._resource_only
+            or self._thread != get_ident()
         ):
             raise TransactionScopeError("Storage writer owner is unavailable or active.")
         if _storage_admission_pin(self._session) != self._admission:
@@ -501,7 +544,9 @@ class DeferredStorageSession:
         no observed fact is retained between calls or claimed current at release.
         Observed history never replaces a pin; native guards and cleanup remain.
         """
-        with self._admitted_phase(writer=False, runtime_hint=runtime_hint, profile_hint=profile_hint) as (
+        with self._admitted_phase(
+            writer=False, runtime_hint=runtime_hint, profile_hint=profile_hint
+        ) as (
             session,
             _,
             history,
@@ -522,7 +567,11 @@ class DeferredStorageSession:
             return
         with self._admitted_phase(writer=False, runtime_cursor=cursor) as (session, _, history):
             phase = session.transactions._storage_phase
-            if type(phase) is not StorageObservationPhase or phase.session is not session or phase.scope is not None:
+            if (
+                type(phase) is not StorageObservationPhase
+                or phase.session is not session
+                or phase.scope is not None
+            ):
                 raise TransactionScopeError("Runtime cursor belongs to another read phase.")
             phase._runtime_cursor = (session.preparation_changes, phase.observation, cursor)
             yield session, history
@@ -547,15 +596,26 @@ class DeferredStorageSession:
         storage validation stays in that writer, without a second transport.
         The phase rejects unacknowledged writes, including callback savepoint DML.
         """
-        with self._admitted_phase(writer=True, defer_unstarted=defer_unstarted, runtime_hint=runtime_hint,
-                                  profile_hint=profile_hint) as result:
+        with self._admitted_phase(
+            writer=True,
+            defer_unstarted=defer_unstarted,
+            runtime_hint=runtime_hint,
+            profile_hint=profile_hint,
+        ) as result:
             yield result
 
     @contextmanager
-    def command_reservation(self, now, *, defer_unstarted=False, runtime_hint=None, profile_hint=None):
+    def command_reservation(
+        self, now, *, defer_unstarted=False, runtime_hint=None, profile_hint=None
+    ):
         """Read due receipt expiry in the reservation writer's ordinary entry statement."""
-        with self._admitted_phase(writer=True, defer_unstarted=defer_unstarted, runtime_hint=runtime_hint,
-                                  profile_hint=profile_hint, reservation_time=now) as result:
+        with self._admitted_phase(
+            writer=True,
+            defer_unstarted=defer_unstarted,
+            runtime_hint=runtime_hint,
+            profile_hint=profile_hint,
+            reservation_time=now,
+        ) as result:
             yield result
 
     def select_tool_readback(self, *, grants, catalog, invocation_id=None, approval_id=None):
@@ -564,27 +624,45 @@ class DeferredStorageSession:
             tool_readback_selectors,
         )
 
-        if (self._entered or self._closed or self._used or self._thread != get_ident()
-                or self._tool_readback_id is not None or self._resource_only
-                or self._source_only or self._refresh_only):
+        if (
+            self._entered
+            or self._closed
+            or self._used
+            or self._thread != get_ident()
+            or self._tool_readback_id is not None
+            or self._resource_only
+            or self._source_only
+            or self._refresh_only
+        ):
             raise TransactionScopeError("Tool receipt requires an unopened storage phase.")
-        self._tool_readback_id = tool_readback_selectors(invocation_id, grants, catalog, approval_id)
+        self._tool_readback_id = tool_readback_selectors(
+            invocation_id, grants, catalog, approval_id
+        )
 
     def supports_stable_reads(self, session, scope):
         """An admitted snapshot or excluded writer can reuse reads within its checked interval."""
         from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
 
-        if (self._closed or not self._entered or self._thread != get_ident()
-                or session is not self._session):
+        if (
+            self._closed
+            or not self._entered
+            or self._thread != get_ident()
+            or session is not self._session
+        ):
             return False
         phase = session.transactions._storage_phase
-        return (type(phase) is StorageObservationPhase and phase.session is session
-                and session.transactions._scope is scope and phase.scope is scope
-                and (scope is None or fixed_writer_reads_excluded(session)))
+        return (
+            type(phase) is StorageObservationPhase
+            and phase.session is session
+            and session.transactions._scope is scope
+            and phase.scope is scope
+            and (scope is None or fixed_writer_reads_excluded(session))
+        )
 
     @contextmanager
-    def admitted_readback_transaction(self, *, invocation_id=None, grants=(), catalog=None,
-                                      runtime_hint=None, profile_hint=None):
+    def admitted_readback_transaction(
+        self, *, invocation_id=None, grants=(), catalog=None, runtime_hint=None, profile_hint=None
+    ):
         """Keep writer exclusion while admitting no writes, including owned ones.
 
         Independent currentness readers may need the writer gate to remain held.
@@ -593,13 +671,19 @@ class DeferredStorageSession:
         """
         if invocation_id is not None:
             self.select_tool_readback(invocation_id=invocation_id, grants=grants, catalog=catalog)
-        transaction = (self.admitted_transaction(runtime_hint=runtime_hint, profile_hint=profile_hint)
-                       if runtime_hint is not None or profile_hint is not None else self.admitted_transaction())
+        transaction = (
+            self.admitted_transaction(runtime_hint=runtime_hint, profile_hint=profile_hint)
+            if runtime_hint is not None or profile_hint is not None
+            else self.admitted_transaction()
+        )
         try:
             with transaction as (session, scope, history):
                 phase = session.transactions._storage_phase
-                if (type(phase) is not StorageObservationPhase
-                        or phase.session is not session or phase.scope is not scope):
+                if (
+                    type(phase) is not StorageObservationPhase
+                    or phase.session is not session
+                    or phase.scope is not scope
+                ):
                     raise TransactionScopeError("Readback belongs to another storage phase.")
                 original = phase._initial
                 yield session, scope, history
@@ -608,17 +692,29 @@ class DeferredStorageSession:
             self._tool_readback_id = None
 
     @contextmanager
-    def _admitted_phase(self, *, writer, defer_unstarted=False, completion=None,
-                        runtime_cursor=None, runtime_hint=None, profile_hint=None, reservation_time=None):
+    def _admitted_phase(
+        self,
+        *,
+        writer,
+        defer_unstarted=False,
+        completion=None,
+        runtime_cursor=None,
+        runtime_hint=None,
+        profile_hint=None,
+        reservation_time=None,
+    ):
         from branespace.kernel.domain.extensions.preparation_changes import (
             ProfilePreparationChangeCursor,
         )
 
         if (
             type(defer_unstarted) is not bool
-            or reservation_time is not None and (not writer or type(reservation_time) is not str)
-            or runtime_hint is not None and type(runtime_hint) is not ProfilePreparationChangeCursor
-            or profile_hint is not None and type(profile_hint) is not ProfilePreparationChangeCursor
+            or reservation_time is not None
+            and (not writer or type(reservation_time) is not str)
+            or runtime_hint is not None
+            and type(runtime_hint) is not ProfilePreparationChangeCursor
+            or profile_hint is not None
+            and type(profile_hint) is not ProfilePreparationChangeCursor
             or self._closed
             or self._entered
             or self._refresh_only
@@ -626,7 +722,8 @@ class DeferredStorageSession:
             or self._resource_only
             or self._thread != get_ident()
             or not callable(self._acquire_current)
-            or completion is not None and not callable(self._confirmation_factory)
+            or completion is not None
+            and not callable(self._confirmation_factory)
         ):
             raise TransactionScopeError("Admitted storage phase is unavailable.")
         if completion is not None and self._current_confirmation is None:
@@ -640,8 +737,14 @@ class DeferredStorageSession:
                 raise
             self._current_confirmation = reader
 
-        current = _CurrentPhaseReads(self, writer, cursor=runtime_cursor, runtime_hint=runtime_hint,
-                                     profile_hint=profile_hint, reservation_time=reservation_time)
+        current = _CurrentPhaseReads(
+            self,
+            writer,
+            cursor=runtime_cursor,
+            runtime_hint=runtime_hint,
+            profile_hint=profile_hint,
+            reservation_time=reservation_time,
+        )
         with self.observation_phase(
             current,
             current.confirm if writer or completion is not None else None,
@@ -650,7 +753,9 @@ class DeferredStorageSession:
         ) as result:
             yield result
         if completion is not None:
-            completion._unchanged = current.acquired is not None and current.acquired == current.confirmed
+            completion._unchanged = (
+                current.acquired is not None and current.acquired == current.confirmed
+            )
 
     def restrict_to_oauth_refresh(self):
         """Irreversibly withhold the generic callback/session interface."""
@@ -682,8 +787,12 @@ class DeferredStorageSession:
     def restrict_to_oauth_resource(self):
         """Permit only the private typed resource command owner, never callbacks."""
         if (
-            self._closed or self._entered or self._used or self._refresh_only
-            or self._source_only or self._thread != get_ident()
+            self._closed
+            or self._entered
+            or self._used
+            or self._refresh_only
+            or self._source_only
+            or self._thread != get_ident()
         ):
             raise TransactionScopeError("An active or used storage owner cannot be restricted.")
         self._resource_only = True
@@ -738,8 +847,11 @@ class DeferredStorageSession:
             options = {"writer": writer}
             if defer_unstarted:
                 options["defer_unstarted"] = defer_unstarted
-            entry = (acquire.acquire if type(acquire) is _CurrentPhaseReads and acquire.owner is self
-                     else lambda scope: acquire(self._session, scope))
+            entry = (
+                acquire.acquire
+                if type(acquire) is _CurrentPhaseReads and acquire.owner is self
+                else lambda scope: acquire(self._session, scope)
+            )
             with self._session.observation_phase(entry, confirm, **options) as (scope, facts):
                 yield self._session, scope, facts
                 if self._closed:
@@ -747,7 +859,9 @@ class DeferredStorageSession:
                         "Storage observation owner closed during its phase."
                     )
                 if _storage_admission_pin(self._session) != self._admission:
-                    raise CoreStorageUnavailable("Storage observation changed its captured admission.")
+                    raise CoreStorageUnavailable(
+                        "Storage observation changed its captured admission."
+                    )
         finally:
             self._entered = False
 
@@ -799,7 +913,10 @@ class StorageObservationPhase:
     def __init__(self, *, session, scope, observation, observe, active, _acquired_witness=None):
         self.session, self.scope, self.observation = session, scope, observation
         self._admission = _storage_admission_pin(session)
-        if type(observation) is CurrentStorageObservation and observation.schema_revision is not None:
+        if (
+            type(observation) is CurrentStorageObservation
+            and observation.schema_revision is not None
+        ):
             require_structure = getattr(session.transactions, "_require_structure_revision", None)
             if require_structure is not None:
                 require_structure(observation.schema_revision)
@@ -810,11 +927,18 @@ class StorageObservationPhase:
             previous._require_lifetime(previous.scope)
             self._graph_participants = dict(previous._graph_participants)
         else:
-            self._graph_participants = {name: getattr(session, name, None) for name in (
-                "catalog_operations", "remote_client_selections", "remote_sources",
-            )}
-        if any(getattr(session, name, None) is not original
-               for name, original in self._graph_participants.items()):
+            self._graph_participants = {
+                name: getattr(session, name, None)
+                for name in (
+                    "catalog_operations",
+                    "remote_client_selections",
+                    "remote_sources",
+                )
+            }
+        if any(
+            getattr(session, name, None) is not original
+            for name, original in self._graph_participants.items()
+        ):
             raise TransactionScopeError("Nested graph readers changed a registered participant.")
         self._observe, self._active = observe, active
         self._thread = get_ident()
@@ -835,6 +959,7 @@ class StorageObservationPhase:
             self._accepted = self, _acquired_witness
         self._initial = self._accepted
         from .event_commands import begin_stored_event_decoding
+
         self._event_decoding = begin_stored_event_decoding(session)
 
     def _require_lifetime(self, scope):
@@ -990,7 +1115,8 @@ def native_observation_phase(
         or transactions._storage_phase is not None
         or type(writer) is not bool
         or not callable(acquire)
-        or (writer or confirm is not None) and not callable(confirm)
+        or (writer or confirm is not None)
+        and not callable(confirm)
         or not callable(write_active)
     ):
         raise TransactionScopeError("Storage observation requires a fresh owned admission.")
@@ -1045,12 +1171,16 @@ def native_observation_phase(
             with _read_acquisition_scope(
                 session, scope=scope, witness=witness, initial=initial, active=active
             ):
-                closed_acquisition = (fixed_boundary and require_observation is _VALIDATE_OBSERVATION
-                                      and fixed_current_read(session, acquire, writer=writer))
+                closed_acquisition = (
+                    fixed_boundary
+                    and require_observation is _VALIDATE_OBSERVATION
+                    and fixed_current_read(session, acquire, writer=writer)
+                )
                 observation, facts = acquire(scope)
                 require_observation(observation, **expected)
-                if not (closed_acquisition and fixed_current_read(session, acquire, writer=writer)) and (
-                        witness() != initial):
+                if not (
+                    closed_acquisition and fixed_current_read(session, acquire, writer=writer)
+                ) and (witness() != initial):
                     raise TransactionScopeError("Storage acquisition changed its own observation.")
 
             phase = StorageObservationPhase(
@@ -1071,8 +1201,12 @@ def native_observation_phase(
             try:
                 yield scope, facts
                 session._require_read_participants()
-                private_confirm = (writer and fixed_boundary and require_observation is _VALIDATE_OBSERVATION
-                                   and fixed_current_read(session, confirm, writer=True, confirmation=True))
+                private_confirm = (
+                    writer
+                    and fixed_boundary
+                    and require_observation is _VALIDATE_OBSERVATION
+                    and fixed_current_read(session, confirm, writer=True, confirmation=True)
+                )
                 if not private_confirm:
                     phase.finish()
                 if fixed_boundary and not writer:

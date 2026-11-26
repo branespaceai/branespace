@@ -115,8 +115,10 @@ class SequentialModelStorageTests(unittest.TestCase):
             reads.append(operation)
             return read(owner, operation)
 
-        with (patch.object(SQLiteEventStore, "append", observed_append),
-              patch.object(RunStorage, "read", observed_read)):
+        with (
+            patch.object(SQLiteEventStore, "append", observed_append),
+            patch.object(RunStorage, "read", observed_read),
+        ):
             self.callback.invoke(layout=_layout(), generation={})
         self.assertEqual(starts, ["move.intent"])
         self.assertNotIn("sequential_model_delegation", reads)
@@ -161,20 +163,25 @@ class SequentialModelStorageTests(unittest.TestCase):
                 acknowledgements.append(operation)
                 raise TransactionCommitOutcomeUnknownError("lost claim acknowledgement")
 
-        with (patch.object(RunStorage, "write", lost_ack),
-              self.assertRaises(SequentialMoveOutcomeUnknown)):
+        with (
+            patch.object(RunStorage, "write", lost_ack),
+            self.assertRaises(SequentialMoveOutcomeUnknown),
+        ):
             self.callback.invoke(layout=_layout(), generation={})
         self.assertEqual(acknowledgements, ["move.intent"])
         self.assertEqual(self.h.provider_call_count, 0)
         (move,) = self.h.runtime_store.list_moves_for_run(self.h.run_id)
         self.assertIs(move.state, MoveState.RUNNING)
-        starts = self.h.events.list_events_by_type(event_types=(MODEL_INVOCATION_STARTED_EVENT_TYPE,))
+        starts = self.h.events.list_events_by_type(
+            event_types=(MODEL_INVOCATION_STARTED_EVENT_TYPE,)
+        )
         self.assertEqual(len(starts), 1)
         with self.assertRaises(SequentialAgentModelCallbackUnavailable):
             self.callback.invoke(layout=_layout(), generation={})
         self.assertEqual(self.h.provider_call_count, 0)
         self.assertEqual(
-            self.h.events.list_events_by_type(event_types=(MODEL_INVOCATION_STARTED_EVENT_TYPE,)), starts,
+            self.h.events.list_events_by_type(event_types=(MODEL_INVOCATION_STARTED_EVENT_TYPE,)),
+            starts,
         )
         self.assert_released()
 
@@ -193,8 +200,10 @@ class SequentialModelStorageTests(unittest.TestCase):
             retired_writer = phase.session.brane_commands
         with self.storage.read("second.ledger") as phase:
             ledger = self.ledger(phase)
-            with (patch.object(ledger, "_relation_writer", retired_writer),
-                  self.assertRaisesRegex(ValueError, "participants differ")):
+            with (
+                patch.object(ledger, "_relation_writer", retired_writer),
+                self.assertRaisesRegex(ValueError, "participants differ"),
+            ):
                 ledger.get_event("foreign-participant")
         self.assert_released()
 
@@ -216,8 +225,12 @@ class SequentialModelStorageTests(unittest.TestCase):
             injected.append(True)
             raise RuntimeError("terminal validation unavailable")
 
-        with (patch.object(facts.SequentialModelMoveFacts, "require_model_inference_terminal_readback", fail),
-              self.assertRaises(SequentialMoveOutcomeUnknown)):
+        with (
+            patch.object(
+                facts.SequentialModelMoveFacts, "require_model_inference_terminal_readback", fail
+            ),
+            self.assertRaises(SequentialMoveOutcomeUnknown),
+        ):
             self.callback.invoke(layout=_layout(), generation={})
         self.assertEqual(injected, [True])
         self.assertEqual(self.h.provider_call_count, 1)

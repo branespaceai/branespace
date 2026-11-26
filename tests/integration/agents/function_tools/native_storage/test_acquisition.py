@@ -111,7 +111,8 @@ def handle(request, context):
                 "_install",
                 with_context_install(
                     test_preparation.options_fixture._install,
-                    expand_tool_result=False, context_limit=32768,
+                    expand_tool_result=False,
+                    context_limit=32768,
                 ),
             ),
             patch.object(

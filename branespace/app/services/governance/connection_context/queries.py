@@ -79,7 +79,8 @@ def _register_connection_callback(scope, callback, validator, *, unavailable_mes
         if type(validator).__call__ is not _CONNECTION_VALIDATION_CALL:
             raise RuntimeConnectionResolutionError(unavailable_message)
         return scope.register_with_authority_owner(
-            callback, authority_guard=validator.authority_guard,
+            callback,
+            authority_guard=validator.authority_guard,
             unavailable_message=unavailable_message,
         )
     return scope.register(callback, unavailable_message=unavailable_message)
@@ -143,12 +144,15 @@ class _OperationScope:
 
         if type(custody) is not NativeModelRequestCustody:
             raise RuntimeConnectionResolutionError("prepared model request unavailable") from None
+
         def release(args):
             if len(args) == 2:
                 payload, revision = args
                 return custody.consume(payload, model_revision=revision)
             payload, revision, alternative, tokens = args
-            return custody.consume_image_fallback(payload, alternative, tokens, model_revision=revision)
+            return custody.consume_image_fallback(
+                payload, alternative, tokens, model_revision=revision
+            )
 
         return self._register(release, unavailable_message="prepared model request unavailable")
 
@@ -172,7 +176,9 @@ class _OperationScope:
                 raise RuntimeConnectionResolutionError(unavailable_message) from None
             callback, authority_owner = registered
             authority_guard = self._authority_guard
-            if authority_owner is not None and _same_authority_guard(authority_owner, authority_guard):
+            if authority_owner is not None and _same_authority_guard(
+                authority_owner, authority_guard
+            ):
                 authority_guard = None
             self._in_flight += 1
 
@@ -343,7 +349,9 @@ class ProviderInvocationContext:
             operation_binding_context
         )
         self._require_default_connection_by_type = _register_connection_callback(
-            operation_scope, require_default_connection_by_type, connection_record_validator,
+            operation_scope,
+            require_default_connection_by_type,
+            connection_record_validator,
             unavailable_message="connection unavailable",
         )
         self._bound_model_inference_invoker = (
@@ -395,7 +403,9 @@ class ProviderInvocationContext:
             raise RuntimeConnectionResolutionError("prepared model request unavailable")
         return self._prepared_model_request((payload, model_revision))
 
-    def consume_prepared_image_fallback(self, payload, native, input_tokens, *, model_revision=None):
+    def consume_prepared_image_fallback(
+        self, payload, native, input_tokens, *, model_revision=None
+    ):
         if self._prepared_model_request is None:
             raise RuntimeConnectionResolutionError("prepared model request unavailable")
         return self._prepared_model_request((payload, model_revision, native, input_tokens))
@@ -691,8 +701,10 @@ def _resolve_default_connection(
         provider = connection_storage(storage_provider)
         with provider.session(readonly=True) as session, session.read_snapshot():
             resolved_type = resolve_activated_connection_type_in_session(
-                _source_discovery=source_discovery, app_home=app_home,
-                storage_session=session, plugin_source_roots=plugin_source_roots,
+                _source_discovery=source_discovery,
+                app_home=app_home,
+                storage_session=session,
+                plugin_source_roots=plugin_source_roots,
                 connection_type_id=connection_type_id,
             )
             if resolved_type.plugin_id != selected_provider_plugin_id:
@@ -700,13 +712,18 @@ def _resolve_default_connection(
                     "connection type not owned by selected provider plugin"
                 )
             default = resolve_global_default_connection_in_session(
-                _source_discovery=source_discovery, home=app_home,
-                storage_session=session, plugin_source_roots=plugin_source_roots,
+                _source_discovery=source_discovery,
+                home=app_home,
+                storage_session=session,
+                plugin_source_roots=plugin_source_roots,
                 connection_type_id=connection_type_id,
                 _resolved_connection_type=resolved_type,
             )
-    except (ConnectionQueryError, ConnectionContractResolutionError,
-            *CONNECTION_QUERY_OPERATION_ERRORS):
+    except (
+        ConnectionQueryError,
+        ConnectionContractResolutionError,
+        *CONNECTION_QUERY_OPERATION_ERRORS,
+    ):
         raise RuntimeConnectionResolutionError("connection unavailable") from None
     if not default.available or default.connection is None:
         if default.default_connection_id is None:
@@ -735,7 +752,9 @@ def _resolve_default_connection(
         declaring_plugin_id=connection.declaring_plugin_id,
         settings=connection.settings,
         _require_secret_by_name=_register_connection_callback(
-            operation_scope, require_secret_by_name, connection_record_validator,
+            operation_scope,
+            require_secret_by_name,
+            connection_record_validator,
             unavailable_message="secret unavailable",
         ),
     )
@@ -745,8 +764,10 @@ def _validate_connection_record(connection, validator):
     if validator is None:
         return connection
     try:
-        if (type(validator) is _ConnectionValidationAuthority
-                and type(validator).__call__ is not _CONNECTION_VALIDATION_CALL):
+        if (
+            type(validator) is _ConnectionValidationAuthority
+            and type(validator).__call__ is not _CONNECTION_VALIDATION_CALL
+        ):
             raise RuntimeConnectionResolutionError("connection unavailable")
         if type(connection) is ConnectionRecordResult:
             # The application query returns a detached DTO. Normalize that exact

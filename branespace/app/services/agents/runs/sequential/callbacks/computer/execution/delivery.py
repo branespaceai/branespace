@@ -1,4 +1,5 @@
 """One-use computer response custody after durable T2 settlement."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -137,4 +138,3 @@ class SequentialComputerDeferredResult:
     def __reduce_ex__(self, protocol: int) -> NoReturn:
         del protocol
         raise TypeError("sequential computer delivery custody is nonserializable.")
-

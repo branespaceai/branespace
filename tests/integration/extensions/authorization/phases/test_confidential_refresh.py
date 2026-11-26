@@ -64,7 +64,9 @@ class OAuthConfidentialRefreshTests(scenario.OAuthDiscoveryScenario, unittest.Te
         with patch.object(
             test_source_setup,
             "conformance_plugin_directory",
-            side_effect=lambda name: source if name == "integration.mcp" else conformance_plugin_directory(name),
+            side_effect=lambda name: (
+                source if name == "integration.mcp" else conformance_plugin_directory(name)
+            ),
         ):
             super().setUpClass()
 
@@ -122,14 +124,25 @@ class OAuthConfidentialRefreshTests(scenario.OAuthDiscoveryScenario, unittest.Te
             previous, credentials = self.initial()
             for cycle in range(count):
                 vault.read_secret.reset_mock()
-                with self.subTest(cycle=cycle + 1), self.measured() as (counts, _), self.network(({
-                    "access_token": "disposable.confidential.refresh",
-                    "token_type": "Bearer", "expires_in": 110,
-                },)):
+                with (
+                    self.subTest(cycle=cycle + 1),
+                    self.measured() as (counts, _),
+                    self.network(
+                        (
+                            {
+                                "access_token": "disposable.confidential.refresh",
+                                "token_type": "Bearer",
+                                "expires_in": 110,
+                            },
+                        )
+                    ),
+                ):
                     current = self.refresh(previous, credentials)
                 self.assertEqual(current.lifecycle.state, "ready")
                 self.assertEqual(current.binding, previous.binding)
-                self.assertEqual(current.pointer["bundle_revision"], previous.pointer["bundle_revision"] + 1)
+                self.assertEqual(
+                    current.pointer["bundle_revision"], previous.pointer["bundle_revision"] + 1
+                )
                 self.assert_durable_current(current)
                 vault.read_secret.assert_called_once_with(self.client_ref)
                 self.assert_client_authentication()
@@ -137,7 +150,9 @@ class OAuthConfidentialRefreshTests(scenario.OAuthDiscoveryScenario, unittest.Te
                 self.assertEqual(counts["COMMIT"], 5, dict(counts))
                 previous = current
         with self._refresh_provider.session(readonly=True) as session, session.read_snapshot():
-            durable = json.dumps([to_json_compatible(e.payload) for e in session.events.list_events()])
+            durable = json.dumps(
+                [to_json_compatible(e.payload) for e in session.events.list_events()]
+            )
         self.assertNotIn(self.client_value, durable)
         self.assertNotIn("disposable.confidential.refresh", durable)
 
@@ -151,7 +166,8 @@ class OAuthConfidentialRefreshTests(scenario.OAuthDiscoveryScenario, unittest.Te
     def replace_reference(self):
         return update_connection(
             storage_provider=self._refresh_provider,
-            home=self.home, plugin_source_roots=self.roots,
+            home=self.home,
+            plugin_source_roots=self.roots,
             connection_id=self.connection.connection_id,
             display_name=self.connection.display_name,
             settings=dict(self.connection.settings),
@@ -208,7 +224,9 @@ class OAuthConfidentialRefreshTests(scenario.OAuthDiscoveryScenario, unittest.Te
                 self.assertEqual(ref, self.client_ref)
                 with self._refresh_provider.session() as session:
                     ScopedPermissionGrantService(
-                        grants=session.scoped_permissions, events=session.events, transactions=session,
+                        grants=session.scoped_permissions,
+                        events=session.events,
+                        transactions=session,
                     ).revoke(**refresh_grant_key(authority), actor_id="local.node.operator")
                 return SecretValue(self.client_value)
 

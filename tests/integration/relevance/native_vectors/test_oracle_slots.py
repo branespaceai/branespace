@@ -121,7 +121,9 @@ class OracleNativeSlotTests(
                 promoted, third = worker.submit(promote_and_reserve).result(timeout=10)
                 attempted = worker.submit(self.provisioner.prepare_message_layout, third)
                 attempted.result(timeout=10)
-            self.assertEqual({v.message_id for v in held.search_native(query)}, {v.message_id for v in vectors})
+            self.assertEqual(
+                {v.message_id for v in held.search_native(query)}, {v.message_id for v in vectors}
+            )
             self.assertEqual(self.inventory(first)[1], original_rows)
         with self.assertRaises(TransactionScopeError):
             held.count(job_id=first.job_id)

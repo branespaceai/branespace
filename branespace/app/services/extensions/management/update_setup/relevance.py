@@ -7,7 +7,9 @@ from .contracts import item
 from .inventory import expand_dependencies
 
 
-def inspect_relevance_setup(service, updated, edges, plugins, session_id, turn_id, *, settings_items):
+def inspect_relevance_setup(
+    service, updated, edges, plugins, session_id, turn_id, *, settings_items
+):
     if service.maintenance is None and (service.relevance is None or session_id is None):
         return ()
     dependencies, retained = {}, set()
@@ -39,14 +41,22 @@ def inspect_relevance_setup(service, updated, edges, plugins, session_id, turn_i
     # Record authority itself cannot be selected until its saved settings match
     # the active release. Other sources still get their own live inspection.
     waiting = {
-        source.source_plugin_id for source in sources
+        source.source_plugin_id
+        for source in sources
         if (settings := settings_items.get(source.source_plugin_id)) is not None
         and "settings_release_changed" in settings.reason_codes
         and source.authority is not None
     }
     rows = [
-        item("semantic_indexing", source_id, plugins[source_id].name, "unavailable",
-             dependencies[source_id], reason="settings_review_required", source_plugin_id=source_id)
+        item(
+            "semantic_indexing",
+            source_id,
+            plugins[source_id].name,
+            "unavailable",
+            dependencies[source_id],
+            reason="settings_review_required",
+            source_plugin_id=source_id,
+        )
         for source_id in sorted(waiting & selected)
         if service.maintenance is not None
     ]
@@ -97,9 +107,15 @@ def inspect_relevance_setup(service, updated, edges, plugins, session_id, turn_i
                     )
                     # Inspect the dependent source after its settings owner is saved.
                     rows.append(
-                        item("semantic_indexing", source_id, label, "unavailable",
-                             dependencies[source_id], reason="settings_review_required",
-                             source_plugin_id=source_id)
+                        item(
+                            "semantic_indexing",
+                            source_id,
+                            label,
+                            "unavailable",
+                            dependencies[source_id],
+                            reason="settings_review_required",
+                            source_plugin_id=source_id,
+                        )
                     )
                     continue
                 elif route.embedding_permission is not None:

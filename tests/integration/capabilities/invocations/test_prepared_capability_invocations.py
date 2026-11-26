@@ -96,10 +96,12 @@ class PreparedCapabilityInvocationTests(unittest.TestCase):
                 CAPTURING_CALLER_PLUGIN_ID,
                 plugin_source_root,
             )
-            runtime_generation = resources.enter_context(load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(plugin_source_root,),
-            ))
+            runtime_generation = resources.enter_context(
+                load_plugin_runtime_providers(
+                    home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                )
+            )
             call_log_path = root / "provider-calls.log"
             prepared = prepare_capability_provider_invocation(
                 storage_provider=sqlite_storage_provider(app_home),
@@ -160,9 +162,12 @@ class PreparedCapabilityInvocationTests(unittest.TestCase):
             selected = sqlite_storage_provider(app_home)
             runtime_generation = None
             if supplied_runtime:
-                runtime_generation = resources.enter_context(load_plugin_runtime_providers(
-                    home=app_home, plugin_source_roots=(plugin_source_root,),
-                ))
+                runtime_generation = resources.enter_context(
+                    load_plugin_runtime_providers(
+                        home=app_home,
+                        plugin_source_roots=(plugin_source_root,),
+                    )
+                )
                 publication = runtime_generation._publication_metadata
                 self.assertIsNot(selected, publication.storage_provider)
                 with selected.session(readonly=True) as session, session.read_snapshot():

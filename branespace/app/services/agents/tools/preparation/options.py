@@ -176,7 +176,9 @@ class FunctionToolOptionsCatalog:
                 preset_revision,
                 (),
             )
-            generation, bindings, digest, origins, oauth, model_scope = self._capture(query, selected_catalogs)
+            generation, bindings, digest, origins, oauth, model_scope = self._capture(
+                query, selected_catalogs
+            )
             origins_by_id = {item.binding_id: item for item in origins}
             oauth_by_digest = {
                 item.commitments["authorization_binding_digest"]: item for item in oauth
@@ -377,7 +379,9 @@ class FunctionToolOptionsCatalog:
         )
         if option.provider_plugin_id != owner.plugin_id or option.capability_name != "model.infer":
             raise ValueError
-        model_digest = tool_value_digest("model.provider_options.observation.v1", option.binding_observation())
+        model_digest = tool_value_digest(
+            "model.provider_options.observation.v1", option.binding_observation()
+        )
         discovery = (
             discover_source_plugins(self._roots) if source_inputs is None else source_inputs[0]
         )
@@ -461,10 +465,15 @@ class FunctionToolOptionsCatalog:
             tool_value_digest(SNAPSHOT_SCHEMA_ID, observation),
             origins,
             oauth,
-            tool_value_digest("agent.tool.editor_model_scope.v1", {
-                "provider_options": model_digest, "compatibility": compatibility.digest,
-                "manifest": owner.activated_manifest_digest, "runtime": owner.runtime_artifact_revision,
-            }),
+            tool_value_digest(
+                "agent.tool.editor_model_scope.v1",
+                {
+                    "provider_options": model_digest,
+                    "compatibility": compatibility.digest,
+                    "manifest": owner.activated_manifest_digest,
+                    "runtime": owner.runtime_artifact_revision,
+                },
+            ),
         )
 
     def _expire(self) -> None:

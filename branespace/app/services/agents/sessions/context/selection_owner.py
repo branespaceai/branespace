@@ -48,9 +48,13 @@ class _ContextSelectionOwner:
         self._thread, self._entered = get_ident(), False
         self._readiness = []
         self._require_metadata()
-        self.binding = SequentialAgentRunBinding(function_tool_profile_binding_payload(
-            profile, computer, profile._binding_fields(computer, None),
-        ))
+        self.binding = SequentialAgentRunBinding(
+            function_tool_profile_binding_payload(
+                profile,
+                computer,
+                profile._binding_fields(computer, None),
+            )
+        )
         # Both one-use observations retain the pre-acquisition dependency
         # interval. The second must not rebase to this writer's own event.
         self._observations = (
@@ -86,12 +90,17 @@ class _ContextSelectionOwner:
             observations = {}
             for tool in profile.remote_tools:
                 tool._require_current_with_observations(
-                    observations, _storage_session=session, _transaction_scope=scope,
+                    observations,
+                    _storage_session=session,
+                    _transaction_scope=scope,
                 )
             self._readiness.extend(observations.values())
             profile._require_captured_binding(self.binding, computer=self._computer)
             _require_computer_source(
-                profile, self._computer, storage_session=session, transaction_scope=scope,
+                profile,
+                self._computer,
+                storage_session=session,
+                transaction_scope=scope,
             )
             configuration.lease.require_local_configuration(configuration)
             configuration._require_profile_matches(profile)
@@ -130,8 +139,12 @@ class _ContextSelectionOwner:
         except TransactionOutcomeUnknownError:
             raise
         except TransactionCommittedCleanupError as error:
-            raise TransactionOutcomeUnknownError("Context selection cleanup is unconfirmed.") from error
+            raise TransactionOutcomeUnknownError(
+                "Context selection cleanup is unconfirmed."
+            ) from error
         except BaseException as error:
             if committed:
-                raise TransactionOutcomeUnknownError("Context selection acknowledgement is unavailable.") from error
+                raise TransactionOutcomeUnknownError(
+                    "Context selection acknowledgement is unavailable."
+                ) from error
             raise

@@ -234,7 +234,9 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
     def admitted_history(self):
         return self._expected_history
 
-    def require_observed_history(self, expected: CoreHistoryAdmission | None) -> CoreHistoryAdmission:
+    def require_observed_history(
+        self, expected: CoreHistoryAdmission | None
+    ) -> CoreHistoryAdmission:
         """Check an exact phase observation, or inspect history outside an owned phase."""
         phase = self.transactions._storage_phase
         if phase is None:
@@ -261,7 +263,8 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
         transactions=None,
     ) -> None:
         if transactions is not None and (
-            type(transactions) is not SQLServerUnitOfWork or transactions._connection is not connection
+            type(transactions) is not SQLServerUnitOfWork
+            or transactions._connection is not connection
         ):
             raise TransactionScopeError("Conversation transaction belongs to another connection.")
         self._connection = connection
@@ -274,7 +277,9 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
         )
         self.transactions._prompt_session = self
         self.transactions._prompt_dialect = "sqlserver"
-        self.agent_run_policy = SQLServerAgentRunPolicyStore(connection, transactions=self.transactions)
+        self.agent_run_policy = SQLServerAgentRunPolicyStore(
+            connection, transactions=self.transactions
+        )
         self.computer_delegation_policy = SQLServerComputerDelegationPolicyStore(
             connection, transactions=self.transactions
         )
@@ -285,7 +290,9 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
         self._expected_history = expected_history
         self._expected_revision = expected_revision
         self._checked_admission = None
-        self.history = SQLServerHistoryReader(connection, self.transactions, expected_store_id=expected_store_id)
+        self.history = SQLServerHistoryReader(
+            connection, self.transactions, expected_store_id=expected_store_id
+        )
         self.deletions = SQLServerAgentSessionDeletionStore(connection, self.transactions)
         self.events = SQLServerEventStore(connection, self.transactions)
         self.preparation_changes = SQLServerProfilePreparationSessionReader(
@@ -303,7 +310,9 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
         self.relations = SQLServerRelationStore(connection, self.transactions)
         self.notifications = SQLServerNotificationRepository(connection, self.transactions)
         self.idempotency = SQLServerCommandIdempotencyRegistry(connection, self.transactions)
-        self.local_identity = SQLServerLocalIdentityStore(connection, transactions=self.transactions)
+        self.local_identity = SQLServerLocalIdentityStore(
+            connection, transactions=self.transactions
+        )
         self.ownership = SQLServerResourceOwnershipStore(
             connection, self.transactions, local_identity=self.local_identity
         )
@@ -313,13 +322,27 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
         self.record_fields = SQLServerDomainRecordFieldStore(
             connection, transactions=self.transactions, ownership=self.ownership
         )
-        self.origin_attempts = SQLServerOriginAttemptStore(connection, transactions=self.transactions)
-        self.managed_contexts = SQLServerManagedContextStore(connection, transactions=self.transactions)
-        self.local_node_bindings = SQLServerLocalNodeBindingStore(connection, transactions=self.transactions)
-        self.managed_identities = SQLServerManagedIdentityStore(connection, transactions=self.transactions)
-        self.conversations = SQLServerConversationMetadataStore(connection, self.transactions, self.ownership)
+        self.origin_attempts = SQLServerOriginAttemptStore(
+            connection, transactions=self.transactions
+        )
+        self.managed_contexts = SQLServerManagedContextStore(
+            connection, transactions=self.transactions
+        )
+        self.local_node_bindings = SQLServerLocalNodeBindingStore(
+            connection, transactions=self.transactions
+        )
+        self.managed_identities = SQLServerManagedIdentityStore(
+            connection, transactions=self.transactions
+        )
+        self.conversations = SQLServerConversationMetadataStore(
+            connection, self.transactions, self.ownership
+        )
         self.turns = SQLServerAgentSessionTurnStore(
-            connection, self.transactions, self.conversations, history=self.history, expected_history=expected_history
+            connection,
+            self.transactions,
+            self.conversations,
+            history=self.history,
+            expected_history=expected_history,
         )
         self.personal_turns = SQLServerPersonalTurnStore(
             connection,
@@ -341,17 +364,29 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
             presets=self.presets,
             require_readable=self.require_coherent_read,
         )
-        self.embedding_presets = SQLServerModelEmbeddingTargetPresetStore(connection, self.transactions)
+        self.embedding_presets = SQLServerModelEmbeddingTargetPresetStore(
+            connection, self.transactions
+        )
         self.sequential_presets = SQLServerSequentialAgentRunCompositionPresetStore(
             connection, self.transactions, legacy_only=True
         )
-        self.agent_profile_presets = SQLServerSequentialAgentRunCompositionPresetStore(connection, self.transactions)
+        self.agent_profile_presets = SQLServerSequentialAgentRunCompositionPresetStore(
+            connection, self.transactions
+        )
         self.sequential_revision_use = SQLServerSequentialPresetRevisionUse(
-            connection, self.transactions, turns=self.turns, history=self.history, expected_history=expected_history
+            connection,
+            self.transactions,
+            turns=self.turns,
+            history=self.history,
+            expected_history=expected_history,
         )
         self.computer_quarantine = SQLServerComputerQuarantineReader(connection, self.transactions)
-        self.computer_executions = SQLServerComputerExecutionStore(connection, transactions=self.transactions)
-        self.sequential_challenges = SQLServerSequentialRunChallengeStore(connection, transactions=self.transactions)
+        self.computer_executions = SQLServerComputerExecutionStore(
+            connection, transactions=self.transactions
+        )
+        self.sequential_challenges = SQLServerSequentialRunChallengeStore(
+            connection, transactions=self.transactions
+        )
         self.function_tool_turns = SQLServerFunctionToolTurnStore(
             connection,
             self.transactions,
@@ -364,7 +399,10 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
         )
         self.runtime = SQLServerRuntimeStore(connection, self.transactions)
         self.runtime_commands = ObservedRuntimeCommands(
-            runtime=self.runtime, events=self.events, transactions=self.transactions, dialect="sqlserver"
+            runtime=self.runtime,
+            events=self.events,
+            transactions=self.transactions,
+            dialect="sqlserver",
         )
         self.brane_commands = ObservedBraneCommands(
             branes=self.branes,
@@ -374,7 +412,9 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
             dialect="sqlserver",
             write_program=_MODEL_SETTLEMENT,
         )
-        self.memory_authorizations = SQLServerMemoryRevectorizeJobAuthorizationStore(connection, self.transactions)
+        self.memory_authorizations = SQLServerMemoryRevectorizeJobAuthorizationStore(
+            connection, self.transactions
+        )
         self.artifact_approvals = SQLServerComputerArtifactApprovalStore(
             connection,
             self.transactions,
@@ -383,11 +423,19 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
             history=self.history,
             expected_history=expected_history,
         )
-        self.sequential_diagnostics = SQLServerSequentialDiagnosticReader(self._connection, self.transactions)
+        self.sequential_diagnostics = SQLServerSequentialDiagnosticReader(
+            self._connection, self.transactions
+        )
         self.client_setups = SQLServerOAuthClientSetupStore(self._connection, self.transactions)
-        self.native_tool_checks = SQLServerNativeToolCheckStore(self._connection, transactions=self.transactions)
-        self.tool_approvals = SQLServerToolOperationApprovalStore(connection, transactions=self.transactions)
-        self.tool_invocations = SQLServerToolInvocationStore(connection, transactions=self.transactions)
+        self.native_tool_checks = SQLServerNativeToolCheckStore(
+            self._connection, transactions=self.transactions
+        )
+        self.tool_approvals = SQLServerToolOperationApprovalStore(
+            connection, transactions=self.transactions
+        )
+        self.tool_invocations = SQLServerToolInvocationStore(
+            connection, transactions=self.transactions
+        )
         self.plugin_view_results = SQLServerPluginViewResultStore(
             connection,
             self.transactions,
@@ -401,12 +449,22 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
         self.direct_resource_invocations = SQLServerDirectResourceInvocationStore(
             self._connection, transactions=self.transactions
         )
-        self.catalog_operations = SQLServerCatalogOperationStore(connection, transactions=self.transactions)
-        self.recipient_acceptance = SQLServerRecipientAcceptanceStore(connection, transactions=self.transactions)
-        self.remote_client_selections = SQLServerRemoteClientSelectionStore(connection, transactions=self.transactions)
+        self.catalog_operations = SQLServerCatalogOperationStore(
+            connection, transactions=self.transactions
+        )
+        self.recipient_acceptance = SQLServerRecipientAcceptanceStore(
+            connection, transactions=self.transactions
+        )
+        self.remote_client_selections = SQLServerRemoteClientSelectionStore(
+            connection, transactions=self.transactions
+        )
         self.remote_sources = SQLServerRemoteSourceStore(connection, transactions=self.transactions)
-        self.tool_rejections = SQLServerToolProposalRejectionStore(connection, transactions=self.transactions)
-        self.sequential_delegations = SQLServerSequentialRunDelegationStore(connection, transactions=self.transactions)
+        self.tool_rejections = SQLServerToolProposalRejectionStore(
+            connection, transactions=self.transactions
+        )
+        self.sequential_delegations = SQLServerSequentialRunDelegationStore(
+            connection, transactions=self.transactions
+        )
         self.sequential_computer_operations = SQLServerSequentialComputerOperationStore(
             connection,
             self.transactions,
@@ -425,7 +483,11 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
             expected_history=expected_history,
         )
         self.plugin_activity = SQLServerPluginLifecycleActivityReader(
-            connection, self.transactions, turns=self.turns, history=self.history, expected_history=expected_history
+            connection,
+            self.transactions,
+            turns=self.turns,
+            history=self.history,
+            expected_history=expected_history,
         )
         self.routing_profiles = SQLServerRoutingProfileStore(connection, self.transactions)
         self.routing_attempts = SQLServerRoutingAttemptStore(connection, self.transactions)
@@ -457,8 +519,12 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
             idempotency=self.idempotency,
             delegations=self.sequential_delegations,
         )
-        self.relevance_queries = SQLServerRelevanceQueryOperationStore(connection, self.transactions)
-        self.relevance_messages = SQLServerMessageRelevanceSource(connection, transactions=self.transactions)
+        self.relevance_queries = SQLServerRelevanceQueryOperationStore(
+            connection, self.transactions
+        )
+        self.relevance_messages = SQLServerMessageRelevanceSource(
+            connection, transactions=self.transactions
+        )
         self.relevance_journal = SQLServerRelevanceProjectionJournalStore(
             connection,
             self.transactions,
@@ -483,7 +549,9 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
         self.memory_corpus = SQLServerMemoryCorpusStore(
             connection, self.transactions, require_readable=self.require_coherent_read
         )
-        self.spatial_candidates = SQLServerSpatialCandidateReader(connection, ownership=self.ownership)
+        self.spatial_candidates = SQLServerSpatialCandidateReader(
+            connection, ownership=self.ownership
+        )
         self.domain_record_changes = SQLServerDomainRecordRelevanceChangeStore(connection)
         self.feedback = SQLServerFeedbackStore(connection, self.transactions)
         self.pending_inputs = SQLServerPendingInputStore(
@@ -541,15 +609,22 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
 
     def transaction_utc_timestamp(self, scope):
         self.require_active(scope)
-        return native_row(self._connection, "SELECT CONVERT(nvarchar(19),SYSUTCDATETIME(),126)+N'Z' AS value ")["value"]
+        return native_row(
+            self._connection, "SELECT CONVERT(nvarchar(19),SYSUTCDATETIME(),126)+N'Z' AS value "
+        )["value"]
 
     def sequential_initialization_commands(self, *, scope, job_id, run_id):
         self.require_active(scope)
         runtime = SQLServerSequentialInitializationRuntimeStore(
-            self._connection, transactions=self.transactions, scope=scope, job_id=job_id, run_id=run_id
+            self._connection,
+            transactions=self.transactions,
+            scope=scope,
+            job_id=job_id,
+            run_id=run_id,
         )
-        return ObservedRuntimeCommands(runtime=runtime, events=self.events, transactions=self.transactions,
-                                       dialect="sqlserver")
+        return ObservedRuntimeCommands(
+            runtime=runtime, events=self.events, transactions=self.transactions, dialect="sqlserver"
+        )
 
     def require_active(self, scope):
         if not require_admitted_participants(self, scope):
@@ -582,12 +657,16 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
 
     def registration_store(self, *, require_origin_current):
         return SQLServerAuthorizationRegistrationStore(
-            self._connection, transactions=self.transactions, require_origin_current=require_origin_current
+            self._connection,
+            transactions=self.transactions,
+            require_origin_current=require_origin_current,
         )
 
     def registration_selection_store(self, *, require_choice_current):
         return SQLServerAuthorizationRegistrationSelectionStore(
-            self._connection, transactions=self.transactions, require_choice_current=require_choice_current
+            self._connection,
+            transactions=self.transactions,
+            require_choice_current=require_choice_current,
         )
 
     def require_participant_lifetime(self, scope: TransactionScope) -> None:
@@ -617,7 +696,13 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
             phase.require_scope(scope)
             return
         self.transactions.require_active_for_connection(scope, connection=self._connection)
-        key = (scope, self.history, self._expected_store_id, self._expected_revision, self._expected_history)
+        key = (
+            scope,
+            self.history,
+            self._expected_store_id,
+            self._expected_revision,
+            self._expected_history,
+        )
         if self._checked_admission != key or not self.transactions.pristine_writer(scope):
             self._checked_admission = None
             self._require_current_admission()
@@ -733,13 +818,19 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
         return read_relevance_query_messages(self, request, dialect="sqlserver")
 
     def memory_pair_authority_facts(self, request, *, scope=None):
-        return memory_authority.read_memory_pair_authority(self, request, dialect="sqlserver", scope=scope)
+        return memory_authority.read_memory_pair_authority(
+            self, request, dialect="sqlserver", scope=scope
+        )
 
     def memory_participant_facts(self, request, *, scope=None):
-        return memory_authority.read_memory_participant_facts(self, request, dialect="sqlserver", scope=scope)
+        return memory_authority.read_memory_participant_facts(
+            self, request, dialect="sqlserver", scope=scope
+        )
 
     def history_graph_counts(self, required, selectors, expected):
-        return history_graph_reads.history_graph_counts(self, required, selectors, expected, adapter=_CONTEXT_GRAPH)
+        return history_graph_reads.history_graph_counts(
+            self, required, selectors, expected, adapter=_CONTEXT_GRAPH
+        )
 
     def conversation_context_owner_facts(self, request):
         return conversation_reads.current_conversation(self, request, adapter=_CONTEXT_GRAPH)
@@ -751,7 +842,10 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
 
     def context_message_material(self, sources, *, conversation_id):
         return context_source_reads.read_source_material(
-            self, sources, conversation_id=conversation_id, adapter=_CONTEXT_GRAPH,
+            self,
+            sources,
+            conversation_id=conversation_id,
+            adapter=_CONTEXT_GRAPH,
             graph_reader=_CONTEXT_MESSAGE_GRAPHS,
         )
 
@@ -764,15 +858,23 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
         return context_begin.apply_context_begin(self, command, scope=scope, dialect="sqlserver")
 
     def prepare_context_publication(self, request, *, scope):
-        return context_publication.prepare_publication(self, request, scope=scope, dialect="sqlserver")
+        return context_publication.prepare_publication(
+            self, request, scope=scope, dialect="sqlserver"
+        )
 
     def apply_context_publication(self, command, *, scope):
-        return context_publication.apply_publication(self, command, scope=scope, dialect="sqlserver")
+        return context_publication.apply_publication(
+            self, command, scope=scope, dialect="sqlserver"
+        )
 
     def apply_context_tool_sources(self, command, *, scope):
-        return context_tool_sources.apply_tool_sources(self, command, scope=scope, dialect="sqlserver")
+        return context_tool_sources.apply_tool_sources(
+            self, command, scope=scope, dialect="sqlserver"
+        )
 
-    def prepare_sequential_terminal(self, *, job_id, run_id, delegation_id, expected_move_count, scope):
+    def prepare_sequential_terminal(
+        self, *, job_id, run_id, delegation_id, expected_move_count, scope
+    ):
         from branespace.data_layer.agent_custody.terminal.facts import prepare_sequential_terminal
 
         return prepare_sequential_terminal(
@@ -799,14 +901,20 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
         from branespace.data_layer.agent_custody.model_start.facts import prepare_model_start
 
         return prepare_model_start(
-            self, job_id=job_id, run_id=run_id, delegation_id=delegation_id, scope=scope, dialect="sqlserver"
+            self,
+            job_id=job_id,
+            run_id=run_id,
+            delegation_id=delegation_id,
+            scope=scope,
+            dialect="sqlserver",
         )
 
     def apply_function_tool_model_start(self, command, *, scope):
         from branespace.data_layer.agent_custody.model_start.command import apply_model_move
 
-        return apply_model_move(self, command, scope=scope, dialect="sqlserver",
-                                write_program=_MODEL_SETTLEMENT)
+        return apply_model_move(
+            self, command, scope=scope, dialect="sqlserver", write_program=_MODEL_SETTLEMENT
+        )
 
     def apply_function_tool_model_settlement(self, command, *, scope):
         return _MODEL_SETTLEMENT.apply(self, command, scope=scope)
@@ -837,7 +945,10 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
         from branespace.data_layer.transactions.observations import observe_prompt_read_set
 
         return observe_prompt_read_set(
-            self, dialect="sqlserver", dependencies=dependencies, original=_PROMPT_READ_OBSERVER,
+            self,
+            dialect="sqlserver",
+            dependencies=dependencies,
+            original=_PROMPT_READ_OBSERVER,
         )
 
     def observe_core_writer_reads(self, *, scope):
@@ -908,9 +1019,13 @@ class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournal
         )
 
         return read_invocation_currentness(
-            self, request, scope=scope, checkpoint=checkpoint, dialect="sqlserver", graph_adapter=_INVOCATION_GRAPH
+            self,
+            request,
+            scope=scope,
+            checkpoint=checkpoint,
+            dialect="sqlserver",
+            graph_adapter=_INVOCATION_GRAPH,
         )
-
 
     def _preparation_snapshot_current(self):
         return self._preparation_snapshot_active

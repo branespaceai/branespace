@@ -647,7 +647,8 @@ def _build_sequential_response_construction_memory_runtime_owners(
 
     def revalidate_memory(*, storage_session=None, transaction_scope=None) -> str | None:
         result = currentness.inspect_bound_memory_pair_currentness(
-            storage_session=storage_session, transaction_scope=transaction_scope,
+            storage_session=storage_session,
+            transaction_scope=transaction_scope,
             binding=binding,
             authority_scope=authority_scope,
             run_id=session.run.id,

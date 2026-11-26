@@ -372,9 +372,7 @@ class SQLiteHistoricalForeignKeyTests(unittest.TestCase):
         from branespace.data_layer.sqlite.extensions.domain_records.field_schema import identifier
 
         with self.fixture.operator_connection() as connection:
-            connection.execute(
-                "DROP TRIGGER " + identifier(self.fixture.target.root.name + "_d")
-            )
+            connection.execute("DROP TRIGGER " + identifier(self.fixture.target.root.name + "_d"))
             with self.assertRaises(sqlite3.IntegrityError):
                 connection.execute(
                     "DELETE FROM "

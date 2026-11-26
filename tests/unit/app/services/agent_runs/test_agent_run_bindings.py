@@ -81,7 +81,10 @@ class AgentRunBindingGoldenTests(unittest.TestCase):
     def test_provider_reported_context_facts_survive_exact_model_handler_validation(self):
         snapshot = runtime_snapshot()
         agent, model = snapshot.provider_handlers
-        metadata = (ModelContextFacts("provider-release", context_window_tokens=8192), "provider_estimate")
+        metadata = (
+            ModelContextFacts("provider-release", context_window_tokens=8192),
+            "provider_estimate",
+        )
 
         def prepare(query, context):
             self.fail("Inspecting a profile invoked its model preparer")

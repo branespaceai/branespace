@@ -186,7 +186,10 @@ class AppRelevanceFederationEndpointTests(unittest.TestCase):
                 "relevance.invocation.outcome_unknown",
                 RelevanceCoordinationLaneState.INVOCATION_FAILED,
             ),
-            ("relevance.invocation.focus_archived", RelevanceCoordinationLaneState.INVOCATION_FAILED),
+            (
+                "relevance.invocation.focus_archived",
+                RelevanceCoordinationLaneState.INVOCATION_FAILED,
+            ),
             ("relevance.ranking_unavailable", RelevanceCoordinationLaneState.INVOCATION_FAILED),
         ):
             with self.subTest(reason=reason, state=state):

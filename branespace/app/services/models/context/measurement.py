@@ -55,8 +55,11 @@ class ModelFactDiscovery:
 
 def _model_identity(facts, method):
     return {
-        "constraints": {key: value for key, value in asdict(facts).items()
-                        if key not in {"revision", "runtime_context_tokens"}},
+        "constraints": {
+            key: value
+            for key, value in asdict(facts).items()
+            if key not in {"revision", "runtime_context_tokens"}
+        },
         "accounting_method": method,
     }
 
@@ -92,9 +95,10 @@ class ModelMeasurementSession:
             or type(authority_scope) not in (ModelInferenceAuthorityScope, ModelToolsAuthorityScope)
             or not callable(require_current)
             or (require_dispatch_current is not None and not callable(require_dispatch_current))
-            or (dispatch_model_guard is not None and (
-                not callable(dispatch_model_guard) or require_dispatch_current is None
-            ))
+            or (
+                dispatch_model_guard is not None
+                and (not callable(dispatch_model_guard) or require_dispatch_current is None)
+            )
             or not callable(handler.model_request_preparer)
             or not release_revision
         ):
@@ -120,7 +124,9 @@ class ModelMeasurementSession:
             release_revision,
             vault,
         )
-        self._dispatch_current = require_current if require_dispatch_current is None else require_dispatch_current
+        self._dispatch_current = (
+            require_current if require_dispatch_current is None else require_dispatch_current
+        )
         self._dispatch_model_guard = dispatch_model_guard
         self._connection = None
         self._connection_id = None
@@ -150,7 +156,9 @@ class ModelMeasurementSession:
                 # Core-owned context is never handed to provider code, and no
                 # credential is requested. Preparation still admits its own
                 # disclosure through _guard and re-proves every discovered fact.
-                context = self._context(None, validate_record=self._connection_record, binding_discovery=True)
+                context = self._context(
+                    None, validate_record=self._connection_record, binding_discovery=True
+                )
                 try:
                     context.require_default_connection(connection_type)
                 finally:
@@ -171,9 +179,15 @@ class ModelMeasurementSession:
         return prepared.facts
 
     def _fact_key(self):
-        return (self.handler.provider_plugin_id, self.handler.provider_id,
-                self._release_revision, self._connection, selected_model_id(self.envelope.payload),
-                self.scope.digest, self.reasoning_effort)
+        return (
+            self.handler.provider_plugin_id,
+            self.handler.provider_id,
+            self._release_revision,
+            self._connection,
+            selected_model_id(self.envelope.payload),
+            self.scope.digest,
+            self.reasoning_effort,
+        )
 
     def invalidate_discovery(self):
         if self._discovery is not None and self._discovery_key is not None:
@@ -249,8 +263,11 @@ class ModelMeasurementSession:
             if self._model_identity is not None and identity != self._model_identity:
                 self._invalidated = True
                 raise ContextBudgetError("model or accounting revision changed during preparation")
-            if (self._discovered_facts is not None and not result.facts.requires_runtime_allocation
-                    and result.facts != self._discovered_facts):
+            if (
+                self._discovered_facts is not None
+                and not result.facts.requires_runtime_allocation
+                and result.facts != self._discovered_facts
+            ):
                 self._invalidated = True
                 raise ContextBudgetError("model discovery changed during preparation")
             self._model_identity = identity
@@ -276,8 +293,11 @@ class ModelMeasurementSession:
             enforce_bound_connection_type=True,
             bound_connection_type_id=self.scope.payload["connection"]["connection_type_id"],
             operation_authority_guard=require_discovery_live if binding_discovery else self._guard,
-            connection_record_validator=(validate_record if binding_discovery else
-                _ConnectionValidationAuthority(self._guard, validate_record)),
+            connection_record_validator=(
+                validate_record
+                if binding_discovery
+                else _ConnectionValidationAuthority(self._guard, validate_record)
+            ),
             requested_model_context_tokens=requested_context_tokens,
             model_response_streaming=self._streaming,
             model_reasoning_effort=self.reasoning_effort,
@@ -288,9 +308,14 @@ class ModelMeasurementSession:
         # The Core composition may own this exact parent guard together with
         # Context facts in one fresh read. A different parent keeps its check.
         # This transfers responsibility, never an earlier authorization answer.
-        if model_guard is not None and not _same_authority_guard(
-            model_guard, self._dispatch_model_guard,
-        ) and model_guard() is not None:
+        if (
+            model_guard is not None
+            and not _same_authority_guard(
+                model_guard,
+                self._dispatch_model_guard,
+            )
+            and model_guard() is not None
+        ):
             raise ContextBudgetError("model authority changed")
         self._dispatch_current()
         self.require_prepared_identity(prepared)

@@ -34,7 +34,9 @@ class SQLiteOperationalFailureStore:
         """Revalidate raw facts on every use; reuse only inside an owned read phase."""
         try:
             row = read_observed_record(
-                self, participant="operational_failures", key=("projection_readiness",),
+                self,
+                participant="operational_failures",
+                key=("projection_readiness",),
                 read=self._read_projection_row,
             )
             if (

@@ -85,8 +85,10 @@ class ToolOperationalFailureTests(unittest.TestCase):
         self.assertNotIn("private-error", repr(self.h.events.list_events()))
 
         again = report_unknown_tool(
-            home=self.h.home, storage_provider=self.storage.provider,
-            expected_history=self.history, invocation_id=invocation_id,
+            home=self.h.home,
+            storage_provider=self.storage.provider,
+            expected_history=self.history,
+            invocation_id=invocation_id,
         )
         self.assertEqual(again, failure)
         before = self.h.events.list_events()

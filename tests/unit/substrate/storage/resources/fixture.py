@@ -29,7 +29,9 @@ class Transports:
         self.fail_open = False
         self.on_open = None
         self.owner = ConnectionOwner(
-            binding=lambda: self.binding, opener=self.open, wait_timeout=wait_timeout,
+            binding=lambda: self.binding,
+            opener=self.open,
+            wait_timeout=wait_timeout,
             root_capacity=root_capacity,
         )
 
@@ -64,8 +66,10 @@ def assert_standalone_recovery_cleanup(case, open_session, logger_name):
                 raise RuntimeError("fixture outer handled failure")
             except RuntimeError as ambient:
                 expectation = (
-                    nullcontext() if close_error is None else
-                    case.assertLogs(logger_name, level="WARNING") if isinstance(close_error, Exception)
+                    nullcontext()
+                    if close_error is None
+                    else case.assertLogs(logger_name, level="WARNING")
+                    if isinstance(close_error, Exception)
                     else case.assertRaises(KeyboardInterrupt)
                 )
                 with expectation, open_session(close_error) as (receipt, closed):
@@ -103,9 +107,14 @@ def assert_provider_cleanup_boundary(case, open_session, *, read_error=None):
                 case.assertTrue(session._fact_cleanup_receipt.confirmed)
             for primary in (None, ValueError("body failure"), KeyboardInterrupt()):
                 with case.subTest(entry=entry, readonly=readonly, primary=type(primary).__name__):
-                    expected = type(primary) if primary is not None else (
-                        (read_error or TransactionScopeError) if readonly
-                        else TransactionOutcomeUnknownError
+                    expected = (
+                        type(primary)
+                        if primary is not None
+                        else (
+                            (read_error or TransactionScopeError)
+                            if readonly
+                            else TransactionOutcomeUnknownError
+                        )
                     )
                     with (
                         case.assertRaises(expected) as caught,

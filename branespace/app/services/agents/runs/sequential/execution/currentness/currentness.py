@@ -196,7 +196,9 @@ class SequentialAgentExecutionCurrentnessCustody:
         if binding is not self._binding or authority_scope is not self._authority_scope:
             return False
         try:
-            with _currentness_snapshot(self._storage_provider, self._history, storage_phase=storage_phase):
+            with _currentness_snapshot(
+                self._storage_provider, self._history, storage_phase=storage_phase
+            ):
                 storage_phase.owner.require_phase(storage_phase, scope=scope)
         except Exception:
             return False
@@ -298,8 +300,11 @@ class SequentialAgentExecutionCurrentnessCustody:
     ) -> SequentialComputerOperationPreparation:
         """Prepare one exact current mounted resource for a computer callback."""
 
-        if (run_id != self._run.id or storage.provider is not self._storage_provider
-                or storage.history != self._history):
+        if (
+            run_id != self._run.id
+            or storage.provider is not self._storage_provider
+            or storage.history != self._history
+        ):
             raise RuntimeError("sequential computer operation preparation is unavailable.")
         with plugin_runtime_callback_gate(), self._lock:
             return self._computer_currentness.prepare_computer_operation(
@@ -435,7 +440,9 @@ class SequentialAgentExecutionCurrentnessCustody:
         """Return only the closed external-currentness classification."""
 
         try:
-            with _currentness_snapshot(self._storage_provider, self._history, storage_phase=storage_phase):
+            with _currentness_snapshot(
+                self._storage_provider, self._history, storage_phase=storage_phase
+            ):
                 storage_phase.owner.require_phase(storage_phase, scope=transaction_scope)
         except Exception:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
@@ -513,14 +520,16 @@ class SequentialAgentExecutionCurrentnessCustody:
                     binding=self._binding,
                     recipe=self._recipe,
                     model_child=self._model_child,
-                    storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
+                    storage_session=storage_phase.session,
+                    transaction_scope=storage_phase.scope,
                 ),
                 _inspect_sequential_model_runtime_currentness(
                     app_home=self._app_home,
                     source_roots=self._source_roots,
                     binding=self._binding,
                     child=self._model_child,
-                    storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
+                    storage_session=storage_phase.session,
+                    transaction_scope=storage_phase.scope,
                 ),
                 _inspect_sequential_native_tool_runtime_currentness(
                     app_home=self._app_home,
@@ -529,7 +538,8 @@ class SequentialAgentExecutionCurrentnessCustody:
                     binding=self._binding,
                     prepared=self._image_generation,
                     binding_field="image_generation_binding",
-                    storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
+                    storage_session=storage_phase.session,
+                    transaction_scope=storage_phase.scope,
                 ),
                 _inspect_sequential_native_tool_runtime_currentness(
                     app_home=self._app_home,
@@ -538,7 +548,8 @@ class SequentialAgentExecutionCurrentnessCustody:
                     binding=self._binding,
                     prepared=self._web_search,
                     binding_field="web_search_binding",
-                    storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
+                    storage_session=storage_phase.session,
+                    transaction_scope=storage_phase.scope,
                 ),
                 self._inspect_memory_currentness(run_id=run.id, storage_phase=storage_phase),
                 self._inspect_computer_currentness(
@@ -593,7 +604,8 @@ class SequentialAgentExecutionCurrentnessCustody:
                 authority_scope=self._authority_scope,
                 run_id=run_id,
                 host_generation_id=self._host_generation_id,
-                storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
+                storage_session=storage_phase.session,
+                transaction_scope=storage_phase.scope,
             )
         except Exception:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
@@ -614,7 +626,8 @@ class SequentialAgentExecutionCurrentnessCustody:
                 delegation=delegation,
                 run_id=run_id,
                 host_generation_id=self._host_generation_id,
-                storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
+                storage_session=storage_phase.session,
+                transaction_scope=storage_phase.scope,
                 output_flow_id=SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
                 resolve_resource=False,
                 cancellation_active_operation_id=cancellation_active_operation_id,

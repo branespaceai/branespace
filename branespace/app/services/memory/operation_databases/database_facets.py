@@ -568,7 +568,8 @@ def _revalidate_database_facet_participant(
     _validate_prepared_database_facet(prepared)
     if prepared._input_owner is not None:
         current = inspect_database_facet(
-            prepared._input_owner, mounted_runtime=prepared._mounted_runtime,
+            prepared._input_owner,
+            mounted_runtime=prepared._mounted_runtime,
             prepared=prepared._provider_database,
         )
         if current is FULL_READ_REQUIRED:
@@ -774,8 +775,9 @@ def _classify_memory_observe_database_snapshot(
         )
 
     outcomes = tuple(session.outcome for session in snapshot.sessions)
-    if (any(outcome is MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN for outcome in outcomes)
-            or any(not session.cleanup_confirmed for session in snapshot.sessions)):
+    if any(
+        outcome is MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN for outcome in outcomes
+    ) or any(not session.cleanup_confirmed for session in snapshot.sessions):
         return _MemoryObserveDatabaseEvidence(
             state=_MemoryObserveDatabaseEvidenceState.OUTCOME_UNKNOWN,
         )

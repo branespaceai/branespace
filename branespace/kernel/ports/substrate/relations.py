@@ -70,7 +70,9 @@ class RelationMatch:
     participants: tuple[RelationParticipant, ...]
 
     def __post_init__(self):
-        object.__setattr__(self, "relation_type", require_non_empty("relation_type", self.relation_type))
+        object.__setattr__(
+            self, "relation_type", require_non_empty("relation_type", self.relation_type)
+        )
         object.__setattr__(self, "participants", tuple(self.participants))
         validate_relation_participants(self.participants)
 
@@ -85,19 +87,21 @@ class RelationTargetWindow:
     limit: int
 
     def __post_init__(self):
-        object.__setattr__(self, "target_type", validate_relation_target_type(self.target_type).value)
+        object.__setattr__(
+            self, "target_type", validate_relation_target_type(self.target_type).value
+        )
         object.__setattr__(self, "target_id", require_non_empty("target_id", self.target_id))
-        object.__setattr__(self, "relation_types", tuple(
-            require_non_empty("relation_type", value) for value in self.relation_types
-        ))
+        object.__setattr__(
+            self,
+            "relation_types",
+            tuple(require_non_empty("relation_type", value) for value in self.relation_types),
+        )
         if type(self.limit) is not int or not 1 <= self.limit <= 101:
             raise ValueError("Relation target window limit must be between 1 and 101.")
 
 
 class RelationStore(Protocol):
-    def create_relations(
-        self, projections: tuple[RelationProjection, ...]
-    ) -> tuple[Relation, ...]:
+    def create_relations(self, projections: tuple[RelationProjection, ...]) -> tuple[Relation, ...]:
         """Atomically project up to 100 relations in the caller's writer.
 
         Input order and every participant are preserved. The owner supplies

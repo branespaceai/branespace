@@ -57,7 +57,8 @@ def _observe_oauth_sources(
         observed = getattr(storage_session.lifecycle, "observed_activation_facts", None)
         _activation_facts = (
             storage_session.lifecycle.current_activation_facts(plugin_ids=plugin_ids)
-            if observed is None else observed(storage_session=storage_session, plugin_ids=plugin_ids)
+            if observed is None
+            else observed(storage_session=storage_session, plugin_ids=plugin_ids)
         )
     # A host-owned storage phase may also supply the exact current facts.
     # Either acquisition still joins them to the borrowed loaded releases.
@@ -71,10 +72,7 @@ def _observe_oauth_sources(
     statuses = activation_statuses_from_events(
         item.activation_event for item in _activation_facts if item.activation_event is not None
     )
-    if (
-        discovery.errors
-        or discovery.conflicts
-    ):
+    if discovery.errors or discovery.conflicts:
         raise ValueError("oauth_source_unavailable")
     activated = currently_activated_plugin_manifests(
         lifecycle_records=lifecycle,

@@ -109,7 +109,9 @@ _WORKER_GENERATION_ID = "60000000-0000-4000-8000-000000000001"
 class SequentialHttpLiveInspectionTests(unittest.TestCase):
     def test_exact_http_live_slot_projects_current_running_aggregate(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
-            arranged = http_metadata_cases._http_running_lifecycle(Path(temporary), resources=resources)
+            arranged = http_metadata_cases._http_running_lifecycle(
+                Path(temporary), resources=resources
+            )
             control = _control_for_http_lifecycle(arranged)
             result = _inspect_slot(_published_slot(control), arranged)
 
@@ -122,7 +124,9 @@ class SequentialHttpLiveInspectionTests(unittest.TestCase):
 
     def test_origin_authority_and_identity_drift_fall_back_canonically(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
-            arranged = http_metadata_cases._http_running_lifecycle(Path(temporary), resources=resources)
+            arranged = http_metadata_cases._http_running_lifecycle(
+                Path(temporary), resources=resources
+            )
             for field_name in (
                 "challenge_id",
                 "invocation_id",
@@ -167,7 +171,9 @@ class SequentialHttpLiveInspectionTests(unittest.TestCase):
 
     def test_prior_uncertainty_preserves_active_effect_flags_or_commit_unknown(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
-            arranged = http_metadata_cases._http_running_lifecycle(Path(temporary), resources=resources)
+            arranged = http_metadata_cases._http_running_lifecycle(
+                Path(temporary), resources=resources
+            )
             control = _control_for_http_lifecycle(arranged, prior_uncertainty=True)
             no_active = _inspect_slot(_published_slot(control), arranged)
             probe = control.inspection_probe()
@@ -217,7 +223,9 @@ class SequentialHttpLiveInspectionTests(unittest.TestCase):
 
     def test_close_completes_during_blocked_read_and_discards_stale_live_result(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
-            arranged = http_metadata_cases._http_running_lifecycle(Path(temporary), resources=resources)
+            arranged = http_metadata_cases._http_running_lifecycle(
+                Path(temporary), resources=resources
+            )
             slot = _published_slot(_control_for_http_lifecycle(arranged))
             inspector = SequentialHttpLiveInspector(
                 storage_provider=sqlite_storage_provider(arranged.app_home), expected_history=None
@@ -277,7 +285,9 @@ class SequentialHttpLiveInspectionTests(unittest.TestCase):
 
     def test_probe_rejects_copy_dataclass_pickle_and_corruption_at_use(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
-            arranged = http_metadata_cases._http_running_lifecycle(Path(temporary), resources=resources)
+            arranged = http_metadata_cases._http_running_lifecycle(
+                Path(temporary), resources=resources
+            )
             probe = _control_for_http_lifecycle(arranged).inspection_probe()
             _assert_noncopyable_nonserializable(self, probe)
             corrupted = _control_for_http_lifecycle(arranged).inspection_probe()
@@ -493,7 +503,8 @@ class _WebLiveFixture:
     def _arrange(self):
         temporary = self._resources.enter_context(tempfile.TemporaryDirectory())
         self.arranged = http_metadata_cases._http_running_lifecycle(
-            Path(temporary).resolve(), resources=self._resources,
+            Path(temporary).resolve(),
+            resources=self._resources,
         )
         self.app_home = self.arranged.app_home
         selected = self._resources.enter_context(select_core_storage(self.app_home))
@@ -502,7 +513,8 @@ class _WebLiveFixture:
             history = reader.observe_current().history
         self.run_storage = self._resources.enter_context(closing(RunStorage(provider, history)))
         self.connection = self._resources.enter_context(
-            closing(connect_existing_database(database_path(self.app_home))))
+            closing(connect_existing_database(database_path(self.app_home)))
+        )
         self.transactions = SQLiteUnitOfWork(self.connection)
         self.delegations = SQLiteSequentialRunDelegationStore(
             self.connection,

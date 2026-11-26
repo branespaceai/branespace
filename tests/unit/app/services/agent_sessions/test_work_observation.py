@@ -24,7 +24,12 @@ class SessionObservationHeadsTests(unittest.TestCase):
         self.assertEqual(agent_session_corpus_revision_details(participant), (17, 17))
         participant.corpus_revision_watermarks.assert_called_once()
         kinds = participant.corpus_revision_watermarks.call_args.kwargs["event_types"]
-        for kind in (INPUT_EVENT, PLUGIN_VIEW_RESULT_EVENT, TOOL_INVOCATION_DISPATCH_EVENT,
-                     TOOL_INVOCATION_RESERVED_EVENT, TOOL_INVOCATION_SETTLED_EVENT,
-                     TOOL_PROPOSAL_REJECTED_EVENT):
+        for kind in (
+            INPUT_EVENT,
+            PLUGIN_VIEW_RESULT_EVENT,
+            TOOL_INVOCATION_DISPATCH_EVENT,
+            TOOL_INVOCATION_RESERVED_EVENT,
+            TOOL_INVOCATION_SETTLED_EVENT,
+            TOOL_PROPOSAL_REJECTED_EVENT,
+        ):
             self.assertIn(kind, kinds)

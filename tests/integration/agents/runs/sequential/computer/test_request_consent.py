@@ -89,7 +89,9 @@ class RequestCommandConsentTests(unittest.TestCase):
         command = self.web._command(
             packet,
             Decision.APPROVE,
-            proof_changes={"target_kind": FOLDER_TARGET if folder else REQUEST_TARGET} if remember or folder else {},
+            proof_changes={"target_kind": FOLDER_TARGET if folder else REQUEST_TARGET}
+            if remember or folder
+            else {},
         )
         self.assertEqual(
             self.presenter.decide_computer_operation_approval(command).state.value, "approved"
@@ -174,7 +176,7 @@ class RequestCommandConsentTests(unittest.TestCase):
             long_listing = guarded_listing_request(
                 {
                     "executable": "/usr/bin/env",
-                "arguments": ["/bin/ls", "-lah", "--", str(root / "inside") + "/"],
+                    "arguments": ["/bin/ls", "-lah", "--", str(root / "inside") + "/"],
                 }
             )
             self.assertEqual(reviewed_listing_folder(long_listing), str(root / "inside"))

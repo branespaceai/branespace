@@ -92,27 +92,39 @@ class OnboardingStatusTests(unittest.TestCase):
                 home=home,
                 plugin_source_roots=(Path("plugins"),),
             )
+
             # Readiness rules consume explicit supplied facts. Database acquisition
             # and exact release/default validation are exercised separately below.
             def readiness(inventory, *, memory="current", sequential=True):
                 return _project_onboarding_status(
-                    plugin_result=inventory, connections=(),
+                    plugin_result=inventory,
+                    connections=(),
                     default_inference=complete.default_inference,
                     default_embedding=complete.default_embedding,
-                    has_default=True, has_embedding_default=True,
-                    has_default_sequential=sequential, memory_settings_state=memory,
+                    has_default=True,
+                    has_embedding_default=True,
+                    has_default_sequential=sequential,
+                    memory_settings_state=memory,
                     discovery=discover_source_plugins((Path("plugins"),)),
-                    default_connections={item.connection_type_id: False for item in ONBOARDING_PROVIDERS},
+                    default_connections={
+                        item.connection_type_id: False for item in ONBOARDING_PROVIDERS
+                    },
                     executable_lookup=lambda _: None,
                 )
 
             ready = readiness(_ready_plugin_inventory(home))
-            existing_home_before_tools_source = readiness(_ready_plugin_inventory(
-                home, omitted_plugin_id="ai.branespace.core.tools",
-            ))
-            missing_domain_record_contract_source = readiness(_ready_plugin_inventory(
-                home, omitted_plugin_id="ai.branespace.core.domain_records",
-            ))
+            existing_home_before_tools_source = readiness(
+                _ready_plugin_inventory(
+                    home,
+                    omitted_plugin_id="ai.branespace.core.tools",
+                )
+            )
+            missing_domain_record_contract_source = readiness(
+                _ready_plugin_inventory(
+                    home,
+                    omitted_plugin_id="ai.branespace.core.domain_records",
+                )
+            )
             missing_sequential_default = readiness(_ready_plugin_inventory(home), sequential=False)
             drifted = readiness(_ready_plugin_inventory(home, agentic_drift=True))
             stale_memory_settings = readiness(_ready_plugin_inventory(home), memory="stale")
@@ -427,10 +439,12 @@ class OnboardingObservationTests(unittest.TestCase):
                 "agents.sequential_presets.list_sequential_agent_run_composition_presets",
                 "onboarding.standard_memory_settings.inspect_standard_memory_settings_currentness",
             ):
-                patches.enter_context(patch(
-                    "branespace.app.services." + name,
-                    side_effect=AssertionError("nested query service"),
-                ))
+                patches.enter_context(
+                    patch(
+                        "branespace.app.services." + name,
+                        side_effect=AssertionError("nested query service"),
+                    )
+                )
             patches.enter_context(
                 patch(
                     "branespace.app.services.onboarding.queries.discover_source_plugins",

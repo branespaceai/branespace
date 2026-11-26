@@ -71,12 +71,16 @@ class PublicCatalogSelector:
     selected_definitions: tuple[tuple[str, str], ...] | None = None
 
     def __post_init__(self):
-        if (type(self.source_id) is not str or not 0 < len(self.source_id) <= 256
-                or type(self.revision) is not int or not 0 < self.revision < 2**63
-                or type(self.readiness_revision) is not int
-                or not self.revision <= self.readiness_revision < 2**63
-                or type(self.snapshot_id) is not str
-                or str(UUID(self.snapshot_id)) != self.snapshot_id):
+        if (
+            type(self.source_id) is not str
+            or not 0 < len(self.source_id) <= 256
+            or type(self.revision) is not int
+            or not 0 < self.revision < 2**63
+            or type(self.readiness_revision) is not int
+            or not self.revision <= self.readiness_revision < 2**63
+            or type(self.snapshot_id) is not str
+            or str(UUID(self.snapshot_id)) != self.snapshot_id
+        ):
             raise ValueError("function_tool_public_catalog_selector_invalid")
         if self.selected_definitions is not None:
             from branespace.kernel.domain.tools.remote.selection import require_catalog_selection
@@ -98,14 +102,23 @@ class ModelMoveReceiptRequest:
     relation: Relation | None = None
 
     def __post_init__(self):
-        if (type(self.history) is not CoreHistoryAdmission or type(self.settled) is not bool
-                or type(self.expected_moves) is not tuple or not self.expected_moves
-                or any(type(move) is not Move or move.run_id != self.run_id
-                       or move.sequence != index for index, move in enumerate(self.expected_moves, 1))
-                or self.expected_moves[-1].id != self.move_id
-                or self.relation is not None and (
-                    not self.settled or type(self.relation) is not Relation
-                    or len(self.relation.participants) != 5)):
+        if (
+            type(self.history) is not CoreHistoryAdmission
+            or type(self.settled) is not bool
+            or type(self.expected_moves) is not tuple
+            or not self.expected_moves
+            or any(
+                type(move) is not Move or move.run_id != self.run_id or move.sequence != index
+                for index, move in enumerate(self.expected_moves, 1)
+            )
+            or self.expected_moves[-1].id != self.move_id
+            or self.relation is not None
+            and (
+                not self.settled
+                or type(self.relation) is not Relation
+                or len(self.relation.participants) != 5
+            )
+        ):
             raise ValueError("Model receipt requires exact bounded Move selectors.")
         for value in (self.job_id, self.run_id, self.move_id, self.invocation_id):
             if type(value) is not str or str(UUID(value)) != value:
@@ -113,11 +126,25 @@ class ModelMoveReceiptRequest:
 
     @property
     def targets(self):
-        return tuple(dict.fromkeys((("move", self.move_id), *(
-            () if self.relation is None else tuple(
-                (item.target_type.value, item.target_id) for item in self.relation.participants
+        return (
+            tuple(
+                dict.fromkeys(
+                    (
+                        ("move", self.move_id),
+                        *(
+                            ()
+                            if self.relation is None
+                            else tuple(
+                                (item.target_type.value, item.target_id)
+                                for item in self.relation.participants
+                            )
+                        ),
+                    )
+                )
             )
-        )))) if self.settled else ()
+            if self.settled
+            else ()
+        )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -170,11 +197,14 @@ class FunctionToolCurrentnessRequest:
             type(self.acquisition_id) is not str
             or str(UUID(self.acquisition_id)) != self.acquisition_id
             or type(self.history) is not CoreHistoryAdmission
-            or type(self.read_steering_inputs) is not bool or type(self.fresh_authority) is not bool
-            or type(self.public_catalogs) is not tuple or len(self.public_catalogs) > MAX_SELECTED_TOOLS
+            or type(self.read_steering_inputs) is not bool
+            or type(self.fresh_authority) is not bool
+            or type(self.public_catalogs) is not tuple
+            or len(self.public_catalogs) > MAX_SELECTED_TOOLS
             or any(type(value) is not PublicCatalogSelector for value in self.public_catalogs)
             or len(set(self.public_catalogs)) != len(self.public_catalogs)
-            or self.public_catalogs and self.context is None
+            or self.public_catalogs
+            and self.context is None
             or type(self.expected_profile) is not SequentialAgentRunCompositionPresetRecord
             or type(self.expected_turn) is not AgentSessionTurnRecord
             or type(self.expected_principal) is not PrincipalScope
@@ -196,18 +226,18 @@ class FunctionToolCurrentnessRequest:
             or (
                 self.expected_turn.selection.preset_id,
                 self.expected_turn.selection.preset_revision,
-            ) != (self.expected_profile.preset_id, self.expected_profile.revision)
+            )
+            != (self.expected_profile.preset_id, self.expected_profile.revision)
         ):
             raise ValueError("function_tool_currentness_request_invalid")
         self.model_policy.policy.require_permits(model_round_ordinal=self.model_round_ordinal)
         for selector in self.public_catalogs:
             selector.__post_init__()
         for cursor in (self.profile_cursor, self.runtime_cursor):
-            if (
-                type(cursor) is not ProfilePreparationChangeCursor
-                or (cursor.store_id, cursor.history_id)
-                != (self.history.identity.store_id, self.history.history_id)
-            ):
+            if type(cursor) is not ProfilePreparationChangeCursor or (
+                cursor.store_id,
+                cursor.history_id,
+            ) != (self.history.identity.store_id, self.history.history_id):
                 raise ValueError("function_tool_currentness_request_history_invalid")
         if self.context is not None:
             if type(self.context) is not ContextCurrentnessRequest:
@@ -221,9 +251,16 @@ class FunctionToolCurrentnessRequest:
                 # Context retains the original claim; execution subsequently
                 # binds that same turn to a Run. Revisions may differ, identity
                 # and the authority selected at acceptance must not.
-                or any(getattr(self.context.owner.claimed, name) != getattr(self.expected_turn, name)
-                       for name in ("turn_id", "accepted_event_id", "command_origin",
-                                    "execution_profile", "selection"))
+                or any(
+                    getattr(self.context.owner.claimed, name) != getattr(self.expected_turn, name)
+                    for name in (
+                        "turn_id",
+                        "accepted_event_id",
+                        "command_origin",
+                        "execution_profile",
+                        "selection",
+                    )
+                )
                 or self.context.owner.generation_id != self.expected_turn.claimed_generation_id
             ):
                 raise ValueError("function_tool_context_request_scope_invalid")
@@ -267,39 +304,62 @@ class FunctionToolMoveCurrentnessRequest:
             type(self.acquisition_id) is not str
             or str(UUID(self.acquisition_id)) != self.acquisition_id
             or type(self.history) is not CoreHistoryAdmission
-            or any(type(value) is not str or not value or value != value.strip()
-                   for value in (self.job_id, self.run_id, self.delegation_id))
+            or any(
+                type(value) is not str or not value or value != value.strip()
+                for value in (self.job_id, self.run_id, self.delegation_id)
+            )
             or type(self.expected_profile) is not SequentialAgentRunCompositionPresetRecord
             or type(self.expected_turn) is not AgentSessionTurnRecord
             or type(self.expected_principal) is not PrincipalScope
             or type(self.fresh_authority) is not bool
-            or type(self.callback_ordinal) is not int or not 0 <= self.callback_ordinal < 2**63 - 1
-            or (self.callback_ordinal == 0 and (self.move_id is not None or self.move_type is not None))
-            or (self.callback_ordinal > 0 and (
-                type(self.move_id) is not str or not self.move_id or self.move_id != self.move_id.strip()
-                or type(self.move_type) is not str or not self.move_type or len(self.move_type) > 128
-            ))
-            or type(self.move_states) is not tuple or not self.move_states
+            or type(self.callback_ordinal) is not int
+            or not 0 <= self.callback_ordinal < 2**63 - 1
+            or (
+                self.callback_ordinal == 0
+                and (self.move_id is not None or self.move_type is not None)
+            )
+            or (
+                self.callback_ordinal > 0
+                and (
+                    type(self.move_id) is not str
+                    or not self.move_id
+                    or self.move_id != self.move_id.strip()
+                    or type(self.move_type) is not str
+                    or not self.move_type
+                    or len(self.move_type) > 128
+                )
+            )
+            or type(self.move_states) is not tuple
+            or not self.move_states
             or len(set(self.move_states)) != len(self.move_states)
-            or any(type(state) is not MoveState or state not in {
-                MoveState.RUNNING, MoveState.COMPLETED, MoveState.FAILED,
-            } for state in self.move_states)
+            or any(
+                type(state) is not MoveState
+                or state
+                not in {
+                    MoveState.RUNNING,
+                    MoveState.COMPLETED,
+                    MoveState.FAILED,
+                }
+                for state in self.move_states
+            )
             or type(self.grants) is not tuple
             or any(type(grant) is not ScopedPermissionGrant for grant in self.grants)
             or len(set(self.grants)) != len(self.grants)
             or type(self.profile_dependencies) is not frozenset
             or ("profile", self.expected_profile.preset_id) not in self.profile_dependencies
             or (self.expected_turn.job_id, self.expected_turn.run_id) != (self.job_id, self.run_id)
-            or (self.expected_turn.selection.preset_id, self.expected_turn.selection.preset_revision)
+            or (
+                self.expected_turn.selection.preset_id,
+                self.expected_turn.selection.preset_revision,
+            )
             != (self.expected_profile.preset_id, self.expected_profile.revision)
         ):
             raise ValueError("function_tool_native_currentness_request_invalid")
         for cursor in (self.profile_cursor, self.runtime_cursor):
-            if (
-                type(cursor) is not ProfilePreparationChangeCursor
-                or (cursor.store_id, cursor.history_id)
-                != (self.history.identity.store_id, self.history.history_id)
-            ):
+            if type(cursor) is not ProfilePreparationChangeCursor or (
+                cursor.store_id,
+                cursor.history_id,
+            ) != (self.history.identity.store_id, self.history.history_id):
                 raise ValueError("function_tool_native_currentness_request_history_invalid")
 
     @property
@@ -386,17 +446,27 @@ class FunctionToolInvocationCurrentnessRequest:
         if type(self.history) is not CoreHistoryAdmission:
             raise ValueError("function_tool_invocation_history_invalid")
         if self.memory_authority is not None:
-            if (type(self.memory_authority) is not RuntimeAuthorityRequest
-                    or self.memory_authority.history != self.history):
+            if (
+                type(self.memory_authority) is not RuntimeAuthorityRequest
+                or self.memory_authority.history != self.history
+            ):
                 raise ValueError("function_tool_invocation_memory_history_invalid")
             self.memory_authority.__post_init__()
-        for value in (self.job_id, self.run_id, self.delegation_id, self.turn_id,
-                      self.conversation_id):
+        for value in (
+            self.job_id,
+            self.run_id,
+            self.delegation_id,
+            self.turn_id,
+            self.conversation_id,
+        ):
             if type(value) is not str or str(UUID(value)) != value:
                 raise ValueError("function_tool_invocation_selector_invalid")
-        if (type(self.accepted_event_sequence) is not int
-                or not 0 < self.accepted_event_sequence < 2**63
-                or type(self.execution_profile) is not str or not self.execution_profile):
+        if (
+            type(self.accepted_event_sequence) is not int
+            or not 0 < self.accepted_event_sequence < 2**63
+            or type(self.execution_profile) is not str
+            or not self.execution_profile
+        ):
             raise ValueError("function_tool_invocation_turn_selector_invalid")
 
 
@@ -415,26 +485,34 @@ class FunctionToolInvocationCurrentnessFacts:
     turn: FunctionToolTurnRows | None
     private_turn: AgentSessionTurnRecord | None
 
-
     def __post_init__(self):
-        if (type(self.request) is not FunctionToolInvocationCurrentnessRequest
-                or type(self.history) is not CoreHistoryAdmission
-                or self.history != self.request.history
-                or type(self.revision) is not CoreStorageRevision
-                or self.revision.identity != self.history.identity):
+        if (
+            type(self.request) is not FunctionToolInvocationCurrentnessRequest
+            or type(self.history) is not CoreHistoryAdmission
+            or self.history != self.request.history
+            or type(self.revision) is not CoreStorageRevision
+            or self.revision.identity != self.history.identity
+        ):
             raise ValueError("function_tool_invocation_facts_history_invalid")
         self.request.__post_init__()
         self.revision.__post_init__()
-        for value, expected in ((self.job, Job), (self.run, Run),
-                                (self.delegation, SequentialRunDelegation),
-                                (self.identity, LocalIdentity),
-                                (self.conversation_ownership, ResourceOwnership),
-                                (self.turn, FunctionToolTurnRows),
-                                (self.private_turn, AgentSessionTurnRecord)):
+        for value, expected in (
+            (self.job, Job),
+            (self.run, Run),
+            (self.delegation, SequentialRunDelegation),
+            (self.identity, LocalIdentity),
+            (self.conversation_ownership, ResourceOwnership),
+            (self.turn, FunctionToolTurnRows),
+            (self.private_turn, AgentSessionTurnRecord),
+        ):
             if value is not None and type(value) is not expected:
                 raise ValueError("function_tool_invocation_facts_type_invalid")
-        if ((self.job is not None and self.job.id != self.request.job_id)
-                or (self.run is not None and self.run.id != self.request.run_id)
-                or (self.delegation is not None
-                    and self.delegation.delegation_id != self.request.delegation_id)):
+        if (
+            (self.job is not None and self.job.id != self.request.job_id)
+            or (self.run is not None and self.run.id != self.request.run_id)
+            or (
+                self.delegation is not None
+                and self.delegation.delegation_id != self.request.delegation_id
+            )
+        ):
             raise ValueError("function_tool_invocation_facts_selector_invalid")

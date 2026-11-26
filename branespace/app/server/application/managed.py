@@ -247,11 +247,20 @@ class ManagedConversationApplication:
         self, *, authorization: str, contract: str, store_id: str, history_id: str
     ) -> ManagedProfile:
         if _fixed_metadata_eligible(self):
-            result = self._inspect(kind="profile", authorization=authorization,
-                contract=contract, store_id=store_id, history_id=history_id)
+            result = self._inspect(
+                kind="profile",
+                authorization=authorization,
+                contract=contract,
+                store_id=store_id,
+                history_id=history_id,
+            )
             scope = result.membership.principal_scope
-            return ManagedProfile(scope.principal_id, scope.private_space_id,
-                self._namespace.stamp.store_id, self._namespace.stamp.history_id)
+            return ManagedProfile(
+                scope.principal_id,
+                scope.private_space_id,
+                self._namespace.stamp.store_id,
+                self._namespace.stamp.history_id,
+            )
         return self._execute(
             authorization,
             contract,
@@ -303,9 +312,15 @@ class ManagedConversationApplication:
         if type(include_archived) is not bool:
             raise ManagedEndpointError("invalid_request")
         if _fixed_metadata_eligible(self):
-            result = self._inspect(kind="list", authorization=authorization,
-                contract=contract, store_id=store_id, history_id=history_id,
-                limit=limit, include_archived=include_archived)
+            result = self._inspect(
+                kind="list",
+                authorization=authorization,
+                contract=contract,
+                store_id=store_id,
+                history_id=history_id,
+                limit=limit,
+                include_archived=include_archived,
+            )
             return tuple(_metadata(record) for record in result.records)
         return self._execute(
             authorization,
@@ -334,12 +349,18 @@ class ManagedConversationApplication:
         conversation_id: str,
     ) -> ManagedConversationMetadata:
         if _fixed_metadata_eligible(self):
-            result = self._inspect(kind="get", authorization=authorization,
-                contract=contract, store_id=store_id, history_id=history_id,
-                conversation_id=conversation_id)
+            result = self._inspect(
+                kind="get",
+                authorization=authorization,
+                contract=contract,
+                store_id=store_id,
+                history_id=history_id,
+                conversation_id=conversation_id,
+            )
             if not result.records:
                 raise ManagedEndpointError("not_found")
             return _metadata(result.records[0])
+
         def get(session, transaction, scope):
             record = get_private_conversation_in_transaction(
                 session=session,
@@ -554,10 +575,12 @@ class ManagedConversationApplication:
         with _managed_endpoint_errors():
             try:
                 return inspect_managed_human(
-                    storage=self._storage, namespace=self._namespace,
+                    storage=self._storage,
+                    namespace=self._namespace,
                     authentication=self._authentication,
                     expected_contract=MANAGED_CONVERSATION_CONTRACT,
-                    kind=kind, **authority,
+                    kind=kind,
+                    **authority,
                 )
             except CoreStorageUnavailable:
                 raise ManagedEndpointError("unavailable") from None

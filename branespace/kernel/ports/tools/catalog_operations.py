@@ -55,7 +55,11 @@ class CatalogOperationStore(Protocol):
     def historical_observation_at(self, revision: int) -> CatalogOperation: ...
 
     def public_saved_binding_facts(
-        self, revision: int, *, source_id: str, readiness_revision: int,
+        self,
+        revision: int,
+        *,
+        source_id: str,
+        readiness_revision: int,
         scope: TransactionScope | None = None,
         selected_definitions: tuple[tuple[str, str], ...] | None = None,
     ) -> PublicSavedBindingFacts | NotImplementedType:
@@ -68,7 +72,9 @@ class CatalogOperationStore(Protocol):
 
     def observation_at(self, revision: int) -> CatalogOperation: ...
 
-    def acquire_client_selection(self, source_id: str, connection_id: str, *, include_saved: bool = True):
+    def acquire_client_selection(
+        self, source_id: str, connection_id: str, *, include_saved: bool = True
+    ):
         """Supply current source, connection and intent to this native phase's getters."""
         return NotImplemented
 
@@ -81,15 +87,27 @@ class CatalogOperationStore(Protocol):
     ) -> CatalogOperation | None: ...
 
     def saved_observation_with_readiness(
-        self, revision: int, *, readiness_revision=None, selected_definitions=None,
+        self,
+        revision: int,
+        *,
+        readiness_revision=None,
+        selected_definitions=None,
     ): ...
 
     def saved_observation_with_readiness_and_authorization(
-        self, revision: int, *, readiness_revision=None, selected_definitions=None,
+        self,
+        revision: int,
+        *,
+        readiness_revision=None,
+        selected_definitions=None,
     ): ...
 
     def saved_observation_lineage(
-        self, revision: int, *, readiness_revision=None, selected_definitions=None,
+        self,
+        revision: int,
+        *,
+        readiness_revision=None,
+        selected_definitions=None,
     ):
         """Canonical lineage only; recipient and exit authorization remain fresh."""
         return NotImplemented

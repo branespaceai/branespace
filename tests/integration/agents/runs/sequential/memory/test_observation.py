@@ -352,9 +352,14 @@ class SequentialAgentMemoryObservationTests(unittest.TestCase):
                     identity=identity,
                 )
                 publication = joined.fixture.mounted_runtime.loading_result._publication_metadata
-                storage = self.enterContext(closing(RunStorage(
-                    publication.storage_provider, publication.history,
-                )))
+                storage = self.enterContext(
+                    closing(
+                        RunStorage(
+                            publication.storage_provider,
+                            publication.history,
+                        )
+                    )
+                )
                 observation = SequentialMemoryObservation(
                     memory_mode="bound",
                     identity=identity,
@@ -362,7 +367,8 @@ class SequentialAgentMemoryObservationTests(unittest.TestCase):
                     owner=owner,
                     ledger=SequentialMemoryObservationLedger(
                         storage=storage,
-                        expected_history=storage.history, owner=owner,
+                        expected_history=storage.history,
+                        owner=owner,
                     ),
                     clock=lambda: _NOW,
                 )
@@ -661,7 +667,10 @@ class _Ledger:
         )
 
         payload = _observation_terminal_payload(
-            identity, claim_event_id=claim_event.id, effect=effect, recorded_at=recorded_at,
+            identity,
+            claim_event_id=claim_event.id,
+            effect=effect,
+            recorded_at=recorded_at,
         )
         self.calls.append("terminal")
         self._assert_identity(identity)

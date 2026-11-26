@@ -130,8 +130,11 @@ def resolve_host_local_query_projection(
     # promoted generation and build from one snapshot; later binding checks
     # still fence current authority and generation before releasing results.
     binding = None
-    with (projection_storage_snapshot(storage=storage) if selected_storage is None
-          else nullcontext(selected_storage)) as current:
+    with (
+        projection_storage_snapshot(storage=storage)
+        if selected_storage is None
+        else nullcontext(selected_storage)
+    ) as current:
         store = current.projections
         if (
             store.get_outcome_unknown_for_source(
@@ -144,14 +147,22 @@ def resolve_host_local_query_projection(
             raise _LaneUnavailable(RelevanceLanePreparationState.INDEXING_NEEDS_ATTENTION)
         promoted = store.get_promoted_for_route(maintenance_route)
         building = store.get_build_for_route(maintenance_route)
-        if (selected_resolver is not None and promoted is not None
-                and promoted.checkpoint.indexed_through_revision == coordinate.corpus_revision):
+        if (
+            selected_resolver is not None
+            and promoted is not None
+            and promoted.checkpoint.indexed_through_revision == coordinate.corpus_revision
+        ):
             candidate = coordinate.with_maintenance_authority_scope_digest(
-                promoted.authorization.payload["maintenance_authority_scope_digest"])
-            if promoted_record_matches_route(promoted, sealed_route=sealed_route, coordinate=candidate):
+                promoted.authorization.payload["maintenance_authority_scope_digest"]
+            )
+            if promoted_record_matches_route(
+                promoted, sealed_route=sealed_route, coordinate=candidate
+            ):
                 binding = selected_resolver(
-                    sealed_route=sealed_route, source_coordinate=candidate,
-                    promoted_record=promoted, selected_storage=current,
+                    sealed_route=sealed_route,
+                    source_coordinate=candidate,
+                    promoted_record=promoted,
+                    selected_storage=current,
                 )
     if selected_storage is not None and binding is None:
         return None
@@ -329,7 +340,9 @@ def prepare_relevance_host_local_query_execution_binding(
             operation_authority_guard: Callable[[], bool],
         ):
             _require_query_operation(
-                operation, sealed_route=sealed_route, source_coordinate=source_coordinate,
+                operation,
+                sealed_route=sealed_route,
+                source_coordinate=source_coordinate,
                 promoted_projection=promoted_projection,
             )
             return SelectedProjectionQueryController(
@@ -343,9 +356,12 @@ def prepare_relevance_host_local_query_execution_binding(
                 # The selected snapshot checks maintenance authority before
                 # lending any view. Do not open a second maintenance snapshot
                 # immediately before it; retain the fresh post-cleanup fence.
-                require_entry_authority=lambda: require_query_authority(operation, operation_authority_guard),
+                require_entry_authority=lambda: require_query_authority(
+                    operation, operation_authority_guard
+                ),
                 require_selected_authority=lambda storage: require_selected_authority(
-                    storage, operation_authority_guard),
+                    storage, operation_authority_guard
+                ),
             )
 
         def require_selected_authority(storage, guard):
@@ -355,13 +371,16 @@ def prepare_relevance_host_local_query_execution_binding(
 
         def require_query_authority(operation, operation_authority_guard):
             _require_query_operation(
-                operation, sealed_route=sealed_route, source_coordinate=source_coordinate,
+                operation,
+                sealed_route=sealed_route,
+                source_coordinate=source_coordinate,
                 promoted_projection=promoted_projection,
             )
             _require_operation_authority(
                 operation_authority_guard.local
                 if type(operation_authority_guard) is RelevanceQueryOperationAuthority
-                else operation_authority_guard)
+                else operation_authority_guard
+            )
 
         def embed_query(
             operation: RelevanceQueryOperationBindingContext,
@@ -376,6 +395,7 @@ def prepare_relevance_host_local_query_execution_binding(
                     lambda: current_authority_read(operation_authority_guard)
                 )
             else:
+
                 def parent():
                     try:
                         require_current(operation, operation_authority_guard)

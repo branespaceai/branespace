@@ -580,11 +580,21 @@ class SQLiteQueueSnapshotObservationTests(unittest.TestCase):
 
         def trace(frame, event, arg):
             if event == "call" and frame.f_code is create_relation_projections.__code__:
-                batches.append(tuple(item.draft.relation_type for item in frame.f_locals["projections"]))
-            elif event == "return" and frame.f_code is write_graph.__code__ and isinstance(arg, tuple):
-                batches.append(tuple(draft.relation_type for _, draft, _ in frame.f_locals["links"]))
+                batches.append(
+                    tuple(item.draft.relation_type for item in frame.f_locals["projections"])
+                )
+            elif (
+                event == "return"
+                and frame.f_code is write_graph.__code__
+                and isinstance(arg, tuple)
+            ):
+                batches.append(
+                    tuple(draft.relation_type for _, draft, _ in frame.f_locals["links"])
+                )
 
-        execution = PersonalExecutionStorage(fixture.storage, expected_history=fixture.storage.expected_history)
+        execution = PersonalExecutionStorage(
+            fixture.storage, expected_history=fixture.storage.expected_history
+        )
         with personal_turn_session(execution) as current:
             store = current.session.personal_inputs.bound(current.principal_scope, current.scope)
             prior = sys.getprofile()
@@ -593,7 +603,10 @@ class SQLiteQueueSnapshotObservationTests(unittest.TestCase):
                 self.assertEqual(store.put(record, content=fixture.input_content), record)
             finally:
                 sys.setprofile(prior)
-        expected = ("core.conversation.pending_input.conversation", "core.conversation.pending_input.content")
+        expected = (
+            "core.conversation.pending_input.conversation",
+            "core.conversation.pending_input.content",
+        )
         self.assertIn(expected, batches)
         with fixture.transaction() as (_, store, __):
             self.assertEqual(store.get(record.input_id), record)
@@ -673,11 +686,15 @@ class SQLiteSelectedQueueTests(SelectedQueueContract, unittest.TestCase):
 
         with self.provider.session(readonly=True) as reader, reader.read_snapshot():
             history = reader.history.current()
-        with (self.provider.phase_session(readonly=False, expected_history=history) as owner,
-              owner.admitted_transaction() as (session, scope, _history)):
+        with (
+            self.provider.phase_session(readonly=False, expected_history=history) as owner,
+            owner.admitted_transaction() as (session, scope, _history),
+        ):
             self.assertFalse(hasattr(session, "_fact_components"))
             self.assertIs(session.read_terminal_run_receipt(None, scope=scope), NotImplemented)
-            writer = SimpleNamespace(transactions=session.transactions, connection=session._connection)
+            writer = SimpleNamespace(
+                transactions=session.transactions, connection=session._connection
+            )
             self.assertIs(closing_command_rows(writer, None, None, (), 1), NotImplemented)
 
     def test_http_update_pause_refuses_unadmitted_prompt_then_resumes_without_replay(self):
@@ -787,18 +804,27 @@ def assert_checked_command_batch(case):
         command = json.loads(case.input_content)
         command["submission"]["goal"][0]["text"] += f" {index}"
         raw = canonical_json_bytes(command)
-        item = replace(first, position=index + 1, input_id=str(uuid4()),
-                       command_object_id=ObjectId.from_bytes(raw).value)
+        item = replace(
+            first,
+            position=index + 1,
+            input_id=str(uuid4()),
+            command_object_id=ObjectId.from_bytes(raw).value,
+        )
         with case.transaction() as (_, store, __):
             store.put(item, content=raw)
         expected.append(command)
         records.append(item)
-    with (case.storage.session(readonly=True) as session, session.read_snapshot(),
-          session.personal_inputs.reader(case.principal) as reader):
+    with (
+        case.storage.session(readonly=True) as session,
+        session.read_snapshot(),
+        session.personal_inputs.reader(case.principal) as reader,
+    ):
         ordered = tuple(reversed(records))
         case.assertEqual(reader.checked_commands(ordered), tuple(reversed(expected)))
-        case.assertEqual(reader.checked_commands((records[1], records[0], records[1])),
-                         (expected[1], expected[0], expected[1]))
+        case.assertEqual(
+            reader.checked_commands((records[1], records[0], records[1])),
+            (expected[1], expected[0], expected[1]),
+        )
         with case.assertRaises(PendingInputConflict):
             reader.checked_commands((records[0], replace(records[1], revision=2)))
         case.assertEqual(reader.checked_commands(()), ())

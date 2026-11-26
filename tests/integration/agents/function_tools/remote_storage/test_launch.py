@@ -52,8 +52,11 @@ class SelectedRemoteLaunchContract(fixture.RemoteExecutionFixture):
         options = fixture.test_preparation.options_fixture
         with (
             patch.object(model, "WORKER_SOURCE", worker.WORKER_SOURCE),
-            patch.object(options, "_install",
-                         with_context_install(options._install, expand_tool_result=False)),
+            patch.object(
+                options,
+                "_install",
+                with_context_install(options._install, expand_tool_result=False),
+            ),
             patch.object(case, "harness", with_context_profile(case.harness)),
         ):
             setup(self)
@@ -71,8 +74,14 @@ class SelectedRemoteLaunchContract(fixture.RemoteExecutionFixture):
         return result.custody
 
     def launch_remote(
-        self, *, static=False, approve=True, response=None, on_review=None,
-        catalog_tools=None, expected_reviews=1,
+        self,
+        *,
+        static=False,
+        approve=True,
+        response=None,
+        on_review=None,
+        catalog_tools=None,
+        expected_reviews=1,
     ):
         self.arrange_profile(static=static, catalog_tools=catalog_tools)
         binding = self.profile.record.document.function_tool_bindings.bindings[0]
@@ -485,10 +494,14 @@ class SQLiteRemoteLaunchTests(SelectedRemoteLaunchContract, unittest.TestCase):
             read = self.vault.read_secret
             selected = self.profile.agent.generation._publication_metadata.storage_provider
             authority = self.profile.remote_tools[0].authority_scope
-            fields = dict(caller_plugin_id=self.profile.agent.caller_activation.plugin_id,
-                capability_name="mcp.tool.invoke", risk_class=RiskClass.CRITICAL.value,
+            fields = dict(
+                caller_plugin_id=self.profile.agent.caller_activation.plugin_id,
+                capability_name="mcp.tool.invoke",
+                risk_class=RiskClass.CRITICAL.value,
                 authority_scope_schema_id=authority.schema_id,
-                authority_scope_digest=authority.digest, actor_id="fixture.operator")
+                authority_scope_digest=authority.digest,
+                actor_id="fixture.operator",
+            )
 
             def revoke(reference):
                 self.assertEqual(selected.connection_owner.state().active, 0)
@@ -506,14 +519,23 @@ with sqlite_storage_provider(Path(home)).session() as writer:
  assert result.grant_found and not result.already_revoked
 """
                     generation = selected.local_changes.prompt_generation
-                    subprocess.run([sys.executable, "-c", script], input=json.dumps(
-                        [str(self.home), fields]), text=True, check=True, capture_output=True, timeout=10)
+                    subprocess.run(
+                        [sys.executable, "-c", script],
+                        input=json.dumps([str(self.home), fields]),
+                        text=True,
+                        check=True,
+                        capture_output=True,
+                        timeout=10,
+                    )
                     self.assertEqual(selected.local_changes.prompt_generation, generation)
                 else:
                     generation = selected.local_changes.prompt_generation
                     with selected.session() as writer:
-                        result = ScopedPermissionGrantService(grants=writer.scoped_permissions,
-                            events=writer.events, transactions=writer).revoke(**fields)
+                        result = ScopedPermissionGrantService(
+                            grants=writer.scoped_permissions,
+                            events=writer.events,
+                            transactions=writer,
+                        ).revoke(**fields)
                     self.assertTrue(result.grant_found)
                     self.assertFalse(result.already_revoked)
                     self.assertGreater(selected.local_changes.prompt_generation, generation)
@@ -524,12 +546,22 @@ with sqlite_storage_provider(Path(home)).session() as writer:
 
         timer = StageTimer()
         timer.watch(_InvokeContext.require_secret, kind="stage", label="static_credential_request")
-        timer.watch(FunctionToolInvocationJournal._acquire_bearer_inputs,
-                    kind="count", label="composed_bearer")
+        timer.watch(
+            FunctionToolInvocationJournal._acquire_bearer_inputs,
+            kind="count",
+            label="composed_bearer",
+        )
         with timer:
             result, seen = self.launch_remote(static=True, on_review=arm)
-        self.assertEqual(sum(row["calls"] for row in timer.snapshot()["calls"]
-            if row["stage"] == "static_credential_request" and row["boundary"] == "composed_bearer"), 1)
+        self.assertEqual(
+            sum(
+                row["calls"]
+                for row in timer.snapshot()["calls"]
+                if row["stage"] == "static_credential_request"
+                and row["boundary"] == "composed_bearer"
+            ),
+            1,
+        )
         self.assertEqual(revoked, [True])
         self.assertEqual(self.vault.read_refs, [fixture.REFERENCE] * 2)
         self.assertEqual(result.state, "outcome_unknown", result.reason_code)
@@ -553,9 +585,14 @@ with sqlite_storage_provider(Path(home)).session() as writer:
         self.assertIsNotNone(record.dispatch)
         self.assertIsNone(record.settlement)
         self.assertNotIn(fixture.TOKEN, repr(events))
-        with (patch.object(self.http, "_open_connection",
-                           side_effect=AssertionError("retry transport forbidden")) as transport,
-              self.assertRaises(RuntimeError)):
+        with (
+            patch.object(
+                self.http,
+                "_open_connection",
+                side_effect=AssertionError("retry transport forbidden"),
+            ) as transport,
+            self.assertRaises(RuntimeError),
+        ):
             execute_function_tool_cli_launch(self.launch_custody)
         transport.assert_not_called()
         self.assertEqual(durable(), before)
@@ -591,21 +628,37 @@ with sqlite_storage_provider(Path(home)).session() as writer:
 
         def trace(frame, event, function):
             if event == "call" and frame.f_code is owner_code:
-                active.append({"executes": 0, "programs": 0, "writer_probes": 0,
-                               "read_probes": 0, "sites": []})
+                active.append(
+                    {
+                        "executes": 0,
+                        "programs": 0,
+                        "writer_probes": 0,
+                        "read_probes": 0,
+                        "sites": [],
+                    }
+                )
             elif active and event == "call":
                 active[-1]["programs"] += frame.f_code is program_code
                 active[-1]["writer_probes"] += frame.f_code is witness_code
                 active[-1]["read_probes"] += frame.f_code is read_code
-            elif (active and event == "c_call" and getattr(function, "__name__", None) == "execute"
-                  and type(getattr(function, "__self__", None)) is sqlite3.Connection):
+            elif (
+                active
+                and event == "c_call"
+                and getattr(function, "__name__", None) == "execute"
+                and type(getattr(function, "__self__", None)) is sqlite3.Connection
+            ):
                 active[-1]["executes"] += 1
                 sites, current = [], frame
                 while current is not None and current.f_code is not owner_code:
                     filename = current.f_code.co_filename
                     if "/branespace/data_layer/" in filename:
-                        sites.append((filename.split("/branespace/data_layer/", 1)[1],
-                                      current.f_code.co_name, current.f_lineno))
+                        sites.append(
+                            (
+                                filename.split("/branespace/data_layer/", 1)[1],
+                                current.f_code.co_name,
+                                current.f_lineno,
+                            )
+                        )
                     current = current.f_back
                 active[-1]["sites"].append(sites)
             elif active and event == "return" and frame.f_code is owner_code:

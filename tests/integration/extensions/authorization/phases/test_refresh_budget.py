@@ -116,7 +116,8 @@ class OAuthRefreshBudgetTests(scenario.OAuthDiscoveryScenario, unittest.TestCase
 
         def interrupt_new_publication(current, operation):
             if (
-                operation.state.kind == "refresh" and current.pointer is not None
+                operation.state.kind == "refresh"
+                and current.pointer is not None
                 and current.pointer["bundle_revision"] > previous.pointer["bundle_revision"]
             ):
                 raise SimulatedProcessExit

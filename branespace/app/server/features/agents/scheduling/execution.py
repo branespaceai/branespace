@@ -94,8 +94,15 @@ class ScheduledExecution:
         if self.routing is not None:
             self.routing.submit(**common, **body, **self._surface)
         elif self.definition["family"] == "function_tools":
-            self._accept(submit_claimed_tool_turn(
-                self.tools, self.scheduler._submission_shutdown, **common, **body, **self._surface))
+            self._accept(
+                submit_claimed_tool_turn(
+                    self.tools,
+                    self.scheduler._submission_shutdown,
+                    **common,
+                    **body,
+                    **self._surface,
+                )
+            )
         else:
             body.setdefault("model_id", None)
             self._accept(

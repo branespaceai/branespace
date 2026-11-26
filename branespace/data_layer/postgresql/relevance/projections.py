@@ -63,11 +63,21 @@ class PostgreSQLRelevanceHostProjectionCoordinationStore:
         return recovery.automatic_recovery_available(self, dialect="postgresql", record=record)
 
     def claim_automatic_recovery(self, *, scope, record):
-        return recovery.claim_automatic_recovery(self, dialect="postgresql", scope=scope, record=record)
+        return recovery.claim_automatic_recovery(
+            self, dialect="postgresql", scope=scope, record=record
+        )
 
     def append_abandonment(
-        self, *, scope, record, failure_id, failure_revision, request_digest,
-        provider_receipt_digest, provider_runtime_artifact_digest, automatic_recovery_claim_id=None,
+        self,
+        *,
+        scope,
+        record,
+        failure_id,
+        failure_revision,
+        request_digest,
+        provider_receipt_digest,
+        provider_runtime_artifact_digest,
+        automatic_recovery_claim_id=None,
     ):
         from .abandonments import append_abandonment
 

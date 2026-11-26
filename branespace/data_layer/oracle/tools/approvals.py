@@ -115,7 +115,10 @@ class OracleToolOperationApprovalStore:
         require_correlation_id(approval_id)
         with self._read_boundary(), authority_snapshot(self._connection, self._transactions):
             acquired = read_approval_snapshot(
-                self, approval_id, dialect="oracle", implementations=_APPROVAL_READERS,
+                self,
+                approval_id,
+                dialect="oracle",
+                implementations=_APPROVAL_READERS,
                 lineage_sql=_APPROVAL_LINEAGE_SQL,
             )
             if acquired is not NotImplemented:
@@ -397,8 +400,13 @@ class OracleToolOperationApprovalStore:
         return canonical_json_bytes(approval.payload).decode("utf-8")
 
     def _readback(self, expected: ToolOperationApproval) -> ToolOperationApproval:
-        persisted = final_approval_snapshot(self, expected, dialect="oracle", implementations=_APPROVAL_READERS,
-                                            lineage_sql=_APPROVAL_LINEAGE_SQL)
+        persisted = final_approval_snapshot(
+            self,
+            expected,
+            dialect="oracle",
+            implementations=_APPROVAL_READERS,
+            lineage_sql=_APPROVAL_LINEAGE_SQL,
+        )
         if persisted is None or persisted.payload != expected.payload:
             raise ToolApprovalPersistenceError("approval_readback_uncertain")
         return persisted
@@ -774,9 +782,9 @@ class OracleToolDelegationStore:
 
     def _require_parent(self, publication):
         value, allowance = (publication.payload, publication.allowance.payload)
-        challenge = OracleSequentialRunChallengeStore(self._db, transactions=self._transactions).get(
-            value["initial_challenge_id"]
-        )
+        challenge = OracleSequentialRunChallengeStore(
+            self._db, transactions=self._transactions
+        ).get(value["initial_challenge_id"])
         if challenge is None:
             raise ToolDelegationPersistenceError("tool_allowance_challenge_missing")
         parent = challenge.payload
@@ -810,6 +818,6 @@ _APPROVAL_LINEAGE_SQL = (
     "SELECT id, payload_json FROM events WHERE source = 'kernel.agent_tools' AND event_type = "
     "'kernel.agent_tool.operation_approval.transitioned' AND (JSON_VALUE(payload_json, "
     "'$.approval_id.stringOnly()' RETURNING VARCHAR2(4000))) = :1 ORDER BY sequence FETCH FIRST 4 "
-    'ROWS ONLY'
+    "ROWS ONLY"
 )
 _APPROVAL_READERS = graph_reader_implementations(OracleToolOperationApprovalStore, OracleBraneStore)

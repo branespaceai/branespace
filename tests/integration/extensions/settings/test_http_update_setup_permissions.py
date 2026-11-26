@@ -168,7 +168,9 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
         ):
             reviewed = self.review()
         row = next(item for item in reviewed["entries"] if item["owner_key"] == self.owner())
-        self.assertEqual((row["state"], row["reason_code"]), ("needs_attention", "profile_catalog_expired"))
+        self.assertEqual(
+            (row["state"], row["reason_code"]), ("needs_attention", "profile_catalog_expired")
+        )
         self.assertEqual(row["target"]["profile_revision"], self.runtime.preset.revision)
         self.assertEqual(row["requirements"], [])
         self.assert_no_effects()
@@ -262,13 +264,16 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
             history = session.history.current()
         registration = _registration(shell_origin=self.request["shell_origin"])
         store = SQLiteLocalShellBrowserBindingStore(
-            database_path(self.runtime.home), expected_identity=history.identity,
+            database_path(self.runtime.home),
+            expected_identity=history.identity,
             expected_history=history,
         )
         binding = store.register(registration, active_binding_limit=16).binding
         gate = BrowserBindingAuthorityGate(
-            store=store, installation_id=binding.installation_id,
-            shell_origin=binding.shell_origin, expected_history=history,
+            store=store,
+            installation_id=binding.installation_id,
+            shell_origin=binding.shell_origin,
+            expected_history=history,
         )
         original_writer = function_tool_authority.grant_writer
         original_surface = self.endpoint._permissions.require_surface
@@ -281,11 +286,19 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
             # before SQLite acquires its exclusive writer. No row is forged.
             try:
                 self.assertEqual(len(checked_before), 2)
-                revoked.append(store.revoke(LocalShellBrowserBindingRevocation(
-                    binding.binding_id, str(uuid4()), "user_requested",
-                )).binding)
+                revoked.append(
+                    store.revoke(
+                        LocalShellBrowserBindingRevocation(
+                            binding.binding_id,
+                            str(uuid4()),
+                            "user_requested",
+                        )
+                    ).binding
+                )
                 # The grant worker must own its connection, including this read.
-                with closing(connect_readonly_database(database_path(self.runtime.home))) as database:
+                with closing(
+                    connect_readonly_database(database_path(self.runtime.home))
+                ) as database:
                     after_revocation.append(hashlib.sha256(database.serialize()).hexdigest())
                 with original_writer(provider, expected_history) as (storage, scope):
                     writers.append((storage, scope))
@@ -314,7 +327,9 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
                 return value
 
             with (
-                patch.object(storage, "read_browser_binding", side_effect=read_current) as read_binding,
+                patch.object(
+                    storage, "read_browser_binding", side_effect=read_current
+                ) as read_binding,
                 self.assertRaises(UpdateSetupUnavailable) as rejected,
             ):
                 original_surface(**values)
@@ -331,15 +346,21 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
             patch.object(self.registry, "_binding_snapshot_validator", gate.allows_in_storage),
         ):
             presenter = self.registry.issue_binding_session(
-                binding_id=binding.binding_id, page_instance_id=str(uuid4()),
+                binding_id=binding.binding_id,
+                page_instance_id=str(uuid4()),
             )
             self.headers["Branespace-Presenter-Session-Id"] = presenter.presenter_session_id
             review = self.review()
             with (
                 patch.object(function_tool_authority, "grant_writer", revoke_before_writer),
-                patch.object(self.endpoint._permissions, "require_surface", require_current_surface),
-                patch.object(ScopedPermissionGrantService, "grant_many_in_current_transaction",
-                             side_effect=AssertionError("revoked pairing reached grant writes")) as grant,
+                patch.object(
+                    self.endpoint._permissions, "require_surface", require_current_surface
+                ),
+                patch.object(
+                    ScopedPermissionGrantService,
+                    "grant_many_in_current_transaction",
+                    side_effect=AssertionError("revoked pairing reached grant writes"),
+                ) as grant,
             ):
                 response = self.authorize(review, self.owner())
             if unexpected:

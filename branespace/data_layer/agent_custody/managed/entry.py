@@ -38,8 +38,12 @@ def managed_conversation_entry(provider, request, *, namespace, dialect):
                             original = session.transactions.phase_checkpoint(scope)
                             namespace._fixed_validate_transaction(session, scope, acquisition)
                             _require_time(request)
-                            membership = read_membership(components, session._connection,
-                                request.human.key, request.expected_history)
+                            membership = read_membership(
+                                components,
+                                session._connection,
+                                request.human.key,
+                                request.expected_history,
+                            )
                             records = inspect_metadata(components, session, request, membership)
                             facts = ManagedConversationInspection(membership, records)
                             session.transactions.require_phase_unchanged(scope, original)
@@ -51,7 +55,8 @@ def managed_conversation_entry(provider, request, *, namespace, dialect):
                             acquisition.require_live()
                             session._require_read_participants()
                             session.transactions.require_active_for_connection(
-                                scope, connection=session._connection,
+                                scope,
+                                connection=session._connection,
                             )
                     except BaseException as error:
                         transaction_error = error
@@ -70,5 +75,7 @@ def managed_conversation_entry(provider, request, *, namespace, dialect):
         if isinstance(error, TransactionOutcomeUnknownError):
             raise
         if committed and isinstance(error, Exception):
-            raise TransactionOutcomeUnknownError("Managed entry completion is uncertain.") from error
+            raise TransactionOutcomeUnknownError(
+                "Managed entry completion is uncertain."
+            ) from error
         raise

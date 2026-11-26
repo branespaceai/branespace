@@ -50,8 +50,10 @@ def assert_fixed_receipt_cleanup_does_not_replay(case):
             pending.pop()
             owner._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
 
-    with (patch.object(write, "_apply", apply_receipt),
-            patch.object(native, "phase_session", unconfirmed_receipt)):
+    with (
+        patch.object(write, "_apply", apply_receipt),
+        patch.object(native, "phase_session", unconfirmed_receipt),
+    ):
         attempt = service.run_once()
     case.assertEqual(len(receipts), 1)  # Prove the fixed writer fault was exercised.
     case.assertFalse(pending)
@@ -80,37 +82,52 @@ def assert_fixed_projection_commands(case):
 
     foreign = replace(command)
     object.__setattr__(foreign, "now", SuppliedString(NOW))
-    with (patch.object(type(owner.provider), "phase_session", side_effect=AssertionError("lease")),
-            case.assertRaises(ValueError)):
+    with (
+        patch.object(type(owner.provider), "phase_session", side_effect=AssertionError("lease")),
+        case.assertRaises(ValueError),
+    ):
         owner.execute_command(foreign)
     case.assertFalse(callbacks)
 
     read = write.read_command_facts
+
     def mutate_acquisition(session, *args, **kwargs):
         facts = read(session, *args, **kwargs)
-        session.events.append(event_type="synthetic.projection.unowned", source="synthetic.test",
-            actor_id="synthetic.operator", payload={"schema_version": 1})
+        session.events.append(
+            event_type="synthetic.projection.unowned",
+            source="synthetic.test",
+            actor_id="synthetic.operator",
+            payload={"schema_version": 1},
+        )
         return facts
-    with patch.object(write, "read_command_facts", mutate_acquisition), case.assertRaises(TransactionScopeError):
+
+    with (
+        patch.object(write, "read_command_facts", mutate_acquisition),
+        case.assertRaises(TransactionScopeError),
+    ):
         owner.execute_command(command)
     case.assertEqual(case.facts(), before)
 
     with owner.provider.session() as session:
         store_type = type(session.relevance_projections)
         transaction_type = type(session.transactions)
-    with (patch.object(store_type, "acquire", side_effect=RuntimeError("synthetic fixed fragment")),
-            case.assertRaisesRegex(RuntimeError, "fixed fragment")):
+    with (
+        patch.object(store_type, "acquire", side_effect=RuntimeError("synthetic fixed fragment")),
+        case.assertRaisesRegex(RuntimeError, "fixed fragment"),
+    ):
         owner.execute_command(command)
     case.assertEqual(case.facts(), before)
     case.assertEqual(case.current(record.job_id)[1].state, JobState.QUEUED)
 
     transaction = transaction_type.transaction
     admission_options = []
+
     @contextmanager
     def capture_admission(transactions, **options):
         admission_options.append(options.copy())
         with transaction(transactions, **options) as scope:
             yield scope
+
     with patch.object(transaction_type, "transaction", capture_admission):
         acquired = owner.execute_command(command)
     if ".sqlite." not in transaction_type.__module__:
@@ -123,20 +140,39 @@ def assert_fixed_projection_commands(case):
     case.assertEqual(acquired.acquisition_generation, 2)
     with owner.provider.session() as session:
         opened = case.begin(session, acquired)
-    receipt = ProjectionReceiptSettlement(owner.history, owner._principal, opened, case.authority,
-        opened.inflight_operation, 1, RelevanceHostProjectionCoverageState.COMPLETE,
-        digest("a"), False, NOW)
+    receipt = ProjectionReceiptSettlement(
+        owner.history,
+        owner._principal,
+        opened,
+        case.authority,
+        opened.inflight_operation,
+        1,
+        RelevanceHostProjectionCoverageState.COMPLETE,
+        digest("a"),
+        False,
+        NOW,
+    )
     service = object.__new__(RelevanceHostProjectionMaintenanceService)
     service._storage, service._now = owner, lambda: NOW
-    values = dict(record=opened, prepared=SimpleNamespace(maintenance_authority_scope=case.authority),
-        operation=opened.inflight_operation, receipt=SimpleNamespace(indexed_through_revision=1,
-            digest=digest("a")), recovered=False,
-        effective_coverage=RelevanceHostProjectionCoverageState.COMPLETE)
-    with (patch.object(owner, "execute_command", side_effect=TransactionAdmissionBusy("unstarted")),
-            case.assertRaises(_ProjectionAdmissionBusy)):
+    values = dict(
+        record=opened,
+        prepared=SimpleNamespace(maintenance_authority_scope=case.authority),
+        operation=opened.inflight_operation,
+        receipt=SimpleNamespace(indexed_through_revision=1, digest=digest("a")),
+        recovered=False,
+        effective_coverage=RelevanceHostProjectionCoverageState.COMPLETE,
+    )
+    with (
+        patch.object(owner, "execute_command", side_effect=TransactionAdmissionBusy("unstarted")),
+        case.assertRaises(_ProjectionAdmissionBusy),
+    ):
         advance_projection_checkpoint_fixed(service, **values)
-    with (patch.object(owner, "execute_command", side_effect=TransactionOutcomeUnknownError("unknown")),
-            case.assertRaises(TransactionOutcomeUnknownError)):
+    with (
+        patch.object(
+            owner, "execute_command", side_effect=TransactionOutcomeUnknownError("unknown")
+        ),
+        case.assertRaises(TransactionOutcomeUnknownError),
+    ):
         advance_projection_checkpoint_fixed(service, **values)
     case.permission(active=False)
     with case.assertRaises(ValueError):
@@ -150,12 +186,17 @@ def assert_fixed_projection_commands(case):
 
     native = type(owner.provider)
     phase_session = native.phase_session
+
     @contextmanager
     def lose_cleanup(provider, **options):
         with phase_session(provider, **options) as owner:
             yield owner
         raise RuntimeError("synthetic committed cleanup failure")
-    with patch.object(native, "phase_session", lose_cleanup), case.assertRaises(TransactionOutcomeUnknownError):
+
+    with (
+        patch.object(native, "phase_session", lose_cleanup),
+        case.assertRaises(TransactionOutcomeUnknownError),
+    ):
         owner.execute_command(replace(command, record=settled))
     durable = case.current(record.job_id)[0]
     case.assertEqual(durable.acquisition_generation, 3)
@@ -167,9 +208,12 @@ def assert_fixed_projection_commands(case):
         with phase_session(provider, **options) as session_owner:
             yield session_owner
         session_owner._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
-    with (patch.object(native, "phase_session", unconfirmed_cleanup),
-            patch.object(write, "_apply", wraps=write._apply) as apply,
-            case.assertRaises(TransactionOutcomeUnknownError)):
+
+    with (
+        patch.object(native, "phase_session", unconfirmed_cleanup),
+        patch.object(write, "_apply", wraps=write._apply) as apply,
+        case.assertRaises(TransactionOutcomeUnknownError),
+    ):
         owner.execute_command(replace(command, record=final))
     case.assertEqual(apply.call_count, 1)
     case.assertEqual(case.current(record.job_id)[0].acquisition_generation, 5)
@@ -219,15 +263,20 @@ def assert_model_dispatch_releases_core_writer(self):
     def observe_grant(**values):
         session = values.get("_session")
         if active_parents:
-            self.assertIs(session, active_parents[-1],
-                "The child must borrow the currently active parent operation observation.")
+            self.assertIs(
+                session,
+                active_parents[-1],
+                "The child must borrow the currently active parent operation observation.",
+            )
         if session is not None:
             session.require_coherent_read()
             if active_parents:
                 shared_reads.append(session)
             else:
-                self.assertTrue(active_preflight,
-                    "A separate grant read must belong to an active route-preparation read.")
+                self.assertTrue(
+                    active_preflight,
+                    "A separate grant read must belong to an active route-preparation read.",
+                )
                 self.assertIs(session, active_preflight[-1])
                 preflight_reads.append(session)
         return read_grant(**values)
@@ -249,9 +298,17 @@ def assert_model_dispatch_releases_core_writer(self):
             # Only an untouched owned claim may request ordinary preparation.
             self.assertFalse(self.call_log.exists())
             with self.storage.session(readonly=True) as session, session.read_snapshot():
-                self.assertEqual(len(session.events.list_events_by_type(event_types=(
-                    "kernel.model.embedding.started", "kernel.model.embedding.completed",
-                ))), 0)
+                self.assertEqual(
+                    len(
+                        session.events.list_events_by_type(
+                            event_types=(
+                                "kernel.model.embedding.started",
+                                "kernel.model.embedding.completed",
+                            )
+                        )
+                    ),
+                    0,
+                )
         return result
 
     with (
@@ -267,9 +324,15 @@ def assert_model_dispatch_releases_core_writer(self):
         patch.object(currentness, "_route_preparation_read", observe_preflight),
     ):
         self.finish(service, authorization)
-    self.assertIn(tuple(attempts), (
-        ((True, False),), ((False, False),), ((True, True), (False, False)),
-    ), "At most one untouched owned claim may fall back to one ordinary preparation.")
+    self.assertIn(
+        tuple(attempts),
+        (
+            ((True, False),),
+            ((False, False),),
+            ((True, True), (False, False)),
+        ),
+        "At most one untouched owned claim may fall back to one ordinary preparation.",
+    )
     self.assertEqual(len(observed), len(attempts))
     self.assertFalse(active_parents)
     self.assertFalse(active_preflight)
@@ -281,8 +344,11 @@ def assert_model_dispatch_releases_core_writer(self):
     for session in preflight_reads:
         with self.assertRaises(TransactionScopeError):
             session.require_coherent_read()
-    self.assertLessEqual(resolve.call_count, 1,
-        "One child resolves at most once, or borrows its validated published binding.")
+    self.assertLessEqual(
+        resolve.call_count,
+        1,
+        "One child resolves at most once, or borrows its validated published binding.",
+    )
     self.message(self.focus, text="Synthetic later message after the first embedding")
     self.assertEqual(service.reconcile().created, 1)
     invoke = worker_protocol._invoke_presealed_model_embedding

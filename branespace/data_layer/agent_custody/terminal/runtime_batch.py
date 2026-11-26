@@ -18,18 +18,29 @@ _NOW = {
 
 
 def _json(value):
-    return json.dumps(to_json_compatible(value), ensure_ascii=True, sort_keys=True,
-                      separators=(",", ":"), allow_nan=False)
+    return json.dumps(
+        to_json_compatible(value),
+        ensure_ascii=True,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
 
 
-def allocate(writer, *, job_type, job_payload, move_type=None, move_payload=None, parent_ids=None, start=None):
+def allocate(
+    writer, *, job_type, job_payload, move_type=None, move_payload=None, parent_ids=None, start=None
+):
     values = dict(job_type=job_type, job_payload=_json(job_payload))
     if parent_ids is None:
         values.update(move_type=move_type, move_payload=_json(move_payload))
     # Reserve space for the six fixed event envelopes and their generated IDs.
     if len(_json(values)) > 252 * 1024:
         return None
-    identities = (start[0] if start is not None else tuple(str(uuid4()) for _ in range(3))) if parent_ids is None else parent_ids
+    identities = (
+        (start[0] if start is not None else tuple(str(uuid4()) for _ in range(3)))
+        if parent_ids is None
+        else parent_ids
+    )
     keys = ("job_id", "run_id", "move_id") if parent_ids is None else ("job_id", "run_id")
     values.update(zip(keys, identities, strict=True))
     if writer.dialect in {"sqlite", "mysql"}:
@@ -58,31 +69,51 @@ def allocate(writer, *, job_type, job_payload, move_type=None, move_payload=None
     run = f"INSERT INTO {t('runs')} (id,job_id,state) "
     move = f"INSERT INTO {t('moves')} (id,run_id,sequence,move_type,state,payload_json) "
     if writer.dialect == "postgresql":
-        query = (f"WITH j AS ({job} RETURNING id)" + ("," if parent_ids is None else " ")
-                 + ("r AS (" if parent_ids is None else "") + run
-                 + f"SELECT {b('run_id')},id,'queued' FROM j RETURNING id")
+        query = (
+            f"WITH j AS ({job} RETURNING id)"
+            + ("," if parent_ids is None else " ")
+            + ("r AS (" if parent_ids is None else "")
+            + run
+            + f"SELECT {b('run_id')},id,'queued' FROM j RETURNING id"
+        )
         if parent_ids is None:
-            query += (") " + move + f"SELECT {b('move_id')},id,1,{b('move_type')},'pending',"
-                      f"{b('move_payload')} FROM r RETURNING id")
+            query += (
+                ") " + move + f"SELECT {b('move_id')},id,1,{b('move_type')},'pending',"
+                f"{b('move_payload')} FROM r RETURNING id"
+            )
         rows = _graph_rows(writer, query, values)
         if len(rows) != 1 or rows[0]["id"] != identities[-1]:
             raise TransactionScopeError("Runtime allocation has no unique receipt.")
         if start is not None:
             # The following statement sees the newly inserted parents on PostgreSQL.
-            _advance_selected(writer, ("job", "run", "move"), dict(zip(keys, identities, strict=True), **_opening_states()),
-                              start[1], opening=True)
+            _advance_selected(
+                writer,
+                ("job", "run", "move"),
+                dict(zip(keys, identities, strict=True), **_opening_states()),
+                start[1],
+                opening=True,
+            )
     else:
         mutations = [job, run + f"VALUES ({b('run_id')},{b('job_id')},'queued')"]
         clobs = ["job_payload"]
         if parent_ids is None:
-            mutations.append(move + f"VALUES ({b('move_id')},{b('run_id')},1,{b('move_type')},"
-                             f"'pending',{b('move_payload')})")
+            mutations.append(
+                move + f"VALUES ({b('move_id')},{b('run_id')},1,{b('move_type')},"
+                f"'pending',{b('move_payload')})"
+            )
             clobs.append("move_payload")
         if start is None:
             _server_batch(writer, mutations, values, clobs=tuple(clobs))
         else:
-            _advance_selected(writer, ("job", "run", "move"), values | _opening_states(), start[1], opening=True,
-                              preceding=mutations, payloads=clobs)
+            _advance_selected(
+                writer,
+                ("job", "run", "move"),
+                values | _opening_states(),
+                start[1],
+                opening=True,
+                preceding=mutations,
+                payloads=clobs,
+            )
     return identities
 
 
@@ -100,7 +131,12 @@ def advance(writer, before, target, events, *, opening):
 def _advance_selected(writer, order, values, events, *, opening, preceding=(), payloads=()):
     phase = "start" if opening else "finish"
     if writer.dialect in {"sqlite", "mysql"}:
-        _document_command(writer, phase, dict(values, events=[list(event) for event in events]), parents=len(order) == 2)
+        _document_command(
+            writer,
+            phase,
+            dict(values, events=[list(event) for event in events]),
+            parents=len(order) == 2,
+        )
         return
     native = _Native(writer.dialect)
     b, t = native.bind, native.table
@@ -108,8 +144,10 @@ def _advance_selected(writer, order, values, events, *, opening, preceding=(), p
         order = order[::-1]
     updates = []
     for kind in order:
-        update = (f"UPDATE {t(kind + 's')} SET state={b('target')},updated_at={_NOW[writer.dialect]} "
-                  f"WHERE id={b(kind + '_id')} AND state={b('prior_' + kind)}")
+        update = (
+            f"UPDATE {t(kind + 's')} SET state={b('target')},updated_at={_NOW[writer.dialect]} "
+            f"WHERE id={b(kind + '_id')} AND state={b('prior_' + kind)}"
+        )
         if kind == "run":
             update += f" AND job_id={b('job_id')}"
         if kind == "move":
@@ -123,25 +161,40 @@ def _advance_selected(writer, order, values, events, *, opening, preceding=(), p
             ctes.append(f"changed_{kind} AS ({update} RETURNING id)")
             previous = kind
         fields = ("ordinal", "id", "event_type", "actor_id", "source", "payload_json")
-        source, bindings = _value_rows(writer, "evt", fields, [(i, *row) for i, row in enumerate(events)])
+        source, bindings = _value_rows(
+            writer, "evt", fields, [(i, *row) for i, row in enumerate(events)]
+        )
         ctes.append("wanted(" + ",".join(fields) + ") AS (" + source + ")")
         columns = ",".join(fields[1:])
-        result = _graph_rows(writer, "WITH " + ",".join(ctes) + f" INSERT INTO events ({columns}) "
-                f"SELECT {columns} FROM wanted WHERE EXISTS (SELECT 1 FROM changed_{order[-1]}) "
-                "ORDER BY ordinal RETURNING id", dict(values, **bindings))
-        if len(result) != len(events) or {row["id"] for row in result} != {row[0] for row in events}:
+        result = _graph_rows(
+            writer,
+            "WITH " + ",".join(ctes) + f" INSERT INTO events ({columns}) "
+            f"SELECT {columns} FROM wanted WHERE EXISTS (SELECT 1 FROM changed_{order[-1]}) "
+            "ORDER BY ordinal RETURNING id",
+            dict(values, **bindings),
+        )
+        if len(result) != len(events) or {row["id"] for row in result} != {
+            row[0] for row in events
+        }:
             raise TransactionScopeError("Runtime lifecycle lost a conditional transition.")
     else:
         statements, binds, clobs = ordered_server_statements(writer, events)
-        _server_batch(writer, [*preceding, *updates], dict(values, **binds), following=statements, clobs=(*payloads, *clobs))
+        _server_batch(
+            writer,
+            [*preceding, *updates],
+            dict(values, **binds),
+            following=statements,
+            clobs=(*payloads, *clobs),
+        )
 
 
 def _document_command(writer, action, document, *, parents=False):
     encoded = _json(document)
     if writer.dialect == "sqlite":
         command = "sequential_parent_commands" if parents else "single_move_commands"
-        writer.connection.execute(f"INSERT INTO {command}(action,command) VALUES (?,?)",
-                                  (action, encoded)).close()
+        writer.connection.execute(
+            f"INSERT INTO {command}(action,command) VALUES (?,?)", (action, encoded)
+        ).close()
     else:
         from branespace.data_layer.mysql.database.statements import execute
 
@@ -154,12 +207,26 @@ def _server_batch(writer, mutations, values, *, following=(), clobs=()):
         from branespace.data_layer.oracle.database.statements import execute
 
         check = "; IF SQL%ROWCOUNT<>1 THEN RAISE_APPLICATION_ERROR(-20001,'Runtime lifecycle changed'); END IF;"
-        execute(writer.connection, "BEGIN " + " ".join(op + check for op in mutations)
-                + " " + " ".join(following) + " END;", values, clob_parameters=clobs)
+        execute(
+            writer.connection,
+            "BEGIN "
+            + " ".join(op + check for op in mutations)
+            + " "
+            + " ".join(following)
+            + " END;",
+            values,
+            clob_parameters=clobs,
+        )
     else:
         check = "; IF @@ROWCOUNT<>1 THROW 50001,'Runtime lifecycle changed',1;"
-        rows = _graph_rows(writer, " ".join(op + check for op in mutations)
-                           + " " + " ".join(following) + " SELECT 1 AS complete", values)
+        rows = _graph_rows(
+            writer,
+            " ".join(op + check for op in mutations)
+            + " "
+            + " ".join(following)
+            + " SELECT 1 AS complete",
+            values,
+        )
         if len(rows) != 1 or rows[0]["complete"] != 1:
             raise TransactionScopeError("Runtime lifecycle write is unconfirmed.")
 
@@ -171,9 +238,11 @@ def read_receipt(writer, identities, *, events=(), expected=(), closing=None, re
 
     native = _Native(writer.dialect)
     table, bind = native.table, native.bind
-    kinds = (("job", "j", Job), ("run", "r", Run), ("move", "m", Move))[:len(identities)]
+    kinds = (("job", "j", Job), ("run", "r", Run), ("move", "m", Move))[: len(identities)]
     params = dict(zip((kind for kind, _, _ in kinds), identities, strict=True))
-    cols = [f"{alias}.{field} AS {kind}_{field}" for kind, alias, _ in kinds for field in _FIELDS[kind]]
+    cols = [
+        f"{alias}.{field} AS {kind}_{field}" for kind, alias, _ in kinds for field in _FIELDS[kind]
+    ]
     sql = f" FROM {table('jobs')} j JOIN {table('runs')} r ON r.job_id=j.id "
     if len(kinds) == 3:
         sql += f"JOIN {table('moves')} m ON m.run_id=r.id "
@@ -181,8 +250,15 @@ def read_receipt(writer, identities, *, events=(), expected=(), closing=None, re
         params.update({f"event{i}": event[0] for i, event in enumerate(events)})
         slots = ",".join(bind(f"event{i}") for i in range(len(events)))
         sql += f"JOIN {table('events')} e ON e.id IN ({slots}) "
-        cols += ["e.id AS receipt_id", "e.sequence AS event_sequence", "e.event_type", "e.actor_id", "e.source",
-                 "e.payload_json", "e.created_at AS event_created_at"]
+        cols += [
+            "e.id AS receipt_id",
+            "e.sequence AS event_sequence",
+            "e.event_type",
+            "e.actor_id",
+            "e.source",
+            "e.payload_json",
+            "e.created_at AS event_created_at",
+        ]
     sql += " WHERE " + " AND ".join(f"{alias}.id={bind(kind)}" for kind, alias, _ in kinds)
     query = "SELECT " + ",".join(cols) + sql
     rows = NotImplemented
@@ -199,8 +275,16 @@ def read_receipt(writer, identities, *, events=(), expected=(), closing=None, re
             part = command_receipt_part((), query, names, "receipt_id", "event_sequence", params)
             rows = closing_command_rows(writer, closing, part, names, len(events))
         if rows is NotImplemented:
-            rows = final_command_rows(writer, ctes=(), query=query, names=names, key="receipt_id",
-                                      position="event_sequence", parameters=params, bound=len(events))
+            rows = final_command_rows(
+                writer,
+                ctes=(),
+                query=query,
+                names=names,
+                key="receipt_id",
+                position="event_sequence",
+                parameters=params,
+                bound=len(events),
+            )
     if rows is NotImplemented:
         rows = _graph_rows(writer, query + (" ORDER BY e.sequence" if events else ""), params)
     if len(rows) != max(1, len(events)):

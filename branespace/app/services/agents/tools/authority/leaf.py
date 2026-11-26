@@ -39,7 +39,8 @@ def captured_function_tool_leaf_scopes(profile):
 def require_captured_remote_destinations(profile, requirements):
     """Join displayed recipients to the tool metadata just validated by the owner."""
     destinations = {
-        tool.binding.payload["binding_id"]: tool._review_destination for tool in profile.remote_tools
+        tool.binding.payload["binding_id"]: tool._review_destination
+        for tool in profile.remote_tools
     }
     for requirement in requirements:
         view = requirement.view
@@ -51,7 +52,11 @@ def require_captured_remote_destinations(profile, requirements):
 
 
 def prepared_function_tool_leaves(
-    profile, *, _storage_session=None, _readiness=None, _capture_remote_metadata=False,
+    profile,
+    *,
+    _storage_session=None,
+    _readiness=None,
+    _capture_remote_metadata=False,
 ):
     """Yield binding, exact leaf scope, registered risk and review destination."""
     remote = {item.binding.digest: item for item in profile.remote_tools}
@@ -65,8 +70,12 @@ def prepared_function_tool_leaves(
                 # Grant construction produces metadata only. Its owning inspect
                 # or mutation must validate this exact destination with the live
                 # binding before exposing a review or admitting a grant write.
-                yield (binding, item.authority_scope, item._route._provider.risk_class,
-                       item._review_destination)
+                yield (
+                    binding,
+                    item.authority_scope,
+                    item._route._provider.risk_class,
+                    item._review_destination,
+                )
                 continue
             key = (
                 item._catalog,

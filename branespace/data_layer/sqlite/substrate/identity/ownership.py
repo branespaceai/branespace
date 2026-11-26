@@ -40,7 +40,8 @@ _FACT_SELECT = ",".join(
     f"{alias}.{name} AS {alias}_{name}" for alias, names in _FACT_COLUMNS.items() for name in names
 )
 _OWNED_RESOURCE_QUERY = owned_resource_statement(
-    dialect="sqlite", ownership_fields=tuple(ResourceOwnership.__dataclass_fields__),
+    dialect="sqlite",
+    ownership_fields=tuple(ResourceOwnership.__dataclass_fields__),
     fact_columns=_FACT_COLUMNS,
 )
 # Fetch complete canonical evidence together. Candidate ambiguity and excess
@@ -126,31 +127,39 @@ class SQLiteResourceOwnershipStore:
 
     def restored_exclusions(self):
         return read_observed_record(
-            self, participant="ownership", key=("restored_exclusions",),
+            self,
+            participant="ownership",
+            key=("restored_exclusions",),
             read=lambda: excluded_conversation_ids(self._connection, self._transactions),
         )
 
     def get_owned_many(self, resource_ids, principal_scope):
         from branespace.data_layer.transactions.fact_readers import read_owned_records
 
-        return read_owned_records(self, resource_ids, principal_scope, dialect='sqlite')
+        return read_owned_records(self, resource_ids, principal_scope, dialect="sqlite")
 
     def get_owned_branes(self, resource_ids, principal_scope):
         from branespace.data_layer.transactions.fact_readers import read_owned_records
 
-        return read_owned_records(self, resource_ids, principal_scope, dialect='sqlite', resources=True)
+        return read_owned_records(
+            self, resource_ids, principal_scope, dialect="sqlite", resources=True
+        )
 
     def get_owned(
         self, resource_id: str, principal_scope: PrincipalScope, *, brane_type: str | None = None
     ) -> ResourceOwnership | None:
         if (
-            type(resource_id) is not str or type(principal_scope) is not PrincipalScope
-            or brane_type is not None and (type(brane_type) is not str or not brane_type)
+            type(resource_id) is not str
+            or type(principal_scope) is not PrincipalScope
+            or brane_type is not None
+            and (type(brane_type) is not str or not brane_type)
         ):
             raise ResourceAuthorityError("Private ownership selectors are invalid.")
         principal_scope.__post_init__()
         from branespace.data_layer.agent_custody.turns.private_owner import owned_resource_key
-        from branespace.data_layer.agent_custody.turns.private_visit import admitted_or_current_ownership
+        from branespace.data_layer.agent_custody.turns.private_visit import (
+            admitted_or_current_ownership,
+        )
 
         facts = read_observed_record(
             self,
@@ -169,22 +178,27 @@ class SQLiteResourceOwnershipStore:
         if resource_id in self.restored_exclusions():
             return None
         parameters = {
-            "resource_id": resource_id, "principal_id": principal_scope.principal_id,
-            "private_space_id": principal_scope.private_space_id, "kind": RESOURCE_OWNERSHIP_RELATION_TYPE,
+            "resource_id": resource_id,
+            "principal_id": principal_scope.principal_id,
+            "private_space_id": principal_scope.private_space_id,
+            "kind": RESOURCE_OWNERSHIP_RELATION_TYPE,
         }
         with closing(self._connection.execute(_OWNED_RESOURCE_QUERY, parameters)) as cursor:
             records = tuple(dict(record) for record in cursor.fetchall())
         if not records:
             return None
-        ownership = ResourceOwnership(**{
-            name: records[0]["owned_" + name] for name in ResourceOwnership.__dataclass_fields__
-        })
+        ownership = ResourceOwnership(
+            **{name: records[0]["owned_" + name] for name in ResourceOwnership.__dataclass_fields__}
+        )
         resource = self._require_ownership_records(
-            ownership, records if records[0]["n_id"] is not None else (),
+            ownership,
+            records if records[0]["n_id"] is not None else (),
         )
         return ownership, resource
 
-    def _require_ownership_facts(self, ownerships: tuple[ResourceOwnership, ...]) -> tuple[Brane, ...]:
+    def _require_ownership_facts(
+        self, ownerships: tuple[ResourceOwnership, ...]
+    ) -> tuple[Brane, ...]:
         if (
             type(ownerships) is not tuple
             or len(ownerships) > 101
@@ -212,17 +226,19 @@ class SQLiteResourceOwnershipStore:
             self,
             participant="ownership",
             key=("ownership_graph", ownerships),
-            read=lambda: tuple(dict(row) for row in self._connection.execute(
-                _BATCH_QUERY, parameters
-            ).fetchall()),
+            read=lambda: tuple(
+                dict(row) for row in self._connection.execute(_BATCH_QUERY, parameters).fetchall()
+            ),
         )
         for record in records:
             resource_id = record["n_id"]
             if resource_id not in grouped or len(grouped[resource_id]) >= 8:
                 raise ResourceAuthorityError("Resource ownership evidence exceeds its bound.")
             grouped[resource_id].append(record)
-        return tuple(self._require_ownership_records(ownership, grouped[ownership.resource_id])
-                     for ownership in ownerships)
+        return tuple(
+            self._require_ownership_records(ownership, grouped[ownership.resource_id])
+            for ownership in ownerships
+        )
 
     def _require_ownership_fact(self, ownership: ResourceOwnership) -> Brane:
         parameters = {

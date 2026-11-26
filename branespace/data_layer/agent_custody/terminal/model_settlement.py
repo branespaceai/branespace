@@ -74,9 +74,20 @@ class _ModelSettlementRuntime:
 def _implementations(*classes):
     # Include inherited command methods: replacing an instance's inherited
     # append/transition API must not be silently bypassed by this exact path.
-    return tuple((cls, tuple({name: value for base in reversed(cls.__mro__)
-        for name, value in vars(base).items()
-        if type(value) in (FunctionType, staticmethod, classmethod)}.items())) for cls in classes)
+    return tuple(
+        (
+            cls,
+            tuple(
+                {
+                    name: value
+                    for base in reversed(cls.__mro__)
+                    for name, value in vars(base).items()
+                    if type(value) in (FunctionType, staticmethod, classmethod)
+                }.items()
+            ),
+        )
+        for cls in classes
+    )
 
 
 def _methods_match(owner, implementation):
@@ -86,30 +97,44 @@ def _methods_match(owner, implementation):
     for name, original in methods:
         actual = getattr(owner, name)
         expected = original if type(original) is FunctionType else original.__func__
-        if (getattr(actual, "__func__", actual) is not expected
-                or type(original) is FunctionType and getattr(actual, "__self__", None) is not owner):
+        if (
+            getattr(actual, "__func__", actual) is not expected
+            or type(original) is FunctionType
+            and getattr(actual, "__self__", None) is not owner
+        ):
             return False
     return True
 
 
 def _commands_match(session):
     runtime, graph = session.runtime_commands, session.brane_commands
-    if not all(_methods_match(owner, original) for owner, original in zip(
-            (runtime, graph), _COMMAND_IMPLEMENTATIONS[:2], strict=True)):
+    if not all(
+        _methods_match(owner, original)
+        for owner, original in zip((runtime, graph), _COMMAND_IMPLEMENTATIONS[:2], strict=True)
+    ):
         return False
-    return (all(_methods_match(owner, original) for owner, original in zip(
-                (runtime._service, graph._service), _COMMAND_IMPLEMENTATIONS[2:], strict=True))
-            and runtime._runtime is session.runtime and runtime._events is session.events
-            and graph._branes is session.branes and graph._relations is session.relations
-            and graph._events is session.events
-            and runtime._transactions is session.transactions and graph._transactions is session.transactions
-            and runtime._service._runtime is session.runtime
-            and runtime._service._events is session.events
-            and runtime._service._transactions is session.transactions
-            and graph._service._branes is session.branes
-            and graph._service._relations is session.relations
-            and graph._service._events is session.events
-            and graph._service._transactions is session.transactions)
+    return (
+        all(
+            _methods_match(owner, original)
+            for owner, original in zip(
+                (runtime._service, graph._service), _COMMAND_IMPLEMENTATIONS[2:], strict=True
+            )
+        )
+        and runtime._runtime is session.runtime
+        and runtime._events is session.events
+        and graph._branes is session.branes
+        and graph._relations is session.relations
+        and graph._events is session.events
+        and runtime._transactions is session.transactions
+        and graph._transactions is session.transactions
+        and runtime._service._runtime is session.runtime
+        and runtime._service._events is session.events
+        and runtime._service._transactions is session.transactions
+        and graph._service._branes is session.branes
+        and graph._service._relations is session.relations
+        and graph._service._events is session.events
+        and graph._service._transactions is session.transactions
+    )
 
 
 def _parents(session, command, *, dialect):
@@ -119,23 +144,35 @@ def _parents(session, command, *, dialect):
     bound = len(command.prefix) + 3
     sql, parameters = statement((parts[0], parts[1], parts[4]), dialect=dialect, maximum_rows=bound)
     records = parents._read(session._connection, sql, parameters, dialect=dialect, bound=bound)
-    job, run, _, moves, _ = parents.decode_parents(records, command, dialect=dialect, include_moves=True)
+    job, run, _, moves, _ = parents.decode_parents(
+        records, command, dialect=dialect, include_moves=True
+    )
     if not same_canonical_facts((job, run, moves), (command.job, command.run, command.prefix)):
         raise TransactionScopeError("Model settlement parents or complete prefix changed.")
     return moves[-1]
 
 
 def _relation_windows(session, participants):
-    return session.relations.read_matches(tuple(RelationTargetWindow(
-        item.target_type.value, item.target_id, (AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,), 2,
-    ) for item in participants))
+    return session.relations.read_matches(
+        tuple(
+            RelationTargetWindow(
+                item.target_type.value,
+                item.target_id,
+                (AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
+                2,
+            )
+            for item in participants
+        )
+    )
 
 
 def _model_participants(command, move, terminal_id, trace_id):
     return agent_run_model_inference_relation_participants(
-        move_id=move.id, model_inference_intent_event_id=command.intent_id,
+        move_id=move.id,
+        model_inference_intent_event_id=command.intent_id,
         model_invocation_started_event_id=command.started_id,
-        model_invocation_terminal_event_id=terminal_id, model_inference_trace_event_id=trace_id,
+        model_invocation_terminal_event_id=terminal_id,
+        model_inference_trace_event_id=trace_id,
     )
 
 
@@ -147,23 +184,31 @@ def _settlement_graph(phase, command, move, terminal_fields, trace_fields):
     participants = _model_participants(command, move, terminal_id, trace_id)
     draft = RelationDraft(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE, participants)
     ((relation_id, relation_fields),) = prepare_relation_creation_events(
-        drafts=(draft,), existing_brane_ids=existing_relation_brane_ids(session.branes, participants),
+        drafts=(draft,),
+        existing_brane_ids=existing_relation_brane_ids(session.branes, participants),
         actor_id=command.actor_id,
     )
     completion = ModelMoveCompletion(move, command.job.id)
     facts = terminal_fields, trace_fields, relation_fields, completion.event(command.actor_id)
     writer = RelationProjectionWriter(session._connection, session.transactions, phase._dialect)
     receipt = write_graph(
-        writer, session.events, facts, nodes=(), links=((relation_id, draft, 2),),
+        writer,
+        session.events,
+        facts,
+        nodes=(),
+        links=((relation_id, draft, 2),),
         allowed={(fact["event_type"], fact["source"]) for fact in facts},
-        event_id_prefix=(terminal_id, trace_id), model_move=completion,
+        event_id_prefix=(terminal_id, trace_id),
+        model_move=completion,
     )
     if receipt is NotImplemented:
         return NotImplemented
     (terminal, trace, _, _), _, links = receipt
     if completion.completed is None:
         raise TransactionScopeError("Model settlement lacks its completed Move.")
-    return FunctionToolModelSettlementResult(command, completion.completed, terminal, trace, links[relation_id])
+    return FunctionToolModelSettlementResult(
+        command, completion.completed, terminal, trace, links[relation_id]
+    )
 
 
 def _scalar_graph(phase, command, move, terminal_fields, trace_fields):
@@ -174,28 +219,47 @@ def _scalar_graph(phase, command, move, terminal_fields, trace_fields):
     windows = _relation_windows(session, participants)
     if len(windows) != len(participants) or any(windows):
         raise TransactionScopeError("Model relation participant is already used.")
-    branes = BraneRegistryService(branes=session.branes, relations=session.relations,
-                                 events=session.events, transactions=session.transactions)
-    relation = branes.create_relation_in_current_transaction(scope=phase.scope,
+    branes = BraneRegistryService(
+        branes=session.branes,
+        relations=session.relations,
+        events=session.events,
+        transactions=session.transactions,
+    )
+    relation = branes.create_relation_in_current_transaction(
+        scope=phase.scope,
         relation_type=AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
-        participants=participants, actor_id=command.actor_id)
+        participants=participants,
+        actor_id=command.actor_id,
+    )
     return terminal, trace, relation
 
 
 def _write(phase, command, move):
     session, scope = phase.session, phase.scope
-    terminal_fields = dict(event_type=MODEL_INVOCATION_COMPLETED_EVENT_TYPE, actor_id=command.actor_id,
-                           source=MODEL_INVOCATION_EVENT_SOURCE, payload=command.terminal_payload)
-    trace_fields = dict(event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE, actor_id=command.actor_id,
-                        source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE, payload=command.trace_payload)
+    terminal_fields = dict(
+        event_type=MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
+        actor_id=command.actor_id,
+        source=MODEL_INVOCATION_EVENT_SOURCE,
+        payload=command.terminal_payload,
+    )
+    trace_fields = dict(
+        event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+        actor_id=command.actor_id,
+        source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+        payload=command.trace_payload,
+    )
     settled = _settlement_graph(phase, command, move, terminal_fields, trace_fields)
     if settled is not NotImplemented:
         return settled
     terminal, trace, relation = _scalar_graph(phase, command, move, terminal_fields, trace_fields)
-    runtime = RuntimeService(runtime=_ModelSettlementRuntime(phase, move),
-                             events=session.events, transactions=session.transactions)
-    move = runtime.transition_move_in_current_transaction(scope=scope, move_id=move.id,
-                                                          state=MoveState.COMPLETED, actor_id=command.actor_id)
+    runtime = RuntimeService(
+        runtime=_ModelSettlementRuntime(phase, move),
+        events=session.events,
+        transactions=session.transactions,
+    )
+    move = runtime.transition_move_in_current_transaction(
+        scope=scope, move_id=move.id, state=MoveState.COMPLETED, actor_id=command.actor_id
+    )
     return FunctionToolModelSettlementResult(command, move, terminal, trace, relation)
 
 
@@ -211,32 +275,69 @@ class ModelSettlementAdapter:
         object.__setattr__(self, "dialect", dialect)
         classes = runtime, events, relations, branes, transactions
         object.__setattr__(self, "participants", _implementations(*classes))
-        modules = {loaded_modules[cls.__module__] for cls in (*classes, RuntimeService, BraneRegistryService,
-                                                            FunctionToolModelSettlementCommand)}
-        modules.update((parents, loaded_modules[statement.__module__], loaded_modules[ModelMoveCompletion.__module__],
-                        import_module("branespace.data_layer.agent_custody.graph_sets.read")))
+        modules = {
+            loaded_modules[cls.__module__]
+            for cls in (
+                *classes,
+                RuntimeService,
+                BraneRegistryService,
+                FunctionToolModelSettlementCommand,
+            )
+        }
+        modules.update(
+            (
+                parents,
+                loaded_modules[statement.__module__],
+                loaded_modules[ModelMoveCompletion.__module__],
+                import_module("branespace.data_layer.agent_custody.graph_sets.read"),
+            )
+        )
         if dialect in ("mysql", "oracle", "sqlserver"):
             modules.add(import_module(f"branespace.data_layer.{dialect}.database.statements"))
-        object.__setattr__(self, "functions", tuple(
-            (module, name, value) for module in modules for name, value in vars(module).items()
-            if type(value) is FunctionType
-        ))
+        object.__setattr__(
+            self,
+            "functions",
+            tuple(
+                (module, name, value)
+                for module in modules
+                for name, value in vars(module).items()
+                if type(value) is FunctionType
+            ),
+        )
 
     def matches(self, session):
-        owners = session.runtime, session.events, session.relations, session.branes, session.transactions
-        return (native_readers_match(owners, self.participants, session._connection)
+        owners = (
+            session.runtime,
+            session.events,
+            session.relations,
+            session.branes,
+            session.transactions,
+        )
+        return (
+            native_readers_match(owners, self.participants, session._connection)
             and _commands_match(session)
-            and all(getattr(owner, "_transactions", session.transactions) is session.transactions
-                    for owner in owners[:4])
+            and all(
+                getattr(owner, "_transactions", session.transactions) is session.transactions
+                for owner in owners[:4]
+            )
             and all(getattr(module, name) is value for module, name, value in self.functions)
             and all(globals().get(name) is value for name, value in _FIXED_FUNCTIONS)
-            and all(vars(cls).get(name) is value for cls, methods in _FIXED_IMPLEMENTATIONS
-                    for name, value in methods))
+            and all(
+                vars(cls).get(name) is value
+                for cls, methods in _FIXED_IMPLEMENTATIONS
+                for name, value in methods
+            )
+        )
 
     def apply(self, session, command, *, scope):
         admitted = session.transactions._storage_phase
-        if (type(admitted) is not StorageObservationPhase or admitted.session is not session
-                or scope is None or admitted.scope is not scope or session.transactions._scope is not scope):
+        if (
+            type(admitted) is not StorageObservationPhase
+            or admitted.session is not session
+            or scope is None
+            or admitted.scope is not scope
+            or session.transactions._scope is not scope
+        ):
             raise TransactionScopeError("Model settlement requires its original admitted writer.")
         if not self.matches(session):
             return None
@@ -277,15 +378,22 @@ class ModelSettlementAdapter:
 
 
 _FIXED_IMPLEMENTATIONS = graph_reader_implementations(
-    _ModelSettlementRuntime, ModelMoveCompletion, RuntimeService, BraneRegistryService,
+    _ModelSettlementRuntime,
+    ModelMoveCompletion,
+    RuntimeService,
+    BraneRegistryService,
     FunctionToolModelSettlementCommand,
 )
 _COMMAND_IMPLEMENTATIONS = _implementations(
-    ObservedRuntimeCommands, ObservedBraneCommands, RuntimeService, BraneRegistryService,
+    ObservedRuntimeCommands,
+    ObservedBraneCommands,
+    RuntimeService,
+    BraneRegistryService,
 )
 
-_FIXED_FUNCTIONS = tuple((name, value) for name, value in tuple(globals().items())
-                         if type(value) is FunctionType)
+_FIXED_FUNCTIONS = tuple(
+    (name, value) for name, value in tuple(globals().items()) if type(value) is FunctionType
+)
 
 
 def append_single_model_start(session, intent, started, *, scope, dialect):
@@ -308,25 +416,46 @@ def append_single_model_start(session, intent, started, *, scope, dialect):
 
     phase = session.transactions._storage_phase
     writer = RelationProjectionWriter(session._connection, session.transactions, dialect)
-    if (type(phase) is not StorageObservationPhase or phase.session is not session or scope is None
-            or phase.scope is not scope or not original_graph_command() or not original_event_store(writer, session.events)):
+    if (
+        type(phase) is not StorageObservationPhase
+        or phase.session is not session
+        or scope is None
+        or phase.scope is not scope
+        or not original_graph_command()
+        or not original_event_store(writer, session.events)
+    ):
         return NotImplemented
     events = (intent, started)
-    kinds = ((AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE, AGENT_RUN_EVENT_SOURCE),
-             (MODEL_INVOCATION_STARTED_EVENT_TYPE, MODEL_INVOCATION_EVENT_SOURCE))
-    if (any(type(event) is not dict or set(event) != {"event_type", "source", "actor_id", "payload"}
-            for event in events)
-            or tuple((event["event_type"], event["source"]) for event in events) != kinds
-            or intent["actor_id"] != started["actor_id"]
-            or intent["payload"]["child_model_invocation_id"] != started["payload"]["invocation_id"]):
+    kinds = (
+        (AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE, AGENT_RUN_EVENT_SOURCE),
+        (MODEL_INVOCATION_STARTED_EVENT_TYPE, MODEL_INVOCATION_EVENT_SOURCE),
+    )
+    if (
+        any(
+            type(event) is not dict or set(event) != {"event_type", "source", "actor_id", "payload"}
+            for event in events
+        )
+        or tuple((event["event_type"], event["source"]) for event in events) != kinds
+        or intent["actor_id"] != started["actor_id"]
+        or intent["payload"]["child_model_invocation_id"] != started["payload"]["invocation_id"]
+    ):
         raise TransactionScopeError("Model start differs from its ordered inference intent.")
     validate_optional_actor_id(intent["actor_id"])
     phase.require_scope(scope)
     session.transactions.require_active_for_connection(scope, connection=session._connection)
     store = session.events
-    preserved = frozenset.intersection(*(frozenset(store._prompt_event_preserved(
-        event["event_type"], event["source"], event["payload"]
-    )) for event in events))
+    preserved = frozenset.intersection(
+        *(
+            frozenset(
+                store._prompt_event_preserved(
+                    event["event_type"], event["source"], event["payload"]
+                )
+            )
+            for event in events
+        )
+    )
     with poison_failed_fragment(phase), repository_write(store, scope, prompt_unchanged=preserved):
-        result = write_graph(writer, store, events, allowed=set(kinds), nodes=(), links=(), confirm_writer=True)
+        result = write_graph(
+            writer, store, events, allowed=set(kinds), nodes=(), links=(), confirm_writer=True
+        )
     return result if result is NotImplemented else result[0]

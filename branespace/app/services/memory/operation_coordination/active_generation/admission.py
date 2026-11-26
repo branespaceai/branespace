@@ -323,14 +323,20 @@ class _MemoryProfileAdmissionFence:
         """Preparation-only caller; provider/corpus admission uses revalidate."""
         if self.host_observations is None:
             return self.revalidate()
-        with self.host_observations.host_runtime(self.admission_lease._runtime_publications()) as observed:
+        with self.host_observations.host_runtime(
+            self.admission_lease._runtime_publications()
+        ) as observed:
             return self.revalidate(runtime_observation=observed)
 
     def host_runtime(self, publications=()):
         """Hand only the preparation's bounded observation to host validators."""
-        return (nullcontext(None) if self.host_observations is None else
-                self.host_observations.host_runtime(
-                    (*self.admission_lease._runtime_publications(), *publications)))
+        return (
+            nullcontext(None)
+            if self.host_observations is None
+            else self.host_observations.host_runtime(
+                (*self.admission_lease._runtime_publications(), *publications)
+            )
+        )
 
     @contextmanager
     def host_read(self, publications, *, read_settings=True):
@@ -350,7 +356,9 @@ class _MemoryProfileAdmissionFence:
                 yield None, observed
             return
         with (
-            publication.storage_provider.phase_session(readonly=True, expected_history=publication.history) as owner,
+            publication.storage_provider.phase_session(
+                readonly=True, expected_history=publication.history
+            ) as owner,
             owner.admitted_read() as (session, _),
             observe_runtime_publications(tuple(publications), storage_session=session) as observed,
         ):

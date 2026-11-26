@@ -96,12 +96,22 @@ class _ProductionRelevanceQueryAdmissionMixin:
             with self._settlement_recovery.reserve(operation_id):
                 try:
                     if _fixed_query_command_eligible(self):
-                        candidate = RelevanceQueryOperationRecord(**coordinates,
-                            authority_scope_digest=None, state=RelevanceQueryOperationState.PREPARED,
-                            failure_code=None, created_at=now, updated_at=now,
-                            nonce_consumed_at=None, terminal_at=None)
-                        operation = _execute_fixed_query_command(self, QueryOperationCreation(
-                            self._storage_history, self._storage_principal, candidate, now))
+                        candidate = RelevanceQueryOperationRecord(
+                            **coordinates,
+                            authority_scope_digest=None,
+                            state=RelevanceQueryOperationState.PREPARED,
+                            failure_code=None,
+                            created_at=now,
+                            updated_at=now,
+                            nonce_consumed_at=None,
+                            terminal_at=None,
+                        )
+                        operation = _execute_fixed_query_command(
+                            self,
+                            QueryOperationCreation(
+                                self._storage_history, self._storage_principal, candidate, now
+                            ),
+                        )
                     else:
                         with query_storage(self) as storage, storage.transaction():
                             if (
@@ -148,9 +158,16 @@ class _ProductionRelevanceQueryAdmissionMixin:
         authority_scope: RelevanceQueryAuthorityScope,
     ) -> RelevanceQueryOperationRecord:
         if _fixed_query_command_eligible(self):
-            return _execute_fixed_query_command(self, QueryAuthorityBinding(
-                self._storage_history, self._storage_principal, operation,
-                authority_scope.digest, _timestamp(self._clock())))
+            return _execute_fixed_query_command(
+                self,
+                QueryAuthorityBinding(
+                    self._storage_history,
+                    self._storage_principal,
+                    operation,
+                    authority_scope.digest,
+                    _timestamp(self._clock()),
+                ),
+            )
         with query_storage(self) as storage, storage.transaction():
             storage.retained_operation(operation)
             return storage.queries.bind_authority_scope(
@@ -171,9 +188,16 @@ class _ProductionRelevanceQueryAdmissionMixin:
             return False
         try:
             if _fixed_query_command_eligible(self):
-                _execute_fixed_query_command(self, QueryNonceConsumption(
-                    self._storage_history, self._storage_principal, operation,
-                    authority_scope.digest, _timestamp(self._clock())))
+                _execute_fixed_query_command(
+                    self,
+                    QueryNonceConsumption(
+                        self._storage_history,
+                        self._storage_principal,
+                        operation,
+                        authority_scope.digest,
+                        _timestamp(self._clock()),
+                    ),
+                )
                 return True
             with query_storage(self) as storage, storage.transaction():
                 storage.retained_operation(operation)
@@ -394,6 +418,7 @@ def _execute_fixed_query_command(owner, command):
         return owner._storage_provider.execute_relevance_query_command(command)
     except QueryCommandIdentityUnavailable as error:
         raise ReceiptIdentityUnavailable("Query receipt identity is unavailable.") from error
+
 
 def _fixed_query_command_eligible(owner):
     from .preparation import ProductionRelevanceQueryService

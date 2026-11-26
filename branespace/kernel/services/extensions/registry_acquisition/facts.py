@@ -210,8 +210,12 @@ def read_state(session, record: PluginRegistrySourceRecord):
 
     events, cursor = [], 0
     while True:
-        window = EventReadWindow((EVENT_TYPE, PLUGIN_REGISTRY_SOURCE_REPLACED_EVENT_TYPE),
-                                 256, source_id=record.source_id, after_sequence=cursor)
+        window = EventReadWindow(
+            (EVENT_TYPE, PLUGIN_REGISTRY_SOURCE_REPLACED_EVENT_TYPE),
+            256,
+            source_id=record.source_id,
+            after_sequence=cursor,
+        )
         (page,) = session.events.read_event_windows((window,))
         events.extend(page)
         if len(page) < window.limit:

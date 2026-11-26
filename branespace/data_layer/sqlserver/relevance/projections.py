@@ -69,7 +69,9 @@ class SQLServerRelevanceHostProjectionCoordinationStore:
         return recovery.automatic_recovery_available(self, dialect="sqlserver", record=record)
 
     def claim_automatic_recovery(self, *, scope, record):
-        return recovery.claim_automatic_recovery(self, dialect="sqlserver", scope=scope, record=record)
+        return recovery.claim_automatic_recovery(
+            self, dialect="sqlserver", scope=scope, record=record
+        )
 
     def append_abandonment(
         self,

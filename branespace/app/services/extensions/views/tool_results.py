@@ -261,7 +261,15 @@ class ToolViewResultService:
         self._require_current(session)
         return event, offer
 
-    def read(self, *, conversation_id, result_id, source_binding_digest, view, include_record_labels=False):
+    def read(
+        self,
+        *,
+        conversation_id,
+        result_id,
+        source_binding_digest,
+        view,
+        include_record_labels=False,
+    ):
         require_correlation_id(conversation_id)
         require_correlation_id(result_id)
         selector = dict(
@@ -292,10 +300,16 @@ class ToolViewResultService:
             if include_record_labels and isinstance(data, Mapping):
                 try:
                     labels = historical_result_labels(
-                        home=self.home, roots=self.roots, runtime=self.runtime, session=session,
-                        principal=self._principal, event=current, view=offer["view"], data=data,
+                        home=self.home,
+                        roots=self.roots,
+                        runtime=self.runtime,
+                        session=session,
+                        principal=self._principal,
+                        event=current,
+                        view=offer["view"],
+                        data=data,
                     )
-                except (ValueError, RuntimeError):
+                except ValueError, RuntimeError:
                     # An unavailable name must not cost the user their original table.
                     labels = None
                 if labels is not None:

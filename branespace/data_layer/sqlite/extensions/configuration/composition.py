@@ -175,8 +175,11 @@ class SQLitePluginConfigurationProvider:
         )
 
         return SQLiteConversationStorageProvider(
-            self.path, self.expected_identity, self.expected_revision,
-            self.expected_history, self.connection_owner,
+            self.path,
+            self.expected_identity,
+            self.expected_revision,
+            self.expected_history,
+            self.connection_owner,
         ).runtime_catalog_facts(expected_history=expected_history)
 
     def preparation_reader(self):

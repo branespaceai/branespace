@@ -108,8 +108,12 @@ class PostgreSQLComputerQuarantineReader:
     def list_quarantining_physical_resource_lock_ids(self):
         with authority_snapshot(self._connection, self._transactions):
             return read_canonical_inventory(
-                self, ("computer_quarantine", self._page_size), self._read_locks,
-                dialect="postgresql", participant="computer_quarantine", implementations=_QUARANTINE_READERS,
+                self,
+                ("computer_quarantine", self._page_size),
+                self._read_locks,
+                dialect="postgresql",
+                participant="computer_quarantine",
+                implementations=_QUARANTINE_READERS,
                 dependencies=_QUARANTINE_PROGRAM,
                 additional_readers=(self._admission_records,),
             )
@@ -734,8 +738,8 @@ class PostgreSQLComputerQuarantineReader:
 
 
 _QUARANTINE_READERS = graph_reader_implementations(
-    PostgreSQLComputerQuarantineReader, PostgreSQLComputerAdmissionReader)
-_QUARANTINE_PROGRAM = (
-    capture_command_implementations(globals())
-    + capture_command_implementations(vars(_quarantine_records))
+    PostgreSQLComputerQuarantineReader, PostgreSQLComputerAdmissionReader
+)
+_QUARANTINE_PROGRAM = capture_command_implementations(globals()) + capture_command_implementations(
+    vars(_quarantine_records)
 )

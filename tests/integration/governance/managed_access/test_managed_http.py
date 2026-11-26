@@ -273,8 +273,10 @@ class ManagedHttpTests(unittest.TestCase):
                 self.namespace.drain()
                 yield
 
-        with (patch.object(self.handle, "admission", drain_after_permit),
-                patch.object(self.handle, "_fixed_admission", drain_after_fixed_permit)):
+        with (
+            patch.object(self.handle, "admission", drain_after_permit),
+            patch.object(self.handle, "_fixed_admission", drain_after_fixed_permit),
+        ):
             response = self.client.get(PREFIX + "/profile", headers=self.headers("alice"))
         self.assertEqual(len(entered), 1)
         self.assertEqual(response.status_code, 503)
@@ -311,8 +313,8 @@ class ManagedPostgreSQLHttpTests(ManagedHttpTests):
         from psycopg import sql
 
         from branespace.data_layer.postgresql.agents.composition.provider import (
-    PostgreSQLConversationProofProvider,
-)
+            PostgreSQLConversationProofProvider,
+        )
         from branespace.data_layer.postgresql.database.connection import (
             PostgreSQLDestination,
             open_connection,

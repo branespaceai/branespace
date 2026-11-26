@@ -142,7 +142,9 @@ class SQLiteConversationStorageProvider:
             planning_readers=_PLANNING_READERS,
             readonly=readonly,
             expected_history=expected_history,
-            confirmation_factory=None if not readonly else lambda history: SQLiteProfilePreparationChangeReader(
+            confirmation_factory=None
+            if not readonly
+            else lambda history: SQLiteProfilePreparationChangeReader(
                 self.path,
                 expected_identity=self.expected_identity,
                 expected_revision=self.expected_revision,
@@ -242,7 +244,10 @@ class SQLiteConversationStorageProvider:
         )
 
         return begin_context_operation(
-            self, command, dialect="sqlite", expected_history=expected_history,
+            self,
+            command,
+            dialect="sqlite",
+            expected_history=expected_history,
         )
 
     def record_context_progress(self, command, *, expected_history=None):
@@ -251,13 +256,18 @@ class SQLiteConversationStorageProvider:
         )
 
         return record_context_progress(
-            self, command, dialect="sqlite", expected_history=expected_history,
+            self,
+            command,
+            dialect="sqlite",
+            expected_history=expected_history,
         )
 
     def append_canonical_event(self, command, *, wait_for_locks=True):
         from branespace.data_layer.transactions.event_commands import append_canonical_event
 
-        return append_canonical_event(self, command, dialect='sqlite', wait_for_locks=wait_for_locks)
+        return append_canonical_event(
+            self, command, dialect="sqlite", wait_for_locks=wait_for_locks
+        )
 
     def context_currentness_facts(self, request):
         from branespace.data_layer.agent_custody.context_currentness.read import (
@@ -266,7 +276,9 @@ class SQLiteConversationStorageProvider:
 
         from .composition import _CONTEXT_GRAPH
 
-        return acquire_context_currentness(self, request, dialect="sqlite", graph_adapter=_CONTEXT_GRAPH)
+        return acquire_context_currentness(
+            self, request, dialect="sqlite", graph_adapter=_CONTEXT_GRAPH
+        )
 
     def projection_planning_currentness_facts(self, request, *, expected_fixed=None):
         from branespace.data_layer.relevance.planning.read import (
@@ -274,7 +286,10 @@ class SQLiteConversationStorageProvider:
         )
 
         return acquire_projection_planning_currentness(
-            self, request, dialect="sqlite", expected_fixed=expected_fixed,
+            self,
+            request,
+            dialect="sqlite",
+            expected_fixed=expected_fixed,
         )
 
     def memory_pair_authority_facts(self, request):
@@ -337,13 +352,23 @@ class SQLiteConversationStorageProvider:
 
         return host_preparation_frontiers(self, history, frontiers, dialect="sqlite")
 
-    def personal_turn_view_facts(self, history, conversation_id, turn_id, profiles, *, include_progress=True):
+    def personal_turn_view_facts(
+        self, history, conversation_id, turn_id, profiles, *, include_progress=True
+    ):
         from branespace.data_layer.agent_custody.turns.view import acquire_turn_view
 
         from .composition import _CONTEXT_GRAPH
 
-        return acquire_turn_view(self, history, conversation_id, turn_id, profiles, include_progress=include_progress,
-                                 dialect="sqlite", graph_adapter=_CONTEXT_GRAPH)
+        return acquire_turn_view(
+            self,
+            history,
+            conversation_id,
+            turn_id,
+            profiles,
+            include_progress=include_progress,
+            dialect="sqlite",
+            graph_adapter=_CONTEXT_GRAPH,
+        )
 
     def model_disclosure_facts(self, request, context):
         from branespace.data_layer.agent_custody.context_currentness.disclosure import (
@@ -352,14 +377,18 @@ class SQLiteConversationStorageProvider:
 
         from .composition import _CONTEXT_GRAPH
 
-        return acquire_model_disclosure(self, request, context, dialect="sqlite", graph_adapter=_CONTEXT_GRAPH)
+        return acquire_model_disclosure(
+            self, request, context, dialect="sqlite", graph_adapter=_CONTEXT_GRAPH
+        )
 
     def read_committed_tool_receipt(self, history, identity, *, approval):
         from branespace.data_layer.agent_custody.tool_invocations.readback import (
             read_committed_tool_receipt,
         )
 
-        return read_committed_tool_receipt(self, history, identity, approval=approval, dialect="sqlite")
+        return read_committed_tool_receipt(
+            self, history, identity, approval=approval, dialect="sqlite"
+        )
 
     def function_tool_currentness_facts(self, request):
         from branespace.data_layer.agent_custody.currentness.read import (
@@ -369,7 +398,10 @@ class SQLiteConversationStorageProvider:
         from .composition import _CONTEXT_GRAPH, _INVOCATION_GRAPH
 
         return acquire_function_tool_currentness(
-            self, request, dialect="sqlite", graph_adapter=_INVOCATION_GRAPH,
+            self,
+            request,
+            dialect="sqlite",
+            graph_adapter=_INVOCATION_GRAPH,
             context_graph_adapter=_CONTEXT_GRAPH,
         )
 
@@ -450,13 +482,18 @@ class SQLiteConversationStorageProvider:
 # Original selected provider dispatch for one closed initial-preparation read.
 _INITIAL_PREPARATION_PROVIDER = (
     SQLiteConversationStorageProvider,
-    tuple((name, value) for name, value in vars(SQLiteConversationStorageProvider).items()
-          if name not in ("__dict__", "__weakref__")),
+    tuple(
+        (name, value)
+        for name, value in vars(SQLiteConversationStorageProvider).items()
+        if name not in ("__dict__", "__weakref__")
+    ),
 )
 
 
 # One shared complete submission over this provider's original participants.
-_PERSONAL_SUBMISSION = SubmissionAdapter("sqlite", SQLiteConversationSession,
+_PERSONAL_SUBMISSION = SubmissionAdapter(
+    "sqlite",
+    SQLiteConversationSession,
     personal_reads=_submission_native._PERSONAL_READS,
     events=_submission_native.SQLiteEventStore,
     branes=_submission_native.SQLiteBraneStore,

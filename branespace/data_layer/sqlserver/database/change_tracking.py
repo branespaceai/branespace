@@ -38,13 +38,19 @@ def revision_query_parts():
     """Compose the clock only inside an eligible, owned fixed read."""
     return (
         ["committed_change_input AS (SELECT 1 AS singleton)"],
-        ["SELECT 'committed_change' AS record_role,'1' AS record_key,"
-         "CAST(NULL AS int) AS record_position FROM committed_change_input"],
-        ["committed_clock.revision AS committed_change_revision",
-         "CASE WHEN k.record_role='committed_change' THEN CONCAT(DB_NAME(),'.',SCHEMA_NAME()) "
-         "END AS committed_change_namespace"],
-        ["LEFT JOIN sqlserver_storage_changes committed_clock "
-         "ON k.record_role='committed_change' AND committed_clock.singleton=1"],
+        [
+            "SELECT 'committed_change' AS record_role,'1' AS record_key,"
+            "CAST(NULL AS int) AS record_position FROM committed_change_input"
+        ],
+        [
+            "committed_clock.revision AS committed_change_revision",
+            "CASE WHEN k.record_role='committed_change' THEN CONCAT(DB_NAME(),'.',SCHEMA_NAME()) "
+            "END AS committed_change_namespace",
+        ],
+        [
+            "LEFT JOIN sqlserver_storage_changes committed_clock "
+            "ON k.record_role='committed_change' AND committed_clock.singleton=1"
+        ],
         {},
     )
 
@@ -61,12 +67,14 @@ def decode_revision(records):
         namespace = record["committed_change_namespace"]
         revision = record["committed_change_revision"]
         selector = record["record_role"], record["record_key"], record["record_position"]
-    except (KeyError, TypeError):
+    except KeyError, TypeError:
         raise TransactionScopeError("Committed-change evidence is invalid.") from None
     if (
         selector != ("committed_change", "1", None)
-        or type(namespace) is not str or not namespace
-        or type(revision) is not int or revision < 0
+        or type(namespace) is not str
+        or not namespace
+        or type(revision) is not int
+        or revision < 0
     ):
         raise TransactionScopeError("Committed-change evidence is invalid.")
     return namespace, revision

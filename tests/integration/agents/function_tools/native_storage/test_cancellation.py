@@ -105,14 +105,19 @@ class SelectedCancellationContract(SelectedWorkerFixture):
         self.addCleanup(self.gates.begin_shutdown)
 
     def request_turn_cancellation(self, turn):
-        with closing(AgentSessionService(
-            app_home=self.home,
-            plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
-            storage_provider=self.reopen(),
-        )) as service:
+        with closing(
+            AgentSessionService(
+                app_home=self.home,
+                plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
+                storage_provider=self.reopen(),
+            )
+        ) as service:
             return service.cancel_turn(
-                session_id=turn.conversation_id, turn_id=turn.turn_id, command_origin="local.cli",
-                authority_scope=f"app_home:{self.home}", idempotency_key=str(uuid4()),
+                session_id=turn.conversation_id,
+                turn_id=turn.turn_id,
+                command_origin="local.cli",
+                authority_scope=f"app_home:{self.home}",
+                idempotency_key=str(uuid4()),
             )
 
     def cancel_once(self, control, turn):
@@ -192,8 +197,11 @@ class SelectedCancellationContract(SelectedWorkerFixture):
 
         def inspect(selected, source, **values):
             status, rows = lifecycle(selected, source, **values)
-            if (selected is not source._selected
-                    and values["phase"] is Phase.CANCELLATION_TRANSACTION and rows is not None):
+            if (
+                selected is not source._selected
+                and values["phase"] is Phase.CANCELLATION_TRANSACTION
+                and rows is not None
+            ):
                 acquired.append((selected, values["storage_phase"], rows))
             return status, rows
 
@@ -262,7 +270,9 @@ class SelectedCancellationContract(SelectedWorkerFixture):
             self.assertIs(type(view), live_cancellation._FunctionToolLiveCancellationCurrentness)
             source = view._source
             arguments = dict(
-                job=source._job, run=source._run, delegation=source._delegation,
+                job=source._job,
+                run=source._run,
+                delegation=source._delegation,
                 storage_phase=None,
             )
             for phase in (Phase.TERMINAL_TRANSACTION, Phase.TERMINAL_READBACK):
@@ -325,9 +335,7 @@ class SelectedCancellationContract(SelectedWorkerFixture):
                     with patch.object(store, "compare_and_set", changed):
                         yield phase
 
-            with patch.object(
-                RunStorage, "write", failed_writer
-            ):
+            with patch.object(RunStorage, "write", failed_writer):
                 refused = control.cancel(reason_code="operator_cancelled")
             self.assertEqual(refused.state, "unavailable", refused.reason_code)
             self.assertEqual(self.signals, [])
@@ -354,9 +362,7 @@ class SelectedCancellationContract(SelectedWorkerFixture):
                         "synthetic lost revocation acknowledgement"
                     )
 
-            with patch.object(
-                RunStorage, "write", lost_commit
-            ):
+            with patch.object(RunStorage, "write", lost_commit):
                 result = control.cancel(reason_code="operator_cancelled")
             self.assertEqual(result.state, "outcome_unknown")
             self.assertEqual(self.signals, [])
@@ -390,8 +396,10 @@ class SelectedCancellationContract(SelectedWorkerFixture):
         def after_dispatch(host):
             if not before and self.source.computer_calls.exists():
                 with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-                    intent, = reader.events.list_events_by_type(event_types=(INTENT,))
-                    before.append(reader.sequential_delegations.get(intent.payload["delegation_id"]))
+                    (intent,) = reader.events.list_events_by_type(event_types=(INTENT,))
+                    before.append(
+                        reader.sequential_delegations.get(intent.payload["delegation_id"])
+                    )
                 self.assertEqual(before[0].state.value, "quarantined")
                 self.assertFalse(self.request_turn_cancellation(custody._turn).duplicate)
             return freeze(host)
@@ -483,7 +491,9 @@ class PostgreSQLCancellationTests(SelectedCancellationContract, unittest.TestCas
         self.assertEqual(reached, [True])
 
     def test_cancellation_inspection_refuses_a_foreign_transaction_participant(self):
-        inspect = live_cancellation._FunctionToolLiveCancellationCurrentness.inspect_lifecycle_currentness
+        inspect = (
+            live_cancellation._FunctionToolLiveCancellationCurrentness.inspect_lifecycle_currentness
+        )
         checked = []
 
         def foreign_participant(view, **values):
@@ -500,7 +510,8 @@ class PostgreSQLCancellationTests(SelectedCancellationContract, unittest.TestCas
 
         with patch.object(
             live_cancellation._FunctionToolLiveCancellationCurrentness,
-            "inspect_lifecycle_currentness", foreign_participant,
+            "inspect_lifecycle_currentness",
+            foreign_participant,
         ):
             self.assert_cancelled(self.run_cancellation()[0])
         self.assertEqual(checked, [True])

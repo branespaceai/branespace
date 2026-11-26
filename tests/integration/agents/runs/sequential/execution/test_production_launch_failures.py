@@ -88,7 +88,9 @@ class SequentialAgentProductionLaunchFailureTests(unittest.TestCase):
             with (
                 _observe_without_held_phase(self),
                 patch.object(
-                    production, "launch_agent_run_sequential_worker", side_effect=failure,
+                    production,
+                    "launch_agent_run_sequential_worker",
+                    side_effect=failure,
                 ),
             ):
                 result = _launch_once(launch)

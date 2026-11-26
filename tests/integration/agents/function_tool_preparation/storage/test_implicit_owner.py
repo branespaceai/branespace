@@ -44,15 +44,22 @@ class ImplicitOwnerContract(fixture.ProfileFixture):
         def fail_check(**arguments):
             validate = arguments["storage_authority_revalidator"]
             with ExitStack() as stack:
+
                 def revalidate(storage, scope):
                     validate(storage, scope)
-                    stack.enter_context(patch.object(
-                        type(storage.transactions), "require_phase_unchanged", side_effect=error
-                    ))
+                    stack.enter_context(
+                        patch.object(
+                            type(storage.transactions), "require_phase_unchanged", side_effect=error
+                        )
+                    )
+
                 return apply(**(arguments | {"storage_authority_revalidator": revalidate}))
 
-        with patch.object(owners,
-                "apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt", fail_check):
+        with patch.object(
+            owners,
+            "apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt",
+            fail_check,
+        ):
             result = owner.consume_web_without_effect_delegation()
         self.assertEqual(self.read(), initial)
         self.no_run()
@@ -81,7 +88,9 @@ class ImplicitOwnerContract(fixture.ProfileFixture):
                 with writer(*args) as value:
                     yield value
             except persistence.SequentialRunInitialChallengeStorageCheckFailed:
-                raise TransactionRollbackOutcomeUnknownError("synthetic rollback acknowledgement loss") from None
+                raise TransactionRollbackOutcomeUnknownError(
+                    "synthetic rollback acknowledgement loss"
+                ) from None
 
         with patch.object(persistence, "_challenge_writer", lost_rollback):
             result = self.phase_check_failure(TransactionScopeError("synthetic check failure"))
@@ -209,16 +218,22 @@ class ImplicitOwnerContract(fixture.ProfileFixture):
 
             def revalidate(storage, scope):
                 reached.append(scope)
-                with patch.object(ConnectionOwner, "lease", side_effect=AssertionError(
-                    "Implicit approval borrowed storage while holding its writer"
-                )):
+                with patch.object(
+                    ConnectionOwner,
+                    "lease",
+                    side_effect=AssertionError(
+                        "Implicit approval borrowed storage while holding its writer"
+                    ),
+                ):
                     validate(storage, scope)
 
             return apply(**(arguments | {"storage_authority_revalidator": revalidate}))
 
-        with patch.object(owners,
-                "apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt",
-                apply_with_occupied_read_capacity):
+        with patch.object(
+            owners,
+            "apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt",
+            apply_with_occupied_read_capacity,
+        ):
             result = owner.consume_web_without_effect_delegation()
         self.assertTrue(reached)
         self.assertEqual(result.state.value, "initialized")

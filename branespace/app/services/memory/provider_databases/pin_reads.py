@@ -41,7 +41,9 @@ def _report_pin_read_failure(error):
         families, sites, database_errors = failure_evidence(error)
         logging.getLogger(__name__).warning(
             "memory_pin_read_failure exception_families=%s host_sites=%s database_errors=%s",
-            families, sites, database_errors,
+            families,
+            sites,
+            database_errors,
         )
 
 
@@ -168,11 +170,14 @@ def _read_prepared_memory_profile_active_generation_pin_database(
                     raise ValueError
                 scope.ensure_active()
                 _revalidate_prepared_memory_profile_active_generation_pin_database(
-                    prepared, storage_session=session)
+                    prepared, storage_session=session
+                )
                 if revalidate_in_storage(session) is not None:
                     raise ValueError
 
-            session_authority = _MemoryProviderSessionAuthority(prepared, scope, lane_authority=joined)
+            session_authority = _MemoryProviderSessionAuthority(
+                prepared, scope, lane_authority=joined
+            )
 
         # Enter, post-acquisition admission and result release belong to the
         # controller below. Do not duplicate its checks around inert setup.

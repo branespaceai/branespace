@@ -189,7 +189,9 @@ class OracleNativeVectorLayoutProvisioner:
                     maintenance.require_held()
                     custody.require_held()
                     if binding(connection, request.job_id) != selected:
-                        raise NativeVectorLayoutUnavailable("Native binding changed before cleanup.")
+                        raise NativeVectorLayoutUnavailable(
+                            "Native binding changed before cleanup."
+                        )
                     yield connection, transactions, selected
 
     def _retirement_facts(self, connection, transactions, request, selected):

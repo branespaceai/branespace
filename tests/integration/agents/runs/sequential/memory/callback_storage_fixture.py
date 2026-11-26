@@ -42,7 +42,10 @@ class _MemoryPhase:
         self.scope = self.rolled_back = None
         self.reading = False
         self.session = SimpleNamespace(
-            transactions=self, events=ledger, relations=ledger, brane_commands=ledger,
+            transactions=self,
+            events=ledger,
+            relations=ledger,
+            brane_commands=ledger,
             history=SimpleNamespace(require_current=self.require_history),
             require_participants=self.require_active,
             require_participant_lifetime=self.require_active,

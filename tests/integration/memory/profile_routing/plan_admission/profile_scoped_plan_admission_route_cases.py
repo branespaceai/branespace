@@ -85,16 +85,13 @@ class MemoryProfileScopedPlanAdmissionRouteCases:
         self.addCleanup(harness.tearDown)
         publication = harness.fixture.runtime._publication_metadata
         observed_lanes = []
-        original_recall = (
-            active_generation_profile_participant_admission._certify_unpinned_memory_recall_profile_participant
-        )
-        original_observe = (
-            active_generation_profile_participant_admission._certify_unpinned_memory_observe_profile_participant
-        )
+        original_recall = active_generation_profile_participant_admission._certify_unpinned_memory_recall_profile_participant
+        original_observe = active_generation_profile_participant_admission._certify_unpinned_memory_observe_profile_participant
 
         def certify(original, **kwargs):
             with patch.object(
-                fixed_reads, "observe_preparation_current",
+                fixed_reads,
+                "observe_preparation_current",
                 side_effect=AssertionError("pure host certification reopened runtime read"),
             ):
                 lane = original(**kwargs)
@@ -105,22 +102,32 @@ class MemoryProfileScopedPlanAdmissionRouteCases:
         counter = StorageVisitCounter()
         with (
             PreparationObservations(
-                provider=publication.storage_provider, history=publication.history,
+                provider=publication.storage_provider,
+                history=publication.history,
                 require_local=lambda: None,
             ) as owner,
-            patch.object(active_generation_profile_participant_admission,
+            patch.object(
+                active_generation_profile_participant_admission,
                 "_certify_unpinned_memory_recall_profile_participant",
-                new=lambda **kwargs: certify(original_recall, **kwargs)),
-            patch.object(active_generation_profile_participant_admission,
+                new=lambda **kwargs: certify(original_recall, **kwargs),
+            ),
+            patch.object(
+                active_generation_profile_participant_admission,
                 "_certify_unpinned_memory_observe_profile_participant",
-                new=lambda **kwargs: certify(original_observe, **kwargs)),
+                new=lambda **kwargs: certify(original_observe, **kwargs),
+            ),
             counter.capture(),
         ):
             prepared = _prepare_sequential_bound_memory(
-                app_home=harness.fixture.app_home, source_roots=(harness.fixture.source_root,),
-                mounted_runtime=harness.mounted, worker_facet=harness.facet,
-                model_provider_id=MODEL_INFER_PROVIDER_ID, model_id=RETENTION_MODEL_ID,
-                recall_selection=recall, observe_selection=observe, host_observations=owner,
+                app_home=harness.fixture.app_home,
+                source_roots=(harness.fixture.source_root,),
+                mounted_runtime=harness.mounted,
+                worker_facet=harness.facet,
+                model_provider_id=MODEL_INFER_PROVIDER_ID,
+                model_id=RETENTION_MODEL_ID,
+                recall_selection=recall,
+                observe_selection=observe,
+                host_observations=owner,
             )
             prepared.revoke()
         self.assertEqual(len(observed_lanes), 2)

@@ -68,8 +68,11 @@ def candidate(record):
 
 def private_session_for_turn(store, conversation_id, principal, turn_id):
     read = getattr(store, "get_private_session_for_turn", None)
-    return (read(conversation_id, principal, turn_id) if callable(read)
-            else store.get_private_session(conversation_id, principal))
+    return (
+        read(conversation_id, principal, turn_id)
+        if callable(read)
+        else store.get_private_session(conversation_id, principal)
+    )
 
 
 def require_session(context, conversation_id, *, queued_submission=False, turn_id=None):
@@ -80,9 +83,13 @@ def require_session(context, conversation_id, *, queued_submission=False, turn_i
         if callable(read):
             record = read(conversation_id)
     if record is NotImplemented and turn_id is not None:
-        record = private_session_for_turn(context.session.conversations, conversation_id, context.principal_scope, turn_id)
+        record = private_session_for_turn(
+            context.session.conversations, conversation_id, context.principal_scope, turn_id
+        )
     if record is NotImplemented:
-        record = context.session.conversations.get_private_session(conversation_id, context.principal_scope)
+        record = context.session.conversations.get_private_session(
+            conversation_id, context.principal_scope
+        )
     if record is None:
         raise AgentSessionNotFound("agent session was not found.")
     return record
@@ -152,12 +159,16 @@ def submitted_text_in_snapshot(service, context, record):
         view = turn_view(service, context, record)
         return view.submitted_text_blocks, view.submitted_content_error
     _require_turn_content_graph(
-        branes=context.session.branes, relations=context.session.relations,
-        conversation_id=record.conversation_id, candidate=candidate(record),
+        branes=context.session.branes,
+        relations=context.session.relations,
+        conversation_id=record.conversation_id,
+        candidate=candidate(record),
         read_graph_counts=getattr(context.session, "history_graph_counts", None),
     )
     return _read_text_blocks(
-        context.session, record.submitted_message_id, record.submitted_content_object_id,
+        context.session,
+        record.submitted_message_id,
+        record.submitted_content_object_id,
     )
 
 
@@ -169,23 +180,33 @@ def _views_from_current_turns(service, context, session_id, records):
     bodies = []
     for record in selected:
         require_attachments(service, context, record.attachments, record=record)
-        artifacts[record.turn_id] = (read_output_artifacts(context, record),
-                                     read_acquired_artifacts(service, context, record))
+        artifacts[record.turn_id] = (
+            read_output_artifacts(context, record),
+            read_acquired_artifacts(service, context, record),
+        )
         bodies.append((record.submitted_message_id, record.submitted_content_object_id))
         if record.output_content_object_id is not None:
             bodies.append((record.output_message_id, record.output_content_object_id))
     if selected:
         _require_history_graphs(
-            context.session.branes, context.session.relations, session_id,
+            context.session.branes,
+            context.session.relations,
+            session_id,
             tuple(candidate(record) for record in selected),
             read_graph_counts=getattr(context.session, "history_graph_counts", None),
         )
     views = []
-    batch = message_content_batch(context.session.structured_content, tuple(bodies)) if selected else nullcontext()
+    batch = (
+        message_content_batch(context.session.structured_content, tuple(bodies))
+        if selected
+        else nullcontext()
+    )
     with batch as content:
         for record in records:
             if record.turn_id in artifacts:
-                views.append(_selected_turn_view(context, record, content, *artifacts[record.turn_id]))
+                views.append(
+                    _selected_turn_view(context, record, content, *artifacts[record.turn_id])
+                )
             else:
                 service._execution.require_legacy()
                 views.append(_turn_view(service.app_home, record, usage={}, context=context))
@@ -199,7 +220,9 @@ def _selected_turn_view(context, record, content, artifacts, acquired):
     output, output_error = (
         ((), None)
         if record.output_content_object_id is None
-        else _read_stored_text_blocks(content, record.output_message_id, record.output_content_object_id)
+        else _read_stored_text_blocks(
+            content, record.output_message_id, record.output_content_object_id
+        )
     )
     # Optional observations never fall back to another selected destination.
     from branespace.app.services.models.context.progress import turn_context_progress
@@ -234,19 +257,31 @@ def inspected_turn_text(service, session_id, turn_id, *, include_progress):
 
     execution = service._execution
     acquire = getattr(execution.provider, "personal_turn_view_facts", None)
-    if (not callable(acquire) or execution.expected_history is None
-            or any(globals().get(name) is not original for name, original in _VIEW_READERS)
-            or any(getattr(artifacts, name) is not method for name, method in _ARTIFACT_READERS)
-            or include_progress and progress.turn_context_progress is not _PROGRESS_READ
-            or MessageContentReader.get_bounded is not _MESSAGE_READ):
+    if (
+        not callable(acquire)
+        or execution.expected_history is None
+        or any(globals().get(name) is not original for name, original in _VIEW_READERS)
+        or any(getattr(artifacts, name) is not method for name, method in _ARTIFACT_READERS)
+        or include_progress
+        and progress.turn_context_progress is not _PROGRESS_READ
+        or MessageContentReader.get_bounded is not _MESSAGE_READ
+    ):
         return NotImplemented
     facts = acquire(
-        execution.expected_history, session_id, turn_id, execution.view_profiles, include_progress=include_progress
+        execution.expected_history,
+        session_id,
+        turn_id,
+        execution.view_profiles,
+        include_progress=include_progress,
     )
     if facts is NotImplemented:
         return NotImplemented
-    if (type(facts) is not PersonalTurnViewFacts or facts.session.conversation_id != session_id
-            or facts.turn.conversation_id != session_id or facts.turn.turn_id != turn_id):
+    if (
+        type(facts) is not PersonalTurnViewFacts
+        or facts.session.conversation_id != session_id
+        or facts.turn.conversation_id != session_id
+        or facts.turn.turn_id != turn_id
+    ):
         raise AgentSessionUnavailable("The private turn inspection differs from its request.")
     record = facts.turn
     if (
@@ -262,10 +297,14 @@ def inspected_turn_text(service, session_id, turn_id, *, include_progress):
     if record.output_content_object_id is not None:
         requested.append((record.output_message_id, record.output_content_object_id))
     if tuple((message, identity) for message, identity, _ in facts.bodies) != tuple(requested):
-        raise AgentSessionUnavailable("The private turn content differs from its canonical selectors.")
+        raise AgentSessionUnavailable(
+            "The private turn content differs from its canonical selectors."
+        )
     try:
-        blocks = [tuple(block["text"] for block in message_content_payload_from_bytes(content)["blocks"])
-                  for _, _, content in facts.bodies]
+        blocks = [
+            tuple(block["text"] for block in message_content_payload_from_bytes(content)["blocks"])
+            for _, _, content in facts.bodies
+        ]
     except MessageContentValidationError:
         return NotImplemented
     return facts, blocks
@@ -279,11 +318,23 @@ def _closed_turn_view(service, session_id, turn_id):
         return NotImplemented
     facts, blocks = selected
     record = facts.turn
-    view = materialize_turn_view(record=record, selection=_selection_view(record.selection), usage={},
-        submitted_blocks=blocks[0], submitted_error=None, output_blocks=blocks[1] if len(blocks) == 2 else (),
-        output_error=None, output_artifacts=(), output_artifacts_error=None, acquired_artifacts=(),
-        acquired_artifacts_error=None, first_versions=frozenset(),
-        context_compaction=turn_progress_from_events(record, facts.context_start, facts.context_status))
+    view = materialize_turn_view(
+        record=record,
+        selection=_selection_view(record.selection),
+        usage={},
+        submitted_blocks=blocks[0],
+        submitted_error=None,
+        output_blocks=blocks[1] if len(blocks) == 2 else (),
+        output_error=None,
+        output_artifacts=(),
+        output_artifacts_error=None,
+        acquired_artifacts=(),
+        acquired_artifacts_error=None,
+        first_versions=frozenset(),
+        context_compaction=turn_progress_from_events(
+            record, facts.context_start, facts.context_status
+        ),
+    )
     return _observe_usage(service, (record,), (view,))[0]
 
 
@@ -322,9 +373,14 @@ def get_session(service, *, session_id, after_sequence, normalized_limit):
         )
         page = rows[:normalized_limit]
         local = tuple(turn for turn in page if turn.command_origin != "remote.channel")
-        if local and context.turns.get_many(
-            tuple(turn.turn_id for turn in local), conversation_id=session_id,
-        ) != local:
+        if (
+            local
+            and context.turns.get_many(
+                tuple(turn.turn_id for turn in local),
+                conversation_id=session_id,
+            )
+            != local
+        ):
             raise AgentSessionUnavailable("The durable personal turn changed before disclosure.")
         for turn in page:
             if turn.command_origin == "remote.channel":
@@ -447,14 +503,28 @@ def _first_attachment_versions(context, record):
         return None
 
 
-_VIEW_READERS = tuple((name, globals()[name]) for name in (
-    "require_session", "inspect_turn", "_require_history_graphs", "message_content_batch",
-    "_read_stored_text_blocks", "_view_from_current_turn", "_views_from_current_turns", "_selected_turn_view",
-    "_first_attachment_versions",
-))
+_VIEW_READERS = tuple(
+    (name, globals()[name])
+    for name in (
+        "require_session",
+        "inspect_turn",
+        "_require_history_graphs",
+        "message_content_batch",
+        "_read_stored_text_blocks",
+        "_view_from_current_turn",
+        "_views_from_current_turns",
+        "_selected_turn_view",
+        "_first_attachment_versions",
+    )
+)
 _MESSAGE_READ = MessageContentReader.get_bounded
 
 
-_ARTIFACT_READERS = tuple((name, getattr(_artifact_module, name)) for name in (
-    "require_attachments", "read_output_artifacts", "read_acquired_artifacts",
-))
+_ARTIFACT_READERS = tuple(
+    (name, getattr(_artifact_module, name))
+    for name in (
+        "require_attachments",
+        "read_output_artifacts",
+        "read_acquired_artifacts",
+    )
+)

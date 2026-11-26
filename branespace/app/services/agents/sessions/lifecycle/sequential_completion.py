@@ -48,15 +48,26 @@ def require_proven_sequential_completion(
         raise TypeError("sequential completion requires selected storage.")
     with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
         require_proven_sequential_completion_in_storage(
-            storage=storage, app_home=app_home, response=response,
-            invocation_id=invocation_id, execution_profile=execution_profile,
-            bound_turn_id=bound_turn_id, expected_history=expected_history,
+            storage=storage,
+            app_home=app_home,
+            response=response,
+            invocation_id=invocation_id,
+            execution_profile=execution_profile,
+            bound_turn_id=bound_turn_id,
+            expected_history=expected_history,
         )
 
 
 def require_proven_sequential_completion_in_storage(
-    *, storage, app_home, response, invocation_id, execution_profile,
-    bound_turn_id=None, expected_history=None, scope=None,
+    *,
+    storage,
+    app_home,
+    response,
+    invocation_id,
+    execution_profile,
+    bound_turn_id=None,
+    expected_history=None,
+    scope=None,
 ):
     """Validate all canonical completion facts in the caller's one operation.
 
@@ -79,11 +90,15 @@ def require_proven_sequential_completion_in_storage(
         )
     payload = response.payload
     history = storage.history.require_current(
-        storage.admitted_history if expected_history is None else expected_history, scope=scope,
+        storage.admitted_history if expected_history is None else expected_history,
+        scope=scope,
     )
     try:
         rows = read_run_rows(
-            storage, job_id=payload["job_id"], after_sequence=0, page_limit=256,
+            storage,
+            job_id=payload["job_id"],
+            after_sequence=0,
+            page_limit=256,
             validate_moves=validate_sequential_inspection_move_chunk,
         )
         snapshot = None if rows is None else sequential_inspection_snapshot_from_rows(rows)
@@ -92,7 +107,10 @@ def require_proven_sequential_completion_in_storage(
             "sequential Agent Run completion is not durably proven."
         ) from None
     sequential = classify_sequential_inspection_snapshot(
-        snapshot, job_id=payload["job_id"], after_sequence=0, page_limit=256,
+        snapshot,
+        job_id=payload["job_id"],
+        after_sequence=0,
+        page_limit=256,
     )
     require_standard_completion_record(
         sequential,
@@ -161,7 +179,8 @@ def _require_function_tool_completion(
     )
 
     history = storage.history.require_current(
-        storage.admitted_history if expected_history is None else expected_history, scope=scope,
+        storage.admitted_history if expected_history is None else expected_history,
+        scope=scope,
     )
     rows = read_function_tool_run_rows_in_storage(storage, home=home, job_id=payload["job_id"])
     inspected = None if rows is None else _inspect_rows(rows)
@@ -188,7 +207,10 @@ def require_function_tool_publication_receipt(context, *, run_rows, claimed, ter
         if turn_rows is None or turn_rows.turn != terminal:
             raise ValueError("Turn publication receipt differs from its result.")
         classification, record = function_tool_run_turn_summary(
-            turn_rows, root=run_rows.receipts, tail=run_rows.tail, classification="completed",
+            turn_rows,
+            root=run_rows.receipts,
+            tail=run_rows.tail,
+            classification="completed",
         )
         if (
             classification != "completed"
@@ -196,7 +218,12 @@ def require_function_tool_publication_receipt(context, *, run_rows, claimed, ter
             or record["turn_state"] != terminal.state.value
             or record["turn_terminal_event_id"] != terminal.latest_event_id
             or terminal.state.value not in {"completed", "cancelled"}
-            or (terminal.turn_id, terminal.job_id, terminal.run_id, terminal.agent_run_invocation_id)
+            or (
+                terminal.turn_id,
+                terminal.job_id,
+                terminal.run_id,
+                terminal.agent_run_invocation_id,
+            )
             != (claimed.turn_id, claimed.job_id, claimed.run_id, claimed.agent_run_invocation_id)
         ):
             raise ValueError("Turn publication identity is inconsistent.")

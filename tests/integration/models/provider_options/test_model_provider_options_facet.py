@@ -477,12 +477,14 @@ class ModelProviderOptionsQueryTests(unittest.TestCase):
                     ),
                 )
                 result = list_model_provider_options(
-                    home=fixture.app_home, plugin_source_roots=(fixture.plugin_source_root,), provider_id=PROVIDER_ID,
+                    home=fixture.app_home,
+                    plugin_source_roots=(fixture.plugin_source_root,),
+                    provider_id=PROVIDER_ID,
                 )
                 self.assertEqual(result.state, expected_state)
                 self.assertEqual(fixture.provider_call_count, 0)
                 if expected_state == "ready":
-                    option, = result.options
+                    (option,) = result.options
                     self.assertIs(option.supports_image_input, evidence)
                     self.assertNotIn("supports_image_input", option.binding_observation())
                     prior = replace(option, supports_image_input=None)

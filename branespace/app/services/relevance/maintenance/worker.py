@@ -77,10 +77,14 @@ class RelevanceHostProjectionMaintenanceWorker:
         self._failures_observed = 0
         self._retry_on_reconciliation = False
         self._local_changes = local_changes
-        self._subscriptions = (() if local_changes is None else (
-            local_changes.subscribe(self._committed_change),
-            local_changes.subscribe_reconciliation(self._reconciled_change),
-        ))
+        self._subscriptions = (
+            ()
+            if local_changes is None
+            else (
+                local_changes.subscribe(self._committed_change),
+                local_changes.subscribe_reconciliation(self._reconciled_change),
+            )
+        )
 
     def _committed_change(self):
         # This worker already drains its own committed progress. Waking on its
@@ -96,7 +100,9 @@ class RelevanceHostProjectionMaintenanceWorker:
         """Use the server's one fresh work read instead of every raw commit."""
         with self._lock:
             if self._thread is not None or self._stop.is_set():
-                raise RelevanceMaintenanceWorkerUnavailable("Work observations must bind before start.")
+                raise RelevanceMaintenanceWorkerUnavailable(
+                    "Work observations must bind before start."
+                )
             for remove in self._subscriptions:
                 remove()
             self._subscriptions = (subscribe(self._observed_work),)
@@ -234,7 +240,8 @@ class RelevanceHostProjectionMaintenanceWorker:
                 MIN_RELEVANCE_MAINTENANCE_POLL_SECONDS
                 if progressing
                 else self._poll_interval_seconds
-                if self._local_changes is None and not getattr(self, "_shared_work", False) else None
+                if self._local_changes is None and not getattr(self, "_shared_work", False)
+                else None
             )
 
     def _cycle(self) -> bool:

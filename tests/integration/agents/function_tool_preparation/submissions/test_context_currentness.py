@@ -73,23 +73,42 @@ class FunctionToolContextCurrentnessTests(unittest.TestCase):
     def test_selection_and_separate_consent_writer_retain_the_admitted_history(self):
         timer = StageTimer()
         timer.watch(context._select_personal_context, kind="stage", label="context_selection")
-        timer.watch(initial_observation.require_consent_for_turn, kind="stage", label="turn_consent")
-        timer.watch(DeferredStorageSession.admitted_transaction.__wrapped__,
-                    kind="count", label="admitted_writer")
+        timer.watch(
+            initial_observation.require_consent_for_turn, kind="stage", label="turn_consent"
+        )
+        timer.watch(
+            DeferredStorageSession.admitted_transaction.__wrapped__,
+            kind="count",
+            label="admitted_writer",
+        )
         timer.watch(SQLiteHistoryStore._heads, kind="count", label="history_heads")
         # Memory and other non-inert input use this existing separate writer.
         # Decline only the optional join, keeping the actual participants and
         # consent/turn/permission validators on their original implementations.
-        with (patch.object(initial_observation, "_selected_web_turn_provider", return_value=None),
-              timer):
+        with (
+            patch.object(initial_observation, "_selected_web_turn_provider", return_value=None),
+            timer,
+        ):
             prepared = self.prepare()
         calls = timer.snapshot()["calls"]
         for stage in ("context_selection", "turn_consent"):
             with self.subTest(stage=stage):
-                self.assertGreaterEqual(sum(row["calls"] for row in calls
-                    if row["stage"] == stage and row["boundary"] == "admitted_writer"), 1)
-                self.assertEqual(sum(row["calls"] for row in calls
-                    if row["stage"] == stage and row["boundary"] == "history_heads"), 0)
+                self.assertGreaterEqual(
+                    sum(
+                        row["calls"]
+                        for row in calls
+                        if row["stage"] == stage and row["boundary"] == "admitted_writer"
+                    ),
+                    1,
+                )
+                self.assertEqual(
+                    sum(
+                        row["calls"]
+                        for row in calls
+                        if row["stage"] == stage and row["boundary"] == "history_heads"
+                    ),
+                    0,
+                )
         self.assertEqual(prepared.binding, self.roles.binding)
         self.assertEqual(self.h.store.list_jobs(), self.before_jobs)
         self.assertEqual(self.h.requests(), [])
@@ -104,12 +123,19 @@ class FunctionToolContextCurrentnessTests(unittest.TestCase):
                 yield scope
             raise TransactionOutcomeUnknownError("synthetic acknowledgement loss")
 
-        with (patch.object(context, "runtime_currentness_transaction", supplied),
-              self.assertRaises(context.FunctionToolTurnContextOutcomeUnknown)):
+        with (
+            patch.object(context, "runtime_currentness_transaction", supplied),
+            self.assertRaises(context.FunctionToolTurnContextOutcomeUnknown),
+        ):
             self.prepare()
         self.assertEqual(entered, [True])
-        self.assertEqual(sum(event.event_type == context.AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE
-                             for event in self.h.events.list_events()), 1)
+        self.assertEqual(
+            sum(
+                event.event_type == context.AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE
+                for event in self.h.events.list_events()
+            ),
+            1,
+        )
         self.assertFalse((self.h.home / "agent-session-workspaces").exists())
         self.assertEqual(self.h.store.list_jobs(), self.before_jobs)
         self.assertEqual(self.h.requests(), [])
@@ -117,11 +143,14 @@ class FunctionToolContextCurrentnessTests(unittest.TestCase):
     def test_changed_computer_history_refuses_context_publication(self):
         history = self.roles.computer._storage_history
         foreign = str(uuid4())
-        changed = replace(history, history_id=foreign,
-                          identity=replace(history.identity, history_id=foreign))
+        changed = replace(
+            history, history_id=foreign, identity=replace(history.identity, history_id=foreign)
+        )
         before = self.h.events.list_events()
-        with (patch.object(self.roles.computer, "_storage_history", changed),
-              self.assertRaises(context.FunctionToolTurnContextUnavailable)):
+        with (
+            patch.object(self.roles.computer, "_storage_history", changed),
+            self.assertRaises(context.FunctionToolTurnContextUnavailable),
+        ):
             self.prepare()
         self.assertEqual(self.h.events.list_events(), before)
         self.assertEqual(self.h.requests(), [])
@@ -191,16 +220,29 @@ class FunctionToolContextCurrentnessTests(unittest.TestCase):
 
     def test_initial_storage_check_detail_never_overrides_unknown_or_existing_run(self):
         for unknown, bound_run in ((True, False), (False, True)):
-            retained = replace(self.turn, agent_run_invocation_id=str(uuid4()),
-                               job_id=str(uuid4()), run_id=str(uuid4())) if bound_run else self.turn
-            with (self.subTest(unknown=unknown, bound_run=bound_run),
-                  patch.object(execution, "require_function_tool_turn", return_value=retained),
-                  patch.object(execution, "_inspect_bound_run", return_value=None),
-                  patch.object(self.f.sessions, "fail_turn") as fail):
-                fail_unpublished_function_tool_turn(self.f.sessions, self.turn, unknown=unknown,
-                                                   initial_storage_check_failed=True)
+            retained = (
+                replace(
+                    self.turn,
+                    agent_run_invocation_id=str(uuid4()),
+                    job_id=str(uuid4()),
+                    run_id=str(uuid4()),
+                )
+                if bound_run
+                else self.turn
+            )
+            with (
+                self.subTest(unknown=unknown, bound_run=bound_run),
+                patch.object(execution, "require_function_tool_turn", return_value=retained),
+                patch.object(execution, "_inspect_bound_run", return_value=None),
+                patch.object(self.f.sessions, "fail_turn") as fail,
+            ):
+                fail_unpublished_function_tool_turn(
+                    self.f.sessions, self.turn, unknown=unknown, initial_storage_check_failed=True
+                )
             self.assertTrue(fail.call_args.kwargs["outcome_unknown"])
-            self.assertEqual(fail.call_args.kwargs["reason_code"], "function_tool_turn_outcome_unknown")
+            self.assertEqual(
+                fail.call_args.kwargs["reason_code"], "function_tool_turn_outcome_unknown"
+            )
             self.assertNotIn("No Agent Run", fail.call_args.kwargs["reason"])
 
     def test_context_writer_checks_the_full_profile_once_through_its_web_roles(self):
@@ -284,8 +326,11 @@ class FunctionToolWebPermissionFailureTests(unittest.TestCase):
             initial_owner.SequentialRunInitialChallengeState.UNAVAILABLE,
             failure_code="initial_storage_check_failed",
         )
-        with patch.object(initial_owner.FunctionToolInitialRunOwner,
-                          "consume_web_without_effect_delegation", return_value=result) as consume:
+        with patch.object(
+            initial_owner.FunctionToolInitialRunOwner,
+            "consume_web_without_effect_delegation",
+            return_value=result,
+        ) as consume:
             submitted = host.hosted.submit(**host.surface)
             current = host.hosted.wait_for_initial(wait_ms=30_000, **host.surface)
             while current.state == "preparing":

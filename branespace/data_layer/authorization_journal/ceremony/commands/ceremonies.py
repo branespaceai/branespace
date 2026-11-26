@@ -202,10 +202,13 @@ class AuthorizationCeremonyJournal:
     def get_current_source_inputs(self, **selectors):
         return current_projection(self).source_inputs(**selectors)
 
-    def get_catalog_source_inputs(self, *, authorization_profile_id, expected_authorization_id, **selectors):
+    def get_catalog_source_inputs(
+        self, *, authorization_profile_id, expected_authorization_id, **selectors
+    ):
         identity(expected_authorization_id)
         return current_projection(self).source_inputs(
-            **selectors, catalog_coordinate=(authorization_profile_id, expected_authorization_id),
+            **selectors,
+            catalog_coordinate=(authorization_profile_id, expected_authorization_id),
         )
 
     def observe_source_facts(self, facts):
@@ -220,7 +223,8 @@ class AuthorizationCeremonyJournal:
         phase = getattr(getattr(self, "_transactions", None), "_storage_phase", None)
         resource_source = getattr(phase, "_catalog_activation_selectors", None) is not None
         return current_projection(self).current(
-            connection_id=connection_id, profile_id=authorization_profile_id,
+            connection_id=connection_id,
+            profile_id=authorization_profile_id,
             **({"resource_source": True} if resource_source else {}),
         )
 

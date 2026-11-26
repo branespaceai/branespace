@@ -163,7 +163,9 @@ def install_memory(harness, *, model_children=False):
             },
         )
         _seed_memory_generation(harness, runtime)
-        harness.mounted = mount_plugin_runtime(home=home, source_roots=(root,), loading_result=runtime)
+        harness.mounted = mount_plugin_runtime(
+            home=home, source_roots=(root,), loading_result=runtime
+        )
         # The mount now owns the selected storage; failure before this transfer
         # must close it while retaining the original setup exception.
         setup.pop_all()
@@ -296,8 +298,12 @@ def _seed_memory_generation(harness, runtime, *, storage_provider=None):
             assert current is not None
             store = session.memory_corpus
             assert store.snapshot(owner=owner).generation is None
-            generation = MemoryCorpusGeneration(str(uuid4()), binding.vector_space, current.revision)
-            observation = MemoryObservationIdentity(str(uuid4()), "sha256:" + "a" * 64, str(uuid4()))
+            generation = MemoryCorpusGeneration(
+                str(uuid4()), binding.vector_space, current.revision
+            )
+            observation = MemoryObservationIdentity(
+                str(uuid4()), "sha256:" + "a" * 64, str(uuid4())
+            )
             dimensions = binding.vector_space.dimensions
             vector = struct.pack("<" + str(dimensions) + "f", 1.0, *([0.0] * (dimensions - 1)))
             store.reserve(
@@ -414,16 +420,23 @@ class FunctionToolMemoryTests(unittest.TestCase):
 
         def captured(kind, prepared, **arguments):
             expected = FunctionToolProfileAuthority(
-                profile=prepared.profile, computer=prepared.computer, memory=prepared.memory,
+                profile=prepared.profile,
+                computer=prepared.computer,
+                memory=prepared.memory,
             )
             try:
-                with patch.object(kind, "_prepare_memory_children",
-                                  side_effect=AssertionError("duplicate child preparation")):
+                with patch.object(
+                    kind,
+                    "_prepare_memory_children",
+                    side_effect=AssertionError("duplicate child preparation"),
+                ):
                     derived = factory.__func__(kind, prepared, **arguments)
                 self.assertIsNone(derived._memory_child_currentness)
                 self.assertEqual(derived._memory_children, expected._memory_children)
-                self.assertEqual(tuple(item.request for item in derived._requirements),
-                                 tuple(item.request for item in expected._requirements))
+                self.assertEqual(
+                    tuple(item.request for item in derived._requirements),
+                    tuple(item.request for item in expected._requirements),
+                )
                 with self.assertRaises(FunctionToolAuthorityUnavailable):
                     derived.inspect()
                 captures.append(True)
@@ -431,7 +444,9 @@ class FunctionToolMemoryTests(unittest.TestCase):
             finally:
                 expected.close()
 
-        with patch.object(FunctionToolProfileAuthority, "from_initial_consent", classmethod(captured)):
+        with patch.object(
+            FunctionToolProfileAuthority, "from_initial_consent", classmethod(captured)
+        ):
             self._exercise(model_children=True)
         # Preparation and later consent consumption keep independent captures.
         self.assertEqual(captures, [True, True])
@@ -456,20 +471,26 @@ class FunctionToolMemoryTests(unittest.TestCase):
             with provider.session() as session:
                 before = tuple((job.id, job.state) for job in session.runtime.list_jobs())
                 ScopedPermissionGrantService(
-                    grants=session.scoped_permissions, events=session.events, transactions=session,
+                    grants=session.scoped_permissions,
+                    events=session.events,
+                    transactions=session,
                 ).revoke(**asdict(grant), actor_id="fixture.operator")
             providers.append((provider, before))
             return derived
 
         with (
-            patch.object(FunctionToolProfileAuthority, "from_initial_consent", classmethod(revoked)),
+            patch.object(
+                FunctionToolProfileAuthority, "from_initial_consent", classmethod(revoked)
+            ),
             self.assertRaises(FunctionToolInitialOwnerUnavailable),
         ):
             self._exercise(model_children=True)
         self.assertEqual(len(providers), 1)
         provider, before = providers[0]
         with provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(tuple((job.id, job.state) for job in session.runtime.list_jobs()), before)
+            self.assertEqual(
+                tuple((job.id, job.state) for job in session.runtime.list_jobs()), before
+            )
 
     def test_memory_model_and_mcp_share_one_durable_move_prefix(self):
         self._exercise(with_remote=True)
@@ -636,9 +657,7 @@ class FunctionToolMemoryTests(unittest.TestCase):
                     return confirm(current, **kwargs)
 
                 effects.enter_context(
-                    patch.object(
-                        controller, "_confirm_active_generation", stale_generation
-                    )
+                    patch.object(controller, "_confirm_active_generation", stale_generation)
                 )
                 diagnosed = effects.enter_context(
                     self.assertNoLogs(diagnostics._LOGGER, "WARNING")

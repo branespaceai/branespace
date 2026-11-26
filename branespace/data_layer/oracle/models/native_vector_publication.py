@@ -55,7 +55,8 @@ def retain_artifacts(connection, artifacts, *, record, vector_space, vectors, na
     coordinates = tuple(value.artifact_digest for value in values)
     payload_column = "p.vector_data" if native_table is None else "n.vector_data"
     native_join = (
-        "" if native_table is None
+        ""
+        if native_table is None
         else f' LEFT JOIN "{native_table}" n ON n.artifact_digest=p.artifact_digest '
     )
     existing = {

@@ -119,9 +119,8 @@ class McpBearerResponseCustody:
                 )
                 or require_local is not None
                 and (protected_resource_dispatch_digest is None or not callable(require_local))
-                or require_scan_lifetime is not None and (
-                    require_local is not None or not callable(require_scan_lifetime)
-                )
+                or require_scan_lifetime is not None
+                and (require_local is not None or not callable(require_scan_lifetime))
             ):
                 raise ValueError
         except Exception:
@@ -308,9 +307,12 @@ class McpBearerResponseCustody:
         # The exact bytes scanner has no calls into the provider. The admitted
         # host checks its local lifetime on entry and durable authority at the
         # first observable result (return or reflection-fence mutation).
-        if (self._scan_lifetime is None or type(response) is not bytes
-                or require_unreflected_credential_response is not _SCAN_BYTES
-                or getattr(self._scan, "__func__", None) is not _SCAN_RESPONSE):
+        if (
+            self._scan_lifetime is None
+            or type(response) is not bytes
+            or require_unreflected_credential_response is not _SCAN_BYTES
+            or getattr(self._scan, "__func__", None) is not _SCAN_RESPONSE
+        ):
             self._require_live(protocol_only=True)
         else:
             self._require_open()
@@ -336,8 +338,12 @@ class McpBearerResponseCustody:
             raise CredentialReflectionBlocked from None
 
     def _require_open(self):
-        if (not self._open or current_thread() is not self._thread
-                or self._typed_cell is not None and not self._typed_cell.active):
+        if (
+            not self._open
+            or current_thread() is not self._thread
+            or self._typed_cell is not None
+            and not self._typed_cell.active
+        ):
             raise CredentialResponseUnavailable
 
     def _require_live(self, *, protocol_only=False):

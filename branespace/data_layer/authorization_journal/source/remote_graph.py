@@ -51,41 +51,95 @@ def source_graph_parts(dialect):
     identity, relation = bind("source_identity"), bind("source_relation")
     events = table("events")
     queries = {
-        "projection": "SELECT * FROM " + table("agent_tool_remote_sources")
-        + " WHERE source_brane_id=" + identity,
+        "projection": "SELECT * FROM "
+        + table("agent_tool_remote_sources")
+        + " WHERE source_brane_id="
+        + identity,
         # Use the ordinary indexed identity without further source/actor filters:
         # every indexed match must reach the unchanged canonical validator.
-        "heads": _bounded("SELECT * FROM " + events + " WHERE remote_source_id=" + identity
-                          + " ORDER BY sequence DESC", 4, dialect),
-        "first": _bounded("SELECT * FROM " + events + " WHERE remote_source_id=" + identity
-                          + " ORDER BY sequence", 1, dialect),
-        "relation_event": "SELECT * FROM " + events
+        "heads": _bounded(
+            "SELECT * FROM "
+            + events
+            + " WHERE remote_source_id="
+            + identity
+            + " ORDER BY sequence DESC",
+            4,
+            dialect,
+        ),
+        "first": _bounded(
+            "SELECT * FROM "
+            + events
+            + " WHERE remote_source_id="
+            + identity
+            + " ORDER BY sequence",
+            1,
+            dialect,
+        ),
+        "relation_event": "SELECT * FROM "
+        + events
         + " WHERE id IN (SELECT relation_event_id FROM source_graph_projection)",
-        "connection_creation": _bounded("SELECT * FROM " + events
+        "connection_creation": _bounded(
+            "SELECT * FROM "
+            + events
             + " WHERE oauth_connection_id IN (SELECT connection_id FROM source_graph_projection)"
-            + " AND event_type=" + bind("source_connection_created") + " ORDER BY sequence", 2, dialect),
+            + " AND event_type="
+            + bind("source_connection_created")
+            + " ORDER BY sequence",
+            2,
+            dialect,
+        ),
         "brane": "SELECT * FROM " + table("branes") + " WHERE id=" + identity,
         "relation": "SELECT * FROM " + table("relations") + " WHERE id=" + relation,
-        "participants": _bounded("SELECT * FROM " + table("relation_participants")
-                                  + " WHERE relation_id=" + relation + " ORDER BY position", 3, dialect),
+        "participants": _bounded(
+            "SELECT * FROM "
+            + table("relation_participants")
+            + " WHERE relation_id="
+            + relation
+            + " ORDER BY position",
+            3,
+            dialect,
+        ),
     }
     if dialect == "sqlite":
-        queries["adjacency"] = _bounded("SELECT * FROM relation_adjacency WHERE relation_id="
-                                         + relation + " ORDER BY rowid", 3, dialect)
+        queries["adjacency"] = _bounded(
+            "SELECT * FROM relation_adjacency WHERE relation_id=" + relation + " ORDER BY rowid",
+            3,
+            dialect,
+        )
     ctes = ["source_graph_" + name + " AS (" + query + ")" for name, query in queries.items()]
-    columns = [packed_rows(tuple((field, "SUBSTR(v." + field + ",1)"
-                                  if dialect == "oracle" and field == "content_json" else "v." + field)
-                                 for field in fields),
-                           "source_graph_" + name + " v", "1=1", dialect=dialect) + " AS " + name + "_rows"
-               for name, fields, _ in _SETS if name in queries]
+    columns = [
+        packed_rows(
+            tuple(
+                (
+                    field,
+                    "SUBSTR(v." + field + ",1)"
+                    if dialect == "oracle" and field == "content_json"
+                    else "v." + field,
+                )
+                for field in fields
+            ),
+            "source_graph_" + name + " v",
+            "1=1",
+            dialect=dialect,
+        )
+        + " AS "
+        + name
+        + "_rows"
+        for name, fields, _ in _SETS
+        if name in queries
+    ]
     return tuple(ctes), tuple(columns)
 
 
 @lru_cache(maxsize=5)
 def source_graph_query(dialect):
     ctes, columns = source_graph_parts(dialect)
-    return "WITH " + ",".join(ctes) + " SELECT " + ",".join(columns) + (
-        " FROM dual" if dialect == "oracle" else ""
+    return (
+        "WITH "
+        + ",".join(ctes)
+        + " SELECT "
+        + ",".join(columns)
+        + (" FROM dual" if dialect == "oracle" else "")
     )
 
 
@@ -112,8 +166,13 @@ def source_graph_parameters(identity):
 
 
 def _records(store, identity, dialect):
-    result = _read(store._connection, source_graph_query(dialect), source_graph_parameters(identity),
-                   dialect=dialect, bound=1)
+    result = _read(
+        store._connection,
+        source_graph_query(dialect),
+        source_graph_parameters(identity),
+        dialect=dialect,
+        bound=1,
+    )
     return source_graph_groups(_one(result), dialect)
 
 
@@ -166,16 +225,37 @@ def decode_source_graph(store, identity, groups, *, event, with_head):
     first = event(_one(groups["first"]))
     relation_row = _one(groups["relation_event"], optional=True)
     relation_event = None if relation_row is None else event(relation_row)
-    current = validate_source_current(identity, row, heads, first, relation_event,
-        store._connection_creation(current.connection_id, _rows=groups["connection_creation"]))
+    current = validate_source_current(
+        identity,
+        row,
+        heads,
+        first,
+        relation_event,
+        store._connection_creation(current.connection_id, _rows=groups["connection_creation"]),
+    )
     relation_row = _one(groups["relation"], optional=True)
-    relation = None if relation_row is None else Relation(**relation_row, participants=tuple(
-        RelationParticipant(**{name: value for name, value in participant.items() if name != "relation_id"})
-        for participant in groups["participants"]
-    ))
-    facts = {"brane": brane, "relation": relation, "relation_event": relation_event,
-             "adjacency": tuple(tuple(row[name] for name in INPUT_COLUMNS["input_adjacency"])
-                                for row in groups["adjacency"])}
+    relation = (
+        None
+        if relation_row is None
+        else Relation(
+            **relation_row,
+            participants=tuple(
+                RelationParticipant(
+                    **{name: value for name, value in participant.items() if name != "relation_id"}
+                )
+                for participant in groups["participants"]
+            ),
+        )
+    )
+    facts = {
+        "brane": brane,
+        "relation": relation,
+        "relation_event": relation_event,
+        "adjacency": tuple(
+            tuple(row[name] for name in INPUT_COLUMNS["input_adjacency"])
+            for row in groups["adjacency"]
+        ),
+    }
     store._require_brane(current, first.id, _facts=facts)
     store._require_relation(current, relation_event.id, _facts=facts)
     return _result(current, groups, with_head)

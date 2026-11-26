@@ -34,7 +34,6 @@ from tests.integration.agents.function_tools.profiles.test_tool_options import Q
 
 
 class SelectedProfileContract(fixture.ProfileFixture):
-
     def test_currentness_uses_one_fresh_admitted_snapshot_per_check(self):
         prepared = self.prepare()
         publication = self.generation._publication_metadata
@@ -280,7 +279,10 @@ class PostgreSQLProfileTests(SelectedProfileContract, unittest.TestCase):
         self.destination = self.profile_native.runtime
         self.store_id = self.profile_native.identity.store_id
         self.provider = select_initialized_native_provider(
-            self, self.profile_native.provider(), engine="postgresql", identity=self.profile_native.identity
+            self,
+            self.profile_native.provider(),
+            engine="postgresql",
+            identity=self.profile_native.identity,
         )
         fixture.arrange(self)
 

@@ -348,18 +348,28 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
                 "    transcript = None",
             )
         with (
-            patch.object(profile_fixture.options_fixture, "_install",
-                         with_context_install(profile_fixture.options_fixture._install,
-                                              expand_tool_result=False)),
-            patch.object(profile_fixture.FunctionToolProfilePreparationTests, "harness",
-                         with_context_profile(profile_fixture.FunctionToolProfilePreparationTests.harness)),
-            patch.object(run_fixture.model_fixture, "WORKER_SOURCE",
-            worker_source.replace(
-                "    transcript = None",
-                "    context.emit_activity('status', {'message': 'Inspecting the selected tool.'})\n"
-                "    context.emit_activity('reasoning_summary', {'summary': 'Checking the result.'})\n"
-                "    transcript = None",
-            )),
+            patch.object(
+                profile_fixture.options_fixture,
+                "_install",
+                with_context_install(
+                    profile_fixture.options_fixture._install, expand_tool_result=False
+                ),
+            ),
+            patch.object(
+                profile_fixture.FunctionToolProfilePreparationTests,
+                "harness",
+                with_context_profile(profile_fixture.FunctionToolProfilePreparationTests.harness),
+            ),
+            patch.object(
+                run_fixture.model_fixture,
+                "WORKER_SOURCE",
+                worker_source.replace(
+                    "    transcript = None",
+                    "    context.emit_activity('status', {'message': 'Inspecting the selected tool.'})\n"
+                    "    context.emit_activity('reasoning_summary', {'summary': 'Checking the result.'})\n"
+                    "    transcript = None",
+                ),
+            ),
         ):
             self.f.setUp(with_memory=with_memory, tool_names=tool_names, explicit_initial=False)
         if with_memory:
@@ -548,8 +558,10 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
             proof_args = {}
             if remember_scope is not None:
                 self.assertIn(remember_scope, pending["remember_scopes"])
-                proof_args = {"schema_id": "agent.run.web_shell_tool_operation_presenter_proof.v2",
-                              "remember_scope": remember_scope}
+                proof_args = {
+                    "schema_id": "agent.run.web_shell_tool_operation_presenter_proof.v2",
+                    "remember_scope": remember_scope,
+                }
             decision = dict(
                 **tool_surface,
                 run_id=review.approval.payload["run_id"],
@@ -582,7 +594,9 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
                     self.endpoint.tool_session(**self.surface, job_id=job_id)
             else:
                 receipt = self.endpoint.decide_tool(**decision)
-                self.assertEqual(receipt["state"], {"approve": "approved", "deny": "denied"}[tool_decision])
+                self.assertEqual(
+                    receipt["state"], {"approve": "approved", "deny": "denied"}[tool_decision]
+                )
                 if after_tool is not None:
                     after_tool(turn, challenge_id)
             if terminal_from_history:
@@ -958,8 +972,9 @@ class FunctionToolPublicRunTests(unittest.TestCase):
         self.addCleanup(run.doCleanups)
         from tests.integration.models.context.agent_fixture import setup_context_worker
 
-        setup_context_worker(run, lambda owner: owner.setUp(public_submission=True),
-                             expand_tool_result=False)
+        setup_context_worker(
+            run, lambda owner: owner.setUp(public_submission=True), expand_tool_result=False
+        )
         terminal, requests = run.execute(runner=execute_function_tool_cli_turn)
         self.assertEqual(terminal.state, "completed")
         self.assertEqual(terminal.revision, 4)

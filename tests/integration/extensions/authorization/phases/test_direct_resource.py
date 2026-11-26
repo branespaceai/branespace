@@ -122,15 +122,19 @@ class _WriterFactsContract:
                 # Keep a real issued fact object alive after its original phase.
                 # The current writer's new checkpoint must not re-admit it.
                 first[0].require_issued()
-                with self.assertRaises(PermissionGrantReadError), original(
-                    **(values | {"facts": first[0]})
+                with (
+                    self.assertRaises(PermissionGrantReadError),
+                    original(**(values | {"facts": first[0]})),
                 ):
                     self.fail("An earlier writer's facts admitted current authority.")
                 with self.assertRaises(PermissionGrantReadError):
                     values["session"].direct_resource_invocations._require_observed(
                         first[0].invocation_id,
-                        (first[0], values["session"].transactions._storage_phase,
-                         values["checkpoint"]),
+                        (
+                            first[0],
+                            values["session"].transactions._storage_phase,
+                            values["checkpoint"],
+                        ),
                     )
                 rejected.append(True)
             with original(**values) as observation:
@@ -527,7 +531,9 @@ class OracleDirectResourceTests(
                     self.assertIsNone(owner._reader)
                     facts = owner.read_current(request)
                     self.assertEqual(facts.current.authorization_id, authorization.authorization_id)
-                self.assertEqual(seen, [hashlib.sha256(request.connection_type_id.encode()).digest()])
+                self.assertEqual(
+                    seen, [hashlib.sha256(request.connection_type_id.encode()).digest()]
+                )
                 self.assertEqual(self.active_storage_leases(provider), 0)
             finally:
                 monitoring.set_local_events(tool_id, code, 0)

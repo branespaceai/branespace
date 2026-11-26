@@ -342,7 +342,8 @@ class RecordPageEvidenceTests(unittest.TestCase):
         first, other = self.acquire(limit=2).rows
         selector = (first.declaring_plugin_id, first.record_type_id, first.record_id)
         with (
-            self.owner.snapshot() as session, patch.object(session.domain_records, "get_many", return_value=(other,)),
+            self.owner.snapshot() as session,
+            patch.object(session.domain_records, "get_many", return_value=(other,)),
             self.assertRaisesRegex(queries.DomainRecordQueryUnavailable, "selector"),
         ):
             _read_relevance_sources_in_snapshot(

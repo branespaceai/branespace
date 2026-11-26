@@ -36,10 +36,14 @@ def read_catalog(provider, *, dialect, expected_history=None):
     if identity is None and dialect == "sqlite":
         identity = provider.expected_identity
     components = installed_fact_components(dialect)
-    lifecycle = import_module(f"branespace.data_layer.{dialect}.extensions.plugins"
-        + (".store" if dialect == "sqlite" else ""))
+    lifecycle = import_module(
+        f"branespace.data_layer.{dialect}.extensions.plugins"
+        + (".store" if dialect == "sqlite" else "")
+    )
     with fixed_storage_acquisition(
-        provider, dialect=dialect, expected_history=history,
+        provider,
+        dialect=dialect,
+        expected_history=history,
     ) as session:
         if components.storage_acquire is not None:
             records = components.storage_acquire(
@@ -47,17 +51,26 @@ def read_catalog(provider, *, dialect, expected_history=None):
                 expected_history=history,
             )
         else:
-            sql, values = statement((components.storage_parts(expected_history=history),),
-                dialect=dialect, maximum_rows=MAX_FACT_ROWS)
+            sql, values = statement(
+                (components.storage_parts(expected_history=history),),
+                dialect=dialect,
+                maximum_rows=MAX_FACT_ROWS,
+            )
             records = components.read(session._connection, sql, values)
-        pins = dict(expected_identity=identity, expected_revision=revision,
-            expected_history=history, cursor=None)
+        pins = dict(
+            expected_identity=identity,
+            expected_revision=revision,
+            expected_history=history,
+            cursor=None,
+        )
         observed = components.storage_decode(records, **pins)
         require_physical_schema(session._connection, observed)
         store_id = identity.store_id if identity is not None else provider.expected_store_id
         require_current_confirmation(observed, expected_store_id=store_id, **pins)
         sql, values = lifecycle.activation_facts_query()
-        with closing(_activation_rows(session._connection, sql, values, components=components)) as rows:
+        with closing(
+            _activation_rows(session._connection, sql, values, components=components)
+        ) as rows:
             activations = lifecycle.decode_activation_facts(rows)
         result = PluginRuntimeCatalogFacts(observed.history, observed.cursor, activations)
     return result

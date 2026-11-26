@@ -98,7 +98,9 @@ class OracleNotificationRepository:
 
     def _ready(self, notification_id=None):
         try:
-            return projection_readiness(self._connection, dialect="oracle", notification_id=notification_id)
+            return projection_readiness(
+                self._connection, dialect="oracle", notification_id=notification_id
+            )
         except Error as exc:
             raise NotificationsUnavailable("notification projection is unavailable") from exc
 
@@ -189,8 +191,17 @@ class OracleNotificationRepository:
             for name, original in _PUBLICATION_METHODS
         ):
             return NotImplemented
-        return publish_new(self, draft, scope=scope, events=events, branes=branes, relations=relations,
-                           transactions=transactions, commands=commands, dialect="oracle")
+        return publish_new(
+            self,
+            draft,
+            scope=scope,
+            events=events,
+            branes=branes,
+            relations=relations,
+            transactions=transactions,
+            commands=commands,
+            dialect="oracle",
+        )
 
     def put(self, notification: Notification, *, event: Event) -> None:
         self._transactions.require_writable(self._connection)
@@ -363,5 +374,6 @@ _PUBLICATION_METHODS = tuple(
 
 
 OracleNotificationRepository._publication_readers = tuple(
-    (name, getattr(OracleNotificationRepository, name)) for name in ("_ready", "require_ready", "get", "_read_snapshot")
+    (name, getattr(OracleNotificationRepository, name))
+    for name in ("_ready", "require_ready", "get", "_read_snapshot")
 )

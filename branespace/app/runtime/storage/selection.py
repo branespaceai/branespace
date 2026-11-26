@@ -606,11 +606,12 @@ _PROVIDER_LOCATIONS = tuple(
     "branespace.data_layer." + engine + location
     for engine, location in (
         ("sqlite", ".agents.conversation_turns.provider"),
-        *((engine, ".agents.composition.provider")
-          for engine in ("postgresql", "mysql", "oracle", "sqlserver")),
+        *(
+            (engine, ".agents.composition.provider")
+            for engine in ("postgresql", "mysql", "oracle", "sqlserver")
+        ),
     )
 )
-
 
 
 def initial_preparation_provider_original(provider):
@@ -623,20 +624,29 @@ def initial_preparation_provider_original(provider):
         if pin is None or type(provider) is not pin[0]:
             continue
         cls, methods = pin
-        lookup = next(vars(base)["__getattribute__"] for base in cls.__mro__
-                      if "__getattribute__" in vars(base))
-        if (lookup is not object.__getattribute__
-                or any("__getattr__" in vars(base) for base in cls.__mro__)
-                or any(vars(cls).get(name) is not value for name, value in methods)):
+        lookup = next(
+            vars(base)["__getattribute__"]
+            for base in cls.__mro__
+            if "__getattribute__" in vars(base)
+        )
+        if (
+            lookup is not object.__getattribute__
+            or any("__getattr__" in vars(base) for base in cls.__mro__)
+            or any(vars(cls).get(name) is not value for name, value in methods)
+        ):
             return False
         for name, descriptor in methods:
             if type(descriptor) not in (FunctionType, staticmethod, classmethod):
                 continue
             read = object.__getattribute__(provider, name)
             original = descriptor if type(descriptor) is FunctionType else descriptor.__func__
-            if (getattr(read, "__func__", read) is not original
-                    or type(descriptor) is FunctionType and getattr(read, "__self__", None) is not provider
-                    or type(descriptor) is classmethod and getattr(read, "__self__", None) is not cls):
+            if (
+                getattr(read, "__func__", read) is not original
+                or type(descriptor) is FunctionType
+                and getattr(read, "__self__", None) is not provider
+                or type(descriptor) is classmethod
+                and getattr(read, "__self__", None) is not cls
+            ):
                 return False
         return True
     return False
@@ -657,22 +667,31 @@ def admitted_publication_read(provider, owner, publication):
     """Check the caller's runtime cursor in the native snapshot's admission query."""
     from .managed_history import has_native_phase_reader
 
-    if (publication is not None and _native_phase_owner(owner) is not None
-            and has_native_phase_reader(provider)):
+    if (
+        publication is not None
+        and _native_phase_owner(owner) is not None
+        and has_native_phase_reader(provider)
+    ):
         return owner.admitted_read_for_runtime_cursor(publication.cursor)
     return owner.admitted_read()
 
 
-def preparation_admission(provider, owner, *, writer, runtime_hint, profile_hint=None, reservation_time=None):
+def preparation_admission(
+    provider, owner, *, writer, runtime_hint, profile_hint=None, reservation_time=None
+):
     """Supply an optional cursor only to the exact selected phase implementation."""
     method = owner.admitted_transaction if writer else owner.admitted_read
-    has_selectors = runtime_hint is not None or profile_hint is not None or reservation_time is not None
+    has_selectors = (
+        runtime_hint is not None or profile_hint is not None or reservation_time is not None
+    )
     if has_selectors and _native_phase_owner(owner) is not None:
         from .managed_history import has_native_phase_reader
 
         if has_native_phase_reader(provider):
             if writer and reservation_time is not None:
-                return owner.command_reservation(reservation_time, runtime_hint=runtime_hint, profile_hint=profile_hint)
+                return owner.command_reservation(
+                    reservation_time, runtime_hint=runtime_hint, profile_hint=profile_hint
+                )
             return method(runtime_hint=runtime_hint, profile_hint=profile_hint)
     return method()
 
@@ -691,7 +710,8 @@ def public_catalog_composition_supported(provider):
             return False
         catalog = sys.modules.get(
             "branespace.data_layer.sqlite.governance.connections.remote_catalog"
-            if dialect == "sqlite" else f"branespace.data_layer.{dialect}.tools.catalog_operations"
+            if dialect == "sqlite"
+            else f"branespace.data_layer.{dialect}.tools.catalog_operations"
         )
         return catalog is not None and "_SAVED_READERS" in vars(catalog)
     return False
@@ -704,10 +724,13 @@ def select_claim_inputs(session, scope):
     # Each adapter still matches the exact session class and its original code;
     # a custom provider receives no inferred database-specific behavior.
     name = type(session).__module__
-    admitted = {"branespace.data_layer.sqlite.agents.conversation_turns.composition", *(
-        f"branespace.data_layer.{dialect}.agents.composition.session"
-        for dialect in ("postgresql", "mysql", "oracle", "sqlserver")
-    )}
+    admitted = {
+        "branespace.data_layer.sqlite.agents.conversation_turns.composition",
+        *(
+            f"branespace.data_layer.{dialect}.agents.composition.session"
+            for dialect in ("postgresql", "mysql", "oracle", "sqlserver")
+        ),
+    }
     module = sys.modules.get(name) if name in admitted else None
     adapter = None if module is None else vars(module).get("_MODEL_CLAIM_INPUTS")
     return None if type(adapter) is not ModelClaimInputAdapter else adapter.select(session, scope)
@@ -720,20 +743,30 @@ def selected_submission_writer(provider, session):
     from .managed_history import HistoryBoundStorage, has_native_phase_reader
 
     if type(provider) is HistoryBoundStorage:
-        if not has_native_phase_reader(provider) or session.admitted_history != provider.expected_history:
+        if (
+            not has_native_phase_reader(provider)
+            or session.admitted_history != provider.expected_history
+        ):
             return None
         provider_type = type(provider.native)
     else:
         provider_type = type(provider)
 
-    for dialect, suffix in (("sqlite", ".agents.conversation_turns.provider"),
-            *((kind, ".agents.composition.provider") for kind in
-              ("postgresql", "mysql", "oracle", "sqlserver"))):
+    for dialect, suffix in (
+        ("sqlite", ".agents.conversation_turns.provider"),
+        *(
+            (kind, ".agents.composition.provider")
+            for kind in ("postgresql", "mysql", "oracle", "sqlserver")
+        ),
+    ):
         module = sys.modules.get("branespace.data_layer." + dialect + suffix)
         adapter = None if module is None else vars(module).get("_PERSONAL_SUBMISSION")
         provider_pin = None if module is None else vars(module).get("_INITIAL_PREPARATION_PROVIDER")
-        if (type(adapter) is SubmissionAdapter and provider_pin is not None
-                and provider_type is provider_pin[0]):
+        if (
+            type(adapter) is SubmissionAdapter
+            and provider_pin is not None
+            and provider_type is provider_pin[0]
+        ):
             return adapter.bind(session)
     return None
 
@@ -772,6 +805,7 @@ def _source_selection_key(provider):
     if expected_history is not None and expected_history.identity != revision.identity:
         return None
     return id(native), id(binding), id(history), id(revision), expected_history, revision
+
 
 def prompt_read_cut(session, observer, changes):
     from branespace.data_layer.transactions.admission import prompt_read_cut as acquire

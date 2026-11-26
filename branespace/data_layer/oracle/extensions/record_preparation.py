@@ -301,12 +301,17 @@ class OracleRecordSchemaMaintenance:
         from branespace.kernel.domain.domain_records.storage import RecordSchemaPreparationInputs
 
         history = require_session_admission(
-            session._connection, expected_store_id=self.revision.identity.store_id,
-            expected_revision=self.revision, expected_history=self.history,
+            session._connection,
+            expected_store_id=self.revision.identity.store_id,
+            expected_revision=self.revision,
+            expected_history=self.history,
             transactions=session.transactions,
         )
         return RecordSchemaPreparationInputs(
-            plugin_id, self.revision, history, session.lifecycle.get(plugin_id),
+            plugin_id,
+            self.revision,
+            history,
+            session.lifecycle.get(plugin_id),
             session.plugin_activity.has_pending_agent_activity(),
         )
 
@@ -322,8 +327,11 @@ class OracleRecordSchemaMaintenance:
             _initialization_lock(connection, self.operator.namespace) as lease,
         ):
             session = OracleConversationSession(
-                connection, self.revision.identity.store_id, expected_revision=self.revision,
-                expected_history=self.history, readonly=True,
+                connection,
+                self.revision.identity.store_id,
+                expected_revision=self.revision,
+                expected_history=self.history,
+                readonly=True,
             )
             with session.transactions.read_snapshot():
                 lease.require_held()
@@ -342,14 +350,18 @@ class OracleRecordSchemaMaintenance:
             )
 
             if expected_inputs is not None:
-                require(type(expected_inputs) is RecordSchemaPreparationInputs
-                        and expected_inputs.plugin_id == request.plugin_id)
+                require(
+                    type(expected_inputs) is RecordSchemaPreparationInputs
+                    and expected_inputs.plugin_id == request.plugin_id
+                )
             with (
                 open_connection(self.operator) as connection,
                 _initialization_lock(connection, self.operator.namespace) as lease,
             ):
                 session = OracleConversationSession(
-                    connection, self.revision.identity.store_id, expected_revision=self.revision,
+                    connection,
+                    self.revision.identity.store_id,
+                    expected_revision=self.revision,
                     expected_history=self.history,
                 )
 
@@ -358,11 +370,15 @@ class OracleRecordSchemaMaintenance:
                     lease.require_held()
                     _require_personal_namespace(connection)
                     if expected_inputs is not None:
-                        require(self._preparation_inputs(session, request.plugin_id) == expected_inputs)
+                        require(
+                            self._preparation_inputs(session, request.plugin_id) == expected_inputs
+                        )
                     else:
                         require_session_admission(
-                            connection, expected_store_id=self.revision.identity.store_id,
-                            expected_revision=self.revision, expected_history=self.history,
+                            connection,
+                            expected_store_id=self.revision.identity.store_id,
+                            expected_revision=self.revision,
+                            expected_history=self.history,
                             transactions=transactions,
                         )
 

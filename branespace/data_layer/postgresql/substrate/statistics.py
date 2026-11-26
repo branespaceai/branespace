@@ -72,8 +72,12 @@ class PostgreSQLNativeStatsRepository:
 
     def _require_identity(self, connection, *, transactions=None, scope=None):
         if self._connection_owner is not None and self._revision is not None:
-            read_current_admission(connection, expected_identity=self._identity,
-                                   expected_revision=self._revision, expected_history=self._history)
+            read_current_admission(
+                connection,
+                expected_identity=self._identity,
+                expected_revision=self._revision,
+                expected_history=self._history,
+            )
             return
         if self._revision is not None:
             require_selected_revision(connection, self._revision)
@@ -178,9 +182,15 @@ class PostgreSQLNativeStatsRepository:
             raise ValueError("Agent statistics read exceeds the session page bound.")
         if len({scope.invocation_id for scope in scopes}) != len(scopes):
             raise ValueError("Agent statistics scopes must be distinct.")
-        requested = ",".join(f'( %(usage_root{i})s::text COLLATE "C",%(usage_job{i})s::text COLLATE "C",%(usage_run{i})s::text COLLATE "C")' for i in range(len(scopes)))
-        parameters = {f"usage_{name}{i}": getattr(scope, field) for i, scope in enumerate(scopes)
-                      for name, field in (("root", "invocation_id"), ("job", "job_id"), ("run", "run_id"))}
+        requested = ",".join(
+            f'( %(usage_root{i})s::text COLLATE "C",%(usage_job{i})s::text COLLATE "C",%(usage_run{i})s::text COLLATE "C")'
+            for i in range(len(scopes))
+        )
+        parameters = {
+            f"usage_{name}{i}": getattr(scope, field)
+            for i, scope in enumerate(scopes)
+            for name, field in (("root", "invocation_id"), ("job", "job_id"), ("run", "run_id"))
+        }
         parameters.update(input_metric=INPUT_TOKENS, output_metric=OUTPUT_TOKENS)
         ctes = f"""requested(root_id, job_id, run_id) AS (VALUES {requested}),
             calls AS (
@@ -234,8 +244,9 @@ class PostgreSQLNativeStatsRepository:
             FROM per_call GROUP BY root_id
         """
         if self._stats_reader is not None:
-            return admitted_run_usage(self, scopes, dialect="postgresql", ctes=ctes,
-                                      totals=totals, parameters=parameters)
+            return admitted_run_usage(
+                self, scopes, dialect="postgresql", ctes=ctes, totals=totals, parameters=parameters
+            )
         with self._read() as connection:
             records = connection.execute("WITH " + ctes + totals, parameters)
             return aggregate_usage(scopes, records, indexed=False)

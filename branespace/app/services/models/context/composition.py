@@ -91,15 +91,23 @@ def prepare_conversation_request(
         vault=vault,
         streaming=activity_sink is not None,
         reasoning_effort=owner.reasoning_effort,
-        discovery=(None if runtime._publication_metadata is None else
-                   runtime._publication_metadata.model_fact_discovery()),
+        discovery=(
+            None
+            if runtime._publication_metadata is None
+            else runtime._publication_metadata.model_fact_discovery()
+        ),
     )
     # Discover the exact model constraints with protected input first. Avoid
     # disclosing the original full history merely to rediscover known limits.
     model_budget = NativeRequestBudget(measurement, layout.render(()))
     units, summary_sources, journal = start_context_journal(
-        owner, layout.units, target=model_budget.target, compactor=compactor, profile=record,
-        actor_id=request.caller_plugin_id, inspect_cache=mode == "compact",
+        owner,
+        layout.units,
+        target=model_budget.target,
+        compactor=compactor,
+        profile=record,
+        actor_id=request.caller_plugin_id,
+        inspect_cache=mode == "compact",
     )
 
     def summary_factory():

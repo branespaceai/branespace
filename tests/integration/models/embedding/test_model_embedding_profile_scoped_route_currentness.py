@@ -536,30 +536,41 @@ class EmbeddingPreparationOwnerTests(unittest.TestCase):
         self.roots = (self.fixture.plugin_source_root,)
         self.provider = self.runtime._publication_metadata.storage_provider
         self.mounted = mount_plugin_runtime(
-            home=self.fixture.app_home, loading_result=self.runtime, source_roots=self.roots,
+            home=self.fixture.app_home,
+            loading_result=self.runtime,
+            source_roots=self.roots,
         )
         self.addCleanup(lambda: asyncio.run(self.mounted.stop()))
 
     def capture(self):
         return bindings._capture_profile_scoped_model_embedding_route_currentness(
-            home=self.fixture.app_home, plugin_source_roots=self.roots,
-            runtime_snapshot=self.runtime, caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
-            provider_id=FIXTURE_PROVIDER_ID, model_id=FIXTURE_MODEL_ID,
+            home=self.fixture.app_home,
+            plugin_source_roots=self.roots,
+            runtime_snapshot=self.runtime,
+            caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
+            provider_id=FIXTURE_PROVIDER_ID,
+            model_id=FIXTURE_MODEL_ID,
             mounted_runtime=self.mounted,
         )
 
     def resolved(self):
         return bindings._resolve_profile_scoped_model_embedding_operation_binding(
-            home=self.fixture.app_home, plugin_source_roots=self.roots,
-            runtime_snapshot=self.runtime, caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
-            provider_id=FIXTURE_PROVIDER_ID, model_id=FIXTURE_MODEL_ID,
-            host_revalidate=lambda: None, mounted_runtime=self.mounted,
+            home=self.fixture.app_home,
+            plugin_source_roots=self.roots,
+            runtime_snapshot=self.runtime,
+            caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
+            provider_id=FIXTURE_PROVIDER_ID,
+            model_id=FIXTURE_MODEL_ID,
+            host_revalidate=lambda: None,
+            mounted_runtime=self.mounted,
         )
 
     def seal(self, binding, previous):
         return bindings._seal_profile_scoped_model_embedding_operation_binding(
-            plugin_source_roots=self.roots, runtime_snapshot=self.runtime,
-            binding=binding, route=previous._route,
+            plugin_source_roots=self.roots,
+            runtime_snapshot=self.runtime,
+            binding=binding,
+            route=previous._route,
         )
 
     def _cleanup_refusal(self, *, sealing, close_mount=False):
@@ -601,7 +612,9 @@ class EmbeddingPreparationOwnerTests(unittest.TestCase):
         publication = self.runtime._publication_metadata
         identity = replace(publication.history.identity, history_id=str(uuid4()))
         history = replace(publication.history, identity=identity, history_id=identity.history_id)
-        object.__setattr__(self.runtime, "_publication_metadata", replace(publication, history=history))
+        object.__setattr__(
+            self.runtime, "_publication_metadata", replace(publication, history=history)
+        )
         with self.assertRaises(bindings.ModelEmbeddingBindingError):
             self.capture()
         self.assertEqual(self.fixture.provider_call_count, 0)
@@ -616,8 +629,11 @@ class EmbeddingPreparationOwnerTests(unittest.TestCase):
             return result
 
         with (
-            patch.object(bindings, "_resolve_profile_scoped_model_embedding_route_currentness",
-                         side_effect=replace_after_read),
+            patch.object(
+                bindings,
+                "_resolve_profile_scoped_model_embedding_route_currentness",
+                side_effect=replace_after_read,
+            ),
             self.assertRaises(bindings.ModelEmbeddingBindingError),
         ):
             self.capture()
@@ -635,8 +651,11 @@ class EmbeddingPreparationOwnerTests(unittest.TestCase):
             return original(**values)
 
         with (
-            patch.object(bindings, "_resolve_profile_scoped_model_embedding_route_currentness",
-                         side_effect=replace_before_validation),
+            patch.object(
+                bindings,
+                "_resolve_profile_scoped_model_embedding_route_currentness",
+                side_effect=replace_before_validation,
+            ),
             self.assertRaises(bindings.ModelEmbeddingBindingError),
         ):
             self.capture()
@@ -647,8 +666,10 @@ class EmbeddingPreparationOwnerTests(unittest.TestCase):
         from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 
         disable_plugin(
-            home=self.fixture.app_home, plugin_source_roots=self.roots,
-            plugin_id=FIXTURE_PROVIDER_PLUGIN_ID, command_origin="local.cli",
+            home=self.fixture.app_home,
+            plugin_source_roots=self.roots,
+            plugin_id=FIXTURE_PROVIDER_PLUGIN_ID,
+            command_origin="local.cli",
         )
         with self.assertRaises(bindings.ModelEmbeddingBindingError):
             self.capture()
@@ -775,8 +796,11 @@ class OwnedEmbeddingMetadataCurrentnessTests(unittest.TestCase):
         import inspect
         import sys
 
-        selected = next(item for item in case.mounted.loading_result.model_provider_option_resolvers
-                        if item.capability_name == "model.embed")
+        selected = next(
+            item
+            for item in case.mounted.loading_result.model_provider_option_resolvers
+            if item.capability_name == "model.embed"
+        )
         code = inspect.unwrap(selected.resolver).__code__
         previous = sys.getprofile()
         entered, completed = [], []
@@ -813,8 +837,7 @@ class OwnedEmbeddingMetadataCurrentnessTests(unittest.TestCase):
         self.assertEqual(str(attempt.state), "retry", attempt)
         self.assertFalse(case.call_log.exists())
         counts, traces, journal, vectors = case._embedding_facts(attempt.job_id)
-        self.assertEqual((counts, traces, journal, vectors),
-                         ((0, 0, 0), 0, ("reserved",), 0))
+        self.assertEqual((counts, traces, journal, vectors), ((0, 0, 0), 0, ("reserved",), 0))
 
     def test_equal_handler_and_resolver_replacements_after_metadata_callback_refuse(self):
         for field in ("provider_handlers", "model_provider_option_resolvers"):
@@ -824,9 +847,11 @@ class OwnedEmbeddingMetadataCurrentnessTests(unittest.TestCase):
                 selected = next(item for item in originals if item.capability_name == "model.embed")
 
                 def mutate(runtime=runtime, field=field, selected=selected, originals=originals):
-                    object.__setattr__(runtime, field, tuple(
-                        replace(item) if item is selected else item for item in originals
-                    ))
+                    object.__setattr__(
+                        runtime,
+                        field,
+                        tuple(replace(item) if item is selected else item for item in originals),
+                    )
 
                 try:
                     with self.after_resolver(case, mutate) as calls:
@@ -842,6 +867,7 @@ class OwnedEmbeddingMetadataCurrentnessTests(unittest.TestCase):
         )
 
         with self.worker() as (case, service, _):
+
             def mutate():
                 # Stop closes preparation custody but cannot synchronously
                 # finish revoking this same thread's active worker callback.
@@ -863,17 +889,26 @@ class OwnedEmbeddingMetadataCurrentnessTests(unittest.TestCase):
         from tests.integration.relevance.runtime.test_selected_planner import VECTOR
 
         with self.worker() as (case, service, _):
+
             def mutate():
                 original = case.settings.settings
                 first = replace_plugin_settings(
-                    home=case.home, plugin_source_roots=(case.catalog,), plugin_id=VECTOR,
-                    settings=original, expected_revision=case.settings.revision,
-                    command_origin="local.cli", storage_provider=case.storage,
+                    home=case.home,
+                    plugin_source_roots=(case.catalog,),
+                    plugin_id=VECTOR,
+                    settings=original,
+                    expected_revision=case.settings.revision,
+                    command_origin="local.cli",
+                    storage_provider=case.storage,
                 )
                 second = replace_plugin_settings(
-                    home=case.home, plugin_source_roots=(case.catalog,), plugin_id=VECTOR,
-                    settings=original, expected_revision=first.revision,
-                    command_origin="local.cli", storage_provider=case.storage,
+                    home=case.home,
+                    plugin_source_roots=(case.catalog,),
+                    plugin_id=VECTOR,
+                    settings=original,
+                    expected_revision=first.revision,
+                    command_origin="local.cli",
+                    storage_provider=case.storage,
                 )
                 self.assertNotEqual(first.revision, case.settings.revision)
                 self.assertNotEqual(second.revision, first.revision)
@@ -897,14 +932,17 @@ class OwnedEmbeddingMetadataCurrentnessTests(unittest.TestCase):
                 authority = child.authority_scope
                 with case.storage.session() as session, session.transaction() as scope:
                     ScopedPermissionGrantService(
-                        grants=session.scoped_permissions, events=session.events,
+                        grants=session.scoped_permissions,
+                        events=session.events,
                         transactions=session,
                     ).revoke_in_current_transaction(
-                        scope=scope, caller_plugin_id=child.binding.caller_plugin_id,
+                        scope=scope,
+                        caller_plugin_id=child.binding.caller_plugin_id,
                         capability_name=MODEL_EMBED_CAPABILITY_NAME,
                         risk_class=MODEL_EMBED_REQUIRED_RISK_CLASS,
                         authority_scope_schema_id=authority.schema_id,
-                        authority_scope_digest=authority.digest, actor_id=None,
+                        authority_scope_digest=authority.digest,
+                        actor_id=None,
                     )
 
             with self.after_resolver(case, mutate) as calls:

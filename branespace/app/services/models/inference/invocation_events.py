@@ -147,7 +147,8 @@ def _request_contains_artifact(payload: object) -> bool:
 def capture_operational_failure(
     prepared: PreparedCapabilityProviderInvocation,
     context: ModelInvocationEventContext | None,
-    *, storage_session=None,
+    *,
+    storage_session=None,
 ) -> Callable[[str, str | None], None]:
     """A validated response proves only this admitted model profile is usable."""
     try:
@@ -265,7 +266,9 @@ def _model_fact_transaction(runtime):
     try:
         with (
             plugin_runtime_callback_gate(),
-            publication.storage_provider.phase_session(expected_history=publication.history) as owner,
+            publication.storage_provider.phase_session(
+                expected_history=publication.history
+            ) as owner,
         ):
             with owner.admitted_transaction() as (session, scope, _):
                 yield session, scope
@@ -273,7 +276,7 @@ def _model_fact_transaction(runtime):
         cleanup = getattr(session, "_fact_cleanup_receipt", None)
         if cleanup is None or cleanup.confirmed is not True:
             raise TransactionOutcomeUnknownError("model fact cleanup is unconfirmed.")
-    except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
+    except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
         raise
     except Exception as exc:
         if committed:
@@ -290,18 +293,25 @@ def record_model_invocation_started_event(
     return _record_model_event(
         app_home=app_home,
         runtime_snapshot=runtime_snapshot,
-        event_type=MODEL_INVOCATION_STARTED_EVENT_TYPE, actor_id=context.caller_plugin_id,
+        event_type=MODEL_INVOCATION_STARTED_EVENT_TYPE,
+        actor_id=context.caller_plugin_id,
         payload=_started_event_payload(context),
         readback_error="model-inference started fact readback is uncertain.",
     )
 
 
 def record_model_invocation_started_event_in_current_transaction(
-    *, events: EventAppender, context: ModelInvocationEventContext, scope=None,
+    *,
+    events: EventAppender,
+    context: ModelInvocationEventContext,
+    scope=None,
 ) -> Event:
     return _append_model_event(
-        events=events, scope=scope, event_type=MODEL_INVOCATION_STARTED_EVENT_TYPE,
-        actor_id=context.caller_plugin_id, source=MODEL_INVOCATION_EVENT_SOURCE,
+        events=events,
+        scope=scope,
+        event_type=MODEL_INVOCATION_STARTED_EVENT_TYPE,
+        actor_id=context.caller_plugin_id,
+        source=MODEL_INVOCATION_EVENT_SOURCE,
         payload=_started_event_payload(context),
     )
 
@@ -341,22 +351,33 @@ def record_model_invocation_terminal_event(
     runtime_snapshot: PluginRuntimeLoadingResult,
 ) -> Event:
     payload = _terminal_event_payload(
-        context=context, terminal_state=terminal_state, terminal_reason=terminal_reason,
-        provider_error_type=provider_error_type, provider_error_reason=provider_error_reason,
+        context=context,
+        terminal_state=terminal_state,
+        terminal_reason=terminal_reason,
+        provider_error_type=provider_error_type,
+        provider_error_reason=provider_error_reason,
         response_error=response_error,
     )
     return _record_model_event(
         app_home=app_home,
         runtime_snapshot=runtime_snapshot,
-        event_type=_TERMINAL_EVENT_TYPES[terminal_state], actor_id=context.caller_plugin_id,
+        event_type=_TERMINAL_EVENT_TYPES[terminal_state],
+        actor_id=context.caller_plugin_id,
         payload=payload,
         readback_error="model-inference terminal fact readback is uncertain.",
     )
 
 
 def _record_model_event(
-    *, app_home, runtime_snapshot, event_type, actor_id, payload, readback_error,
-    source=MODEL_INVOCATION_EVENT_SOURCE, wait_for_locks=True,
+    *,
+    app_home,
+    runtime_snapshot,
+    event_type,
+    actor_id,
+    payload,
+    readback_error,
+    source=MODEL_INVOCATION_EVENT_SOURCE,
+    wait_for_locks=True,
 ):
     if not isinstance(runtime_snapshot, PluginRuntimeLoadingResult):
         raise ValueError("Model invocation runtime is unavailable.")
@@ -373,7 +394,10 @@ def _record_model_event(
             command, wait_for_locks=wait_for_locks
         )
         if type(event) is not Event or (
-            event.event_type, event.actor_id, event.source, event.payload
+            event.event_type,
+            event.actor_id,
+            event.source,
+            event.payload,
         ) != (command.event_type, command.actor_id, command.source, command.payload):
             raise TransactionOutcomeUnknownError("Model event command returned no exact result.")
         return event
@@ -412,24 +436,44 @@ def _append_model_event(*, events, scope, **fields):
 
 
 def record_model_invocation_terminal_event_in_current_transaction(
-    *, events: EventAppender, context: ModelInvocationEventContext,
-    terminal_state: str, terminal_reason: str, provider_error_type: str | None,
-    provider_error_reason: str | None, response_error: str | None, scope=None,
+    *,
+    events: EventAppender,
+    context: ModelInvocationEventContext,
+    terminal_state: str,
+    terminal_reason: str,
+    provider_error_type: str | None,
+    provider_error_reason: str | None,
+    response_error: str | None,
+    scope=None,
 ) -> Event:
-    fields = model_terminal_fields(context=context, terminal_state=terminal_state, terminal_reason=terminal_reason,
-        provider_error_type=provider_error_type, provider_error_reason=provider_error_reason, response_error=response_error)
+    fields = model_terminal_fields(
+        context=context,
+        terminal_state=terminal_state,
+        terminal_reason=terminal_reason,
+        provider_error_type=provider_error_type,
+        provider_error_reason=provider_error_reason,
+        response_error=response_error,
+    )
     return _append_model_event(events=events, scope=scope, **fields)
 
 
 def model_terminal_fields(*, context, terminal_state, **metadata):
-    return dict(event_type=_TERMINAL_EVENT_TYPES[terminal_state], actor_id=context.caller_plugin_id,
-                source=MODEL_INVOCATION_EVENT_SOURCE,
-                payload=_terminal_event_payload(context=context, terminal_state=terminal_state, **metadata))
+    return dict(
+        event_type=_TERMINAL_EVENT_TYPES[terminal_state],
+        actor_id=context.caller_plugin_id,
+        source=MODEL_INVOCATION_EVENT_SOURCE,
+        payload=_terminal_event_payload(context=context, terminal_state=terminal_state, **metadata),
+    )
 
 
 def _terminal_event_payload(
-    *, context, terminal_state, terminal_reason, provider_error_type,
-    provider_error_reason, response_error,
+    *,
+    context,
+    terminal_state,
+    terminal_reason,
+    provider_error_type,
+    provider_error_reason,
+    response_error,
 ):
     _validate_terminal_metadata(
         terminal_reason=terminal_reason,

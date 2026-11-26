@@ -103,7 +103,9 @@ async def open_workspace_conversation(request: Request, controls: Controls):
 
     _, endpoint, surface = controls
     body = await _body(request, Window, maximum=4096)
-    result = await _call(endpoint.open_workspace_conversation, document=body.document.model_dump(), **surface)
+    result = await _call(
+        endpoint.open_workspace_conversation, document=body.document.model_dump(), **surface
+    )
     return JSONResponse(result, headers=NO_STORE_HEADERS)
 
 
@@ -117,10 +119,15 @@ async def workspace_document(session_id: str, action: str, request: Request, con
     _id(session_id)
     if action not in ACTIONS:
         raise_http_error(404, "Unknown workspace action.")
-    data = await _body(request, ACTIONS[action], maximum=100_000 if action=="reply" else 4096)
-    result = await _call(endpoint.workspace_document, session_id=session_id, action=action,
-                         data=data.model_dump(exclude_unset=True), **surface)
-    return JSONResponse(result,headers=NO_STORE_HEADERS)
+    data = await _body(request, ACTIONS[action], maximum=100_000 if action == "reply" else 4096)
+    result = await _call(
+        endpoint.workspace_document,
+        session_id=session_id,
+        action=action,
+        data=data.model_dump(exclude_unset=True),
+        **surface,
+    )
+    return JSONResponse(result, headers=NO_STORE_HEADERS)
 
 
 @router.get("/api/v1/agent-tools/remembered-approvals", response_model=RememberedToolConsentPage)
@@ -365,9 +372,13 @@ async def function_tool_operation_approval(job_id: str, request: Request, contro
         hidden = {"request_connection"}
         if accept != "application/json; profile=request-approval":
             hidden.add("request")
-        response = response.model_copy(update={
-            "remember_scopes": [scope for scope in response.remember_scopes if scope not in hidden]
-        })
+        response = response.model_copy(
+            update={
+                "remember_scopes": [
+                    scope for scope in response.remember_scopes if scope not in hidden
+                ]
+            }
+        )
     return _json(response)
 
 
@@ -486,8 +497,10 @@ async def _observe(
             # Subscribe before the first read. Clear before each fresh snapshot,
             # never after it: a publication during that read must not be lost.
             remove = await _subscribe(
-                subscribe, callback=lambda: loop.call_soon_threadsafe(changed.set),
-                observation=observation, **inputs,
+                subscribe,
+                callback=lambda: loop.call_soon_threadsafe(changed.set),
+                observation=observation,
+                **inputs,
             )
         while True:
             changed.clear()
@@ -505,7 +518,8 @@ async def _observe(
                 return value
             waiting = asyncio.create_task(changed.wait())
             done, _ = await asyncio.wait(
-                (disconnected, waiting), timeout=remaining,
+                (disconnected, waiting),
+                timeout=remaining,
                 return_when=asyncio.FIRST_COMPLETED,
             )
             waiting.cancel()
@@ -519,8 +533,9 @@ async def _observe(
         if waiting is not None:
             waiting.cancel()
         disconnected.cancel()
-        await asyncio.gather(disconnected, *(() if waiting is None else (waiting,)),
-                             return_exceptions=True)
+        await asyncio.gather(
+            disconnected, *(() if waiting is None else (waiting,)), return_exceptions=True
+        )
 
 
 async def _subscribe(operation, **inputs):
@@ -533,6 +548,7 @@ async def _subscribe(operation, **inputs):
         def dispose(completed):
             if not completed.cancelled() and completed.exception() is None:
                 completed.result()()
+
         pending.add_done_callback(dispose)
         raise
 

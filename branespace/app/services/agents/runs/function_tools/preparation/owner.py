@@ -115,11 +115,14 @@ class FunctionToolInitialStartResult:
     def __post_init__(self):
         if (
             type(self.state) is not SequentialRunInitialChallengeState
-            or (self.failure_code is not None and (
-                type(self.failure_code) is not str
-                or self.failure_code != "initial_storage_check_failed"
-                or self.state is not _State.UNAVAILABLE
-            ))
+            or (
+                self.failure_code is not None
+                and (
+                    type(self.failure_code) is not str
+                    or self.failure_code != "initial_storage_check_failed"
+                    or self.state is not _State.UNAVAILABLE
+                )
+            )
             or (
                 self.challenge is not None
                 and type(self.challenge) is not SequentialRunSupervisedChallenge
@@ -313,7 +316,8 @@ class FunctionToolInitialRunOwner:
             ):
                 raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
             self._prepared.require_current(
-                _storage_session=storage, _transaction_scope=scope,
+                _storage_session=storage,
+                _transaction_scope=scope,
             )
             require_unbound_function_tool_turn(connection, consent=self._prepared, storage=storage)
 
@@ -359,7 +363,9 @@ class FunctionToolInitialRunOwner:
             )
             result = FunctionToolInitialStartResult(
                 _State.OUTCOME_UNKNOWN if self._consumption_attempted else _State.UNAVAILABLE,
-                failure_code=None if self._consumption_attempted else "initial_storage_check_failed",
+                failure_code=None
+                if self._consumption_attempted
+                else "initial_storage_check_failed",
             )
         except Exception as error:
             report_run_failure(

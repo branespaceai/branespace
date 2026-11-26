@@ -26,6 +26,7 @@ from .closed_resource_reads import request_for
 
 def verify_resource_retention(case):
     """Exercise real canonical data and exact selected phases, without a resource effect."""
+
     class ConsumerAbort(Exception):
         pass
 
@@ -100,13 +101,19 @@ def verify_resource_retention(case):
         guard_queries = []
 
         def execute(connection, call, *args, **kwargs):
-            if (getattr(call, "__name__", None) in {"execute", "executemany"}
-                    and args and type(args[0]) is str and "ceremony_guard_keys" in args[0]):
+            if (
+                getattr(call, "__name__", None) in {"execute", "executemany"}
+                and args
+                and type(args[0]) is str
+                and "ceremony_guard_keys" in args[0]
+            ):
                 guard_queries.append(args[0])
             return native(connection, call, *args, **kwargs)
 
         with (
-            patch.object(RefreshPhaseReader, "_read", autospec=True, side_effect=original) as payload,
+            patch.object(
+                RefreshPhaseReader, "_read", autospec=True, side_effect=original
+            ) as payload,
             patch.object(LeaseConnection, "_invoke_native", autospec=True, side_effect=execute),
         ):
             try:
@@ -121,9 +128,13 @@ def verify_resource_retention(case):
                 # Only inert canonical provenance survives. Permission results,
                 # issued phase facts and their native observations do not.
                 retaining = reader._retained is not None
-                if (reader._reader._components.dialect == "sqlite"
-                        or reader._reader._components.mutation_revision is not None):
-                    case.assertTrue(retaining, "The admitted protected clock must enable closure reuse.")
+                if (
+                    reader._reader._components.dialect == "sqlite"
+                    or reader._reader._components.mutation_revision is not None
+                ):
+                    case.assertTrue(
+                        retaining, "The admitted protected clock must enable closure reuse."
+                    )
                 if retaining:
                     case.assertIs(type(reader._retained[1]), CeremonyClosure)
                 payload.reset_mock()
@@ -135,8 +146,10 @@ def verify_resource_retention(case):
                 # Both entry and independent exit still acquire current
                 # authority. A retained closure replaces only canonical SQL.
                 case.assertEqual(payload.call_count, 2)
-                case.assertEqual(sum(call.kwargs.get("closure") is not None
-                                     for call in payload.call_args_list), 2 if retaining else 0)
+                case.assertEqual(
+                    sum(call.kwargs.get("closure") is not None for call in payload.call_args_list),
+                    2 if retaining else 0,
+                )
                 case.assertEqual(len(guard_queries), 2 if retaining else 0)
                 case.assertTrue(all("permission_grants" in query for query in guard_queries))
 
@@ -204,15 +217,21 @@ def verify_prompt_ceremony_reuse(case, *, foreign=False, substituted=False):
     with case.ready_resource() as (authorization, _vault):
         publication = case.runtime._publication_metadata
         provider = publication.storage_provider
-        with PreparationObservations(provider=provider, history=publication.history,
-                                     require_local=lambda: None) as observations:
+        with PreparationObservations(
+            provider=provider, history=publication.history, require_local=lambda: None
+        ) as observations:
+
             def acquire():
                 timer = StageTimer(capture_statement_callsites=True)
-                timer.watch(LeaseConnection._invoke_native, kind="statement", label="native_statement")
+                timer.watch(
+                    LeaseConnection._invoke_native, kind="statement", label="native_statement"
+                )
                 with timer, observations.stage() as stage:
                     store = stage.session.authorization_ceremony_store(
-                        require_parents_current=denied, require_presenter_decision=denied,
-                        require_coordinator_start=denied)
+                        require_parents_current=denied,
+                        require_presenter_decision=denied,
+                        require_coordinator_start=denied,
+                    )
                     result = store.get_current(authorization.authorization_id)
                 return result, timer.snapshot()
 
@@ -234,9 +253,14 @@ def verify_prompt_ceremony_reuse(case, *, foreign=False, substituted=False):
                     CurrentCeremonyGraph,
                 )
 
-                with (patch.object(CurrentCeremonyGraph, "_connection_creation",
-                                   side_effect=AuthorizationCeremonyUnavailable),
-                      case.assertRaises(AuthorizationCeremonyUnavailable)):
+                with (
+                    patch.object(
+                        CurrentCeremonyGraph,
+                        "_connection_creation",
+                        side_effect=AuthorizationCeremonyUnavailable,
+                    ),
+                    case.assertRaises(AuthorizationCeremonyUnavailable),
+                ):
                     acquire()
                 return
             if foreign:
@@ -250,18 +274,32 @@ path,identity=json.loads(sys.stdin.read())
 with sqlite3.connect(path) as connection:
  connection.execute('UPDATE branes SET brane_type=? WHERE id=?',('fixture.invalid.authorization',identity))
 """
-                subprocess.run([sys.executable, "-c", script], input=json.dumps(
-                    [str(provider.path), authorization.authorization_id]), text=True,
-                    check=True, capture_output=True, timeout=10)
+                subprocess.run(
+                    [sys.executable, "-c", script],
+                    input=json.dumps([str(provider.path), authorization.authorization_id]),
+                    text=True,
+                    check=True,
+                    capture_output=True,
+                    timeout=10,
+                )
                 case.assertEqual(provider.local_changes.prompt_generation, generation)
             else:
-                with provider.session(readonly=False) as storage, storage.transactions.transaction():
+                with (
+                    provider.session(readonly=False) as storage,
+                    storage.transactions.transaction(),
+                ):
                     from branespace.data_layer.authorization_journal.ceremony.projection.access import (
                         ProjectionAccess,
                     )
+
                     access = ProjectionAccess(storage._connection, "sqlite", None)
-                    access.write("UPDATE branes SET brane_type=:kind WHERE id=:identity",
-                                 {"kind": "fixture.invalid.authorization", "identity": authorization.authorization_id})
+                    access.write(
+                        "UPDATE branes SET brane_type=:kind WHERE id=:identity",
+                        {
+                            "kind": "fixture.invalid.authorization",
+                            "identity": authorization.authorization_id,
+                        },
+                    )
             with case.assertRaises(AuthorizationCeremonyUnavailable):
                 acquire()
 
@@ -300,9 +338,11 @@ def verify_changed_resource_guard_proof(case):
                 minted.append(result[0])
                 return result
 
-            with (patch.object(RefreshPhaseReader, "_read", read),
-                  patch.object(observation, "authorization_proof", proof),
-                  patch.object(observation.ResourcePhaseReader, "_ceremony", staticmethod(ceremony))):
+            with (
+                patch.object(RefreshPhaseReader, "_read", read),
+                patch.object(observation, "authorization_proof", proof),
+                patch.object(observation.ResourcePhaseReader, "_ceremony", staticmethod(ceremony)),
+            ):
                 after = owner.read_current(request)
             case.assertEqual(changed, [True])
             case.assertEqual(len(closures), 2)
@@ -349,16 +389,23 @@ path,identity=json.loads(sys.stdin.read())
 with sqlite3.connect(path) as connection:
  connection.execute('UPDATE branes SET brane_type=? WHERE id=?',('fixture.invalid.authorization',identity))
 """
-                    subprocess.run([sys.executable, "-c", script], input=json.dumps(
-                        [str(provider.path), authorization.authorization_id]), text=True,
-                        check=True, capture_output=True, timeout=10)
+                    subprocess.run(
+                        [sys.executable, "-c", script],
+                        input=json.dumps([str(provider.path), authorization.authorization_id]),
+                        text=True,
+                        check=True,
+                        capture_output=True,
+                        timeout=10,
+                    )
                     changed.append(True)
                     case.assertEqual(provider.local_changes.prompt_generation, generation)
                 return original(reader, *args, **kwargs)
 
-            with (patch.object(RefreshPhaseReader, "_read", read),
-                  patch.object(reuse, "guard_records", guard),
-                  case.assertRaises(AuthorizationCeremonyUnavailable)):
+            with (
+                patch.object(RefreshPhaseReader, "_read", read),
+                patch.object(reuse, "guard_records", guard),
+                case.assertRaises(AuthorizationCeremonyUnavailable),
+            ):
                 owner.read_current(request)
             case.assertEqual(changed, [True])
             case.assertEqual(guards, [True])

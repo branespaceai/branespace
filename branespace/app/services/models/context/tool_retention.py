@@ -54,16 +54,24 @@ def _require_disclosure(session, run_id, move_id, invocation_id, *, live=False):
     windows = getattr(session.events, "read_event_windows", None)
     if windows is None:
         intents = session.events.list_events_by_type(
-            event_types=(AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,), move_id=move_id, limit=2,
+            event_types=(AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,),
+            move_id=move_id,
+            limit=2,
         )
         starts = session.events.list_events_by_type(
-            event_types=(MODEL_INVOCATION_STARTED_EVENT_TYPE,), invocation_id=invocation_id, limit=2,
+            event_types=(MODEL_INVOCATION_STARTED_EVENT_TYPE,),
+            invocation_id=invocation_id,
+            limit=2,
         )
     else:
-        intents, starts = windows((
-            EventReadWindow((AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,), 2, move_id=move_id),
-            EventReadWindow((MODEL_INVOCATION_STARTED_EVENT_TYPE,), 2, invocation_id=invocation_id),
-        ))
+        intents, starts = windows(
+            (
+                EventReadWindow((AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,), 2, move_id=move_id),
+                EventReadWindow(
+                    (MODEL_INVOCATION_STARTED_EVENT_TYPE,), 2, invocation_id=invocation_id
+                ),
+            )
+        )
     if (
         move is None
         or move.run_id != run_id
@@ -166,14 +174,18 @@ class RetainedToolContext:
         if type(exchange) not in (tuple, FrozenJsonArray):
             raise ContextBudgetError("tool context exchange must be host value data")
         captured_run = self.owner.claimed.run_id or self.owner.bound_run_id
-        if get_ident() != self._thread or (captured_run is not None and self.run_id != captured_run):
+        if get_ident() != self._thread or (
+            captured_run is not None and self.run_id != captured_run
+        ):
             raise ContextBudgetError("tool context Run binding changed")
         groups = settled_groups(exchange)
         if not groups:
             return ()
         return self._retain_units(
-            groups, disclosure_move_id=disclosure_move_id,
-            disclosure_invocation_id=disclosure_invocation_id, require_authority=require_authority,
+            groups,
+            disclosure_move_id=disclosure_move_id,
+            disclosure_invocation_id=disclosure_invocation_id,
+            require_authority=require_authority,
         )
 
     def _retain_units(
@@ -201,24 +213,47 @@ class RetainedToolContext:
                 digest = sha256(body).hexdigest()
                 order.append(digest)
                 if digest not in self._sources:
-                    pending.append((digest, ContextToolSourceContent(
-                        group[-1]["model_call_id"], len(group), body,
-                    )))
+                    pending.append(
+                        (
+                            digest,
+                            ContextToolSourceContent(
+                                group[-1]["model_call_id"],
+                                len(group),
+                                body,
+                            ),
+                        )
+                    )
             created = {}
             if pending:
-                coordinates = session.apply_context_tool_sources(ContextToolSourcesCommand(
-                    self.owner.principal, self.owner.conversation_id, self.run_id, turn.turn_id,
-                    disclosure_move_id, disclosure_invocation_id, started.id,
-                    tuple(source for _, source in pending),
-                ), scope=scope)
-                for (digest, source), (source_id, content_id) in zip(pending, coordinates, strict=True):
+                coordinates = session.apply_context_tool_sources(
+                    ContextToolSourcesCommand(
+                        self.owner.principal,
+                        self.owner.conversation_id,
+                        self.run_id,
+                        turn.turn_id,
+                        disclosure_move_id,
+                        disclosure_invocation_id,
+                        started.id,
+                        tuple(source for _, source in pending),
+                    ),
+                    scope=scope,
+                )
+                for (digest, source), (source_id, content_id) in zip(
+                    pending, coordinates, strict=True
+                ):
                     text = source.content.decode("utf-8")
                     created[digest] = ContextUnit(
-                        uuid4().hex, text, "tool_exchange",
-                        (ContextSourceSpan(source_id, content_id, 0, len(text)),), True, False,
+                        uuid4().hex,
+                        text,
+                        "tool_exchange",
+                        (ContextSourceSpan(source_id, content_id, 0, len(text)),),
+                        True,
+                        False,
                     )
-            result = [(digest, self._sources[digest] if digest in self._sources else created[digest])
-                      for digest in order]
+            result = [
+                (digest, self._sources[digest] if digest in self._sources else created[digest])
+                for digest in order
+            ]
             require_authority(session, scope=scope)
         # Publish process-local custody only after the selected-store commit.
         self._sources.update(result)
@@ -227,19 +262,30 @@ class RetainedToolContext:
 
 def read_tool_source(session, owner, source):
     _require_owned(session, source.source_id, owner.principal, CONTEXT_TOOL_SOURCE_BRANE)
-    conversation = RelationMatch(CONVERSATION_TOOL_SOURCE, (
-        RelationParticipant("conversation", RelationTargetType.BRANE, owner.conversation_id, 1),
-        RelationParticipant("source", RelationTargetType.BRANE, source.source_id, 2),
-    ))
-    content = RelationMatch(TOOL_SOURCE_CONTENT, (
-        RelationParticipant("source", RelationTargetType.BRANE, source.source_id, 1),
-        RelationParticipant("content", RelationTargetType.OBJECT, source.source_revision, 2),
-    ))
+    conversation = RelationMatch(
+        CONVERSATION_TOOL_SOURCE,
+        (
+            RelationParticipant("conversation", RelationTargetType.BRANE, owner.conversation_id, 1),
+            RelationParticipant("source", RelationTargetType.BRANE, source.source_id, 2),
+        ),
+    )
+    content = RelationMatch(
+        TOOL_SOURCE_CONTENT,
+        (
+            RelationParticipant("source", RelationTargetType.BRANE, source.source_id, 1),
+            RelationParticipant("content", RelationTargetType.OBJECT, source.source_revision, 2),
+        ),
+    )
     # Every exact fact link must occur in this target window. The second row
     # detects ambiguity even when only one of the two links has valid roles.
-    conversation_rows, fact_rows, content_rows = _link_rows(session, (
-        conversation, RelationTargetWindow("brane", source.source_id, (TOOL_SOURCE_FACT,), 2), content,
-    ))
+    conversation_rows, fact_rows, content_rows = _link_rows(
+        session,
+        (
+            conversation,
+            RelationTargetWindow("brane", source.source_id, (TOOL_SOURCE_FACT,), 2),
+            content,
+        ),
+    )
     if len(conversation_rows) != 1:
         raise ContextBudgetError("published context relation unavailable")
     if len(fact_rows) != 1 or len(fact_rows[0].participants) != 2:
@@ -247,18 +293,31 @@ def read_tool_source(session, owner, source):
     target = fact_rows[0].participants[1]
     if target.target_type is not RelationTargetType.EVENT:
         raise ContextBudgetError("tool context source fact invalid")
-    identifiers = [conversation_rows[0].source_event_id, fact_rows[0].source_event_id, target.target_id]
+    identifiers = [
+        conversation_rows[0].source_event_id,
+        fact_rows[0].source_event_id,
+        target.target_id,
+    ]
     if len(content_rows) == 1:
         identifiers.append(content_rows[0].source_event_id)
     events = _event_rows(session, tuple(identifiers))
     if len(events) != len(identifiers):
         raise ContextBudgetError("published context creation evidence incomplete")
-    require_relation_fact(conversation_rows[0], events[0], relation_type=conversation.relation_type,
-                          participants=conversation.participants)
-    require_relation_fact(fact_rows[0], events[1], relation_type=TOOL_SOURCE_FACT, participants=(
-        RelationParticipant("source", RelationTargetType.BRANE, source.source_id, 1),
-        RelationParticipant("fact", RelationTargetType.EVENT, target.target_id, 2),
-    ))
+    require_relation_fact(
+        conversation_rows[0],
+        events[0],
+        relation_type=conversation.relation_type,
+        participants=conversation.participants,
+    )
+    require_relation_fact(
+        fact_rows[0],
+        events[1],
+        relation_type=TOOL_SOURCE_FACT,
+        participants=(
+            RelationParticipant("source", RelationTargetType.BRANE, source.source_id, 1),
+            RelationParticipant("fact", RelationTargetType.EVENT, target.target_id, 2),
+        ),
+    )
     fact = events[2]
     if (
         fact is None
@@ -283,8 +342,12 @@ def read_tool_source(session, owner, source):
         raise ContextBudgetError("tool context source disclosure changed")
     if len(content_rows) != 1:
         raise ContextBudgetError("published context relation unavailable")
-    require_relation_fact(content_rows[0], events[3], relation_type=content.relation_type,
-                          participants=content.participants)
+    require_relation_fact(
+        content_rows[0],
+        events[3],
+        relation_type=content.relation_type,
+        participants=content.participants,
+    )
     identity = ObjectId(source.source_revision)
     metadata = session.structured_content.inspect_reference(
         brane_id=source.source_id,

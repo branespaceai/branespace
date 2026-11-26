@@ -8,7 +8,8 @@ from .dtos import RuntimeConnectionResolutionError
 from .queries import _same_authority_guard
 
 _OPERATION_METHODS = tuple(
-    (name, method) for name, method in vars(CompactionOperation).items()
+    (name, method)
+    for name, method in vars(CompactionOperation).items()
     if type(method) is FunctionType
 )
 
@@ -46,13 +47,24 @@ class CompactionProviderContext:
         # These values are supplied with this exact invocation, like settings.
         # They contain no source text, source identities or permission verdict.
         # Keep the host's copy private from any replacement of the public view.
-        metadata = MappingProxyType({
-            unit.handle: MappingProxyType({
-                "source_bytes": unit.text_bytes,
-                "compactable": unit.compactable,
-                "splittable": unit.splittable and len(unit.sources) == 1 and unit.text_characters > 1,
-            }) for unit in operation._original
-        }) if authority_owner is not None else MappingProxyType({})
+        metadata = (
+            MappingProxyType(
+                {
+                    unit.handle: MappingProxyType(
+                        {
+                            "source_bytes": unit.text_bytes,
+                            "compactable": unit.compactable,
+                            "splittable": unit.splittable
+                            and len(unit.sources) == 1
+                            and unit.text_characters > 1,
+                        }
+                    )
+                    for unit in operation._original
+                }
+            )
+            if authority_owner is not None
+            else MappingProxyType({})
+        )
         self._unit_metadata = metadata
 
         def dispatch(value):
@@ -62,7 +74,11 @@ class CompactionProviderContext:
             ):
                 raise RuntimeConnectionResolutionError("compaction unavailable") from None
             name, args, kwargs = value
-            if authority_owner is not None and name in {"request_size", "is_compactable", "is_splittable"}:
+            if authority_owner is not None and name in {
+                "request_size",
+                "is_compactable",
+                "is_splittable",
+            }:
                 handles = args[0] if name == "request_size" else (args[0],)
                 units = operation._resolved_units(handles)
                 if all(unit.handle in metadata for unit in units):
@@ -78,10 +94,14 @@ class CompactionProviderContext:
             return result
 
         if authority_owner is None:
-            self._call = operation_scope.register(dispatch, unavailable_message="compaction unavailable")
+            self._call = operation_scope.register(
+                dispatch, unavailable_message="compaction unavailable"
+            )
         else:
             self._call = operation_scope.register_with_authority_owner(
-                dispatch, authority_guard=authority_owner, unavailable_message="compaction unavailable"
+                dispatch,
+                authority_guard=authority_owner,
+                unavailable_message="compaction unavailable",
             )
 
     @property

@@ -142,7 +142,10 @@ class RunToolApprovalContractTests(unittest.TestCase):
     def test_replay_snapshots_the_incoming_event_only_once(self):
         prepared = ToolOperationApproval(approval_payload())
         approved = prepared.transition(
-            "approved", expected_revision=1, now=NOW, presenter_decision_proof_digest=DIGEST,
+            "approved",
+            expected_revision=1,
+            now=NOW,
+            presenter_decision_proof_digest=DIGEST,
         )
         consumed = approved.transition("consumed", expected_revision=2, now=NOW)
         for previous, incoming, instant, expected_snapshots in (
@@ -170,27 +173,45 @@ class RunToolApprovalContractTests(unittest.TestCase):
     def test_replay_rejects_forged_metadata_and_changed_predecessors(self):
         prepared = ToolOperationApproval(approval_payload())
         approved = prepared.transition(
-            "approved", expected_revision=1, now=NOW, presenter_decision_proof_digest=DIGEST,
+            "approved",
+            expected_revision=1,
+            now=NOW,
+            presenter_decision_proof_digest=DIGEST,
         )
         fact = tool_approval_transition_fact(prepared, approved, transitioned_at=NOW)
         for mutation in (
-            {"schema_version": True}, {"revision": True}, {"expected_revision": True},
-            {"schema_version": 2}, {"revision": 3}, {"expected_revision": 0},
-            {"approval_id": OTHER_IDENTITY}, {"from_state": "approved"},
-            {"to_state": "consumed"}, {"record_digest": OTHER_DIGEST},
-            {"run_id": IDENTITY}, {"source_model_move_id": OTHER_IDENTITY},
-            {"transitioned_at": DEADLINE}, {"unexpected": None},
+            {"schema_version": True},
+            {"revision": True},
+            {"expected_revision": True},
+            {"schema_version": 2},
+            {"revision": 3},
+            {"expected_revision": 0},
+            {"approval_id": OTHER_IDENTITY},
+            {"from_state": "approved"},
+            {"to_state": "consumed"},
+            {"record_digest": OTHER_DIGEST},
+            {"run_id": IDENTITY},
+            {"source_model_move_id": OTHER_IDENTITY},
+            {"transitioned_at": DEADLINE},
+            {"unexpected": None},
             {"record": dict(approved.payload) | {"revision": True}},
         ):
-            with self.subTest(mutation=mutation), self.assertRaises(AgentToolContractValidationError):
+            with (
+                self.subTest(mutation=mutation),
+                self.assertRaises(AgentToolContractValidationError),
+            ):
                 replay_tool_approval_transition(prepared, dict(fact) | mutation)
         for mutation in (
-            {"schema_version": True}, {"canonical_request_digest": OTHER_DIGEST},
+            {"schema_version": True},
+            {"canonical_request_digest": OTHER_DIGEST},
             {"presenter_session_id": OTHER_IDENTITY},
         ):
             predecessor = object.__new__(ToolOperationApproval)
             object.__setattr__(predecessor, "payload", dict(prepared.payload) | mutation)
-            with self.subTest(predecessor=mutation), self.assertRaises(AgentToolContractValidationError):
+            with (
+                self.subTest(predecessor=mutation),
+                self.assertRaises(AgentToolContractValidationError),
+            ):
                 replay_tool_approval_transition(predecessor, fact)
         with self.assertRaises(AgentToolContractValidationError):
             replay_tool_approval_transition(approved, fact)
@@ -198,14 +219,20 @@ class RunToolApprovalContractTests(unittest.TestCase):
     def test_replay_keeps_substituted_approval_and_transition_validators(self):
         prepared = ToolOperationApproval(approval_payload())
         approved = prepared.transition(
-            "approved", expected_revision=1, now=NOW, presenter_decision_proof_digest=DIGEST,
+            "approved",
+            expected_revision=1,
+            now=NOW,
+            presenter_decision_proof_digest=DIGEST,
         )
         fact = tool_approval_transition_fact(prepared, approved, transitioned_at=NOW)
         for method in ("__post_init__", "transition", "require_successor"):
             with (
                 self.subTest(method=method),
-                patch.object(ToolOperationApproval, method,
-                             side_effect=AgentToolContractValidationError("substituted")),
+                patch.object(
+                    ToolOperationApproval,
+                    method,
+                    side_effect=AgentToolContractValidationError("substituted"),
+                ),
                 self.assertRaisesRegex(AgentToolContractValidationError, "substituted"),
             ):
                 replay_tool_approval_transition(prepared, fact)

@@ -56,24 +56,36 @@ class TerminalReceiptOwnershipContract:
                 if change in {"reapprove", "revoke"}:
                     self._change_terminal_model_grant(active=change == "reapprove")
                 elif change == "unavailable":
-                    changes.enter_context(patch.object(
-                        FunctionToolRunCurrentness, "inspect_lifecycle_currentness",
-                        return_value=SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
-                    ))
+                    changes.enter_context(
+                        patch.object(
+                            FunctionToolRunCurrentness,
+                            "inspect_lifecycle_currentness",
+                            return_value=SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
+                        )
+                    )
                 else:
-                    changes.enter_context(patch.object(
-                        live, "_turn", replace(live._turn, revision=live._turn.revision + 2),
-                    ))
+                    changes.enter_context(
+                        patch.object(
+                            live,
+                            "_turn",
+                            replace(live._turn, revision=live._turn.revision + 2),
+                        )
+                    )
                 result = finish(owner, custody)
                 results.append(result)
                 return result
 
         known = change in {"reapprove", "revoke"}
-        with patch.object(SequentialAgentRunCancellationCoordinator, "finish_cancellation", changed):
+        with patch.object(
+            SequentialAgentRunCancellationCoordinator, "finish_cancellation", changed
+        ):
             turn = self._require_terminal_cancellation_wins(
                 revoke_model=revoke_before,
-                expected_state=(AgentSessionTurnState.CANCELLED if known
-                                else AgentSessionTurnState.OUTCOME_UNKNOWN),
+                expected_state=(
+                    AgentSessionTurnState.CANCELLED
+                    if known
+                    else AgentSessionTurnState.OUTCOME_UNKNOWN
+                ),
             )
         reason = "outer_authority_revoked" if revoke_before else "operator_cancelled"
         self.assertEqual(reasons, [reason])
@@ -83,8 +95,12 @@ class TerminalReceiptOwnershipContract:
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             job = reader.runtime.get_job(turn.job_id)
             delegation = reader.sequential_delegations.get(job.payload["delegation_id"])
-            self.assertIs(delegation.state, SequentialRunDelegationState.CLOSED if known
-                          else SequentialRunDelegationState.REVOKED)
+            self.assertIs(
+                delegation.state,
+                SequentialRunDelegationState.CLOSED
+                if known
+                else SequentialRunDelegationState.REVOKED,
+            )
             closed = reader.events.list_events_by_type(
                 event_types=("kernel.agent.run.sequential.cancellation_closed",),
             )
@@ -97,7 +113,8 @@ class TerminalReceiptOwnershipContract:
     def _change_terminal_model_grant(self, *, active):
         binding = self.prepared.binding.payload
         selector = dict(
-            caller_plugin_id=binding["agent_provider_plugin_id"], capability_name="model.infer",
+            caller_plugin_id=binding["agent_provider_plugin_id"],
+            capability_name="model.infer",
             risk_class=RiskClass.HIGH,
             authority_scope_schema_id=binding["model_authority_scope_schema_id"],
             authority_scope_digest=binding["model_authority_scope_digest"],
@@ -107,10 +124,14 @@ class TerminalReceiptOwnershipContract:
                 record, _ = session.scoped_permissions.get_current_with_event_revision(**selector)
             self.assertIsNotNone(record)
             service = ScopedPermissionGrantService(
-                grants=session.scoped_permissions, events=session.events, transactions=session,
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session,
             )
             if active:
-                service.grant(**selector, authority_scope=record.authority_scope, actor_id="fixture.admin")
+                service.grant(
+                    **selector, authority_scope=record.authority_scope, actor_id="fixture.admin"
+                )
             else:
                 result = service.revoke(**selector, actor_id="fixture.admin")
                 self.assertTrue(result.grant_found)
@@ -145,19 +166,27 @@ class TerminalReceiptOwnershipContract:
             live = owner._currentness
             with ExitStack() as changes:
                 if change == "unavailable":
-                    changes.enter_context(patch.object(
-                        FunctionToolRunCurrentness, "inspect_lifecycle_currentness",
-                        return_value=SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
-                    ))
+                    changes.enter_context(
+                        patch.object(
+                            FunctionToolRunCurrentness,
+                            "inspect_lifecycle_currentness",
+                            return_value=SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
+                        )
+                    )
                 else:
-                    changes.enter_context(patch.object(
-                        live, "_turn", replace(live._turn, revision=live._turn.revision + 2),
-                    ))
+                    changes.enter_context(
+                        patch.object(
+                            live,
+                            "_turn",
+                            replace(live._turn, revision=live._turn.revision + 2),
+                        )
+                    )
                 return admit(owner, **values)
 
         with patch.object(fence, "require_requested_cancellation_current_in_transaction", changed):
             turn = self._require_terminal_cancellation_wins(
-                revoke_model=True, expected_state=AgentSessionTurnState.OUTCOME_UNKNOWN,
+                revoke_model=True,
+                expected_state=AgentSessionTurnState.OUTCOME_UNKNOWN,
             )
         # An uncertain admission is never retried. A known no-effect rejection
         # permits the original owner's remaining completion attempt after return.
@@ -165,11 +194,16 @@ class TerminalReceiptOwnershipContract:
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             job = reader.runtime.get_job(turn.job_id)
             delegation = reader.sequential_delegations.get(job.payload["delegation_id"])
-            self.assertNotIn(delegation.state, (SequentialRunDelegationState.REVOKED,
-                                              SequentialRunDelegationState.CLOSED))
-            self.assertEqual(reader.events.list_events_by_type(
-                event_types=("kernel.agent.run.sequential.cancellation_closed",),
-            ), ())
+            self.assertNotIn(
+                delegation.state,
+                (SequentialRunDelegationState.REVOKED, SequentialRunDelegationState.CLOSED),
+            )
+            self.assertEqual(
+                reader.events.list_events_by_type(
+                    event_types=("kernel.agent.run.sequential.cancellation_closed",),
+                ),
+                (),
+            )
 
     def test_terminal_cancellation_and_currentness_share_one_private_observation(self):
         from branespace.app.services.agents.runs.function_tools.execution import terminal_facts
@@ -195,10 +229,14 @@ class TerminalReceiptOwnershipContract:
                     yield rows
                 with self.assertRaises(TransactionScopeError):
                     terminal_facts.read_terminal_parent_rows(
-                        rows, live=owner._currentness, phase=owner._phase,
+                        rows,
+                        live=owner._currentness,
+                        phase=owner._phase,
                     )
 
-        with patch.object(terminal_facts.FunctionToolTerminalFacts, "observe_currentness", observed):
+        with patch.object(
+            terminal_facts.FunctionToolTerminalFacts, "observe_currentness", observed
+        ):
             self.assert_published(self.execute())
         self.assertEqual((len(acquired), len(owners)), (1, 1))
         self.assertIs(acquired[0].run.state, RunState.RUNNING)
@@ -225,8 +263,10 @@ class TerminalReceiptOwnershipContract:
             calls.append(True)
             return cancellation(live, **values)
 
-        with (patch.object(terminal_facts.FunctionToolTerminalFacts, "observe_currentness", observed),
-              patch.object(FunctionToolRunCurrentness, "_turn_cancellation_requested", custom)):
+        with (
+            patch.object(terminal_facts.FunctionToolTerminalFacts, "observe_currentness", observed),
+            patch.object(FunctionToolRunCurrentness, "_turn_cancellation_requested", custom),
+        ):
             self.assert_published(self.execute())
         self.assertEqual(owners, [None])
         self.assertEqual(calls, [True])
@@ -245,12 +285,18 @@ class TerminalReceiptOwnershipContract:
             def foreign(*args, **kwargs):
                 facts = read(*args, **kwargs)
                 acquired.append(facts)
-                return replace(facts, conversation_ownership=replace(
-                    facts.conversation_ownership, principal_id=str(uuid4()),
-                ))
+                return replace(
+                    facts,
+                    conversation_ownership=replace(
+                        facts.conversation_ownership,
+                        principal_id=str(uuid4()),
+                    ),
+                )
 
-            with (patch.object(session, "read_function_tool_invocation_currentness", foreign),
-                  observe(owner) as rows):
+            with (
+                patch.object(session, "read_function_tool_invocation_currentness", foreign),
+                observe(owner) as rows,
+            ):
                 self.assertIsNotNone(rows)
                 yield rows
 
@@ -285,19 +331,29 @@ class TerminalReceiptOwnershipContract:
             if not inserted:
                 connection = owner.session._connection
                 execute = connection.execute if hasattr(connection, "execute") else None
-                for fixture, engine in ((MySQLRestoreFixture, "mysql"),
-                                       (OracleRestoreFixture, "oracle"),
-                                       (SQLServerRestoreFixture, "sqlserver")):
+                for fixture, engine in (
+                    (MySQLRestoreFixture, "mysql"),
+                    (OracleRestoreFixture, "oracle"),
+                    (SQLServerRestoreFixture, "sqlserver"),
+                ):
                     if isinstance(self, fixture):
-                        statements = import_module(f"branespace.data_layer.{engine}.database.statements")
+                        statements = import_module(
+                            f"branespace.data_layer.{engine}.database.statements"
+                        )
                         execute = partial(statements.execute, connection)
                         break
                 if rollback:
-                    execute("SAVE TRANSACTION terminal_observation" if isinstance(
-                        self, SQLServerRestoreFixture) else "SAVEPOINT terminal_observation")
+                    execute(
+                        "SAVE TRANSACTION terminal_observation"
+                        if isinstance(self, SQLServerRestoreFixture)
+                        else "SAVEPOINT terminal_observation"
+                    )
                 event = owner.session.events.append_in_current_transaction(
-                    scope=owner.scope, event_type="fixture.terminal_observation_mutation",
-                    actor_id=None, source="fixture", payload={},
+                    scope=owner.scope,
+                    event_type="fixture.terminal_observation_mutation",
+                    actor_id=None,
+                    source="fixture",
+                    payload={},
                 )
                 inserted.append(event.id)
                 if rollback:
@@ -310,8 +366,10 @@ class TerminalReceiptOwnershipContract:
                         execute("RELEASE SAVEPOINT terminal_observation")
             return facts
 
-        with (patch.object(terminal_facts._TerminalParentRows, "read", changed),
-              self._terminal_decisions() as decisions):
+        with (
+            patch.object(terminal_facts._TerminalParentRows, "read", changed),
+            self._terminal_decisions() as decisions,
+        ):
             turn = self.execute()
         self.assertEqual(len(inserted), 1)
         self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
@@ -339,8 +397,11 @@ class TerminalReceiptOwnershipContract:
         from branespace.app.services.memory.operation_invocations import recall_execution
 
         custody = self.consume()
-        with patch.object(recall_execution, "_profile_reveal_result_state",
-                          side_effect=AssertionError("internal Recall handoff opened authority")) as reveal:
+        with patch.object(
+            recall_execution,
+            "_profile_reveal_result_state",
+            side_effect=AssertionError("internal Recall handoff opened authority"),
+        ) as reveal:
             self.assert_published(self.execute(custody))
         self.assertEqual(reveal.call_count, 0)
 
@@ -373,10 +434,14 @@ class TerminalReceiptOwnershipContract:
             if not changes and change == "grant":
                 with self.reopen().session() as writer:
                     changed = ScopedPermissionGrantService(
-                        grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+                        grants=writer.scoped_permissions,
+                        events=writer.events,
+                        transactions=writer,
                     ).revoke(
-                        actor_id="fixture.admin", caller_plugin_id=binding["agent_provider_plugin_id"],
-                        capability_name="memory.recall", risk_class=RiskClass.HIGH,
+                        actor_id="fixture.admin",
+                        caller_plugin_id=binding["agent_provider_plugin_id"],
+                        capability_name="memory.recall",
+                        risk_class=RiskClass.HIGH,
                         authority_scope_schema_id="memory.recall.authority_scope.v1",
                         authority_scope_digest=binding["memory_recall_authority_scope_digest"],
                     )
@@ -394,9 +459,13 @@ class TerminalReceiptOwnershipContract:
                 }
                 self.assertNotEqual(document, settings.settings)
                 replace_plugin_settings(
-                    home=self.home, plugin_source_roots=(self.root,), plugin_id=plugin_id,
-                    expected_revision=settings.revision, command_origin="local.cli",
-                    runtime_snapshot=self.generation, storage_provider=self.provider,
+                    home=self.home,
+                    plugin_source_roots=(self.root,),
+                    plugin_id=plugin_id,
+                    expected_revision=settings.revision,
+                    command_origin="local.cli",
+                    runtime_snapshot=self.generation,
+                    storage_provider=self.provider,
                     settings=document,
                 )
                 changes.append(change)
@@ -414,8 +483,10 @@ class TerminalReceiptOwnershipContract:
                 values["send_operation_result"] = observed
             return send(**values)
 
-        with (patch.object(_MemoryRecallContextController, "freeze", returned),
-              patch.object(worker_session, "_send_host_callback_result", delivery)):
+        with (
+            patch.object(_MemoryRecallContextController, "freeze", returned),
+            patch.object(worker_session, "_send_host_callback_result", delivery),
+        ):
             turn = self.execute(custody)
         self.assertEqual(changes, [change])
         self.assertEqual(deliveries, [True])
@@ -433,13 +504,17 @@ class TerminalReceiptOwnershipContract:
 
     def test_terminal_writer_reads_prefix_once_and_uses_native_write_results(self):
         fence = integrity.SequentialAgentRunTerminalIntegrityFence
-        before, receipt = fence.require_terminalizable_in_current_transaction, fence.require_terminal_readback
+        before, receipt = (
+            fence.require_terminalizable_in_current_transaction,
+            fence.require_terminal_readback,
+        )
         apply = terminal_command.apply_sequential_terminal
         inventories, commands = [], []
 
         def inspect(owner, **values):
-            with patch.object(integrity, "_require_lifecycle_facts",
-                              wraps=integrity._require_lifecycle_facts) as reads:
+            with patch.object(
+                integrity, "_require_lifecycle_facts", wraps=integrity._require_lifecycle_facts
+            ) as reads:
                 result = before(owner, **values)
             inventories.append(reads.call_count)
             return result
@@ -450,23 +525,37 @@ class TerminalReceiptOwnershipContract:
             # These exact native results already belong to this writer. Its
             # remaining receipt validation must not fetch them or the Move list.
             for repository, name in (
-                (session.runtime, "get_job"), (session.runtime, "get_run"),
+                (session.runtime, "get_job"),
+                (session.runtime, "get_run"),
                 (session.runtime, "list_moves_for_run"),
-                (session.sequential_delegations, "get"), (session.events, "get_event"),
+                (session.sequential_delegations, "get"),
+                (session.events, "get_event"),
             ):
-                patches.enter_context(patch.object(repository, name,
-                    side_effect=AssertionError("terminal receipt reread an owned result")))
+                patches.enter_context(
+                    patch.object(
+                        repository,
+                        name,
+                        side_effect=AssertionError("terminal receipt reread an owned result"),
+                    )
+                )
             return result
 
         def validate(owner, **values):
-            with patch.object(integrity, "_require_lifecycle_facts",
-                              side_effect=AssertionError("terminal receipt repeated prefix scan")):
+            with patch.object(
+                integrity,
+                "_require_lifecycle_facts",
+                side_effect=AssertionError("terminal receipt repeated prefix scan"),
+            ):
                 return receipt(owner, **values)
 
         with ExitStack() as patches:
-            patches.enter_context(patch.object(fence, "require_terminalizable_in_current_transaction", inspect))
+            patches.enter_context(
+                patch.object(fence, "require_terminalizable_in_current_transaction", inspect)
+            )
             patches.enter_context(patch.object(fence, "require_terminal_readback", validate))
-            patches.enter_context(patch.object(terminal_command, "apply_sequential_terminal", applied))
+            patches.enter_context(
+                patch.object(terminal_command, "apply_sequential_terminal", applied)
+            )
             turn = self.execute()
         self.assert_published(turn)
         self.assertEqual(inventories, [1])
@@ -488,8 +577,10 @@ class TerminalReceiptOwnershipContract:
                 return replace(result, event=replace(result.event, source="fixture.wrong_source"))
             return replace(result, run=replace(result.run, job_id="fixture.wrong_job"))
 
-        with (patch.object(terminal_command._TerminalWrites, "apply", changed),
-              self._terminal_decisions() as decisions):
+        with (
+            patch.object(terminal_command._TerminalWrites, "apply", changed),
+            self._terminal_decisions() as decisions,
+        ):
             turn = self.execute()
         # The writer reports its proven rollback as unavailable. The unclosed
         # aggregate turn has no durable terminal outcome that could be published.
@@ -500,8 +591,10 @@ class TerminalReceiptOwnershipContract:
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertEqual(reader.runtime.get_run(commands[0].run.id), commands[0].run)
             self.assertEqual(reader.runtime.get_job(commands[0].job.id), commands[0].job)
-            self.assertEqual(reader.sequential_delegations.get(commands[0].delegation.delegation_id),
-                             commands[0].delegation)
+            self.assertEqual(
+                reader.sequential_delegations.get(commands[0].delegation.delegation_id),
+                commands[0].delegation,
+            )
 
     def test_terminal_prefix_cannot_be_borrowed_by_another_scope(self):
         self._require_terminal_prefix_mismatch("scope")
@@ -525,13 +618,18 @@ class TerminalReceiptOwnershipContract:
                 with self.reopen().session() as writer, writer.transaction():
                     before = writer.sequential_delegations.get_move_prefix(values["run_id"])
                     if isinstance(self, SQLServerRestoreFixture):
-                        native_fixture_execute(writer, "UPDATE [__core__].[agent_run_sequential_move_prefixes] "
-                                               "SET move_count = move_count + 1")
+                        native_fixture_execute(
+                            writer,
+                            "UPDATE [__core__].[agent_run_sequential_move_prefixes] "
+                            "SET move_count = move_count + 1",
+                        )
                     else:
                         cursor = writer._connection.cursor()
                         try:
-                            cursor.execute("UPDATE agent_run_sequential_move_prefixes "
-                                           "SET move_count = move_count + 1")
+                            cursor.execute(
+                                "UPDATE agent_run_sequential_move_prefixes "
+                                "SET move_count = move_count + 1"
+                            )
                         finally:
                             cursor.close()
                     after = writer.sequential_delegations.get_move_prefix(values["run_id"])
@@ -542,13 +640,20 @@ class TerminalReceiptOwnershipContract:
             corrupted.append(values["run_id"])
             return terminalize(owner, **values)
 
-        with (patch.object(terminalization.SequentialAgentRunTerminalizer, "terminalize_success", corrupt),
-              self._terminal_decisions() as decisions, self.assertRaises(AgentSessionOutcomeUnknown)):
+        with (
+            patch.object(
+                terminalization.SequentialAgentRunTerminalizer, "terminalize_success", corrupt
+            ),
+            self._terminal_decisions() as decisions,
+            self.assertRaises(AgentSessionOutcomeUnknown),
+        ):
             self.execute(custody)
         if injection_errors:
             raise injection_errors[0]
-        self.assertEqual([(result.state, result.reason_code) for result in decisions],
-                         [("unavailable", "structural_invalid")])
+        self.assertEqual(
+            [(result.state, result.reason_code) for result in decisions],
+            [("unavailable", "structural_invalid")],
+        )
         self.assertEqual(len(corrupted), 1)
         self.assertEqual(len(self.source.requests()), 1)
         self.assertEqual(self.observations, [])
@@ -572,12 +677,16 @@ class TerminalReceiptOwnershipContract:
             elif kind == "repeat":
                 receipt(owner, **values)
             else:
-                values["lifecycle"] = replace(values["lifecycle"],
-                    callback_return_count=values["lifecycle"].callback_return_count + 1)
+                values["lifecycle"] = replace(
+                    values["lifecycle"],
+                    callback_return_count=values["lifecycle"].callback_return_count + 1,
+                )
             return receipt(owner, **values)
 
-        with (patch.object(fence, "require_terminal_readback", changed),
-              self._terminal_decisions() as decisions):
+        with (
+            patch.object(fence, "require_terminal_readback", changed),
+            self._terminal_decisions() as decisions,
+        ):
             turn = self.execute()
         self.assertEqual([result.state for result in decisions], ["unavailable"])
         self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
@@ -626,15 +735,25 @@ class TerminalReceiptOwnershipContract:
 
         def cancel():
             if mode != "missing":
-                self.sessions.cancel_turn(session_id=original_turn.conversation_id,
-                    turn_id=original_turn.turn_id, command_origin="local.cli",
-                    authority_scope=f"app_home:{self.home}", idempotency_key=str(uuid4()))
+                self.sessions.cancel_turn(
+                    session_id=original_turn.conversation_id,
+                    turn_id=original_turn.turn_id,
+                    command_origin="local.cli",
+                    authority_scope=f"app_home:{self.home}",
+                    idempotency_key=str(uuid4()),
+                )
             revision = None
             if mode == "stale":
                 with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-                    revision = reader.sequential_delegations.get(controls[0]._delegation.delegation_id).revision + 1
-            return controls[0].cancel(reason_code="operator_cancelled",
-                                      expected_delegation_revision=revision)
+                    revision = (
+                        reader.sequential_delegations.get(
+                            controls[0]._delegation.delegation_id
+                        ).revision
+                        + 1
+                    )
+            return controls[0].cancel(
+                reason_code="operator_cancelled", expected_delegation_revision=revision
+            )
 
         def after_execute(worker, **values):
             result = execute(worker, **values)
@@ -656,18 +775,31 @@ class TerminalReceiptOwnershipContract:
             return claim(host, **values)
 
         with ThreadPoolExecutor(max_workers=1) as pool:
-            with (patch.object(AgentRunSequentialWorkerBootstrapSession, "execute", after_execute),
-                  patch.object(FunctionToolWorkerHostSession, "reserve_cancellation_attempt", reserved_attempt),
-                  patch.object(FunctionToolWorkerHostSession, "publish_cancellation_result", delayed),
-                  patch.object(FunctionToolWorkerHostSession, "claim_cancellation_continuation", returned)):
+            with (
+                patch.object(AgentRunSequentialWorkerBootstrapSession, "execute", after_execute),
+                patch.object(
+                    FunctionToolWorkerHostSession, "reserve_cancellation_attempt", reserved_attempt
+                ),
+                patch.object(FunctionToolWorkerHostSession, "publish_cancellation_result", delayed),
+                patch.object(
+                    FunctionToolWorkerHostSession, "claim_cancellation_continuation", returned
+                ),
+            ):
                 try:
                     turn = self.execute(custody, live_control_ready=controls.append)
                 finally:
                     release.set()
             self.assertEqual(len(futures), 1)
             attempt = futures[0].result(timeout=20)
-        self.assertEqual(attempt.state, {"missing": "unavailable", "stale": "revision_conflict",
-                                        "revoked": "revoked", "reaped": "revoked"}[mode])
+        self.assertEqual(
+            attempt.state,
+            {
+                "missing": "unavailable",
+                "stale": "revision_conflict",
+                "revoked": "revoked",
+                "reaped": "revoked",
+            }[mode],
+        )
         self.assertEqual(publications, [attempt.state] + (["revoked"] if mode == "stale" else []))
         self.assertEqual(len(self.source.requests()), 1)
         if mode == "missing":
@@ -676,13 +808,17 @@ class TerminalReceiptOwnershipContract:
             self.assertIs(turn.state, AgentSessionTurnState.CANCELLED)
             self.assertIsNone(turn.output_message_id)
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertIs(reader.runtime.get_run(turn.run_id).state,
-                          RunState.COMPLETED if mode == "missing" else RunState.CANCELLED)
+            self.assertIs(
+                reader.runtime.get_run(turn.run_id).state,
+                RunState.COMPLETED if mode == "missing" else RunState.CANCELLED,
+            )
             moves = reader.runtime.list_moves_for_run(turn.run_id)
             self.assertEqual(len(moves), 2)
             self.assertEqual([move.state.value for move in moves], ["completed", "completed"])
-        self.assertEqual(self.memory_log.read_text().splitlines(),
-                         ["recall provider call sentinel", "observe provider call sentinel"])
+        self.assertEqual(
+            self.memory_log.read_text().splitlines(),
+            ["recall provider call sentinel", "observe provider call sentinel"],
+        )
 
     def test_completion_drains_late_cancellation_loser_without_replaying_effects(self):
         self._assert_completion_drains_cancellation_loser()
@@ -700,7 +836,11 @@ class TerminalReceiptOwnershipContract:
         self._assert_completion_drains_cancellation_loser(slow_loser=True, lose_ack=True)
 
     def _assert_completion_drains_cancellation_loser(
-        self, *, uncertain_loser=False, lose_ack=False, slow_loser=False,
+        self,
+        *,
+        uncertain_loser=False,
+        lose_ack=False,
+        slow_loser=False,
     ):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Event
@@ -778,15 +918,26 @@ class TerminalReceiptOwnershipContract:
             finally:
                 release.set()
 
-        with (ThreadPoolExecutor(max_workers=1) as pool,
-              patch.object(FunctionToolWorkerHostSession, "_cancellation_handoff_max_seconds",
-                           0.05 if slow_loser else 60.0),
-              patch.object(integrity.SequentialAgentRunTerminalIntegrityFence, "require_terminal_readback", complete),
-              patch.object(FunctionToolWorkerHostSession, "reserve_cancellation_attempt", reserve_once),
-              patch.object(FunctionToolWorkerHostSession, "publish_cancellation_result", delayed),
-              patch.object(FunctionToolWorkerHostSession, "claim_cancellation_continuation", drain),
-              patch.object(live_cancellation, "_compose_sequential_agent_run_cancellation", composed),
-              patch.object(RunStorage, "terminal_commit_writer", terminal_writer)):
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            patch.object(
+                FunctionToolWorkerHostSession,
+                "_cancellation_handoff_max_seconds",
+                0.05 if slow_loser else 60.0,
+            ),
+            patch.object(
+                integrity.SequentialAgentRunTerminalIntegrityFence,
+                "require_terminal_readback",
+                complete,
+            ),
+            patch.object(
+                FunctionToolWorkerHostSession, "reserve_cancellation_attempt", reserve_once
+            ),
+            patch.object(FunctionToolWorkerHostSession, "publish_cancellation_result", delayed),
+            patch.object(FunctionToolWorkerHostSession, "claim_cancellation_continuation", drain),
+            patch.object(live_cancellation, "_compose_sequential_agent_run_cancellation", composed),
+            patch.object(RunStorage, "terminal_commit_writer", terminal_writer),
+        ):
             try:
                 turn = self.execute(custody, live_control_ready=controls.append)
             finally:
@@ -794,7 +945,9 @@ class TerminalReceiptOwnershipContract:
             self.assertEqual(len(requests), 1)
             expected = "outcome_unknown" if uncertain_loser else "already_terminal"
             if slow_loser:
-                with self.assertRaises(live_cancellation.SequentialAgentLiveCancellationUnavailable):
+                with self.assertRaises(
+                    live_cancellation.SequentialAgentLiveCancellationUnavailable
+                ):
                     requests[0].result(timeout=5)
             else:
                 self.assertEqual(requests[0].result(timeout=5).state, expected)

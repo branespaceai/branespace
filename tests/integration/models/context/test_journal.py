@@ -50,20 +50,33 @@ class ContextJournalTests(unittest.TestCase):
 
         journal, _ = self._publish_summary()
         with self.provider.session(readonly=True) as session, session.read_snapshot():
-            publication, = session.events.list_events_by_type(
-                event_types=(CONTEXT_GENERATION_PUBLISHED,), operation_id=journal.operation_id,
+            (publication,) = session.events.list_events_by_type(
+                event_types=(CONTEXT_GENERATION_PUBLISHED,),
+                operation_id=journal.operation_id,
             )
             self.assertRegex(publication.payload["parent_operation_id"], r"^sha256:[0-9a-f]{64}$")
             dialect = type(session.events).__module__.split(".")[2]
             native = _Native(dialect)
             definitions, *_ = _answer_part(native, str(uuid4()), self.conversation)
-            lifecycle = (f"generation_lifecycles AS (SELECT id FROM {native.table('events')} "
-                         f"WHERE id={native.bind('published')})")
-            ancestry = [cte for cte in definitions if cte.startswith(("answer_publication AS", "record_window AS"))]
-            rows = _read(session._connection, "WITH " + ",".join([lifecycle, *ancestry])
-                         + " SELECT id FROM record_window", {
-                             "published": publication.id, "publication_kind": publication.event_type,
-                         }, dialect=dialect, bound=2)
+            lifecycle = (
+                f"generation_lifecycles AS (SELECT id FROM {native.table('events')} "
+                f"WHERE id={native.bind('published')})"
+            )
+            ancestry = [
+                cte
+                for cte in definitions
+                if cte.startswith(("answer_publication AS", "record_window AS"))
+            ]
+            rows = _read(
+                session._connection,
+                "WITH " + ",".join([lifecycle, *ancestry]) + " SELECT id FROM record_window",
+                {
+                    "published": publication.id,
+                    "publication_kind": publication.event_type,
+                },
+                dialect=dialect,
+                bound=2,
+            )
             self.assertEqual([row["id"] for row in rows], [publication.id])
 
     def test_generation_delta_digest_is_verified_from_native_records(self):
@@ -188,11 +201,14 @@ class ContextJournalTests(unittest.TestCase):
                     raise AssertionError("completion opened storage after publication")
                 with factory(provider, **options) as session:
                     yield session
+
             return checked
 
-        with (patch.object(journal, "publish", published),
-              patch.object(type(self.provider), "session", no_reopen(original_session)),
-              patch.object(type(self.provider), "phase_session", no_reopen(original_phase))):
+        with (
+            patch.object(journal, "publish", published),
+            patch.object(type(self.provider), "session", no_reopen(original_session)),
+            patch.object(type(self.provider), "phase_session", no_reopen(original_phase)),
+        ):
             prepared = prepare_context_request(**arguments)
         self.assertEqual(progress, ["measuring", "compacting", "completed"])
         self.assertEqual(len(publications), 1)
@@ -225,14 +241,24 @@ class ContextJournalTests(unittest.TestCase):
                     self.assertRaises(TransactionOutcomeUnknownError),
                 ):
                     journal.publish(
-                        (self.original,), (), self.measurement, budget=self.budget,
-                        validate_source=self.validate, require_authority=lambda session, **_: None,
+                        (self.original,),
+                        (),
+                        self.measurement,
+                        budget=self.budget,
+                        validate_source=self.validate,
+                        require_authority=lambda session, **_: None,
                     )
                 self.assertEqual(journal.read_status().phase, "completed")
                 with self.provider.session(readonly=True) as session, session.read_snapshot():
-                    self.assertEqual(len(session.events.list_events_by_type(
-                        event_types=(CONTEXT_GENERATION_PUBLISHED,), operation_id=journal.operation_id,
-                    )), 1)
+                    self.assertEqual(
+                        len(
+                            session.events.list_events_by_type(
+                                event_types=(CONTEXT_GENERATION_PUBLISHED,),
+                                operation_id=journal.operation_id,
+                            )
+                        ),
+                        1,
+                    )
 
     def test_admitted_context_reads_reject_foreign_private_owner(self):
         from dataclasses import replace
@@ -257,8 +283,11 @@ class ContextJournalTests(unittest.TestCase):
 
         journal, _ = self._publish_summary()
         foreign = CoreStoreIdentity(str(uuid4()), str(uuid4()), str(uuid4()), "b" * 64)
-        pin = (dict(expected_identity=foreign) if hasattr(journal.provider, "expected_identity")
-               else dict(expected_store_id=foreign.store_id))
+        pin = (
+            dict(expected_identity=foreign)
+            if hasattr(journal.provider, "expected_identity")
+            else dict(expected_store_id=foreign.store_id)
+        )
         journal.provider = replace(journal.provider, **pin)
         called = []
 
@@ -319,7 +348,9 @@ class ContextJournalTests(unittest.TestCase):
 
         stack = ExitStack()
         links = stack.enter_context(patch.object(readback, "_link_rows", wraps=readback._link_rows))
-        events = stack.enter_context(patch.object(readback, "_event_rows", wraps=readback._event_rows))
+        events = stack.enter_context(
+            patch.object(readback, "_event_rows", wraps=readback._event_rows)
+        )
         stack.callback(lambda: self.assertGreater(links.call_count, 0))
         stack.callback(lambda: self.assertGreater(events.call_count, 0))
         return stack
@@ -338,14 +369,23 @@ class ContextJournalTests(unittest.TestCase):
         with self.batched_graph_reads():
             journal, summary = self._publish_summary()
             called = []
-            with (self.assertRaises(ResourceAuthorityError),
-                    self.provider.session() as session, session.transaction() as scope):
+            with (
+                self.assertRaises(ResourceAuthorityError),
+                self.provider.session() as session,
+                session.transaction() as scope,
+            ):
+
                 def change_after_read(active, source):
                     value = self.read_source(active, source)
                     called.append(True)
-                    _link(active, scope, CONVERSATION_CONTEXT_OPERATION, None,
+                    _link(
+                        active,
+                        scope,
+                        CONVERSATION_CONTEXT_OPERATION,
+                        None,
                         ("wrong-role", "brane", self.conversation),
-                        ("operation", "brane", journal.operation_id))
+                        ("operation", "brane", journal.operation_id),
+                    )
                     return value
 
                 _read_generation_in_session(journal, session, read_source=change_after_read)
@@ -369,12 +409,16 @@ class ContextJournalTests(unittest.TestCase):
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
         with (
             self.provider.session(readonly=True) as session,
-            session.read_snapshot(), meter.enabled(), meter.measure("ordinary"),
+            session.read_snapshot(),
+            meter.enabled(),
+            meter.measure("ordinary"),
         ):
             _require_owned(session, self.conversation, self.principal, "core.conversation")
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             with meter.enabled(), meter.measure("typed"):
-                _require_owned_typed(session, self.conversation, self.principal, "core.conversation")
+                _require_owned_typed(
+                    session, self.conversation, self.principal, "core.conversation"
+                )
             with self.assertRaises(ResourceAuthorityError):
                 _require_owned_typed(session, self.conversation, self.principal, "core.message")
         report = meter.report()
@@ -390,7 +434,9 @@ class ContextJournalTests(unittest.TestCase):
         home = ensure_home(Path(directory.name) / "context")
         identity = CoreStoreIdentity(str(uuid4()), str(uuid4()), str(uuid4()), "a" * 64)
         SQLiteCoreStorageBootstrap(database_path(home)).initialize(identity)
-        self.provider = SQLiteConversationStorageProvider(database_path(home), expected_identity=identity)
+        self.provider = SQLiteConversationStorageProvider(
+            database_path(home), expected_identity=identity
+        )
 
     def setUp(self):
         self.prepare_provider()
@@ -585,8 +631,11 @@ class ContextJournalTests(unittest.TestCase):
         journal = self.begin()
         summary = ContextUnit("summary", "Facts.", "summary", (self.source,), True, False)
         journal.publish(
-            (summary,), (SummaryDerivation(summary, (self.original,)),), self.measurement,
-            budget=self.budget, validate_source=self.validate,
+            (summary,),
+            (SummaryDerivation(summary, (self.original,)),),
+            self.measurement,
+            budget=self.budget,
+            validate_source=self.validate,
             require_authority=lambda session, **_: None,
         )
         sessions, sources = [], []
@@ -601,8 +650,10 @@ class ContextJournalTests(unittest.TestCase):
             return self.read_source(session, source)
 
         owner = SimpleNamespace(
-            storage_provider=self.provider, principal=self.principal,
-            conversation_id=self.conversation, require_current=lambda: None,
+            storage_provider=self.provider,
+            principal=self.principal,
+            conversation_id=self.conversation,
+            require_current=lambda: None,
             require_in_session=require_owner,
             read_source=read_source,
         )
@@ -610,9 +661,14 @@ class ContextJournalTests(unittest.TestCase):
             patch.object(readback, "_summary_text", wraps=readback._summary_text) as summary_reads,
         ):
             units, summaries = reusable_context(
-                owner, (self.original,), target=self.target,
-                compactor=SimpleNamespace(provider_id="compaction.provider", configuration_revision=None,
-                    require_in_session=lambda session, **_: owner.require_in_session(session)),
+                owner,
+                (self.original,),
+                target=self.target,
+                compactor=SimpleNamespace(
+                    provider_id="compaction.provider",
+                    configuration_revision=None,
+                    require_in_session=lambda session, **_: owner.require_in_session(session),
+                ),
                 profile_revision="profile-r1",
             )
         self.assertEqual(units, (summary,))
@@ -628,15 +684,22 @@ class ContextJournalTests(unittest.TestCase):
         from branespace.app.services.models.context.cache import reusable_context
 
         owner = SimpleNamespace(
-            storage_provider=self.provider, principal=self.principal,
-            conversation_id=self.conversation, require_current=lambda: None,
+            storage_provider=self.provider,
+            principal=self.principal,
+            conversation_id=self.conversation,
+            require_current=lambda: None,
             require_in_session=lambda session: session.require_coherent_read(),
             read_source=self.read_source,
         )
         return reusable_context(
-            owner, (self.original,), target=self.target,
-            compactor=SimpleNamespace(provider_id="compaction.provider", configuration_revision=None,
-                    require_in_session=lambda session, **_: owner.require_in_session(session)),
+            owner,
+            (self.original,),
+            target=self.target,
+            compactor=SimpleNamespace(
+                provider_id="compaction.provider",
+                configuration_revision=None,
+                require_in_session=lambda session, **_: owner.require_in_session(session),
+            ),
             profile_revision="profile-r1",
         )
 
@@ -644,8 +707,11 @@ class ContextJournalTests(unittest.TestCase):
         journal = self.begin()
         summary = ContextUnit("summary", "Facts.", "summary", (self.source,), True, False)
         journal.publish(
-            (summary,), (SummaryDerivation(summary, (self.original,)),), self.measurement,
-            budget=self.budget, validate_source=self.validate,
+            (summary,),
+            (SummaryDerivation(summary, (self.original,)),),
+            self.measurement,
+            budget=self.budget,
+            validate_source=self.validate,
             require_authority=lambda session, **_: None,
         )
         return journal, summary
@@ -658,21 +724,36 @@ class ContextJournalTests(unittest.TestCase):
 
         selected, summary = self._publish_summary()
         other = ContextJournal.begin(
-            storage_provider=self.provider, principal=self.principal,
-            conversation_id=self.conversation, actor_id="fixture",
+            storage_provider=self.provider,
+            principal=self.principal,
+            conversation_id=self.conversation,
+            actor_id="fixture",
             require_authority=lambda session, **_: session.require_coherent_read(),
-            model_target=self.target, compaction_provider_id="other.compactor",
-            profile_revision="profile-r1", turn_id="other", process_generation="process",
+            model_target=self.target,
+            compaction_provider_id="other.compactor",
+            profile_revision="profile-r1",
+            turn_id="other",
+            process_generation="process",
         )
         with self.provider.session() as session, session.transaction() as scope:
-            _link(session, scope, CONVERSATION_CONTEXT_OPERATION, None,
-                  ("wrong-role", "brane", self.conversation),
-                  ("operation", "brane", other.operation_id))
+            _link(
+                session,
+                scope,
+                CONVERSATION_CONTEXT_OPERATION,
+                None,
+                ("wrong-role", "brane", self.conversation),
+                ("operation", "brane", other.operation_id),
+            )
         self.assertEqual(self._reusable_summary()[0], (summary,))
         with self.provider.session() as session, session.transaction() as scope:
-            _link(session, scope, CONVERSATION_CONTEXT_OPERATION, None,
-                  ("wrong-role", "brane", self.conversation),
-                  ("operation", "brane", selected.operation_id))
+            _link(
+                session,
+                scope,
+                CONVERSATION_CONTEXT_OPERATION,
+                None,
+                ("wrong-role", "brane", self.conversation),
+                ("operation", "brane", selected.operation_id),
+            )
         with self.assertRaises(ResourceAuthorityError):
             self._reusable_summary()
 
@@ -683,10 +764,13 @@ class ContextJournalTests(unittest.TestCase):
         selected, _ = self._publish_summary()
         with self.provider.session() as session, session.transaction():
             original = session.events.list_events_by_type(
-                event_types=(CONTEXT_OPERATION_STARTED,), operation_id=selected.operation_id,
+                event_types=(CONTEXT_OPERATION_STARTED,),
+                operation_id=selected.operation_id,
             )[0]
             session.events.append(
-                event_type=CONTEXT_OPERATION_STARTED, actor_id="fixture", source="other.source",
+                event_type=CONTEXT_OPERATION_STARTED,
+                actor_id="fixture",
+                source="other.source",
                 payload=dict(original.payload) | {"operation_id": str(uuid4())},
             )
         with self.assertRaises(ContextBudgetError):
@@ -699,19 +783,25 @@ class ContextJournalTests(unittest.TestCase):
         selected, _ = self._publish_summary()
         with self.provider.session() as session, session.transaction():
             original = session.events.list_events_by_type(
-                event_types=(CONTEXT_OPERATION_STARTED,), operation_id=selected.operation_id,
+                event_types=(CONTEXT_OPERATION_STARTED,),
+                operation_id=selected.operation_id,
             )[0]
             payload = dict(original.payload) | {"operation_id": str(uuid4())}
             del payload["compaction_revision"]
             malformed = session.events.append(
-                event_type=CONTEXT_OPERATION_STARTED, actor_id="fixture",
-                source=original.source, payload=payload,
+                event_type=CONTEXT_OPERATION_STARTED,
+                actor_id="fixture",
+                source=original.source,
+                payload=payload,
             )
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             candidates = session.conversations.read_context_operation_candidates(
-                conversation_id=self.conversation, model_target=self.target,
-                compaction_provider_id="compaction.provider", compaction_revision=None,
-                profile_revision="profile-r1", limit=1,
+                conversation_id=self.conversation,
+                model_target=self.target,
+                compaction_provider_id="compaction.provider",
+                compaction_revision=None,
+                profile_revision="profile-r1",
+                limit=1,
             )
             self.assertEqual(candidates, (malformed,))
         with self.assertRaises(ContextBudgetError):
@@ -724,10 +814,13 @@ class ContextJournalTests(unittest.TestCase):
         selected, _ = self._publish_summary()
         with self.provider.session() as session, session.transaction():
             original = session.events.list_events_by_type(
-                event_types=(CONTEXT_OPERATION_STARTED,), operation_id=selected.operation_id,
+                event_types=(CONTEXT_OPERATION_STARTED,),
+                operation_id=selected.operation_id,
             )[0]
             session.events.append(
-                event_type=CONTEXT_OPERATION_STARTED, actor_id="fixture", source=original.source,
+                event_type=CONTEXT_OPERATION_STARTED,
+                actor_id="fixture",
+                source=original.source,
                 payload=dict(original.payload) | {"profile_revision": "other-profile"},
             )
         with self.assertRaises(ContextBudgetError):
@@ -738,18 +831,27 @@ class ContextJournalTests(unittest.TestCase):
 
         first, second = self.begin(), self.begin()
         values = dict(
-            conversation_id=self.conversation, model_target=self.target,
-            compaction_provider_id="compaction.provider", compaction_revision=None,
-            profile_revision="profile-r1", limit=1,
+            conversation_id=self.conversation,
+            model_target=self.target,
+            compaction_provider_id="compaction.provider",
+            compaction_revision=None,
+            profile_revision="profile-r1",
+            limit=1,
         )
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             read = session.conversations.read_context_operation_candidates
             page = read(**values)
-            self.assertEqual([event.payload["operation_id"] for event in page], [second.operation_id])
+            self.assertEqual(
+                [event.payload["operation_id"] for event in page], [second.operation_id]
+            )
             older = read(**values, before_sequence=page[0].sequence)
-            self.assertEqual([event.payload["operation_id"] for event in older], [first.operation_id])
+            self.assertEqual(
+                [event.payload["operation_id"] for event in older], [first.operation_id]
+            )
             self.assertEqual(read(**(values | {"compaction_revision": "different"})), ())
-            self.assertEqual(read(**(values | {"model_target": replace(self.target, connection_id=None)})), ())
+            self.assertEqual(
+                read(**(values | {"model_target": replace(self.target, connection_id=None)})), ()
+            )
             for invalid in (0, True, -1, 2**63):
                 with self.subTest(cursor=invalid), self.assertRaises(ValueError):
                     read(**values, before_sequence=invalid)
@@ -765,41 +867,65 @@ class ContextJournalTests(unittest.TestCase):
         selected = self.begin()
         long_value = "fixture-" + "雪🧭" * 2200 + "-end"
         target = replace(
-            self.target, provider_id=long_value + "provider",
-            connection_id=long_value + "connection", model_id=long_value + "model",
+            self.target,
+            provider_id=long_value + "provider",
+            connection_id=long_value + "connection",
+            model_id=long_value + "model",
             revision=long_value + "revision",
         )
         values = dict(
-            conversation_id=self.conversation, model_target=target,
+            conversation_id=self.conversation,
+            model_target=target,
             compaction_provider_id=long_value + "compactor",
             compaction_revision=long_value + "configuration",
             profile_revision=long_value + "profile",
         )
         with self.provider.session() as session, session.transaction():
             original = session.events.list_events_by_type(
-                event_types=(CONTEXT_OPERATION_STARTED,), operation_id=selected.operation_id,
+                event_types=(CONTEXT_OPERATION_STARTED,),
+                operation_id=selected.operation_id,
             )[0]
             records = []
             for nullable in (False, True):
                 payload = dict(original.payload) | {
                     "operation_id": str(uuid4()),
-                    "model_target": asdict(replace(target, connection_id=None) if nullable else target),
+                    "model_target": asdict(
+                        replace(target, connection_id=None) if nullable else target
+                    ),
                     "compaction_provider_id": values["compaction_provider_id"],
                     "compaction_revision": None if nullable else values["compaction_revision"],
                     "profile_revision": values["profile_revision"],
                 }
-                records.append(session.events.append(
-                    event_type=CONTEXT_OPERATION_STARTED, source=original.source,
-                    actor_id="fixture", payload=payload,
-                ))
+                records.append(
+                    session.events.append(
+                        event_type=CONTEXT_OPERATION_STARTED,
+                        source=original.source,
+                        actor_id="fixture",
+                        payload=payload,
+                    )
+                )
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             read = session.conversations.read_context_operation_candidates
             self.assertEqual(read(**values), (records[0],))
-            self.assertEqual(read(**(values | {
-                "model_target": replace(target, connection_id=None), "compaction_revision": None,
-            })), (records[1],))
-            self.assertEqual(read(**(values | {"profile_revision": long_value + "profile-other"})), ())
-            self.assertEqual(read(**(values | {"model_target": replace(target, model_id=long_value + "other")})), ())
+            self.assertEqual(
+                read(
+                    **(
+                        values
+                        | {
+                            "model_target": replace(target, connection_id=None),
+                            "compaction_revision": None,
+                        }
+                    )
+                ),
+                (records[1],),
+            )
+            self.assertEqual(
+                read(**(values | {"profile_revision": long_value + "profile-other"})), ()
+            )
+            self.assertEqual(
+                read(**(values | {"model_target": replace(target, model_id=long_value + "other")})),
+                (),
+            )
 
     def test_candidate_paging_keeps_older_compatible_coverage(self):
         from unittest.mock import patch
@@ -808,12 +934,19 @@ class ContextJournalTests(unittest.TestCase):
         newer = self.begin()
         with self.provider.session() as session, session.transaction() as scope:
             other_message = _brane(session, scope, self.principal, "core.message", None)
-        other_source = ContextSourceSpan(other_message, self.source.source_revision, 0, len(self.text))
+        other_source = ContextSourceSpan(
+            other_message, self.source.source_revision, 0, len(self.text)
+        )
         original = ContextUnit("other", self.text, "user", (other_source,), True, True)
-        summary = ContextUnit("other-summary", "Other facts.", "summary", (other_source,), True, False)
+        summary = ContextUnit(
+            "other-summary", "Other facts.", "summary", (other_source,), True, False
+        )
         newer.publish(
-            (summary,), (SummaryDerivation(summary, (original,)),), self.measurement,
-            budget=self.budget, validate_source=lambda session, scope, _: session.require_participants(scope),
+            (summary,),
+            (SummaryDerivation(summary, (original,)),),
+            self.measurement,
+            budget=self.budget,
+            validate_source=lambda session, scope, _: session.require_participants(scope),
             require_authority=lambda session, **_: None,
         )
         with self.provider.session(readonly=True) as session:
@@ -1014,7 +1147,6 @@ class SQLiteContextLookupWorkTests(unittest.TestCase):
 
     def test_nonmatching_operation_growth_keeps_lookup_reads_and_work_bounded(self):
         cache_candidates.lookup_work_stays_bounded(self)
-
 
 
 if __name__ == "__main__":

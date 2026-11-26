@@ -31,29 +31,46 @@ def original_reservation_command():
 def publish_consumed_reservation(store, scope, reservation, participants):
     """Decline before mutation. The caller verifies the complete current receipt."""
     phase = store._transactions._storage_phase
-    if (type(phase) is not _ClosedCommandPhase or phase.scope is not scope
-            or getattr(phase, "_invocation_store", None) is not store
-            or not phase._native_invocation_command or not original_reservation_command()):
+    if (
+        type(phase) is not _ClosedCommandPhase
+        or phase.scope is not scope
+        or getattr(phase, "_invocation_store", None) is not store
+        or not phase._native_invocation_command
+        or not original_reservation_command()
+    ):
         return False
     phase.require_scope(scope)
     value, approved = reservation.payload, reservation.approval
     consumed = approved.transition("consumed", expected_revision=2, now=value["issued_at"])
     approved.require_successor(consumed, now=value["issued_at"])
     fields = (
-        dict(event_type=TOOL_INVOCATION_RESERVED_EVENT, source=TOOL_INVOCATION_EVENT_SOURCE,
-             actor_id=approved.actor_id, payload=reservation.reserved_fact()),
-        dict(event_type=TOOL_APPROVAL_EVENT_TYPE, source=TOOL_APPROVAL_EVENT_SOURCE,
-             actor_id=consumed.actor_id, payload=tool_approval_transition_fact(
-                 approved, consumed, transitioned_at=value["issued_at"])),
+        dict(
+            event_type=TOOL_INVOCATION_RESERVED_EVENT,
+            source=TOOL_INVOCATION_EVENT_SOURCE,
+            actor_id=approved.actor_id,
+            payload=reservation.reserved_fact(),
+        ),
+        dict(
+            event_type=TOOL_APPROVAL_EVENT_TYPE,
+            source=TOOL_APPROVAL_EVENT_SOURCE,
+            actor_id=consumed.actor_id,
+            payload=tool_approval_transition_fact(
+                approved, consumed, transitioned_at=value["issued_at"]
+            ),
+        ),
     )
     identity, event_id = value["invocation_id"], str(uuid4())
     draft = RelationDraft(TOOL_INVOCATION_RELATION_TYPE, participants(reservation, event_id))
     writer = RelationProjectionWriter(store._connection, store._transactions, phase._dialect)
     with phase._invocation_observations.owned_fragment():
         receipt = command.write_graph(
-            writer, store._events, fields, allowed={(item["event_type"], item["source"]) for item in fields},
+            writer,
+            store._events,
+            fields,
+            allowed={(item["event_type"], item["source"]) for item in fields},
             nodes=((identity, TOOL_INVOCATION_RESERVATION_SCHEMA_ID, 0),),
-            links=((identity, draft, 0),), event_id_prefix=(event_id,),
+            links=((identity, draft, 0),),
+            event_id_prefix=(event_id,),
         )
         if receipt is NotImplemented:
             return False

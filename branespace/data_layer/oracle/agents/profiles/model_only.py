@@ -266,7 +266,10 @@ def _limit(value):
         raise AgentRunCompositionPresetValidationError("Limit must be between 1 and 101.")
 
 
-_MODEL_PRESET_READERS = (OracleAgentRunCompositionPresetStore.get, OracleAgentRunCompositionPresetStore.latest_event)
+_MODEL_PRESET_READERS = (
+    OracleAgentRunCompositionPresetStore.get,
+    OracleAgentRunCompositionPresetStore.latest_event,
+)
 _LATEST_PRESET_EVENT = (
     "SELECT * FROM events WHERE event_type IN (:created,:replaced,:deleted) "
     "AND JSON_EXISTS(payload_json, '$?(@.preset_id.type() == \"string\" && @.preset_id == $identity)' "

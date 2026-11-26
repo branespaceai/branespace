@@ -106,8 +106,11 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         before = harness.events.list_events()
         visits = StorageVisitCounter()
         with (
-            patch.object(configuration.lease._owner._tracker, "changes_since",
-                         side_effect=AssertionError("standalone currentness read")),
+            patch.object(
+                configuration.lease._owner._tracker,
+                "changes_since",
+                side_effect=AssertionError("standalone currentness read"),
+            ),
             visits.capture(),
         ):
             profile = prepare_function_tool_profile(**arguments)
@@ -236,26 +239,42 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         provider = publication.storage_provider
         index = profile._configuration.lease._owner
         for readonly in (True, False):
-            with self.subTest(readonly=readonly), provider.phase_session(
-                readonly=readonly, expected_history=publication.history,
-            ) as owner:
+            with (
+                self.subTest(readonly=readonly),
+                provider.phase_session(
+                    readonly=readonly,
+                    expected_history=publication.history,
+                ) as owner,
+            ):
                 operation = owner.admitted_read() if readonly else owner.admitted_transaction()
                 with operation as acquired:
                     session, scope = acquired[0], None if readonly else acquired[1]
                     before = index._cursor
                     with (
-                        patch.object(index._tracker, "changes_since", side_effect=AssertionError("nested read")),
-                        patch.object(session.preparation_changes, "read",
-                                     wraps=session.preparation_changes.read) as read,
+                        patch.object(
+                            index._tracker,
+                            "changes_since",
+                            side_effect=AssertionError("nested read"),
+                        ),
+                        patch.object(
+                            session.preparation_changes,
+                            "read",
+                            wraps=session.preparation_changes.read,
+                        ) as read,
                         profile._configuration_in_storage(session, scope=scope),
                     ):
                         self.assertEqual(index._cursor, before)
                     self.assertEqual(read.call_count, 1)
                     self.assertEqual(index._cursor, before)
-        with (provider.phase_session(readonly=True, expected_history=publication.history) as owner,
-              owner.admitted_read() as (session, _), self.assertRaises(FunctionToolProfileUnavailable),
-              profile._configuration_in_storage(session, scope=None)):
-            object.__setattr__(profile.record, "document", replace(profile.record.document, display_name="forged"))
+        with (
+            provider.phase_session(readonly=True, expected_history=publication.history) as owner,
+            owner.admitted_read() as (session, _),
+            self.assertRaises(FunctionToolProfileUnavailable),
+            profile._configuration_in_storage(session, scope=None),
+        ):
+            object.__setattr__(
+                profile.record, "document", replace(profile.record.document, display_name="forged")
+            )
 
     def test_open_snapshot_keeps_valid_configuration_when_another_reader_advances_index(self):
         case, harness = self.arranged(native=False)
@@ -272,8 +291,11 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
                 writer.admitted_transaction() as (session, scope, _),
             ):
                 session.events.append_in_current_transaction(
-                    scope=scope, event_type="fixture.unrelated", source="fixture.concurrent",
-                    actor_id=None, payload={},
+                    scope=scope,
+                    event_type="fixture.unrelated",
+                    source="fixture.concurrent",
+                    actor_id=None,
+                    payload={},
                 )
             profile._require_configuration_metadata_current()
 
@@ -292,7 +314,9 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
             self.assertEqual(index._cursor, newer)
         profile.require_current()
 
-    def test_provisional_profile_change_denies_operation_without_retaining_rolled_back_frontier(self):
+    def test_provisional_profile_change_denies_operation_without_retaining_rolled_back_frontier(
+        self,
+    ):
         from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
             SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
             SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
@@ -305,12 +329,16 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         before = index._cursor
         with (
             self.assertRaises(FunctionToolProfileUnavailable),
-            publication.storage_provider.phase_session(expected_history=publication.history) as owner,
+            publication.storage_provider.phase_session(
+                expected_history=publication.history
+            ) as owner,
             owner.admitted_transaction() as (session, scope, _),
         ):
             session.events.append_in_current_transaction(
-                scope=scope, event_type=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
-                source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE, actor_id=None,
+                scope=scope,
+                event_type=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
+                source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+                actor_id=None,
                 payload={"preset_id": profile.record.preset_id, "revision": "provisional"},
             )
             with profile._configuration_in_storage(session, scope=scope):
@@ -387,19 +415,26 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
     def test_uncached_profile_observation_never_reenters_preparation_inside_storage(self):
         case, harness = self.arranged(native=False)
         arguments = case.arguments(harness)
-        with patch.object(preparation, "capture_profile_metadata",
-                          side_effect=preparation._ProfileMetadataCacheIneligible):
+        with patch.object(
+            preparation,
+            "capture_profile_metadata",
+            side_effect=preparation._ProfileMetadataCacheIneligible,
+        ):
             configuration = warm_function_tool_profile_configuration(**arguments)
         self.assertFalse(configuration.cacheable)
         profile = prepare_function_tool_profile(**arguments)
         publication = profile.agent.generation._publication_metadata
         with (
             publication.storage_provider.phase_session(
-                readonly=True, expected_history=publication.history,
+                readonly=True,
+                expected_history=publication.history,
             ) as owner,
             owner.admitted_read() as (session, _),
-            patch.object(preparation, "_configuration_values",
-                         side_effect=AssertionError("provider preparation inside owned storage")),
+            patch.object(
+                preparation,
+                "_configuration_values",
+                side_effect=AssertionError("provider preparation inside owned storage"),
+            ),
             profile._configuration_in_storage(session, scope=None),
         ):
             self.assertIs(profile._configuration, configuration)

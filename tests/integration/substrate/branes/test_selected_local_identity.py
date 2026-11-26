@@ -94,7 +94,9 @@ class _SelectedIdentityCases:
                 normalized_limit=10,
                 storage_provider=self.storage,
             )
-        self.assertEqual(tuple(row.session_id for row in catalog.sessions), (result.session.session_id,))
+        self.assertEqual(
+            tuple(row.session_id for row in catalog.sessions), (result.session.session_id,)
+        )
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             principal = require_personal_scope(session)
             self.assertEqual(principal.principal_id, identity.principal_id)

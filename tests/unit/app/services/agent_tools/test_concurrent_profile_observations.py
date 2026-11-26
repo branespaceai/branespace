@@ -63,9 +63,14 @@ class ConcurrentProfileObservationTests(unittest.TestCase):
 
     def test_waiting_for_configuration_history_cannot_retire_a_shared_profile(self):
         lease = self.config.lease
-        with (patch.object(self.case.index._tracker, "changes_since",
-                           side_effect=TransactionAdmissionBusy("no snapshot")),
-              self.assertRaises(TransactionAdmissionBusy)):
+        with (
+            patch.object(
+                self.case.index._tracker,
+                "changes_since",
+                side_effect=TransactionAdmissionBusy("no snapshot"),
+            ),
+            self.assertRaises(TransactionAdmissionBusy),
+        ):
             lease.require_current()
         lease.require_current()
         self.case.profile_changed()
@@ -75,9 +80,12 @@ class ConcurrentProfileObservationTests(unittest.TestCase):
     def test_malformed_observation_still_retires_the_profile(self):
         lease, index = self.config.lease, self.case.index
         observed = index._tracker.changes_since(index._cursor)
-        with (patch.object(index._tracker, "changes_since",
-                           return_value=replace(observed, changed_keys=None)),
-              self.assertRaises(ProfilePreparationStale)):
+        with (
+            patch.object(
+                index._tracker, "changes_since", return_value=replace(observed, changed_keys=None)
+            ),
+            self.assertRaises(ProfilePreparationStale),
+        ):
             lease.require_current()
         with self.assertRaises(ProfilePreparationStale):
             lease.require_current()

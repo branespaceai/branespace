@@ -45,7 +45,9 @@ def _read_exclusions(connection, transactions):
         heads = observed_visit_heads(reader, "history")
         if heads is not None:
             if heads[1]:
-                raise CoreStorageUnavailable("Permanent exclusion has no admitted history transition.")
+                raise CoreStorageUnavailable(
+                    "Permanent exclusion has no admitted history transition."
+                )
             return ()
         orphan = connection.execute(
             "SELECT 1 FROM core_history_deletion_exclusions UNION ALL "
@@ -71,8 +73,14 @@ def _read_exclusions(connection, transactions):
     indexed = {row["conversation_id"]: dict(row) for row in projections}
     branes = SQLiteBraneStore(connection)
     relations = SQLiteRelationStore(connection)
-    return verify_exclusions(current, (_event(item) for item in rows), indexed,
-                             branes=branes, relations=relations, events=events)
+    return verify_exclusions(
+        current,
+        (_event(item) for item in rows),
+        indexed,
+        branes=branes,
+        relations=relations,
+        events=events,
+    )
 
 
 def current_exclusions(connection, transactions):
@@ -81,8 +89,12 @@ def current_exclusions(connection, transactions):
     if phase is not None and phase.scope is not None:
         return _read_exclusions(connection, transactions)
     reader = SQLiteHistoryReader(connection, transactions)
-    return read_observed_record(reader, participant="history", key="permanent_exclusions",
-                                read=lambda: _read_exclusions(connection, transactions))
+    return read_observed_record(
+        reader,
+        participant="history",
+        key="permanent_exclusions",
+        read=lambda: _read_exclusions(connection, transactions),
+    )
 
 
 def excluded_conversation_ids(connection, transactions):

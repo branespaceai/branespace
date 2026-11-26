@@ -30,7 +30,9 @@ class RelationSelectorBatchTests(unittest.TestCase):
                     read, "_query", side_effect=AssertionError("per-selector SQL compilation")
                 ):
                     batches = tuple(read._batches(selectors, dialect))
-                self.assertEqual(tuple(item for batch, _, _ in batches for item in batch), selectors)
+                self.assertEqual(
+                    tuple(item for batch, _, _ in batches for item in batch), selectors
+                )
                 for batch, oversized, compact in batches:
                     self.assertFalse(oversized)
                     sql, _ = read._query(batch, dialect, compact=compact)
@@ -49,7 +51,9 @@ class RelationSelectorBatchTests(unittest.TestCase):
         for dialect in ("sqlite", "postgresql", "mysql", "oracle", "sqlserver"):
             with self.subTest(dialect=dialect):
                 batches = tuple(read._batches(selectors, dialect))
-                self.assertEqual(tuple(item for batch, _, _ in batches for item in batch), selectors)
+                self.assertEqual(
+                    tuple(item for batch, _, _ in batches for item in batch), selectors
+                )
                 self.assertEqual(len(batches), 1)
                 self.assertFalse(batches[0][1])
                 for batch, oversized, compact in batches:
@@ -159,15 +163,21 @@ class EmptyGraphBatchParityTests(unittest.TestCase):
         )
 
         self.database.execute("INSERT INTO branes VALUES ('owner','fixture','event','date')")
-        self.database.execute("INSERT INTO relations VALUES ('foreign','fixture','event','date',1,1)")
-        self.database.executemany("INSERT INTO relation_participants VALUES (?,?,?,?,?)", (
-            ('foreign', 1, 'source', 'brane', 'owner'),
-            ('foreign', 2, 'target', 'brane', 'neighbor'),
-        ))
+        self.database.execute(
+            "INSERT INTO relations VALUES ('foreign','fixture','event','date',1,1)"
+        )
+        self.database.executemany(
+            "INSERT INTO relation_participants VALUES (?,?,?,?,?)",
+            (
+                ("foreign", 1, "source", "brane", "owner"),
+                ("foreign", 2, "target", "brane", "neighbor"),
+            ),
+        )
         # Two physical malformed adjacency rows must survive, including when
         # their expected relation is absent. Neither is a UNION payload.
-        self.database.executemany("INSERT INTO relation_adjacency(relation_id) VALUES (?)",
-                                  (("missing",), ("missing",)))
+        self.database.executemany(
+            "INSERT INTO relation_adjacency(relation_id) VALUES (?)", (("missing",), ("missing",))
+        )
         fast = self.batch(False, expected=("missing",))
         statements = []
         self.database.set_trace_callback(statements.append)
@@ -194,7 +204,9 @@ class EmptyGraphBatchParityTests(unittest.TestCase):
         self.batch(False, expected=("missing",)).load()
         self.database.set_trace_callback(None)
         self.assertEqual(len(statements), 1)
-        details = tuple(row[3] for row in self.database.execute("EXPLAIN QUERY PLAN " + statements[0]))
+        details = tuple(
+            row[3] for row in self.database.execute("EXPLAIN QUERY PLAN " + statements[0])
+        )
         scans = tuple(detail for detail in details if detail.startswith("SCAN "))
         self.assertTrue(scans)
         self.assertTrue(all(detail in ("SCAN k", "SCAN matched") for detail in scans), details)
@@ -217,9 +229,7 @@ class EmptyGraphBatchParityTests(unittest.TestCase):
                 batch = self.batch(native)
                 self.assertTrue(batch.load())
                 self.assertEqual(batch.list_relations_for_brane("owner")[0].id, "foreign")
-                self.assertTrue(
-                    any("JOIN relation_participants p" in sql for sql in statements)
-                )
+                self.assertTrue(any("JOIN relation_participants p" in sql for sql in statements))
                 self.database.execute("UPDATE relations SET weight='invalid'")
                 corrupted = self.batch(native)
                 self.assertTrue(corrupted.load())
@@ -306,7 +316,9 @@ class NativeGraphBatchParityTests(unittest.TestCase):
                     graph.operation(record, event, fixture.authorization_event)
 
             replay()
-            self.assertEqual(len(statements), 2)  # One graph rowset plus canonical connection event.
+            self.assertEqual(
+                len(statements), 2
+            )  # One graph rowset plus canonical connection event.
             fixture.database.execute(
                 "UPDATE relation_participants SET target_id=? WHERE relation_id=? AND position=1",
                 (fixture.uid(99), fixture.first_relation),

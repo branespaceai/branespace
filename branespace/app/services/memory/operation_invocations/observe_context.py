@@ -847,7 +847,9 @@ class _MemoryObserveContextController:
                 # waiting. This frontend owns outer custody and local lifetime.
                 try:
                     _require_profile_database_context(
-                        self._database_operation, self._provider_database, self._participant,
+                        self._database_operation,
+                        self._provider_database,
+                        self._participant,
                     )
                 except Exception:
                     return "unavailable"

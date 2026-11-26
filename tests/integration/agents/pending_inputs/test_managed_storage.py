@@ -916,8 +916,12 @@ class ManagedQueueInspectionContract:
                 store.inspect(self.conversation, first.record.input_id, scope=scope)
         with self.provider.session() as session:
             for operation in (
-                lambda: session.pending_inputs.inspect(self.conversation, first.record.input_id, scope=scope),
-                lambda: session.pending_inputs.list_active_inspections(self.conversation, scope=scope),
+                lambda: session.pending_inputs.inspect(
+                    self.conversation, first.record.input_id, scope=scope
+                ),
+                lambda: session.pending_inputs.list_active_inspections(
+                    self.conversation, scope=scope
+                ),
             ):
                 with self.assertRaises(TransactionScopeError):
                     operation()

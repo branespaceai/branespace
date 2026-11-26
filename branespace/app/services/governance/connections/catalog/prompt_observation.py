@@ -20,13 +20,26 @@ class SavedCatalogFacts:
     bindings: object
 
 
-def saved_catalog_facts(owner, *, revision, snapshot_id, readiness_revision, selected_definitions,
-                        generation, storage, observations):
+def saved_catalog_facts(
+    owner,
+    *,
+    revision,
+    snapshot_id,
+    readiness_revision,
+    selected_definitions,
+    generation,
+    storage,
+    observations,
+):
     """Retain complete canonical acquisition, never its recipient/permission result."""
     from .saved_observations import _original_source_pipeline, public_materializers_original
 
-    if (observations is None or storage is None or not _original_source_pipeline(owner)
-            or not public_materializers_original()):
+    if (
+        observations is None
+        or storage is None
+        or not _original_source_pipeline(owner)
+        or not public_materializers_original()
+    ):
         return None
     store = storage.catalog_operations
     lineage_reader = getattr(store, "saved_observation_lineage", None)
@@ -34,17 +47,23 @@ def saved_catalog_facts(owner, *, revision, snapshot_id, readiness_revision, sel
     authorization_reader = getattr(store, "require_saved_observation_authorization", None)
     guard_available = getattr(store, "can_read_saved_binding_guard", None)
     readers = (lineage_reader, binding_reader, authorization_reader, guard_available)
-    if not all(getattr(reader, "__self__", None) is store
-               and getattr(reader, "__func__", None) is not None for reader in readers):
+    if not all(
+        getattr(reader, "__self__", None) is store and getattr(reader, "__func__", None) is not None
+        for reader in readers
+    ):
         return None
     # A proof may span compatible facts in different native session shapes.
     # Eligibility belongs to this session and cannot be inherited from a hit.
     if guard_available() is not True:
         return None
     reader_key = type(store), *(reader.__func__ for reader in readers)
+
     def read():
-        lineage = lineage_reader(revision, readiness_revision=readiness_revision,
-                                 selected_definitions=selected_definitions)
+        lineage = lineage_reader(
+            revision,
+            readiness_revision=readiness_revision,
+            selected_definitions=selected_definitions,
+        )
         if lineage is NotImplemented:
             return None
         original, _, _ = lineage
@@ -53,9 +72,12 @@ def saved_catalog_facts(owner, *, revision, snapshot_id, readiness_revision, sel
         acquire = getattr(type(store), "acquire_saved_binding_inputs", None)
         if acquire is not None:
             acquire(store, source_id, record["connection_id"])
-        saved = storage.remote_client_selections.get(remote_client_selection_id(
-            source_id=source_id, connection_id=record["connection_id"],
-        ))
+        saved = storage.remote_client_selections.get(
+            remote_client_selection_id(
+                source_id=source_id,
+                connection_id=record["connection_id"],
+            )
+        )
         source = None
         try:
             require_correlation_id(source_id)
@@ -63,9 +85,13 @@ def saved_catalog_facts(owner, *, revision, snapshot_id, readiness_revision, sel
             pass
         else:
             source = storage.remote_sources.get(source_id)
-            if (source is None or source.state != "active"
-                    or source.connection_id != record["connection_id"]
-                    or source.binding.digest != record["authority_scope"]["remote_source_binding_digest"]):
+            if (
+                source is None
+                or source.state != "active"
+                or source.connection_id != record["connection_id"]
+                or source.binding.digest
+                != record["authority_scope"]["remote_source_binding_digest"]
+            ):
                 raise ValueError("remote_catalog_source_unavailable")
         bindings = binding_reader(original)
         if bindings is NotImplemented:
@@ -92,11 +118,18 @@ def saved_catalog_facts(owner, *, revision, snapshot_id, readiness_revision, sel
         if type(latest) is SavedCatalogFacts and latest.lineage[1] == readiness_revision:
             return latest
     return observations.read_in_session(
-        storage, key(readiness_revision), read, dependency="catalog", skip_result=None, allow_snapshot_result=True,
+        storage,
+        key(readiness_revision),
+        read,
+        dependency="catalog",
+        skip_result=None,
+        allow_snapshot_result=True,
     )
 
 
-def checked_selection(owner, read, *, expected, generation, storage, observations, published_inputs):
+def checked_selection(
+    owner, read, *, expected, generation, storage, observations, published_inputs
+):
     from .client_options import (
         _SELECTION_MATERIALIZERS,
         _SELECTION_READERS,
@@ -108,16 +141,25 @@ def checked_selection(owner, read, *, expected, generation, storage, observation
         # unavailable-error boundary, after its native/source cleanup completes.
         return current is generation and sum(item == expected for item in selections) == 1
 
-    if observations is None or published_inputs is None or not all(
-        getattr(getattr(owner, name), "__func__", None) is original
-        for name, original in _SELECTION_MATERIALIZERS
-    ) or not all(owner._materialize_inputs.__globals__.get(name) is original
-                 for name, original in _SELECTION_READERS):
+    if (
+        observations is None
+        or published_inputs is None
+        or not all(
+            getattr(getattr(owner, name), "__func__", None) is original
+            for name, original in _SELECTION_MATERIALIZERS
+        )
+        or not all(
+            owner._materialize_inputs.__globals__.get(name) is original
+            for name, original in _SELECTION_READERS
+        )
+    ):
         return check()
     # The sealed selection can be reachable from a callback. Its actual values,
     # not object identity or an unchecked digest property, form the private key.
     key = ("catalog.selection", id(owner), id(generation), _selection_value(expected))
-    return observations.read_in_session(storage, key, check, dependency="catalog", allow_snapshot_result=True)
+    return observations.read_in_session(
+        storage, key, check, dependency="catalog", allow_snapshot_result=True
+    )
 
 
 def _selection_value(selection):
@@ -135,12 +177,14 @@ def catalog_observations(owner, *, generation, require_local):
     publication = generation._publication_metadata
     if publication is None:
         return None
-    return PreparationObservations(provider=owner._provider, history=publication.history,
-                                   require_local=require_local)
+    return PreparationObservations(
+        provider=owner._provider, history=publication.history, require_local=require_local
+    )
 
 
-def saved_preparation(owner, *, saved, record, snapshot_id, generation, storage, inputs, namespace,
-                      observations):
+def saved_preparation(
+    owner, *, saved, record, snapshot_id, generation, storage, inputs, namespace, observations
+):
     """Private selection/participant derivation, including user-defined sources.
 
     The caller rereads connection, source, consent, readiness and grant records
@@ -148,8 +192,14 @@ def saved_preparation(owner, *, saved, record, snapshot_id, generation, storage,
     """
     from .saved_observations import _original_source_pipeline, public_materializers_original
 
-    if (observations is None or storage is None or inputs is None or namespace is None
-            or not _original_source_pipeline(owner) or not public_materializers_original()):
+    if (
+        observations is None
+        or storage is None
+        or inputs is None
+        or namespace is None
+        or not _original_source_pipeline(owner)
+        or not public_materializers_original()
+    ):
         return None
     materialized = False
 
@@ -158,25 +208,50 @@ def saved_preparation(owner, *, saved, record, snapshot_id, generation, storage,
         materialized = True
         options = owner._authority._options
         _, choices, current, _ = options._capture(
-            snapshot_id, record["authority_scope"]["remote_source_id"], record["connection_id"],
-            _storage_session=storage, _source_inputs=inputs,
+            snapshot_id,
+            record["authority_scope"]["remote_source_id"],
+            record["connection_id"],
+            _storage_session=storage,
+            _source_inputs=inputs,
         )
         selected = next(item for item in choices if item.option_id == saved.payload["option_id"])
-        if (current is not generation or options._require_selection_record(selected, saved) != saved
-                or selected.connection_revision != record["connection_revision"]):
+        if (
+            current is not generation
+            or options._require_selection_record(selected, saved) != saved
+            or selected.connection_revision != record["connection_revision"]
+        ):
             raise ValueError("remote_client_selection_stale")
         participants = owner._authority._prepare_catalog_participants(
-            selected, current, _source_inputs=inputs, _namespace_observation=namespace,
+            selected,
+            current,
+            _source_inputs=inputs,
+            _namespace_observation=namespace,
         )
         return selected, current, participants
 
-    result = observations.read_in_session(storage, (
-        "catalog.preparation", id(owner), id(generation), snapshot_id,
-        record["authority_scope"]["remote_source_id"], record["connection_id"], saved.payload["option_id"],
-    ), read, dependency="catalog", allow_snapshot_result=True)
+    result = observations.read_in_session(
+        storage,
+        (
+            "catalog.preparation",
+            id(owner),
+            id(generation),
+            snapshot_id,
+            record["authority_scope"]["remote_source_id"],
+            record["connection_id"],
+            saved.payload["option_id"],
+        ),
+        read,
+        dependency="catalog",
+        allow_snapshot_result=True,
+    )
     if not materialized:
-        current = namespace.consume(home=owner._authority._home, roots=owner._authority._roots,
-            mounted=owner._mounted, selected=(result[2][0].owner.plugin_id,), strict=True)
+        current = namespace.consume(
+            home=owner._authority._home,
+            roots=owner._authority._roots,
+            mounted=owner._mounted,
+            selected=(result[2][0].owner.plugin_id,),
+            strict=True,
+        )
         if current is not generation:
             raise ValueError("remote_client_selection_stale")
     return result
@@ -195,10 +270,14 @@ def catalog_participants(owner, selection, generation, *, storage, scope, observ
     from .runtime_observation import _catalog_prompt_namespace
     from .saved_observations import public_materializers_original
 
-    if (observations is None or storage is None or generation._publication_metadata is None
-            or not public_materializers_original()
-            or not _original_dispatch(owner, RemoteCatalogAuthority, authority_methods)
-            or not _original_dispatch(owner._options, RemoteToolClientOptionsCatalog, option_methods)):
+    if (
+        observations is None
+        or storage is None
+        or generation._publication_metadata is None
+        or not public_materializers_original()
+        or not _original_dispatch(owner, RemoteCatalogAuthority, authority_methods)
+        or not _original_dispatch(owner._options, RemoteToolClientOptionsCatalog, option_methods)
+    ):
         return None
     with _catalog_prompt_namespace(owner, generation, storage, scope) as (inputs, namespace):
         materialized = False
@@ -206,15 +285,25 @@ def catalog_participants(owner, selection, generation, *, storage, scope, observ
         def read():
             nonlocal materialized
             materialized = True
-            return owner._prepare_catalog_participants(selection, generation,
-                _source_inputs=inputs, _namespace_observation=namespace)
+            return owner._prepare_catalog_participants(
+                selection, generation, _source_inputs=inputs, _namespace_observation=namespace
+            )
 
-        result = observations.read_in_session(storage,
-            ("catalog.participants", id(owner), id(generation), _selection_value(selection)), read,
-            dependency="catalog", allow_snapshot_result=True)
+        result = observations.read_in_session(
+            storage,
+            ("catalog.participants", id(owner), id(generation), _selection_value(selection)),
+            read,
+            dependency="catalog",
+            allow_snapshot_result=True,
+        )
         if not materialized:
-            current = namespace.consume(home=owner._home, roots=owner._roots,
-                mounted=owner._mounted, selected=(result[0].owner.plugin_id,), strict=True)
+            current = namespace.consume(
+                home=owner._home,
+                roots=owner._roots,
+                mounted=owner._mounted,
+                selected=(result[0].owner.plugin_id,),
+                strict=True,
+            )
             if current is not generation:
                 raise ValueError("remote_client_selection_stale")
         return result

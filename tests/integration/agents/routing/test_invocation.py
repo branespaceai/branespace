@@ -30,13 +30,22 @@ class MountedRoutingInvocationTests(unittest.TestCase):
         from branespace.app.services.models.context.sources import conversation_units
 
         source = fixture.context_source(("First private message", "Second private message"))
-        source = replace(source, context_owner=replace(
-            source.context_owner, prompt_observations=prompt_observations))
-        messages = tuple(replace(
-            message, text_blocks=(),
-            text_metadata=(len(message.text_blocks[0]), len(message.text_blocks[0].encode()),
-                           sha256(message.text_blocks[0].encode()).hexdigest()),
-        ) for message in source.messages)
+        source = replace(
+            source,
+            context_owner=replace(source.context_owner, prompt_observations=prompt_observations),
+        )
+        messages = tuple(
+            replace(
+                message,
+                text_blocks=(),
+                text_metadata=(
+                    len(message.text_blocks[0]),
+                    len(message.text_blocks[0].encode()),
+                    sha256(message.text_blocks[0].encode()).hexdigest(),
+                ),
+            )
+            for message in source.messages
+        )
         return source.context_owner, conversation_units(messages, owner=source.context_owner)
 
     def closed_context(self, fixture):
@@ -45,9 +54,13 @@ class MountedRoutingInvocationTests(unittest.TestCase):
         owner = fixture.context_source(()).context_owner
         binding = owner.binding
         compactor = BoundCompactionProvider(
-            home=fixture.home, roots=(fixture.root,), runtime=binding.runtime,
-            storage_provider=fixture.storage_provider, caller_plugin_id=binding.plugin_id,
-            command_origin="local.http", read_model_current=lambda request: None,
+            home=fixture.home,
+            roots=(fixture.root,),
+            runtime=binding.runtime,
+            storage_provider=fixture.storage_provider,
+            caller_plugin_id=binding.plugin_id,
+            command_origin="local.http",
+            read_model_current=lambda request: None,
             context_owner=owner,
         )
         publication, request = compactor._context_request(owner)
@@ -66,11 +79,21 @@ class MountedRoutingInvocationTests(unittest.TestCase):
             calls.append(selected.acquisition_id)
             return original(provider, selected)
 
-        with (patch.object(provider_type, "context_currentness_facts", read),
-              patch.object(invocation, "runtime_authority_snapshot", side_effect=AssertionError("duplicate read"))):
+        with (
+            patch.object(provider_type, "context_currentness_facts", read),
+            patch.object(
+                invocation,
+                "runtime_authority_snapshot",
+                side_effect=AssertionError("duplicate read"),
+            ),
+        ):
             for _ in range(2):
-                facts = read_routing_context_current(owner=owner, binding=owner.binding, request=request)
-                self.assertTrue(compactor.require_facts(facts, request=request, publication=publication))
+                facts = read_routing_context_current(
+                    owner=owner, binding=owner.binding, request=request
+                )
+                self.assertTrue(
+                    compactor.require_facts(facts, request=request, publication=publication)
+                )
             self.assertEqual(len(calls), 2)
             fixture.revoke("classifier_model")
             with self.assertRaises(ContextBudgetError):
@@ -104,10 +127,17 @@ class MountedRoutingInvocationTests(unittest.TestCase):
 
         fixture = self.fixture()
         owner, _, _, request = self.closed_context(fixture)
-        with patch.object(RouterBinding, "require_session_current", side_effect=ValueError("custom guard")):
-            self.assertIs(context.read_routing_context_current(
-                owner=owner, binding=owner.binding, request=request,
-            ), NotImplemented)
+        with patch.object(
+            RouterBinding, "require_session_current", side_effect=ValueError("custom guard")
+        ):
+            self.assertIs(
+                context.read_routing_context_current(
+                    owner=owner,
+                    binding=owner.binding,
+                    request=request,
+                ),
+                NotImplemented,
+            )
         original, results = context.read_routing_context_current, []
 
         def read(**values):
@@ -145,18 +175,23 @@ class MountedRoutingInvocationTests(unittest.TestCase):
             phases.append(phase)
             return phase
 
-        with (patch.object(provider_type, "phase_session", opened),
-              patch.object(attempt_type, "get", read_attempt)):
+        with (
+            patch.object(provider_type, "phase_session", opened),
+            patch.object(attempt_type, "get", read_attempt),
+        ):
             first = history_text(units)
             self.assertEqual(len(phases), 1)
             self.assertEqual(history_text(units), first)
             self.assertEqual(len(phases), 2)
             self.assertIsNot(phases[0], phases[1])
         self.assertEqual(attempt_reads, [owner.attempt_id, owner.attempt_id])
-        self.assertEqual(json.loads(first)["conversation_history"], [
-            {"role": "user", "text": "First private message"},
-            {"role": "user", "text": "Second private message"},
-        ])
+        self.assertEqual(
+            json.loads(first)["conversation_history"],
+            [
+                {"role": "user", "text": "First private message"},
+                {"role": "user", "text": "Second private message"},
+            ],
+        )
         fixture.revoke("classifier_model")
         with self.assertRaises(RoutingProfileUnavailable):
             history_text(units)
@@ -169,20 +204,38 @@ class MountedRoutingInvocationTests(unittest.TestCase):
 
         fixture = self.fixture()
         owner, units = self.deferred_history(fixture)
-        journal = ContextJournal(storage_provider=owner.storage_provider, principal=owner.principal,
-            conversation_id=owner.conversation_id, operation_id="publication-fixture", actor_id=None)
+        journal = ContextJournal(
+            storage_provider=owner.storage_provider,
+            principal=owner.principal,
+            conversation_id=owner.conversation_id,
+            operation_id="publication-fixture",
+            actor_id=None,
+        )
         sources = tuple(source for unit in units for source in unit.sources)
         with owner.storage_provider.session() as session, session.transaction() as scope:
-            with patch.object(session.routing_attempts, "get", wraps=session.routing_attempts.get) as attempts:
-                self.assertTrue(try_validate_message_sources(
-                    journal, session, scope, sources, owner.validate_source))
+            with patch.object(
+                session.routing_attempts, "get", wraps=session.routing_attempts.get
+            ) as attempts:
+                self.assertTrue(
+                    try_validate_message_sources(
+                        journal, session, scope, sources, owner.validate_source
+                    )
+                )
                 self.assertEqual(attempts.call_count, 1)
-            with patch.object(RouterBinding, "require_session_current", side_effect=AssertionError("custom")):
-                self.assertFalse(try_validate_message_sources(
-                    journal, session, scope, sources, owner.validate_source))
+            with patch.object(
+                RouterBinding, "require_session_current", side_effect=AssertionError("custom")
+            ):
+                self.assertFalse(
+                    try_validate_message_sources(
+                        journal, session, scope, sources, owner.validate_source
+                    )
+                )
         fixture.revoke("classifier_model")
-        with (owner.storage_provider.session() as session, session.transaction() as scope,
-              self.assertRaises(RoutingProfileUnavailable)):
+        with (
+            owner.storage_provider.session() as session,
+            session.transaction() as scope,
+            self.assertRaises(RoutingProfileUnavailable),
+        ):
             try_validate_message_sources(journal, session, scope, sources, owner.validate_source)
 
     def test_conversation_layout_batches_history_and_denies_later_revocation(self):
@@ -194,8 +247,9 @@ class MountedRoutingInvocationTests(unittest.TestCase):
         originals = tuple(({"type": "text", "text": "issued placeholder"},) for _ in units)
         prefix = ({"type": "text", "text": "protected instruction"},)
         suffix = ({"type": "text", "text": "current request"},)
-        layout = ConversationTextLayout(owner, units, {"model": MODEL_ID}, originals,
-                                        prefix, suffix, originals)
+        layout = ConversationTextLayout(
+            owner, units, {"model": MODEL_ID}, originals, prefix, suffix, originals
+        )
         provider_type = type(owner.storage_provider)
         original, reads = provider_type.phase_session, []
 
@@ -208,9 +262,15 @@ class MountedRoutingInvocationTests(unittest.TestCase):
             self.assertEqual(len(reads), 1)
             self.assertEqual(layout.render(units), first)
             self.assertEqual(len(reads), 2)
-        self.assertEqual([block["text"] for block in first["input"]], [
-            "protected instruction", "First private message", "Second private message", "current request",
-        ])
+        self.assertEqual(
+            [block["text"] for block in first["input"]],
+            [
+                "protected instruction",
+                "First private message",
+                "Second private message",
+                "current request",
+            ],
+        )
         fixture.revoke("classifier_model")
         with self.assertRaises(RoutingProfileUnavailable):
             layout.render(units)
@@ -272,11 +332,18 @@ class MountedRoutingInvocationTests(unittest.TestCase):
         _, foreign = self.deferred_history(fixture)
         for reference in (
             replace(units[0].text, digest="0" * 64),
-            replace(units[0].text, reader=replace(
-                units[0].text.reader, source=foreign[0].sources[0],
-            )),
+            replace(
+                units[0].text,
+                reader=replace(
+                    units[0].text.reader,
+                    source=foreign[0].sources[0],
+                ),
+            ),
         ):
-            with self.subTest(reference=reference), self.assertRaises((ContextBudgetError, ResourceAuthorityError)):
+            with (
+                self.subTest(reference=reference),
+                self.assertRaises((ContextBudgetError, ResourceAuthorityError)),
+            ):
                 history_text((replace(units[0], text=reference), units[1]))
 
     def test_deferred_history_observes_cancellation_before_next_render(self):
@@ -310,8 +377,10 @@ class MountedRoutingInvocationTests(unittest.TestCase):
             return result
 
         try:
-            with (patch.object(content_type, "read", substitute),
-                  self.assertRaisesRegex(ContextBudgetError, "owner changed")):
+            with (
+                patch.object(content_type, "read", substitute),
+                self.assertRaisesRegex(ContextBudgetError, "owner changed"),
+            ):
                 history_text(units)
         finally:
             object.__setattr__(owner, "generation_id", generation)
@@ -442,14 +511,18 @@ class MountedRoutingInvocationTests(unittest.TestCase):
     def test_classifier_receives_configured_memory_only_on_its_pinned_candidate(self):
         fixture = self.fixture()
         source = fixture.context_source(())
-        source = replace(source, context_owner=replace(source.context_owner, memory_candidate_aliases=("act",)))
+        source = replace(
+            source, context_owner=replace(source.context_owner, memory_candidate_aliases=("act",))
+        )
         result = fixture.invoke(context_source=source)
         self.assertEqual(result.state, "selected", result)
-        call, = fixture.model_calls()
+        (call,) = fixture.model_calls()
         data = json.loads(call["input"][-1]["text"].split("\n", 1)[1])
         labels = {item["alias"]: item["label"] for item in data["candidates"]}
         self.assertEqual(labels, {"act": "Saves and recalls memories", "answer": "Run profile"})
-        self.assertTrue(all(set(item) == {"alias", "description", "label"} for item in data["candidates"]))
+        self.assertTrue(
+            all(set(item) == {"alias", "description", "label"} for item in data["candidates"])
+        )
 
     def test_real_plugin_selects_exact_model_once_preserving_authorized_inputs(self):
         fixture = self.fixture()
@@ -724,7 +797,9 @@ class MountedRoutingInvocationTests(unittest.TestCase):
             self.assertEqual(fixture.invoke(deadline_ns=monotonic_ns() - 1).state, "failed")
             fixture.configure("malformed", "act")
             self.assertEqual(fixture.invoke().state, "failed")
-            with patch.object(invocation._RoutingContext, "require_current", side_effect=ValueError):
+            with patch.object(
+                invocation._RoutingContext, "require_current", side_effect=ValueError
+            ):
                 self.assertEqual(fixture.invoke().state, "failed")
         self.assertEqual(len(captured), 5)
         for context in captured:
@@ -742,9 +817,13 @@ class MountedRoutingInvocationTests(unittest.TestCase):
         from branespace.data_layer.agent_custody.context_currentness import sources as graph_read
 
         fixture = self.fixture()
-        observed = self.enterContext(PreparationObservations(
-            provider=fixture.storage_provider, history=fixture.binding().runtime._publication_metadata.history,
-            require_local=lambda: None))
+        observed = self.enterContext(
+            PreparationObservations(
+                provider=fixture.storage_provider,
+                history=fixture.binding().runtime._publication_metadata.history,
+                require_local=lambda: None,
+            )
+        )
         _, units = self.deferred_history(fixture, prompt_observations=observed)
         with patch.object(graph_read, "_read", wraps=graph_read._read) as graphs:
             first = history_text(units)

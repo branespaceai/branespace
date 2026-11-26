@@ -559,7 +559,8 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
         captured = self.grants._requirements
         self.grants._requirements = tuple(
             replace(item, view=replace(item.view, destination="https://changed.invalid/"))
-            if item.view.tool_binding_id == tool.binding.payload["binding_id"] else item
+            if item.view.tool_binding_id == tool.binding.payload["binding_id"]
+            else item
             for item in captured
         )
         with self.assertRaises(FunctionToolAuthorityUnavailable):
@@ -580,7 +581,8 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
             patch("socket.getaddrinfo", side_effect=AssertionError("Review attempted DNS")),
         ):
             with patch.object(
-                self.catalog, "_saved_binding_observation_at",
+                self.catalog,
+                "_saved_binding_observation_at",
                 wraps=self.catalog._saved_binding_observation_at,
             ) as reads:
                 authority = FunctionToolProfileAuthority.from_prepared_roles(roles)

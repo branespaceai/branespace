@@ -208,7 +208,6 @@ def _encode_agent_activity(activity: AgentSessionActivityProjection) -> bytes:
     return f"id: {event_id}\nevent: activity\ndata: {payload}\n\n".encode()
 
 
-
 async def wait_for_corpus_revision(
     *,
     request: Request,
@@ -236,9 +235,7 @@ async def wait_for_corpus_revision(
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0 or await request.is_disconnected():
                 break
-            drained = await _wait_for_drain(
-                request_drain_signal, min(poll_seconds, remaining)
-            )
+            drained = await _wait_for_drain(request_drain_signal, min(poll_seconds, remaining))
             if drained or asyncio.get_running_loop().time() >= deadline:
                 break
             if await run_in_threadpool(waiter.changed):

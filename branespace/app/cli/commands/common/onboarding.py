@@ -169,7 +169,6 @@ def run_onboarding_status(args: argparse.Namespace, *, storage_provider=None) ->
     return 0
 
 
-
 def run_onboarding_plan(args: argparse.Namespace) -> int:
     try:
         plan = _compile_from_args(args, secrets={"inference": {}, "embedding": {}})

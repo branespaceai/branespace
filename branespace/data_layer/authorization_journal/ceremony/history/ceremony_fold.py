@@ -109,9 +109,7 @@ class _Journal:
         self.dependency_reader = journal
 
     def __getattr__(self, name):
-        original = getattr(
-            self.dependency_reader if name in _DEPENDENCIES else self.journal, name
-        )
+        original = getattr(self.dependency_reader if name in _DEPENDENCIES else self.journal, name)
         if name not in _DEPENDENCIES:
             if name not in _PURE:
                 self.fold.enabled = False

@@ -151,7 +151,8 @@ class ResourceObservationQueryTests(unittest.TestCase):
                         "resource_connection_type",
                         "resource_invocation",
                         "resource_binding",
-                    } | ({"closed_maximum_rows"} if dialect == "oracle" else set()),
+                    }
+                    | ({"closed_maximum_rows"} if dialect == "oracle" else set()),
                 )
                 if dialect == "oracle":
                     self.assertEqual(parameters["closed_maximum_rows"], queries.MAX_PHASE_ROWS + 1)
@@ -354,18 +355,37 @@ class FixedResourceClockOwnershipTests(unittest.TestCase):
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
         reader = object.__new__(ResourcePhaseReader)
-        witness, result, storage = object(), object(), SimpleNamespace(_connection=object(), transactions=object())
-        components = SimpleNamespace(mutation_witness=Mock(return_value=witness), mutation_require_witness=Mock())
+        witness, result, storage = (
+            object(),
+            object(),
+            SimpleNamespace(_connection=object(), transactions=object()),
+        )
+        components = SimpleNamespace(
+            mutation_witness=Mock(return_value=witness), mutation_require_witness=Mock()
+        )
         reader._reader = SimpleNamespace(_components=components)
-        selectors = dict(connection_type_id="type", invocation_id="invocation", caller_plugin_id="caller",
-                         capability_name="capability", plugin_ids=(), runtime_cursor=object())
-        with patch.object(ResourcePhaseReader, "_require"), patch.object(
-            ResourcePhaseReader, "_acquire", return_value=result,
-        ) as acquire:
+        selectors = dict(
+            connection_type_id="type",
+            invocation_id="invocation",
+            caller_plugin_id="caller",
+            capability_name="capability",
+            plugin_ids=(),
+            runtime_cursor=object(),
+        )
+        with (
+            patch.object(ResourcePhaseReader, "_require"),
+            patch.object(
+                ResourcePhaseReader,
+                "_acquire",
+                return_value=result,
+            ) as acquire,
+        ):
             self.assertIs(reader.acquire(storage, **selectors), result)
             self.assertIs(acquire.call_args.kwargs["clock_eligible"], True)
             components.mutation_require_witness.assert_called_once_with(
-                storage._connection, storage.transactions, witness,
+                storage._connection,
+                storage.transactions,
+                witness,
             )
             components.mutation_require_witness.side_effect = TransactionScopeError("replaced")
             with self.assertRaises(TransactionScopeError):
@@ -530,33 +550,50 @@ class CeremonyGuardRaceTests(unittest.TestCase):
         class Provider:
             local_changes = self.changes
 
-        self.owner = PreparationObservations(provider=Provider(), history=self.history,
-                                             require_local=lambda: None)
+        self.owner = PreparationObservations(
+            provider=Provider(), history=self.history, require_local=lambda: None
+        )
         self.addCleanup(self.owner.close)
-        self.session = SimpleNamespace(admitted_history=self.history,
-            require_coherent_read=lambda: None, observe_prompt_reads=self.proof)
-        self.projection = SimpleNamespace(_dialect="oracle", _read=Mock(),
-            _event=lambda value: value, _bind=lambda name: ":" + name)
+        self.session = SimpleNamespace(
+            admitted_history=self.history,
+            require_coherent_read=lambda: None,
+            observe_prompt_reads=self.proof,
+        )
+        self.projection = SimpleNamespace(
+            _dialect="oracle",
+            _read=Mock(),
+            _event=lambda value: value,
+            _bind=lambda name: ":" + name,
+        )
         self.load = self.enterContext(patch.object(reuse.current, "load", side_effect=self.acquire))
-        self.enterContext(patch.object(reuse, "decode_closure", side_effect=lambda value, *_args, **_kw: value))
+        self.enterContext(
+            patch.object(reuse, "decode_closure", side_effect=lambda value, *_args, **_kw: value)
+        )
 
     def proof(self, *, dependency):
         self.assertEqual(dependency, "authorization")
         if not self.proof_available:
             return None
-        return CorePromptReadObservation(self.history, self.revision, "c" * 64,
-                                         self.changes, self.generation)
+        return CorePromptReadObservation(
+            self.history, self.revision, "c" * 64, self.changes, self.generation
+        )
 
     def acquire(self, *_args, **_kwargs):
         if self.invalid:
             raise AuthorizationCeremonyUnavailable
         guard = reuse.DirectGuard("fixed guard", (), (), (), ())
-        return reuse.CeremonyClosure("authorization", {"generation": self.generation},
-                                    {}, {}, {}, guard), {}, {}
+        return (
+            reuse.CeremonyClosure(
+                "authorization", {"generation": self.generation}, {}, {}, {}, guard
+            ),
+            {},
+            {},
+        )
 
     def read(self):
-        return reuse.read_prompt_current(self.projection, self.session, self.owner,
-                                         "authorization", None, {})
+        return reuse.read_prompt_current(
+            self.projection, self.session, self.owner, "authorization", None, {}
+        )
 
     def test_changed_or_missing_proof_after_successful_guard_reacquires(self):
         for missing in (False, True):
@@ -590,8 +627,10 @@ class CeremonyGuardRaceTests(unittest.TestCase):
             self.invalid = True
             return True
 
-        with (patch.object(reuse, "guard_current", side_effect=successful_guard),
-              self.assertRaises(AuthorizationCeremonyUnavailable)):
+        with (
+            patch.object(reuse, "guard_current", side_effect=successful_guard),
+            self.assertRaises(AuthorizationCeremonyUnavailable),
+        ):
             self.read()
         self.assertEqual(self.load.call_count, 2)
         self.assertEqual(self.owner._prompt_answers, {})
@@ -601,15 +640,18 @@ class CeremonyGuardRaceTests(unittest.TestCase):
 
         before = self.read()
         self.session.transactions = SimpleNamespace(
-            _storage_phase=_ClosedCommandPhase(self.session, object(), None, "sqlite"))
+            _storage_phase=_ClosedCommandPhase(self.session, object(), None, "sqlite")
+        )
 
         def successful_guard(*_args, **_kwargs):
             self.owner.discard_prompt_facts()
             self.generation += 1
             return True
 
-        with (patch.object(reuse, "guard_current", side_effect=successful_guard) as guard,
-              patch.object(self.owner, "read_in_session", side_effect=self.fail)):
+        with (
+            patch.object(reuse, "guard_current", side_effect=successful_guard) as guard,
+            patch.object(self.owner, "read_in_session", side_effect=self.fail),
+        ):
             after = self.read()
         guard.assert_called_once()
         self.assertEqual(self.load.call_count, 2)

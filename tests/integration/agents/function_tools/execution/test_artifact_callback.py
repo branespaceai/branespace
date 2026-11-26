@@ -264,8 +264,10 @@ class ArtifactCallbackCleanupTests(unittest.TestCase):
                 return None
             return get(ledger, relation_id)
 
-        with (patch.object(SequentialAgentModelFactLedgerAdapter, "get_relation", missing),
-              self.assertRaises(SequentialMoveOutcomeUnknown)):
+        with (
+            patch.object(SequentialAgentModelFactLedgerAdapter, "get_relation", missing),
+            self.assertRaises(SequentialMoveOutcomeUnknown),
+        ):
             self.invoke()
         self.assertEqual(reached, [self.facts.relation.id])
         self.assertEqual(self.operation.actions, ["read", "quarantine"])
@@ -288,13 +290,18 @@ class ArtifactCallbackCleanupTests(unittest.TestCase):
                 lost.append(role)
                 raise TransactionCommitOutcomeUnknownError("terminal acknowledgement lost")
 
-        with (patch.object(RunStorage, "write", lose_ack),
-              self.assertRaises(SequentialMoveOutcomeUnknown)):
+        with (
+            patch.object(RunStorage, "write", lose_ack),
+            self.assertRaises(SequentialMoveOutcomeUnknown),
+        ):
             self.invoke()
         self.assertEqual(lost, ["move.terminal"])
         self.assertEqual(self.operation.actions, ["read", "quarantine"])
         self.assertFalse(self.facts.settlement_acknowledged)
-        self.assertEqual(SQLiteEventStore(self.h.connection).get_event(self.facts.terminal.id), self.facts.terminal)
+        self.assertEqual(
+            SQLiteEventStore(self.h.connection).get_event(self.facts.terminal.id),
+            self.facts.terminal,
+        )
         (move,) = self.h.runtime_store.list_moves_for_run(self.h.run_id)
         self.assertEqual(move.state, MoveState.COMPLETED)
         self.assertTrue(self.h.owner.freeze().outcome_unknown)

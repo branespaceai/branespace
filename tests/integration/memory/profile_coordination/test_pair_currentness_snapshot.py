@@ -118,9 +118,13 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
             publication = proof._mounted_runtime.loading_result._publication_metadata
             provider = publication.storage_provider
             for readonly in (True, False):
-                with self.subTest(readonly=readonly), provider.phase_session(
-                    readonly=readonly, expected_history=publication.history,
-                ) as owner:
+                with (
+                    self.subTest(readonly=readonly),
+                    provider.phase_session(
+                        readonly=readonly,
+                        expected_history=publication.history,
+                    ) as owner,
+                ):
                     operation = owner.admitted_read() if readonly else owner.admitted_transaction()
                     with operation as acquired:
                         session = acquired[0]
@@ -128,24 +132,46 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
                         observed = []
                         finish = RuntimePublicationObservation.finish
 
-                        def finish_without_publication(value, *, publish=True, finish=finish, observed=observed):
+                        def finish_without_publication(
+                            value, *, publish=True, finish=finish, observed=observed
+                        ):
                             self.assertFalse(publish)
                             before = tuple(item._state.cursor for item, _, _ in value._entries)
                             participants = tuple(item for item, _, _ in value._entries)
                             finish(value, publish=publish)
-                            self.assertEqual(tuple(item._state.cursor for item in participants), before)
+                            self.assertEqual(
+                                tuple(item._state.cursor for item in participants), before
+                            )
                             observed.append(True)
 
                         with (
-                            patch.object(type(provider), "phase_session", side_effect=AssertionError("nested session")),
-                            patch.object(type(provider), "session", side_effect=AssertionError("nested session")),
-                            patch.object(type(provider), "memory_pair_authority_facts",
-                                         side_effect=AssertionError("independent read")),
-                            patch.object(RuntimePublicationObservation, "finish", finish_without_publication),
+                            patch.object(
+                                type(provider),
+                                "phase_session",
+                                side_effect=AssertionError("nested session"),
+                            ),
+                            patch.object(
+                                type(provider),
+                                "session",
+                                side_effect=AssertionError("nested session"),
+                            ),
+                            patch.object(
+                                type(provider),
+                                "memory_pair_authority_facts",
+                                side_effect=AssertionError("independent read"),
+                            ),
+                            patch.object(
+                                RuntimePublicationObservation, "finish", finish_without_publication
+                            ),
                         ):
-                            self.assertIs(self.inspect_bound(
-                                proof, storage_session=session, transaction_scope=scope,
-                            ), SEQUENTIAL_EXECUTION_CURRENT)
+                            self.assertIs(
+                                self.inspect_bound(
+                                    proof,
+                                    storage_session=session,
+                                    transaction_scope=scope,
+                                ),
+                                SEQUENTIAL_EXECUTION_CURRENT,
+                            )
                         self.assertEqual(observed, [True])
 
     def test_pair_consumes_composed_facts_without_acquiring_and_rejects_missing_grants(self):
@@ -154,31 +180,67 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
             request = proof._capture_pair_authority_request()
             facts = provider.memory_pair_authority_facts(request)
             with (
-                patch.object(type(provider), "phase_session", side_effect=AssertionError("nested session")),
-                patch.object(type(provider), "session", side_effect=AssertionError("nested session")),
-                patch.object(type(provider), "memory_pair_authority_facts",
-                             side_effect=AssertionError("independent read")),
+                patch.object(
+                    type(provider), "phase_session", side_effect=AssertionError("nested session")
+                ),
+                patch.object(
+                    type(provider), "session", side_effect=AssertionError("nested session")
+                ),
+                patch.object(
+                    type(provider),
+                    "memory_pair_authority_facts",
+                    side_effect=AssertionError("independent read"),
+                ),
             ):
                 for _ in range(3):
-                    self.assertIs(self.inspect_bound(proof, authority_facts=facts), SEQUENTIAL_EXECUTION_CURRENT)
+                    self.assertIs(
+                        self.inspect_bound(proof, authority_facts=facts),
+                        SEQUENTIAL_EXECUTION_CURRENT,
+                    )
                 cursor = facts.cursor
                 invalid = (
                     replace(facts, scoped_grants=facts.scoped_grants[:-1]),
-                    replace(facts, request=replace(request, runtime_cursors=(replace(
-                        cursor, sequence=cursor.sequence + 1,
-                    ),))),
-                    replace(facts, request=replace(request, runtime_cursors=(replace(
-                        cursor, event_id="different-event",
-                    ),))),
+                    replace(
+                        facts,
+                        request=replace(
+                            request,
+                            runtime_cursors=(
+                                replace(
+                                    cursor,
+                                    sequence=cursor.sequence + 1,
+                                ),
+                            ),
+                        ),
+                    ),
+                    replace(
+                        facts,
+                        request=replace(
+                            request,
+                            runtime_cursors=(
+                                replace(
+                                    cursor,
+                                    event_id="different-event",
+                                ),
+                            ),
+                        ),
+                    ),
                 )
                 for candidate in invalid:
-                    with self.subTest(facts=candidate), self.assertLogs(
-                        profile_pair_currentness.logger, level="ERROR",
+                    with (
+                        self.subTest(facts=candidate),
+                        self.assertLogs(
+                            profile_pair_currentness.logger,
+                            level="ERROR",
+                        ),
                     ):
-                        self.assertIs(self.inspect_bound(proof, authority_facts=candidate),
-                                      SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE)
-                    self.assertIs(self.inspect_bound(proof, authority_facts=facts),
-                                  SEQUENTIAL_EXECUTION_CURRENT)
+                        self.assertIs(
+                            self.inspect_bound(proof, authority_facts=candidate),
+                            SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
+                        )
+                    self.assertIs(
+                        self.inspect_bound(proof, authority_facts=facts),
+                        SEQUENTIAL_EXECUTION_CURRENT,
+                    )
 
     def test_pair_composed_facts_observe_normal_grant_revocation(self):
         with self.arranged() as proof:
@@ -187,46 +249,74 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
             grant = request.scoped_grants[0]
             with provider.session() as session:
                 result = ScopedPermissionGrantService(
-                    grants=session.scoped_permissions, events=session.events, transactions=session,
+                    grants=session.scoped_permissions,
+                    events=session.events,
+                    transactions=session,
                 ).revoke(**asdict(grant), actor_id="fixture.operator")
             self.assertTrue(result.grant_found)
             facts = provider.memory_pair_authority_facts(request)
-            with patch.object(type(provider), "memory_pair_authority_facts",
-                              side_effect=AssertionError("independent read")):
-                self.assertIs(self.inspect_bound(proof, authority_facts=facts),
-                              SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
+            with patch.object(
+                type(provider),
+                "memory_pair_authority_facts",
+                side_effect=AssertionError("independent read"),
+            ):
+                self.assertIs(
+                    self.inspect_bound(proof, authority_facts=facts),
+                    SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
+                )
 
     def test_pair_observes_uncommitted_revocation_without_poisoning_after_rollback(self):
         with self.arranged() as proof:
             publication = proof._mounted_runtime.loading_result._publication_metadata
             provider = publication.storage_provider
             grant, _ = authority_checks._memory_plan_grant_expectations(proof._recall_plan)[0]
+
             class RollbackFixture(Exception):
                 pass
-            with self.assertRaises(RollbackFixture), provider.phase_session(
-                expected_history=publication.history,
-            ) as owner, owner.admitted_transaction() as (session, scope, _):
+
+            with (
+                self.assertRaises(RollbackFixture),
+                provider.phase_session(
+                    expected_history=publication.history,
+                ) as owner,
+                owner.admitted_transaction() as (session, scope, _),
+            ):
                 service = ScopedPermissionGrantService(
-                    grants=session.scoped_permissions, events=session.events, transactions=session.transactions,
+                    grants=session.scoped_permissions,
+                    events=session.events,
+                    transactions=session.transactions,
                 )
                 service.revoke_in_current_transaction(scope=scope, **asdict(grant), actor_id=None)
-                self.assertIs(self.inspect_bound(
-                    proof, storage_session=session, transaction_scope=scope,
-                ), SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
+                self.assertIs(
+                    self.inspect_bound(
+                        proof,
+                        storage_session=session,
+                        transaction_scope=scope,
+                    ),
+                    SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
+                )
                 raise RollbackFixture
             self.assertIs(self.inspect_bound(proof), SEQUENTIAL_EXECUTION_CURRENT)
 
     def test_pair_rejects_missing_writer_scope_and_retired_session(self):
         with self.arranged() as proof:
             publication = proof._mounted_runtime.loading_result._publication_metadata
-            with (publication.storage_provider.phase_session(expected_history=publication.history) as owner,
-                  owner.admitted_transaction() as (session, scope, _),
-                  self.assertLogs(profile_pair_currentness.logger, level="ERROR")):
-                self.assertIs(self.inspect_bound(proof, storage_session=session),
-                              SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE)
+            with (
+                publication.storage_provider.phase_session(
+                    expected_history=publication.history
+                ) as owner,
+                owner.admitted_transaction() as (session, scope, _),
+                self.assertLogs(profile_pair_currentness.logger, level="ERROR"),
+            ):
+                self.assertIs(
+                    self.inspect_bound(proof, storage_session=session),
+                    SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
+                )
             with self.assertLogs(profile_pair_currentness.logger, level="ERROR"):
-                self.assertIs(self.inspect_bound(proof, storage_session=session, transaction_scope=scope),
-                              SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE)
+                self.assertIs(
+                    self.inspect_bound(proof, storage_session=session, transaction_scope=scope),
+                    SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
+                )
 
     def test_cold_and_retained_plan_reads_agree_after_each_real_grant_revocation(self):
         with (
@@ -343,9 +433,7 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
             try:
                 with (
                     patch.object(type(capsule), "_validate_static_custody", mutate),
-                    patch.object(
-                        _pair_storage_type(proof), "memory_pair_authority_facts"
-                    ) as read,
+                    patch.object(_pair_storage_type(proof), "memory_pair_authority_facts") as read,
                     self.assertLogs(profile_pair_currentness.logger, level="ERROR"),
                 ):
                     self.assertIs(
@@ -410,15 +498,25 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
         with self.arranged() as proof:
             provider = _pair_storage_type(proof)
             meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
-            with (meter.enabled(), meter.measure("pair.currentness"),
-                  patch.object(provider, "memory_pair_authority_facts", autospec=True,
-                               side_effect=provider.memory_pair_authority_facts) as read):
+            with (
+                meter.enabled(),
+                meter.measure("pair.currentness"),
+                patch.object(
+                    provider,
+                    "memory_pair_authority_facts",
+                    autospec=True,
+                    side_effect=provider.memory_pair_authority_facts,
+                ) as read,
+            ):
                 self.assertIs(self.inspect(proof), _MemoryOperationAuthorityInspectionState.READY)
             read.assert_called_once()
-            self.assertLessEqual(meter.report()["windows"]["pair.currentness"]["product"]["execute"], 7)
+            self.assertLessEqual(
+                meter.report()["windows"]["pair.currentness"]["product"]["execute"], 7
+            )
             request = read.call_args.args[1]
             expected = tuple(
-                grant for plan in (proof._recall_plan, proof._observe_plan)
+                grant
+                for plan in (proof._recall_plan, proof._observe_plan)
                 for grant, _ in authority_checks._memory_plan_grant_expectations(plan)
             )
             self.assertEqual(set(request.scoped_grants), set(expected))
@@ -427,24 +525,36 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
     def test_both_lanes_validate_one_observation_with_custody_checked_on_both_sides(self):
         with self.arranged() as proof:
             events = []
-            capsules = tuple(getattr(owner, _OWNER + "__capsule")
-                             for owner in (proof._recall_owner, proof._observe_owner))
+            capsules = tuple(
+                getattr(owner, _OWNER + "__capsule")
+                for owner in (proof._recall_owner, proof._observe_owner)
+            )
             refresh = type(capsules[0])._validate_runtime_currentness
             original_custody = _PreparedMemoryProfileCoordination._profile_pair_phase_custody
             provider = _pair_storage_type(proof)
             acquire = provider.memory_pair_authority_facts
 
-            def runtime(current, *, runtime_observation=None, storage_session=None, settings_observation=None):
+            def runtime(
+                current,
+                *,
+                runtime_observation=None,
+                storage_session=None,
+                settings_observation=None,
+            ):
                 self.assertIsNotNone(runtime_observation)
                 self.assertIsNone(storage_session)
                 events.append("recall" if current is capsules[0] else "observe")
                 return refresh(
-                    current, runtime_observation=runtime_observation, storage_session=storage_session,
+                    current,
+                    runtime_observation=runtime_observation,
+                    storage_session=storage_session,
                     settings_observation=settings_observation,
                 )
 
             def custody(owner, **kwargs):
-                events.append("recall custody" if owner is proof._recall_owner else "observe custody")
+                events.append(
+                    "recall custody" if owner is proof._recall_owner else "observe custody"
+                )
                 return original_custody(owner, **kwargs)
 
             def read(selected, request):
@@ -453,14 +563,28 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
 
             with (
                 patch.object(type(capsules[0]), "_validate_runtime_currentness", runtime),
-                patch.object(_PreparedMemoryProfileCoordination, "_profile_pair_phase_custody", custody),
+                patch.object(
+                    _PreparedMemoryProfileCoordination, "_profile_pair_phase_custody", custody
+                ),
                 patch.object(provider, "memory_pair_authority_facts", read),
             ):
                 for _ in range(2):
                     events.clear()
-                    self.assertIs(self.inspect(proof), _MemoryOperationAuthorityInspectionState.READY)
-                    self.assertEqual(events, ["recall custody", "observe custody", "pair authority",
-                                              "recall", "observe", "recall custody", "observe custody"])
+                    self.assertIs(
+                        self.inspect(proof), _MemoryOperationAuthorityInspectionState.READY
+                    )
+                    self.assertEqual(
+                        events,
+                        [
+                            "recall custody",
+                            "observe custody",
+                            "pair authority",
+                            "recall",
+                            "observe",
+                            "recall custody",
+                            "observe custody",
+                        ],
+                    )
 
     def test_runtime_callback_mutation_is_rejected_for_either_lane(self):
         for lane in ("_recall_owner", "_observe_owner"):
@@ -512,26 +636,48 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
                     before = getattr(target, name)
                     visited = []
 
-                    def refresh(current, *, target=target, capsule=capsule, visited=visited,
-                                name=name, original=original, **kwargs):
+                    def refresh(
+                        current,
+                        *,
+                        target=target,
+                        capsule=capsule,
+                        visited=visited,
+                        name=name,
+                        original=original,
+                        **kwargs,
+                    ):
                         original(current, **kwargs)
                         if current is capsule:
                             visited.append(True)
                             setattr(target, name, object())
 
                     try:
-                        with (self.subTest(lane=type(target).__name__, field=field),
-                              patch.object(type(capsule), "_validate_runtime_currentness", refresh),
-                              self.assertLogs(profile_pair_currentness.logger, level="ERROR")):
-                            self.assertIs(self.inspect(proof), _MemoryOperationAuthorityInspectionState.UNAVAILABLE)
+                        with (
+                            self.subTest(lane=type(target).__name__, field=field),
+                            patch.object(type(capsule), "_validate_runtime_currentness", refresh),
+                            self.assertLogs(profile_pair_currentness.logger, level="ERROR"),
+                        ):
+                            self.assertIs(
+                                self.inspect(proof),
+                                _MemoryOperationAuthorityInspectionState.UNAVAILABLE,
+                            )
                         self.assertEqual(visited, [True])
                     finally:
                         setattr(target, name, before)
-                    self.assertIs(self.inspect(proof), _MemoryOperationAuthorityInspectionState.READY)
+                    self.assertIs(
+                        self.inspect(proof), _MemoryOperationAuthorityInspectionState.READY
+                    )
 
     def test_real_grant_reads_recheck_publication_and_authority_but_retain_loaded_bytes(self):
-        for mutation in ("source", "stage", "revocation", "phase", "denied_source",
-                         "publication_before_read", "publication_after_read"):
+        for mutation in (
+            "source",
+            "stage",
+            "revocation",
+            "phase",
+            "denied_source",
+            "publication_before_read",
+            "publication_after_read",
+        ):
             with self.subTest(mutation=mutation), self.arranged() as proof, ExitStack() as cleanup:
                 if mutation == "stage":
                     activation = proof._recall_plan.participants[0].provider_activation
@@ -559,7 +705,9 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
                     def publish():
                         disable_plugin(
                             home=_proof._app_home,
-                            plugin_id=_proof._recall_plan.participants[0].provider_activation.plugin_id,
+                            plugin_id=_proof._recall_plan.participants[
+                                0
+                            ].provider_activation.plugin_id,
                             plugin_source_roots=_proof._source_roots,
                             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                         )
@@ -594,9 +742,13 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
                         _cleanup.callback(setattr, _proof._recall_owner, field, before)
                         setattr(_proof._recall_owner, field, "claimed")
                     if _mutation == "denied_source":
-                        return replace(records, scoped_grants=tuple(
-                            replace(value, record=None, event_revision=None) for value in records.scoped_grants
-                        ))
+                        return replace(
+                            records,
+                            scoped_grants=tuple(
+                                replace(value, record=None, event_revision=None)
+                                for value in records.scoped_grants
+                            ),
+                        )
                     return records
 
                 expected = {
@@ -619,7 +771,10 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
                     # Pure validators share the completed read's observation point.
                     # That observation cannot authorize the next operation.
                     with self.assertLogs(profile_pair_currentness.logger, level="ERROR"):
-                        self.assertIs(self.inspect(proof), _MemoryOperationAuthorityInspectionState.UNAVAILABLE)
+                        self.assertIs(
+                            self.inspect(proof),
+                            _MemoryOperationAuthorityInspectionState.UNAVAILABLE,
+                        )
                 if mutation == "stage":
                     # A modified immutable stage also remains invalid for the
                     # unchanged pinned-byte verification at a new load.
@@ -662,9 +817,7 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
             setattr(capsule, field, object())
             try:
                 with (
-                    patch.object(
-                        _pair_storage_type(proof), "memory_pair_authority_facts"
-                    ) as read,
+                    patch.object(_pair_storage_type(proof), "memory_pair_authority_facts") as read,
                     self.assertLogs(profile_pair_currentness.logger, level="ERROR"),
                 ):
                     self.assertIs(
@@ -684,8 +837,10 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
 
     def test_observe_refresh_cannot_change_recall_custody_unnoticed(self):
         with self.arranged() as proof:
-            capsules = tuple(getattr(owner, _OWNER + "__capsule")
-                             for owner in (proof._recall_owner, proof._observe_owner))
+            capsules = tuple(
+                getattr(owner, _OWNER + "__capsule")
+                for owner in (proof._recall_owner, proof._observe_owner)
+            )
             original = type(capsules[0])._validate_runtime_currentness
             name = _OWNER + "__pair_identity"
             before = getattr(proof._recall_owner, name)
@@ -698,9 +853,13 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
                     setattr(proof._recall_owner, name, object())
 
             try:
-                with (patch.object(type(capsules[0]), "_validate_runtime_currentness", refresh),
-                      self.assertLogs(profile_pair_currentness.logger, level="ERROR")):
-                    self.assertIs(self.inspect(proof), _MemoryOperationAuthorityInspectionState.UNAVAILABLE)
+                with (
+                    patch.object(type(capsules[0]), "_validate_runtime_currentness", refresh),
+                    self.assertLogs(profile_pair_currentness.logger, level="ERROR"),
+                ):
+                    self.assertIs(
+                        self.inspect(proof), _MemoryOperationAuthorityInspectionState.UNAVAILABLE
+                    )
                 self.assertEqual(calls, list(capsules))
             finally:
                 setattr(proof._recall_owner, name, before)

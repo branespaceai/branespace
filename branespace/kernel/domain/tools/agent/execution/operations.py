@@ -47,7 +47,11 @@ TOOL_INVOCATION_MOVE_TYPE = "agent.run.tool_invocation.v1"
 TOOL_INVOCATION_RESERVATION_SCHEMA_ID = "agent.run.tool_invocation.reservation.v1"
 TOOL_INVOCATION_RELATION_TYPE = "agent.run.tool_invocation.causal.v1"
 TOOL_RUN_LIMITS_SCHEMA_ID = "agent.run.tool_limits.v1"
-_APPROVAL_READER = ToolOperationApproval, ToolOperationApproval.__init__, ToolOperationApproval.__post_init__
+_APPROVAL_READER = (
+    ToolOperationApproval,
+    ToolOperationApproval.__init__,
+    ToolOperationApproval.__post_init__,
+)
 _RESERVATION_ENCODER = tool_value_digest
 _LIMIT_FIELDS = frozenset({"maximum_calls", "maximum_argument_bytes", "maximum_result_bytes"})
 _LIMIT_CEILINGS = (
@@ -145,9 +149,11 @@ def validate_tool_proposal_rejection_fact(payload: Any) -> Mapping[str, Any]:
 
 
 def _original_approval_reader():
-    return (ToolOperationApproval is _APPROVAL_READER[0]
-            and ToolOperationApproval.__init__ is _APPROVAL_READER[1]
-            and ToolOperationApproval.__post_init__ is _APPROVAL_READER[2])
+    return (
+        ToolOperationApproval is _APPROVAL_READER[0]
+        and ToolOperationApproval.__init__ is _APPROVAL_READER[1]
+        and ToolOperationApproval.__post_init__ is _APPROVAL_READER[2]
+    )
 
 
 def _invalid() -> None:
@@ -320,11 +326,14 @@ class ToolInvocationReservation:
 
     @property
     def approval(self) -> ToolOperationApproval:
-        if (owned_json_unchanged(self._derivation_witness, self.payload)
-                and _original_approval_reader()
-                and type(self._approved) is tuple and len(self._approved) == 2
-                and type(self._approved[0]) is ToolOperationApproval
-                and owned_json_unchanged(self._approved[1], self._approved[0].payload)):
+        if (
+            owned_json_unchanged(self._derivation_witness, self.payload)
+            and _original_approval_reader()
+            and type(self._approved) is tuple
+            and len(self._approved) == 2
+            and type(self._approved[0]) is ToolOperationApproval
+            and owned_json_unchanged(self._approved[1], self._approved[0].payload)
+        ):
             # The constructor already validated this record. The retained DTO
             # stays private; callers receive independent mutable backing.
             return detached_value(self._approved[0])
@@ -332,20 +341,26 @@ class ToolInvocationReservation:
 
     @property
     def digest(self) -> str:
-        if (tool_value_digest is _RESERVATION_ENCODER
-                and owned_json_unchanged(self._derivation_witness, self.payload)):
+        if tool_value_digest is _RESERVATION_ENCODER and owned_json_unchanged(
+            self._derivation_witness, self.payload
+        ):
             memo = self._digests
             if memo is None:
-                memo = (tool_value_digest(TOOL_INVOCATION_RESERVATION_SCHEMA_ID, self.payload), None)
+                memo = (
+                    tool_value_digest(TOOL_INVOCATION_RESERVATION_SCHEMA_ID, self.payload),
+                    None,
+                )
                 object.__setattr__(self, "_digests", memo)
             return memo[0]
         return tool_value_digest(TOOL_INVOCATION_RESERVATION_SCHEMA_ID, self.payload)
 
     @property
     def operation_seal_digest(self) -> str:
-        reusable = (tool_value_digest is _RESERVATION_ENCODER
-                    and owned_json_unchanged(self._derivation_witness, self.payload)
-                    and _original_approval_reader())
+        reusable = (
+            tool_value_digest is _RESERVATION_ENCODER
+            and owned_json_unchanged(self._derivation_witness, self.payload)
+            and _original_approval_reader()
+        )
         if reusable and self._digests is not None and self._digests[1] is not None:
             return self._digests[1]
         result = tool_value_digest(

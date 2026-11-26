@@ -59,11 +59,16 @@ def require_resource_state(*, lifecycle, lease, binding, pointer, operations=(),
         or type(maintenance) is not bool
         or lifecycle.state not in (("ready", "refreshing") if maintenance else ("ready",))
         or lease.unresolved
-        or binding is None or pointer is None
-        or lease.operation_id is not None and not (
-            maintenance and lifecycle.state == "refreshing" and any(
+        or binding is None
+        or pointer is None
+        or lease.operation_id is not None
+        and not (
+            maintenance
+            and lifecycle.state == "refreshing"
+            and any(
                 item.record.payload["operation_id"] == lease.operation_id
-                and item.state.kind == "refresh" and item.state.stage == "refreshing"
+                and item.state.kind == "refresh"
+                and item.state.stage == "refreshing"
                 for item in operations
             )
         )
@@ -75,12 +80,15 @@ def require_resource_credential(*, metadata, now_epoch_ms, maintenance=False, ad
     """Preserve the admission margin; maintenance may inspect an expired token."""
     if (
         type(metadata) is not OAuthCredentialBundleMetadata
-        or type(maintenance) is not bool or type(admission) is not bool
-        or type(now_epoch_ms) is not int or not 0 < now_epoch_ms < 2**63
+        or type(maintenance) is not bool
+        or type(admission) is not bool
+        or type(now_epoch_ms) is not int
+        or not 0 < now_epoch_ms < 2**63
     ):
         raise OAuthContractValidationError("oauth_resource_authorization_unavailable")
     if not maintenance and not (
-        metadata.payload["issued_at_epoch_ms"] <= now_epoch_ms
+        metadata.payload["issued_at_epoch_ms"]
+        <= now_epoch_ms
         < metadata.payload["expires_at_epoch_ms"] - (60000 if admission else 0)
     ):
         raise OAuthContractValidationError("oauth_resource_authorization_expired")
@@ -125,55 +133,104 @@ class OAuthDirectEnvironment:
         resource = self.resource_compatibility.payload
         caller, provider, plugin = self.caller, self.provider, self.provider_plugin
         if (
-            any(type(value) is not str for value in (
-                caller.plugin_id, provider.provider_id, provider.provider_plugin_id,
-                provider.capability_name, plugin.plugin_id,
-            ))
+            any(
+                type(value) is not str
+                for value in (
+                    caller.plugin_id,
+                    provider.provider_id,
+                    provider.provider_plugin_id,
+                    provider.capability_name,
+                    plugin.plugin_id,
+                )
+            )
             or type(provider.risk_class) is not RiskClass
             or any(type(item.required_capabilities) is not tuple for item in (caller, plugin))
-            or any(type(value) is not str for item in (caller, plugin) for value in item.required_capabilities)
+            or any(
+                type(value) is not str
+                for item in (caller, plugin)
+                for value in item.required_capabilities
+            )
             or (provider.provider_id, provider.provider_plugin_id, provider.capability_name)
             != (parent["provider_id"], parent["provider_plugin_id"], parent["capability_name"])
             or plugin.plugin_id != provider.provider_plugin_id
-            or caller.plugin_id == plugin.plugin_id and caller != plugin
+            or caller.plugin_id == plugin.plugin_id
+            and caller != plugin
             or provider.capability_name not in caller.required_capabilities
             or not {caller.plugin_id, plugin.plugin_id}.issubset(
                 row[0] for row in self.source.activation_coordinates
             )
             or scope["oauth_protected_resource_compatibility_digest"]
             != parent["protected_resource_compatibility_facet_digest"]
-            or self.protected_resource_compatibility_digest != parent["protected_resource_compatibility_facet_digest"]
-            or any(resource[key] != parent[key] for key in (
-                "provider_id", "capability_name", "contract_steward_plugin_id", "contract_id", "contract_digest",
-            ))
-            or any(resource[key] != self.source.registration.payload[key] for key in (
-                "connection_type_id", "connection_type_declaration_digest",
-                "authorization_profile_id", "authorization_profile_digest",
-            ))
+            or self.protected_resource_compatibility_digest
+            != parent["protected_resource_compatibility_facet_digest"]
+            or any(
+                resource[key] != parent[key]
+                for key in (
+                    "provider_id",
+                    "capability_name",
+                    "contract_steward_plugin_id",
+                    "contract_id",
+                    "contract_digest",
+                )
+            )
+            or any(
+                resource[key] != self.source.registration.payload[key]
+                for key in (
+                    "connection_type_id",
+                    "connection_type_declaration_digest",
+                    "authorization_profile_id",
+                    "authorization_profile_digest",
+                )
+            )
             or scope["oauth_protected_resource_network_policy_digest"]
             != self.protected_resource_network_policy_digest
         ):
             _invalid()
         # Normalize the complete scalar leaves; retain no caller-owned DTO backing.
-        object.__setattr__(self, "caller", ActivePluginDescriptor(caller.plugin_id, caller.required_capabilities))
-        object.__setattr__(self, "provider_plugin", ActivePluginDescriptor(
-            plugin.plugin_id, plugin.required_capabilities,
-        ))
-        object.__setattr__(self, "provider", ActiveCapabilityProviderDescriptor(
-            provider.provider_id, provider.provider_plugin_id, provider.capability_name, provider.risk_class,
-        ))
-        object.__setattr__(self, "expected_authority_scope", bounded_value(scope, maximum_bytes=8192))
-        object.__setattr__(self, "expected_metadata", OAuthCredentialBundleMetadata(self.expected_metadata.payload))
-        object.__setattr__(self, "resource_compatibility", OAuthProtectedResourceCompatibility(resource))
+        object.__setattr__(
+            self, "caller", ActivePluginDescriptor(caller.plugin_id, caller.required_capabilities)
+        )
+        object.__setattr__(
+            self,
+            "provider_plugin",
+            ActivePluginDescriptor(
+                plugin.plugin_id,
+                plugin.required_capabilities,
+            ),
+        )
+        object.__setattr__(
+            self,
+            "provider",
+            ActiveCapabilityProviderDescriptor(
+                provider.provider_id,
+                provider.provider_plugin_id,
+                provider.capability_name,
+                provider.risk_class,
+            ),
+        )
+        object.__setattr__(
+            self, "expected_authority_scope", bounded_value(scope, maximum_bytes=8192)
+        )
+        object.__setattr__(
+            self, "expected_metadata", OAuthCredentialBundleMetadata(self.expected_metadata.payload)
+        )
+        object.__setattr__(
+            self, "resource_compatibility", OAuthProtectedResourceCompatibility(resource)
+        )
 
     @property
     def protected_resource_compatibility_digest(self):
         parent = self.consumer_binding
-        return self.resource_compatibility.activated_digest(**{
-            key: parent[key] for key in (
-                "provider_plugin_id", "activated_manifest_digest", "runtime_artifact_revision",
-            )
-        })
+        return self.resource_compatibility.activated_digest(
+            **{
+                key: parent[key]
+                for key in (
+                    "provider_plugin_id",
+                    "activated_manifest_digest",
+                    "runtime_artifact_revision",
+                )
+            }
+        )
 
     @property
     def protected_resource_network_policy_digest(self):
@@ -201,7 +258,8 @@ class OAuthDirectEnvironment:
     def require_policy(self, grants):
         """Use ordinary risk/routing policy with this writer's exact grant records."""
         if (
-            type(grants) is not tuple or len(grants) > 100
+            type(grants) is not tuple
+            or len(grants) > 100
             or any(
                 type(item) is not PermissionGrantRecord
                 or item.status is not PermissionGrantStatus.ACTIVE
@@ -212,87 +270,137 @@ class OAuthDirectEnvironment:
             or len({item.risk_class for item in grants}) != len(grants)
         ):
             _invalid()
-        plugins = (self.caller,) if self.caller == self.provider_plugin else (
-            self.caller, self.provider_plugin,
+        plugins = (
+            (self.caller,)
+            if self.caller == self.provider_plugin
+            else (
+                self.caller,
+                self.provider_plugin,
+            )
         )
         registry = ActiveCapabilityRegistry.from_descriptors(
-            active_plugins=plugins, providers=(self.provider,),
+            active_plugins=plugins,
+            providers=(self.provider,),
         )
         registry.seal()
-        route = CapabilityRoutePolicy(registry).decide(CapabilityRouteRequest(
-            self.provider.capability_name, self.provider.provider_id,
-        ))
+        route = CapabilityRoutePolicy(registry).decide(
+            CapabilityRouteRequest(
+                self.provider.capability_name,
+                self.provider.provider_id,
+            )
+        )
         decision = PermissionBroker(
-            active_capabilities=registry, grants=tuple(item.to_grant() for item in grants),
+            active_capabilities=registry,
+            grants=tuple(item.to_grant() for item in grants),
         ).decide_for_provider(
-            PermissionRequest(self.caller.plugin_id, self.provider.capability_name), self.provider,
+            PermissionRequest(self.caller.plugin_id, self.provider.capability_name),
+            self.provider,
         )
         if route.state is not CapabilityRouteState.SELECTED or not decision.allowed:
             _invalid()
 
     def require_invocation(self, *, base, reservation, now_epoch_ms):
-        base, reservation = parse_capability_invocation_trace_payload(base), direct_resource_reservation(reservation)
+        base, reservation = (
+            parse_capability_invocation_trace_payload(base),
+            direct_resource_reservation(reservation),
+        )
         if (
-            type(now_epoch_ms) is not int or not 0 < now_epoch_ms < self.deadline_epoch_ms
-            or any(base[key] != value for key, value in {
-                "invocation_id": self.invocation_id,
-                "command_name": "kernel.capability_invocations.invoke",
-                "command_origin": self.command_origin,
-                "caller_plugin_id": self.caller.plugin_id,
-                "capability_name": self.provider.capability_name,
-                "selected_provider_id": self.provider.provider_id,
-                "selected_provider_plugin_id": self.provider.provider_plugin_id,
-                "selected_capability_name": self.provider.capability_name,
-                "selected_risk_class": self.provider.risk_class.value,
-            }.items())
-            or any(reservation[key] != value for key, value in {
-                "invocation_id": self.invocation_id, "deadline_epoch_ms": self.deadline_epoch_ms,
-                "request_digest": self.request_digest, "consumer_binding": self.consumer_binding,
-                "authority_scope": self.expected_authority_scope,
-            }.items())
+            type(now_epoch_ms) is not int
+            or not 0 < now_epoch_ms < self.deadline_epoch_ms
+            or any(
+                base[key] != value
+                for key, value in {
+                    "invocation_id": self.invocation_id,
+                    "command_name": "kernel.capability_invocations.invoke",
+                    "command_origin": self.command_origin,
+                    "caller_plugin_id": self.caller.plugin_id,
+                    "capability_name": self.provider.capability_name,
+                    "selected_provider_id": self.provider.provider_id,
+                    "selected_provider_plugin_id": self.provider.provider_plugin_id,
+                    "selected_capability_name": self.provider.capability_name,
+                    "selected_risk_class": self.provider.risk_class.value,
+                }.items()
+            )
+            or any(
+                reservation[key] != value
+                for key, value in {
+                    "invocation_id": self.invocation_id,
+                    "deadline_epoch_ms": self.deadline_epoch_ms,
+                    "request_digest": self.request_digest,
+                    "consumer_binding": self.consumer_binding,
+                    "authority_scope": self.expected_authority_scope,
+                }.items()
+            )
         ):
             _invalid()
 
     def require_authorization(
-        self, *, lifecycle, lease, binding, pointer, metadata, approval,
-        ceremony_operation, ceremony_effect, now_epoch_ms,
+        self,
+        *,
+        lifecycle,
+        lease,
+        binding,
+        pointer,
+        metadata,
+        approval,
+        ceremony_operation,
+        ceremony_effect,
+        now_epoch_ms,
     ):
         from .._protocol.values import value_digest
 
         require_resource_state(
-            lifecycle=lifecycle, lease=lease, binding=binding, pointer=pointer,
+            lifecycle=lifecycle,
+            lease=lease,
+            binding=binding,
+            pointer=pointer,
         )
         require_resource_credential(metadata=metadata, now_epoch_ms=now_epoch_ms)
         if (
             type(approval) is not OAuthCeremonyApproval
             or type(ceremony_operation) is not OAuthOperationSnapshot
             or type(ceremony_effect) is not OAuthMetadataEffectSnapshot
-            or ceremony_effect.pending is None or ceremony_effect.record.kind != "code_exchange"
+            or ceremony_effect.pending is None
+            or ceremony_effect.record.kind != "code_exchange"
             or metadata != self.expected_metadata
             or binding["ceremony_approval_digest"] != approval.digest
             or pointer["binding_digest"] != value_digest(BINDING_SCHEMA_ID, binding)
             or pointer["candidate_metadata_digest"] != metadata.digest
-            or any(pointer[key] != metadata.payload[key] for key in (
-                "authorization_id", "generation", "bundle_revision",
-            ))
+            or any(
+                pointer[key] != metadata.payload[key]
+                for key in (
+                    "authorization_id",
+                    "generation",
+                    "bundle_revision",
+                )
+            )
             or (pointer["authorization_id"], pointer["generation"])
             != (binding["authorization_id"], binding["generation"])
             or ceremony_operation.record.payload["operation_id"] != approval.payload["operation_id"]
             or ceremony_effect.record.payload["operation_id"] != approval.payload["operation_id"]
-            or not set(approval.payload["parents"]["requested_scopes"]).issubset(metadata.payload["granted_scopes"])
+            or not set(approval.payload["parents"]["requested_scopes"]).issubset(
+                metadata.payload["granted_scopes"]
+            )
         ):
             _invalid()
         exchange = ceremony_effect.record.payload
-        activation = next(row for row in self.source.activation_coordinates if row[0] == OAUTH_STEWARD_PLUGIN_ID)
+        activation = next(
+            row for row in self.source.activation_coordinates if row[0] == OAUTH_STEWARD_PLUGIN_ID
+        )
         if (
-            activation[5:] != (exchange["activated_manifest_digest"], exchange["runtime_artifact_revision"])
+            activation[5:]
+            != (exchange["activated_manifest_digest"], exchange["runtime_artifact_revision"])
             or exchange["contract_digest"] != OAUTH_CODE_EXCHANGE.contract_digest
         ):
             _invalid()
         self.source.require_parents(
-            operation=ceremony_operation.record, approval=approval, pending=ceremony_effect.pending,
+            operation=ceremony_operation.record,
+            approval=approval,
+            pending=ceremony_effect.pending,
         )
-        commitments = resource_commitments(binding=binding, approval=approval, selection=self.source.selection) | {
+        commitments = resource_commitments(
+            binding=binding, approval=approval, selection=self.source.selection
+        ) | {
             "oauth_protected_resource_compatibility_digest": self.protected_resource_compatibility_digest,
             "oauth_protected_resource_network_policy_digest": self.protected_resource_network_policy_digest,
         }

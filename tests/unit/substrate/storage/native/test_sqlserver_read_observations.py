@@ -12,9 +12,17 @@ class SQLServerReadObservationTests(unittest.TestCase):
         from branespace.data_layer.sqlserver.database.connection import SQLServerConnection
         from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
 
-        self.facts = dict(transaction_id=11, nesting=1, state=1, isolation=5,
-                          writes=0, database_id=5, user_id=2, login_sid=b"runtime",
-                          namespace="core")
+        self.facts = dict(
+            transaction_id=11,
+            nesting=1,
+            state=1,
+            isolation=5,
+            writes=0,
+            database_id=5,
+            user_id=2,
+            login_sid=b"runtime",
+            namespace="core",
+        )
         self.cursor = Mock(description=tuple((key,) for key in self.facts))
         self.cursor.nextset.return_value = None
         self.cursor.fetchone.side_effect = lambda: tuple(self.facts.values())
@@ -98,22 +106,38 @@ class SQLServerReadAdmissionTests(unittest.TestCase):
         fixture.setUp()
         self.owner, self.connection = fixture.owner, fixture.connection
         self.facts = fixture.facts | {
-            "initialization_mode": "Shared", "barrier_mode": "Shared", "profile_phase": "ready",
+            "initialization_mode": "Shared",
+            "barrier_mode": "Shared",
+            "profile_phase": "ready",
         }
-        self.head = dict(singleton=1, format_version=1, revision=7, complete=1,
-                         store_id="store", initialization_event_id="initialized",
-                         source_event_id="initialized", migration_digest="a" * 64,
-                         migration_count=1, terminal_version="0001", terminal_checksum="b" * 64)
-        self.selected = SimpleNamespace(_revision="revision", _history="history",
-                                        _structural_profile=None)
+        self.head = dict(
+            singleton=1,
+            format_version=1,
+            revision=7,
+            complete=1,
+            store_id="store",
+            initialization_event_id="initialized",
+            source_event_id="initialized",
+            migration_digest="a" * 64,
+            migration_count=1,
+            terminal_version="0001",
+            terminal_checksum="b" * 64,
+        )
+        self.selected = SimpleNamespace(
+            _revision="revision", _history="history", _structural_profile=None
+        )
         self.owner._structural_profile_owner = self.selected
         self.owner._read_exclusion = "schema", "barrier"
         self.owner._reading, self.owner._read_thread = True, get_ident()
 
     def profile(self):
         context = tuple(self.facts[k] for k in ("database_id", "user_id", "login_sid", "namespace"))
-        return (self.selected._revision, self.selected._history, context,
-                tuple(sorted(self.head.items())))
+        return (
+            self.selected._revision,
+            self.selected._history,
+            context,
+            tuple(sorted(self.head.items())),
+        )
 
     def test_one_entry_acquisition_supplies_repeated_native_and_profile_checks(self):
         from branespace.data_layer.sqlserver.transactions import fixed_reads, unit_of_work
@@ -121,12 +145,17 @@ class SQLServerReadAdmissionTests(unittest.TestCase):
         self.selected._structural_profile = self.profile()
         with (
             patch.object(fixed_reads, "rows", return_value=(self.head | self.facts,)) as reads,
-            patch.object(unit_of_work, "change_tracking_eligible",
-                         side_effect=AssertionError("repeated structural audit")),
+            patch.object(
+                unit_of_work,
+                "change_tracking_eligible",
+                side_effect=AssertionError("repeated structural audit"),
+            ),
         ):
             state = fixed_reads._initial_read_observation(self.owner)
             self.owner._read_token = object(), state
-            with patch.object(unit_of_work, "row", side_effect=AssertionError("repeated native read")):
+            with patch.object(
+                unit_of_work, "row", side_effect=AssertionError("repeated native read")
+            ):
                 for _ in range(20):
                     self.assertIs(self.owner._observation_witness(), self.owner._read_token[0])
             reads.assert_called_once()
@@ -143,13 +172,17 @@ class SQLServerReadAdmissionTests(unittest.TestCase):
                 with (
                     self.subTest(cached=cached is not None, eligible=eligible),
                     patch.object(fixed_reads, "rows", return_value=(self.head | self.facts,)),
-                    patch.object(unit_of_work, "change_tracking_eligible", return_value=eligible) as audit,
+                    patch.object(
+                        unit_of_work, "change_tracking_eligible", return_value=eligible
+                    ) as audit,
                 ):
                     fixed_reads._initial_read_observation(self.owner)
                     audit.assert_called_once_with(self.connection)
                     self.assertIs(self.owner._read_profile, eligible)
-                    self.assertEqual(self.owner._structural_profile_candidate,
-                                     self.profile() if eligible else None)
+                    self.assertEqual(
+                        self.owner._structural_profile_candidate,
+                        self.profile() if eligible else None,
+                    )
 
     def test_invalid_initial_facts_are_rejected_before_profile_reuse(self):
         from branespace.data_layer.sqlserver.transactions import fixed_reads, unit_of_work
@@ -158,15 +191,23 @@ class SQLServerReadAdmissionTests(unittest.TestCase):
 
         original = self.head | self.facts
         cases = [(), (dict(original), dict(original))]
-        cases.extend((original | delta,) for delta in (
-            {"complete": True}, {"unexpected_column": 1}, {"state": 0},
-            {"isolation": 2}, {"initialization_mode": "NoLock"},
-            {"profile_phase": "preparing"}, {"login_sid": None},
-        ))
+        cases.extend(
+            (original | delta,)
+            for delta in (
+                {"complete": True},
+                {"unexpected_column": 1},
+                {"state": 0},
+                {"isolation": 2},
+                {"initialization_mode": "NoLock"},
+                {"profile_phase": "preparing"},
+                {"login_sid": None},
+            )
+        )
         self.selected._structural_profile = self.profile()
         for index, records in enumerate(cases):
             with (
-                self.subTest(case=index), patch.object(fixed_reads, "rows", return_value=records),
+                self.subTest(case=index),
+                patch.object(fixed_reads, "rows", return_value=records),
                 patch.object(unit_of_work, "change_tracking_eligible") as audit,
                 self.assertRaises((CoreStorageUnavailable, TransactionScopeError)),
             ):
@@ -214,8 +255,10 @@ class SQLServerOwnedCompletionTests(unittest.TestCase):
 
     def test_unowned_exposed_or_open_cursor_keeps_native_confirmation(self):
         for field, value in (
-            ("_runtime_owned", False), ("_raw_exposed", True),
-            ("_cursor_count", 1), ("_cursor_failed", True),
+            ("_runtime_owned", False),
+            ("_raw_exposed", True),
+            ("_cursor_count", 1),
+            ("_cursor_failed", True),
         ):
             with self.subTest(field=field), patch.object(self.connection, field, value):
                 self.fixture.reads.clear()
@@ -268,7 +311,8 @@ class SQLServerOwnedCompletionTests(unittest.TestCase):
         self.fixture.execute(self.connection, "BEGIN TRANSACTION")
         before = list(self.fixture.statements)
         with (
-            self.fixture.protected_reader(), self.assertRaises(TransactionError),
+            self.fixture.protected_reader(),
+            self.assertRaises(TransactionError),
             self.owner.observed_read_snapshot(),
         ):
             self.fail("foreign transaction admitted")
@@ -283,10 +327,14 @@ class SQLServerOwnedCompletionTests(unittest.TestCase):
         self.owner._structural_profile_owner = object()
         for target in (self.owner, type(self.owner)):
             with (
-                self.subTest(target=type(target).__name__), self.fixture.protected_reader(),
+                self.subTest(target=type(target).__name__),
+                self.fixture.protected_reader(),
                 patch.object(target, "read_snapshot", return_value=nullcontext()) as custom,
-                patch.object(fixed_reads, "observed_snapshot",
-                             side_effect=AssertionError("custom snapshot bypassed")),
+                patch.object(
+                    fixed_reads,
+                    "observed_snapshot",
+                    side_effect=AssertionError("custom snapshot bypassed"),
+                ),
                 self.owner.observed_read_snapshot(),
             ):
                 custom.assert_called_once_with()
@@ -298,8 +346,11 @@ class SQLServerOwnedCompletionTests(unittest.TestCase):
         self.connection._raw_exposed = True
         with (
             self.fixture.protected_reader(),
-            patch.object(fixed_reads, "observed_snapshot",
-                         side_effect=AssertionError("exposed transport admitted")),
+            patch.object(
+                fixed_reads,
+                "observed_snapshot",
+                side_effect=AssertionError("exposed transport admitted"),
+            ),
             self.owner.observed_read_snapshot(),
         ):
             self.owner.require_readable(self.connection)

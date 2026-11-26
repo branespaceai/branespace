@@ -27,7 +27,9 @@ def _admit_read(boundary):
             raise
         from ..maintenance.contracts import ProjectionReadAdmissionBusy
 
-        raise ProjectionReadAdmissionBusy("Indexing is waiting for a database connection.") from error
+        raise ProjectionReadAdmissionBusy(
+            "Indexing is waiting for a database connection."
+        ) from error
 
 
 class ProjectionStorageSession:
@@ -84,9 +86,11 @@ class ProjectionStorageSession:
         """Optional complete raw inputs; no phase or callback is hidden here."""
         from branespace.kernel.ports.relevance.planning_current import ProjectionPlanningFixedFacts
 
-        read = (getattr(self.current_operation, "planning_facts", None)
-                if self.current_operation is not None else
-                getattr(self.source.session, "projection_planning_fixed_facts", None))
+        read = (
+            getattr(self.current_operation, "planning_facts", None)
+            if self.current_operation is not None
+            else getattr(self.source.session, "projection_planning_fixed_facts", None)
+        )
         if not callable(read):
             return NotImplemented
         if self._planning_fixed is not None:
@@ -94,8 +98,12 @@ class ProjectionStorageSession:
         fixed = read(request)
         if fixed is NotImplemented:
             return fixed
-        if (type(fixed) is not ProjectionPlanningFixedFacts or fixed.request != request
-                or request.history != self.source.history or request.principal != self.source.principal):
+        if (
+            type(fixed) is not ProjectionPlanningFixedFacts
+            or fixed.request != request
+            or request.history != self.source.history
+            or request.principal != self.source.principal
+        ):
             raise CoreStorageUnavailable("Planning inputs differ from their selected owner.")
         fixed.__post_init__()
         self._planning_fixed = fixed
@@ -106,10 +114,16 @@ class ProjectionStorageSession:
             return NotImplemented
         self._require_planning_current()
         payload = self._planning_fixed.request.record.authorization.payload
-        expected = {name: payload[name] for name in (
-            "source_plugin_id", "source_authority_id", "source_corpus_id",
-            "provider_id", "provider_plugin_id",
-        )}
+        expected = {
+            name: payload[name]
+            for name in (
+                "source_plugin_id",
+                "source_authority_id",
+                "source_corpus_id",
+                "provider_id",
+                "provider_plugin_id",
+            )
+        }
         return self._planning_fixed.promoted if identity == expected else NotImplemented
 
     def _require_planning_current(self):
@@ -203,7 +217,7 @@ class RelevanceProjectionStorage:
         return self._principal
 
     def execute_command(self, command):
-        if (command.expected_history != self._history or command.principal != self._principal):
+        if command.expected_history != self._history or command.principal != self._principal:
             raise CoreStorageUnavailable("Projection command differs from its selected owner.")
         return self._provider.execute_projection_command(command)
 
@@ -231,8 +245,10 @@ class RelevanceProjectionStorage:
     def query_snapshot(self, *, generation, authorization_digest, vector_space):
         """Retain adapter serving custody for exactly this provider callback."""
         with self._provider.projection_query_session(
-            generation=generation, authorization_digest=authorization_digest,
-            vector_space=vector_space, expected_history=self._history,
+            generation=generation,
+            authorization_digest=authorization_digest,
+            vector_space=vector_space,
+            expected_history=self._history,
         ) as session:
             storage = self.bind_session(session)
             yield storage
@@ -241,7 +257,9 @@ class RelevanceProjectionStorage:
     @contextmanager
     def read_operation(self, request):
         boundary = self._provider.projection_operation_session(
-            request, readonly=True, expected_history=self._history,
+            request,
+            readonly=True,
+            expected_history=self._history,
         )
         with _admit_read(boundary) as (session, scope, current):
             storage = self.bind_session(session, current_operation=current)
@@ -259,7 +277,8 @@ class RelevanceProjectionStorage:
         inspector, after this native writer and exact fact bundle are acquired.
         """
         with self._provider.projection_operation_session(
-            request, expected_history=self._history,
+            request,
+            expected_history=self._history,
         ) as acquired:
             yield acquired
 
@@ -271,11 +290,17 @@ class RelevanceProjectionStorage:
         provider, history, principal = self._provider, self._history, self._principal
         completion = None
         with _admit_read(self._phase_session(readonly=True)) as owner:
-            if (self._provider is not provider or self._history != history
-                    or self._principal != principal):
+            if (
+                self._provider is not provider
+                or self._history != history
+                or self._principal != principal
+            ):
                 raise CoreStorageUnavailable("Projection read changed its selected owner.")
-            completed_read = (getattr(owner, "admitted_read_with_completion", None)
-                              if confirm_completion else None)
+            completed_read = (
+                getattr(owner, "admitted_read_with_completion", None)
+                if confirm_completion
+                else None
+            )
             with owner.admitted_read() if completed_read is None else completed_read() as result:
                 session = result[0]
                 if completed_read is not None:
@@ -287,8 +312,11 @@ class RelevanceProjectionStorage:
         cleanup = getattr(session, "_fact_cleanup_receipt", None)
         if cleanup is not None and cleanup.confirmed is not True:
             raise CoreStorageUnavailable("Projection read cleanup is unconfirmed.")
-        if (self._provider is not provider or self._history != history
-                or self._principal != principal):
+        if (
+            self._provider is not provider
+            or self._history != history
+            or self._principal != principal
+        ):
             raise CoreStorageUnavailable("Projection read changed its selected owner.")
         storage._read_completion = completion
 
@@ -315,14 +343,17 @@ class RelevanceProjectionStorage:
             yield ProjectionStorageSession(source)
 
 
-_FIXED_WRITER_METHODS = tuple((name, getattr(RelevanceProjectionStorage, name))
-    for name in ("write", "bind_session", "_phase_session"))
+_FIXED_WRITER_METHODS = tuple(
+    (name, getattr(RelevanceProjectionStorage, name))
+    for name in ("write", "bind_session", "_phase_session")
+)
 
 
 def uses_original_projection_writer(storage):
     """Fixed factories cannot replace a supplied host writer or session binder."""
-    if (type(storage) is not RelevanceProjectionStorage
-            or not callable(getattr(storage.provider, "execute_projection_command", None))):
+    if type(storage) is not RelevanceProjectionStorage or not callable(
+        getattr(storage.provider, "execute_projection_command", None)
+    ):
         return False
     return all(
         getattr(getattr(storage, name), "__func__", None) is original
@@ -330,8 +361,11 @@ def uses_original_projection_writer(storage):
     )
 
 
-_QUERY_READER_METHODS = tuple((name, getattr(RelevanceProjectionStorage, name))
-    for name in ("open", "read", "bind_session", "_phase_session"))
+_QUERY_READER_METHODS = tuple(
+    (name, getattr(RelevanceProjectionStorage, name))
+    for name in ("open", "read", "bind_session", "_phase_session")
+)
+
 
 def uses_original_projection_reader(storage):
     """Preserve a supplied reader's original open/snapshot behavior."""
@@ -341,8 +375,10 @@ def uses_original_projection_reader(storage):
     )
 
 
-_OPERATION_METHODS = tuple((name, getattr(RelevanceProjectionStorage, name))
-    for name in ("read_operation", "write_operation", "bind_session"))
+_OPERATION_METHODS = tuple(
+    (name, getattr(RelevanceProjectionStorage, name))
+    for name in ("read_operation", "write_operation", "bind_session")
+)
 
 
 def uses_original_projection_operation(storage):

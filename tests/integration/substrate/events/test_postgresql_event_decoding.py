@@ -46,9 +46,13 @@ def unsafe_payloads():
 class EventMaterializerParityTests(unittest.TestCase):
     @staticmethod
     def readers():
-        return (event_from_row, *(import_module(
-            f"branespace.data_layer.{dialect}.substrate.events"
-        )._event for dialect in ("postgresql", "mysql", "oracle", "sqlserver")))
+        return (
+            event_from_row,
+            *(
+                import_module(f"branespace.data_layer.{dialect}.substrate.events")._event
+                for dialect in ("postgresql", "mysql", "oracle", "sqlserver")
+            ),
+        )
 
     @contextmanager
     def decoding_phase(self):
@@ -114,16 +118,24 @@ class EventMaterializerParityTests(unittest.TestCase):
         record = row('{"value":"ordinary"}')
         with self.decoding_phase() as owner:
             event_from_row(record)
-            with (patch.object(event_commands, "is_secret_key", return_value=True),
-                  self.assertRaises(EventValidationError)):
+            with (
+                patch.object(event_commands, "is_secret_key", return_value=True),
+                self.assertRaises(EventValidationError),
+            ):
                 event_from_row(record)
             self.assertFalse(owner._rows._entries)
 
     def test_every_consumed_column_is_part_of_the_exact_row_key(self):
         record = row('{"nested":["original"]}')
-        changed = dict(sequence=2, id="other-id", event_type="other.type", actor_id="other-actor",
-                       source="other-source", payload_json='{"nested":["replacement"]}',
-                       created_at="2026-11-15T00:00:00Z")
+        changed = dict(
+            sequence=2,
+            id="other-id",
+            event_type="other.type",
+            actor_id="other-actor",
+            source="other-source",
+            payload_json='{"nested":["replacement"]}',
+            created_at="2026-11-15T00:00:00Z",
+        )
         with self.decoding_phase():
             original = event_from_row(record)
             for name, value in changed.items():
@@ -147,10 +159,16 @@ class EventMaterializerParityTests(unittest.TestCase):
 
     def test_malformed_rows_and_raw_secrets_are_rejected_on_every_adapter_read(self):
         for read in self.readers():
-            for payload in (*unsafe_payloads(), '{"client_secret":"fixture-raw-value"}',
-                            '{"url":"https://example.invalid/?token=fixture-raw-value"}'):
-                with (self.subTest(reader=read.__module__, payload=payload[:16]),
-                        self.decoding_phase(), self.assertRaises(EventValidationError)):
+            for payload in (
+                *unsafe_payloads(),
+                '{"client_secret":"fixture-raw-value"}',
+                '{"url":"https://example.invalid/?token=fixture-raw-value"}',
+            ):
+                with (
+                    self.subTest(reader=read.__module__, payload=payload[:16]),
+                    self.decoding_phase(),
+                    self.assertRaises(EventValidationError),
+                ):
                     read(row(payload))
 
     def test_phase_key_classification_is_bounded(self):

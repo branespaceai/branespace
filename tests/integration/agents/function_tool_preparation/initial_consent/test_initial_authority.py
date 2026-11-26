@@ -283,9 +283,11 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
             object.__setattr__(tool, "_source_owner_plugin_id", owner)
         maintenance = []
         previous = sys.getprofile()
+
         def capture_mode(frame, event, _arg):
             if event == "call" and frame.f_code is saved_binding_observation.__code__:
                 maintenance.append(frame.f_locals["maintenance"])
+
         try:
             sys.setprofile(capture_mode)
             captured = capture_function_tool_initial_authority(self.prepared)

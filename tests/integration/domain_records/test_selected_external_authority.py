@@ -469,8 +469,12 @@ class SelectedExternalAuthorityContract:
 
         with (
             patch.object(type(self.storage), "phase_session", acquire),
-            patch.object(catalog, "discover_source_plugins", side_effect=AssertionError("rediscovery")),
-            patch.object(authority, "select_core_storage", side_effect=AssertionError("reselection")),
+            patch.object(
+                catalog, "discover_source_plugins", side_effect=AssertionError("rediscovery")
+            ),
+            patch.object(
+                authority, "select_core_storage", side_effect=AssertionError("reselection")
+            ),
         ):
             result = ceremony.list()
         self.assertEqual(len(result), 1)

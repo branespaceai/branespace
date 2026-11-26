@@ -287,7 +287,11 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
 
         def read(identity, *, phase=None):
             value = original(identity, phase=phase)
-            if phase is None and not self.h.connection.in_transaction and value.payload["state"] == "approved":
+            if (
+                phase is None
+                and not self.h.connection.in_transaction
+                and value.payload["state"] == "approved"
+            ):
                 raise OSError("synthetic lost acknowledgement")
             return value
 

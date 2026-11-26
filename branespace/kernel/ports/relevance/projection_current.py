@@ -71,8 +71,10 @@ class ProjectionTextMaterialFact:
         if self.conversation_id is not None:
             validate_uuid("conversation_id", self.conversation_id)
         if (
-            self.conversation_id is None and self.eligible is not None
-            or self.conversation_id is not None and type(self.eligible) is not bool
+            self.conversation_id is None
+            and self.eligible is not None
+            or self.conversation_id is not None
+            and type(self.eligible) is not bool
         ):
             raise ValueError("Projection text material eligibility is inconsistent.")
         if self.ownership is not None and (
@@ -115,10 +117,18 @@ class ProjectionOperationCurrentRequest:
             if (
                 type(self.material) is not ProjectionTextMaterialRequest
                 or self.mode != "execute"
-                or tuple(payload[name] for name in (
-                    "source_authority_id", "source_corpus_id", "source_plugin_id",
-                )) != (
-                    MESSAGE_SOURCE_AUTHORITY_ID, MESSAGE_SOURCE_CORPUS_ID, MESSAGE_SOURCE_PLUGIN_ID,
+                or tuple(
+                    payload[name]
+                    for name in (
+                        "source_authority_id",
+                        "source_corpus_id",
+                        "source_plugin_id",
+                    )
+                )
+                != (
+                    MESSAGE_SOURCE_AUTHORITY_ID,
+                    MESSAGE_SOURCE_CORPUS_ID,
+                    MESSAGE_SOURCE_PLUGIN_ID,
                 )
             ):
                 raise ValueError("Projection text material belongs to another source.")
@@ -138,17 +148,18 @@ class ProjectionOperationCurrentFacts:
 
     def __post_init__(self):
         for value, kind in (
-            (self.identity, LocalIdentity), (self.durable, RelevanceHostProjectionCoordinationRecord),
-            (self.frozen, RelevanceHostProjectionCoordinationRecord), (self.job, Job),
-            (self.grant, ScopedPermissionGrantRecord), (self.abandoned, Event),
+            (self.identity, LocalIdentity),
+            (self.durable, RelevanceHostProjectionCoordinationRecord),
+            (self.frozen, RelevanceHostProjectionCoordinationRecord),
+            (self.job, Job),
+            (self.grant, ScopedPermissionGrantRecord),
+            (self.abandoned, Event),
         ):
             if value is not None and type(value) is not kind:
                 raise ValueError("Projection current evidence has an invalid record type.")
-        if (
-            (self.grant is None and self.grant_revision is not None)
-            or (self.grant is not None and (
-                type(self.grant_revision) is not int or self.grant_revision < 1
-            ))
+        if (self.grant is None and self.grant_revision is not None) or (
+            self.grant is not None
+            and (type(self.grant_revision) is not int or self.grant_revision < 1)
         ):
             raise ValueError("Projection grant has no exact canonical occurrence.")
         if self.material is not None and (
@@ -173,7 +184,8 @@ class ProjectionOperationObservation(Protocol):
         ...
 
     def planning_facts(
-        self, request: ProjectionPlanningCurrentRequest,
+        self,
+        request: ProjectionPlanningCurrentRequest,
     ) -> ProjectionPlanningFixedFacts | NotImplementedType:
         """Optional fixed raw planning inputs in this original live read phase.
 

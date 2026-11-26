@@ -441,7 +441,8 @@ def _invoke_bound_native_tool(
             bound_connection_type_id=prepared.binding.payload["connection_type_id"],
             provider_exception_is_outcome_unknown=True,
             _operational_result_reporter=capture_bound_invocation(
-                invocation, connection_type_id=prepared.binding.payload["connection_type_id"],
+                invocation,
+                connection_type_id=prepared.binding.payload["connection_type_id"],
                 invalid_response_is_unknown=True,
             ),
             pre_handler_check=revalidate_immediately_before_handler,
@@ -532,8 +533,11 @@ def _exact_grant_state(
             authority_scope_schema_id=prepared.authority_scope.schema_id,
             authority_scope_digest=prepared.authority_scope.digest,
         )
-        with (nullcontext(storage_session) if storage_session is not None
-              else profile_read_session(app_home, runtime)) as session:
+        with (
+            nullcontext(storage_session)
+            if storage_session is not None
+            else profile_read_session(app_home, runtime)
+        ) as session:
             record, _ = session.scoped_permissions.get_current_with_event_revision(
                 caller_plugin_id=expected.caller_plugin_id,
                 capability_name=expected.capability_name,

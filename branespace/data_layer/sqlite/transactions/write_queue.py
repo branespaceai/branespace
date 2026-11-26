@@ -68,8 +68,15 @@ if hasattr(os, "register_at_fork"):
 
 
 class _WriterAdmission:
-    def __init__(self, connection: sqlite3.Connection, timeout_ms: int, started: float,
-                 *, set_timeout=None, restore_timeout_ms=None) -> None:
+    def __init__(
+        self,
+        connection: sqlite3.Connection,
+        timeout_ms: int,
+        started: float,
+        *,
+        set_timeout=None,
+        restore_timeout_ms=None,
+    ) -> None:
         self._connection = connection
         self._timeout_ms = timeout_ms
         self.started = started
@@ -104,7 +111,9 @@ class _WriterAdmission:
             self._restore_required = False
 
 
-def _file_admission(connection: sqlite3.Connection, *, defer_unstarted=False) -> tuple[str, _WriterAdmission] | None:
+def _file_admission(
+    connection: sqlite3.Connection, *, defer_unstarted=False
+) -> tuple[str, _WriterAdmission] | None:
     # Duck-typed transaction participants retain their original SQL contract.
     if not isinstance(native_sqlite_connection(connection), sqlite3.Connection):
         return None
@@ -117,7 +126,10 @@ def _file_admission(connection: sqlite3.Connection, *, defer_unstarted=False) ->
         return None
     timeout_ms = int(connection.execute("PRAGMA busy_timeout").fetchone()[0])
     return str(Path(filename).resolve()), _WriterAdmission(
-        connection, 0 if defer_unstarted else timeout_ms, started, restore_timeout_ms=timeout_ms,
+        connection,
+        0 if defer_unstarted else timeout_ms,
+        started,
+        restore_timeout_ms=timeout_ms,
     )
 
 
@@ -191,18 +203,31 @@ def _timeout_evidence(entry: _Entry, budget: _WriterAdmission, now: float):
 
 
 @contextmanager
-def queued_writer(connection: sqlite3.Connection, *, defer_unstarted=False) -> Iterator[_WriterAdmission | None]:
-    with _queued_writer(_file_admission(connection, defer_unstarted=defer_unstarted),
-                        defer_unstarted=defer_unstarted) as admission:
+def queued_writer(
+    connection: sqlite3.Connection, *, defer_unstarted=False
+) -> Iterator[_WriterAdmission | None]:
+    with _queued_writer(
+        _file_admission(connection, defer_unstarted=defer_unstarted),
+        defer_unstarted=defer_unstarted,
+    ) as admission:
         yield admission
 
 
 def _queued_fixed_writer(connection, *, filename, timeout_ms, set_timeout, defer_unstarted=False):
     """Exact private profile supplied by the selected fixed writer owner."""
-    return _queued_writer((str(filename), _WriterAdmission(
-        connection, 0 if defer_unstarted else timeout_ms, monotonic(), set_timeout=set_timeout,
-        restore_timeout_ms=timeout_ms,
-    )), defer_unstarted=defer_unstarted)
+    return _queued_writer(
+        (
+            str(filename),
+            _WriterAdmission(
+                connection,
+                0 if defer_unstarted else timeout_ms,
+                monotonic(),
+                set_timeout=set_timeout,
+                restore_timeout_ms=timeout_ms,
+            ),
+        ),
+        defer_unstarted=defer_unstarted,
+    )
 
 
 @contextmanager

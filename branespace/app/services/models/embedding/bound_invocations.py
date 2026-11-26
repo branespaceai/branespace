@@ -143,8 +143,10 @@ def _invoke_presealed_model_embedding(
                 runtime_result_scope(
                     runtime,
                     owned=True,
-                    preserve_result=lambda: (type(result) is _BoundModelEmbeddingInvocationResult
-                                             and result.no_entry is None),
+                    preserve_result=lambda: (
+                        type(result) is _BoundModelEmbeddingInvocationResult
+                        and result.no_entry is None
+                    ),
                 )
             )
 
@@ -212,10 +214,16 @@ def _invoke_current_model_embedding(
         from .bound_operation import invoke_owned_embedding
 
         return invoke_owned_embedding(
-            inputs=_operation_inputs, home=resolved_home, roots=source_roots,
-            child=child, text_inputs=text_inputs, material_inputs=material_inputs,
-            command_origin=command_origin, vault=vault,
-            before_provider_dispatch=before_provider_dispatch, mounted_runtime=_mounted_runtime,
+            inputs=_operation_inputs,
+            home=resolved_home,
+            roots=source_roots,
+            child=child,
+            text_inputs=text_inputs,
+            material_inputs=material_inputs,
+            command_origin=command_origin,
+            vault=vault,
+            before_provider_dispatch=before_provider_dispatch,
+            mounted_runtime=_mounted_runtime,
         )
 
     current = _inspect_current_embedding_child(
@@ -236,20 +244,32 @@ def _invoke_current_model_embedding(
     from .bound_operation import invoke_owned_embedding, parent_operation_inputs
 
     inputs = parent_operation_inputs(
-        home=resolved_home, roots=source_roots, child=child, current=current,
-        parent=pre_provider_revalidation, mounted=_mounted_runtime,
+        home=resolved_home,
+        roots=source_roots,
+        child=child,
+        current=current,
+        parent=pre_provider_revalidation,
+        mounted=_mounted_runtime,
     )
     if inputs is not None:
         return invoke_owned_embedding(
-            inputs=inputs, home=resolved_home, roots=source_roots, child=child,
-            text_inputs=text_inputs, material_inputs=material_inputs, command_origin=command_origin,
-            vault=vault, before_provider_dispatch=before_provider_dispatch,
+            inputs=inputs,
+            home=resolved_home,
+            roots=source_roots,
+            child=child,
+            text_inputs=text_inputs,
+            material_inputs=material_inputs,
+            command_origin=command_origin,
+            vault=vault,
+            before_provider_dispatch=before_provider_dispatch,
             mounted_runtime=_mounted_runtime,
         )
     if type(pre_provider_revalidation) is _EmbeddingParentRead and (
         pre_provider_revalidation.bracket_before_dispatch is True
     ):
-        before_provider_dispatch = pre_provider_revalidation.bracket_dispatch(before_provider_dispatch)
+        before_provider_dispatch = pre_provider_revalidation.bracket_dispatch(
+            before_provider_dispatch
+        )
 
     try:
         request = _host_authored_request(
@@ -362,16 +382,27 @@ def _invoke_current_model_embedding(
     )
     dispatch_child_check = None
     if before_provider_dispatch is not None:
+
         def child_current():
             observed_child = _inspect_current_embedding_child(
-                app_home=resolved_home, plugin_source_roots=source_roots, child=child,
-                _previous=current, _mounted_runtime=_mounted_runtime, _own_runtime=_own_runtime,
+                app_home=resolved_home,
+                plugin_source_roots=source_roots,
+                child=child,
+                _previous=current,
+                _mounted_runtime=_mounted_runtime,
+                _own_runtime=_own_runtime,
             )
             if current._binding_seal is None and _mounted_runtime is not None:
                 with _mounted_runtime.open_operation_scope() as scope:
-                    if not scope._run_while_active(lambda: _mounted_runtime.loading_result_for_host(
-                        app_home=resolved_home, source_roots=source_roots,
-                    ) is current.runtime):
+                    if not scope._run_while_active(
+                        lambda: (
+                            _mounted_runtime.loading_result_for_host(
+                                app_home=resolved_home,
+                                source_roots=source_roots,
+                            )
+                            is current.runtime
+                        )
+                    ):
                         return "unavailable"
             return {
                 _CurrentEmbeddingChildState.READY: None,
@@ -511,10 +542,7 @@ def _inspect_current_embedding_child(
         _validate_child(child)
         if _previous is not None and _previous._child is not child:
             raise ValueError
-        if (
-            _previous is not None
-            and _previous._binding_seal is not None
-        ):
+        if _previous is not None and _previous._binding_seal is not None:
             return revalidate_owned_embedding_inputs(
                 home=app_home,
                 roots=plugin_source_roots,
@@ -528,8 +556,11 @@ def _inspect_current_embedding_child(
         observed_grant = None
         stage = "runtime_currentness"
         metadata = _prepare_published_embedding_inputs(
-            home=app_home, roots=plugin_source_roots, child=child,
-            mounted=_mounted_runtime, parent=_preparation_parent,
+            home=app_home,
+            roots=plugin_source_roots,
+            child=child,
+            mounted=_mounted_runtime,
+            parent=_preparation_parent,
         )
         if metadata is not None:
             runtime, current_binding, binding_seal, observed_grant = metadata
@@ -627,15 +658,21 @@ def _inspect_current_embedding_child(
         ):
             if binding_seal is None:
                 current_binding = _resolve_compatible_model_embedding_operation_binding(
-                    home=app_home, runtime_snapshot=runtime, binding=current_binding,
+                    home=app_home,
+                    runtime_snapshot=runtime,
+                    binding=current_binding,
                     expected_vector_space_digest=child.binding.vector_space_digest,
                     _history_reader=history_reader,
                 )
             else:
-                current_binding, binding_seal = _resolve_compatible_profile_scoped_model_embedding_operation_binding(
-                    plugin_source_roots=plugin_source_roots, runtime_snapshot=runtime,
-                    binding=current_binding, seal=binding_seal,
-                    expected_vector_space_digest=child.binding.vector_space_digest,
+                current_binding, binding_seal = (
+                    _resolve_compatible_profile_scoped_model_embedding_operation_binding(
+                        plugin_source_roots=plugin_source_roots,
+                        runtime_snapshot=runtime,
+                        binding=current_binding,
+                        seal=binding_seal,
+                        expected_vector_space_digest=child.binding.vector_space_digest,
+                    )
                 )
         current_scope = _scope_from_binding(current_binding)
         stage = "handler_admission"
@@ -933,7 +970,8 @@ def _attempt_generic_trace(
     prepared: PreparedCapabilityProviderInvocation,
     state: str,
     provider_failure_code: str | None = None,
-    storage_session=None, transaction_scope=None,
+    storage_session=None,
+    transaction_scope=None,
 ) -> None:
     try:
         trace_state, trace_reason, provider_error_type, provider_error_reason, response_error = (
@@ -973,7 +1011,6 @@ def _attempt_generic_trace(
         return
 
 
-
 def _bound_result(
     state: str,
     *,
@@ -983,5 +1020,6 @@ def _bound_result(
     return _BoundModelEmbeddingInvocationResult(
         invocation_state=state,
         invocation_reason=_BOUND_RESULT_REASONS[state],
-        response=response, no_entry=no_entry,
+        response=response,
+        no_entry=no_entry,
     )

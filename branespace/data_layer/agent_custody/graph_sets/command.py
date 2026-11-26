@@ -65,13 +65,33 @@ class GraphBody:
         return cls(brane_id, schema_id, stored, text)
 
     def parameters(self):
-        return dict(body_brane=self.brane_id, body_id=self.stored.object_id.value, body_schema=self.schema_id,
-                    body_size=self.stored.size_bytes, body_text=self.text)
+        return dict(
+            body_brane=self.brane_id,
+            body_id=self.stored.object_id.value,
+            body_schema=self.schema_id,
+            body_size=self.stored.size_bytes,
+            body_text=self.text,
+        )
 
 
-def write_graph(writer, store, events, *, allowed, nodes, links, owners=(), body=None, event_id_prefix=(),
-                turn=None, pending_input=None, confirm_writer=False, command_capture=None, notice=None,
-                model_move=None):
+def write_graph(
+    writer,
+    store,
+    events,
+    *,
+    allowed,
+    nodes,
+    links,
+    owners=(),
+    body=None,
+    event_id_prefix=(),
+    turn=None,
+    pending_input=None,
+    confirm_writer=False,
+    command_capture=None,
+    notice=None,
+    model_move=None,
+):
     """Indices bind projections to the actual generated event at that position.
 
     Decline before mutation when the native profile cannot represent the input.
@@ -98,20 +118,33 @@ def write_graph(writer, store, events, *, allowed, nodes, links, owners=(), body
     if event_id_prefix:
         from uuid import UUID
 
-        if (type(event_id_prefix) is not tuple or len(event_id_prefix) > len(values)
-                or len(set(event_id_prefix)) != len(event_id_prefix)
-                or any(str(UUID(identity)) != identity for identity in event_id_prefix)):
+        if (
+            type(event_id_prefix) is not tuple
+            or len(event_id_prefix) > len(values)
+            or len(set(event_id_prefix)) != len(event_id_prefix)
+            or any(str(UUID(identity)) != identity for identity in event_id_prefix)
+        ):
             raise TransactionScopeError("Graph event reference is invalid.")
         count = len(event_id_prefix)
-        replaced = tuple((identity, *row[1:]) for identity, row in zip(event_id_prefix, values[:count], strict=True))
+        replaced = tuple(
+            (identity, *row[1:])
+            for identity, row in zip(event_id_prefix, values[:count], strict=True)
+        )
         values = replaced + values[count:]
-    if body is not None and (type(body) is not GraphBody or body.brane_id not in {node[0] for node in nodes}):
+    if body is not None and (
+        type(body) is not GraphBody or body.brane_id not in {node[0] for node in nodes}
+    ):
         raise TransactionScopeError("Graph content must name a brane created by this command.")
     if body is not None and body.stored.size_bytes > 65536:
         return NotImplemented
-    if pending_input is not None and (turn is not None or body is None or len(events) != 1
-            or body.brane_id != pending_input.input_id or body.stored.object_id.value != pending_input.command_object_id
-            or pending_input.payload() != events[0]["payload"]):
+    if pending_input is not None and (
+        turn is not None
+        or body is None
+        or len(events) != 1
+        or body.brane_id != pending_input.input_id
+        or body.stored.object_id.value != pending_input.command_object_id
+        or pending_input.payload() != events[0]["payload"]
+    ):
         raise TransactionScopeError("Queued input projection differs from its canonical creation.")
     branes = tuple((key, kind, values[index][0]) for key, kind, index in nodes)
     edges = tuple((key, values[index][0], draft) for key, draft, index in links)
@@ -139,26 +172,41 @@ def write_graph(writer, store, events, *, allowed, nodes, links, owners=(), body
             from branespace.data_layer.agent_custody.inputs.transitions import (
                 write_input_publication,
             )
+
             write_input_publication(writer, args)
         elif turn is not None:
             if handoff is None:
                 turn.write_document(writer, args, values[turn_index])
             elif new_link:
-                (link_doc, _), = projection_documents(edges[-1:], ())
-                turn.write_document(writer, args, values[turn_index], (values[-1][0], values[-1][4], link_doc))
+                ((link_doc, _),) = projection_documents(edges[-1:], ())
+                turn.write_document(
+                    writer, args, values[turn_index], (values[-1][0], values[-1][4], link_doc)
+                )
             else:
-                turn.write_document(writer, args, values[turn_index], (values[-1][0], values[-1][4]))
+                turn.write_document(
+                    writer, args, values[turn_index], (values[-1][0], values[-1][4])
+                )
         elif writer.dialect == "sqlite":
             writer.connection.execute(
-                ("INSERT INTO ordered_graph_commands(facts,nodes,links,owners) VALUES (?,?,?,?)" if body is None else
-                 "INSERT INTO message_graph_publications VALUES (?,?,?,?,?,?,?,?,?)"),
+                (
+                    "INSERT INTO ordered_graph_commands(facts,nodes,links,owners) VALUES (?,?,?,?)"
+                    if body is None
+                    else "INSERT INTO message_graph_publications VALUES (?,?,?,?,?,?,?,?,?)"
+                ),
                 args,
             ).close()
         else:
             from branespace.data_layer.mysql.database.statements import execute
 
-            execute(writer.connection, ("CALL core_write_ordered_graph(%s,%s,%s,%s)" if body is None else
-                                        "CALL core_publish_message_graph(%s,%s,%s,%s,%s,%s,%s,%s,%s)"), args)
+            execute(
+                writer.connection,
+                (
+                    "CALL core_write_ordered_graph(%s,%s,%s,%s)"
+                    if body is None
+                    else "CALL core_publish_message_graph(%s,%s,%s,%s,%s,%s,%s,%s,%s)"
+                ),
+                args,
+            )
     else:
         tables = (
             ("branes", _NODES, branes),
@@ -166,18 +214,59 @@ def write_graph(writer, store, events, *, allowed, nodes, links, owners=(), body
             ("resource_ownerships", _OWNERS, ownerships),
         )
         if writer.dialect == "postgresql":
-            _postgres_graph(writer, values, tables, body, turn, pending_input, notice=notice, model_move=model_move)
+            _postgres_graph(
+                writer,
+                values,
+                tables,
+                body,
+                turn,
+                pending_input,
+                notice=notice,
+                model_move=model_move,
+            )
         else:
-            _server_graph(writer, values, tables, body, turn, pending_input, notice=notice, model_move=model_move)
+            _server_graph(
+                writer,
+                values,
+                tables,
+                body,
+                turn,
+                pending_input,
+                notice=notice,
+                model_move=model_move,
+            )
     projected = pending_input if handoff is None else handoff.linked
     projection_index = 0 if handoff is None else len(events) - 1
-    return _receipt(writer, events, values, nodes, links, owners, body, projected, projection_index,
-                    confirm_writer=confirm_writer or pending_input is not None or notice is not None, turn=turn,
-                    command_capture=command_capture, notice=notice, model_move=model_move)
+    return _receipt(
+        writer,
+        events,
+        values,
+        nodes,
+        links,
+        owners,
+        body,
+        projected,
+        projection_index,
+        confirm_writer=confirm_writer or pending_input is not None or notice is not None,
+        turn=turn,
+        command_capture=command_capture,
+        notice=notice,
+        model_move=model_move,
+    )
 
 
-def _postgres_graph(writer, values, tables, body=None, turn=None, pending_input=None, *, route=None, notice=None,
-                    model_move=None):
+def _postgres_graph(
+    writer,
+    values,
+    tables,
+    body=None,
+    turn=None,
+    pending_input=None,
+    *,
+    route=None,
+    notice=None,
+    model_move=None,
+):
     columns = ("ordinal", "id", "event_type", "actor_id", "source", "payload_json")
     source, params = _value_rows(
         writer, "e", columns, tuple((i, *row) for i, row in enumerate(values))
@@ -189,7 +278,8 @@ def _postgres_graph(writer, values, tables, body=None, turn=None, pending_input=
     ctes = [
         "graph_facts(" + ",".join(columns) + ") AS (" + source + ")",
         "written_events AS (INSERT INTO events(id,event_type,actor_id,source,payload_json) "
-        + facts + " ORDER BY ordinal RETURNING id,sequence)",
+        + facts
+        + " ORDER BY ordinal RETURNING id,sequence)",
     ]
     expected = {"events": len(values)}
     dependencies = {
@@ -214,17 +304,21 @@ def _postgres_graph(writer, values, tables, body=None, turn=None, pending_input=
         expected[table] = len(rows)
     if body is not None:
         params.update(body.parameters())
-        ctes.extend((
-            "written_body AS (INSERT INTO structured_content_objects(object_id,size_bytes,payload_text) "
-            "VALUES (%(body_id)s,%(body_size)s,%(body_text)s) ON CONFLICT (object_id) DO NOTHING RETURNING object_id)",
-            "written_body_ref AS (INSERT INTO structured_content_references(brane_id,object_id,schema_id) "
-            "SELECT b.id,%(body_id)s,%(body_schema)s FROM written_branes b WHERE b.id=%(body_brane)s AND "
-            "(EXISTS (SELECT 1 FROM written_body) OR EXISTS "
-            "(SELECT 1 FROM structured_content_objects WHERE object_id=%(body_id)s)) RETURNING brane_id)",
-        ))
+        ctes.extend(
+            (
+                "written_body AS (INSERT INTO structured_content_objects(object_id,size_bytes,payload_text) "
+                "VALUES (%(body_id)s,%(body_size)s,%(body_text)s) ON CONFLICT (object_id) DO NOTHING RETURNING object_id)",
+                "written_body_ref AS (INSERT INTO structured_content_references(brane_id,object_id,schema_id) "
+                "SELECT b.id,%(body_id)s,%(body_schema)s FROM written_branes b WHERE b.id=%(body_brane)s AND "
+                "(EXISTS (SELECT 1 FROM written_body) OR EXISTS "
+                "(SELECT 1 FROM structured_content_objects WHERE object_id=%(body_id)s)) RETURNING brane_id)",
+            )
+        )
         expected["body_ref"] = 1
     if turn is not None:
-        sql, bindings = turn.projection_sql(writer.dialect, values[-1 if turn.handoff is None else -2][0])
+        sql, bindings = turn.projection_sql(
+            writer.dialect, values[-1 if turn.handoff is None else -2][0]
+        )
         params.update(bindings)
         ctes.append("written_turn AS (" + sql + " RETURNING turn_id)")
         expected["turn"] = 1
@@ -240,6 +334,7 @@ def _postgres_graph(writer, values, tables, body=None, turn=None, pending_input=
             expected["reservation"] = 1
     if pending_input is not None:
         from branespace.data_layer.agent_custody.inputs.transitions import input_publication_sql
+
         sql, binds = input_publication_sql(writer, pending_input, values[0][0])
         params.update(binds)
         ctes.append("written_input AS (" + sql + " RETURNING input_id)")
@@ -254,12 +349,18 @@ def _postgres_graph(writer, values, tables, body=None, turn=None, pending_input=
     if model_move is not None:
         sql, bindings = model_move.transition_sql(writer.dialect)
         params.update(bindings)
-        ctes.append("written_model_move AS (" + sql + " AND EXISTS (SELECT 1 FROM written_relation_participants) "
-                    "RETURNING id)")
-        ctes.append("written_move_event AS (INSERT INTO events(id,event_type,actor_id,source,payload_json) "
-                    "SELECT id,event_type,actor_id,source,payload_json FROM graph_facts "
-                    "WHERE ordinal=%(move_event_ordinal)s "
-                    "AND EXISTS (SELECT 1 FROM written_model_move) RETURNING id)")
+        ctes.append(
+            "written_model_move AS ("
+            + sql
+            + " AND EXISTS (SELECT 1 FROM written_relation_participants) "
+            "RETURNING id)"
+        )
+        ctes.append(
+            "written_move_event AS (INSERT INTO events(id,event_type,actor_id,source,payload_json) "
+            "SELECT id,event_type,actor_id,source,payload_json FROM graph_facts "
+            "WHERE ordinal=%(move_event_ordinal)s "
+            "AND EXISTS (SELECT 1 FROM written_model_move) RETURNING id)"
+        )
         expected.update(events=len(values) - 1, model_move=1, move_event=1)
     counts = ",".join(f"(SELECT COUNT(*) FROM written_{kind}) AS {kind}" for kind in expected)
     actual = _graph_rows(writer, "WITH " + ",".join(ctes) + " SELECT " + counts, params)
@@ -267,8 +368,18 @@ def _postgres_graph(writer, values, tables, body=None, turn=None, pending_input=
         raise TransactionScopeError("Ordered graph projection is incomplete.")
 
 
-def _server_graph(writer, values, tables, body=None, turn=None, pending_input=None, *, route=None, notice=None,
-                  model_move=None):
+def _server_graph(
+    writer,
+    values,
+    tables,
+    body=None,
+    turn=None,
+    pending_input=None,
+    *,
+    route=None,
+    notice=None,
+    model_move=None,
+):
     statements, params, clobs = ordered_server_statements(writer, values)
     statements = list(statements)
     move_event = statements.pop() if model_move is not None else None
@@ -303,33 +414,46 @@ def _server_graph(writer, values, tables, body=None, turn=None, pending_input=No
         refs = _graph_table(writer, "structured_content_references")
         dual = " FROM dual" if writer.dialect == "oracle" else ""
         params.update(body.parameters())
-        statements.extend((
-            f"INSERT INTO {objects}(object_id,size_bytes,payload_text) SELECT "
-            f"{b('body_id')},{b('body_size')},{b('body_text')}{dual} WHERE NOT EXISTS "
-            f"(SELECT 1 FROM {objects} WHERE object_id={b('body_id')});",
-            f"INSERT INTO {refs}(brane_id,object_id,schema_id) "
-            f"VALUES ({b('body_brane')},{b('body_id')},{b('body_schema')});",
-        ))
+        statements.extend(
+            (
+                f"INSERT INTO {objects}(object_id,size_bytes,payload_text) SELECT "
+                f"{b('body_id')},{b('body_size')},{b('body_text')}{dual} WHERE NOT EXISTS "
+                f"(SELECT 1 FROM {objects} WHERE object_id={b('body_id')});",
+                f"INSERT INTO {refs}(brane_id,object_id,schema_id) "
+                f"VALUES ({b('body_brane')},{b('body_id')},{b('body_schema')});",
+            )
+        )
         clobs = (*clobs, "body_text")
     if turn is not None:
-        sql, bindings = turn.projection_sql(writer.dialect, values[-1 if turn.handoff is None else -2][0])
+        sql, bindings = turn.projection_sql(
+            writer.dialect, values[-1 if turn.handoff is None else -2][0]
+        )
         params.update(bindings)
         statements.append(sql + ";")
         if turn.handoff is not None:
             sql, bindings = turn.handoff.projection_sql(writer.dialect, values[-1][0])
             params.update(bindings)
             statements.append(sql + ";")
-            statements.append("IF SQL%ROWCOUNT<>1 THEN RAISE_APPLICATION_ERROR(-20001,'Input changed'); END IF;"
-                              if writer.dialect == "oracle" else "IF @@ROWCOUNT<>1 THROW 50001,'Input changed',1;")
+            statements.append(
+                "IF SQL%ROWCOUNT<>1 THEN RAISE_APPLICATION_ERROR(-20001,'Input changed'); END IF;"
+                if writer.dialect == "oracle"
+                else "IF @@ROWCOUNT<>1 THROW 50001,'Input changed',1;"
+            )
         if turn.reservation is not None:
-            sql, bindings, receipt_clobs = turn.reservation.sql(turn.columns["turn_id"], values[-2][0])
+            sql, bindings, receipt_clobs = turn.reservation.sql(
+                turn.columns["turn_id"], values[-2][0]
+            )
             params.update(bindings)
             clobs = (*clobs, *receipt_clobs)
             statements.append(sql + ";")
-            statements.append("IF SQL%ROWCOUNT<>1 THEN RAISE_APPLICATION_ERROR(-20001,'Reservation changed'); END IF;"
-                              if writer.dialect == "oracle" else "IF @@ROWCOUNT<>1 THROW 50001,'Reservation changed',1;")
+            statements.append(
+                "IF SQL%ROWCOUNT<>1 THEN RAISE_APPLICATION_ERROR(-20001,'Reservation changed'); END IF;"
+                if writer.dialect == "oracle"
+                else "IF @@ROWCOUNT<>1 THROW 50001,'Reservation changed',1;"
+            )
     if pending_input is not None:
         from branespace.data_layer.agent_custody.inputs.transitions import input_publication_sql
+
         sql, binds = input_publication_sql(writer, pending_input, values[0][0])
         params.update(binds)
         statements.append(sql + ";")
@@ -343,15 +467,23 @@ def _server_graph(writer, values, tables, body=None, turn=None, pending_input=No
         params.update(binds)
         clobs = (*clobs, "route_payload")
         statements.append(sql + ";")
-        statements.append("IF SQL%ROWCOUNT<>1 THEN RAISE_APPLICATION_ERROR(-20001,'Routing attempt changed'); END IF;"
-                          if writer.dialect == "oracle" else "IF @@ROWCOUNT<>1 THROW 50001,'Routing attempt changed',1;")
+        statements.append(
+            "IF SQL%ROWCOUNT<>1 THEN RAISE_APPLICATION_ERROR(-20001,'Routing attempt changed'); END IF;"
+            if writer.dialect == "oracle"
+            else "IF @@ROWCOUNT<>1 THROW 50001,'Routing attempt changed',1;"
+        )
     if model_move is not None:
         sql, bindings = model_move.transition_sql(writer.dialect)
         params.update(bindings)
-        statements.extend((sql + ";",
-                           "IF SQL%ROWCOUNT<>1 THEN RAISE_APPLICATION_ERROR(-20001,'Model Move changed'); END IF;"
-                           if writer.dialect == "oracle" else "IF @@ROWCOUNT<>1 THROW 50001,'Model Move changed',1;",
-                           move_event))
+        statements.extend(
+            (
+                sql + ";",
+                "IF SQL%ROWCOUNT<>1 THEN RAISE_APPLICATION_ERROR(-20001,'Model Move changed'); END IF;"
+                if writer.dialect == "oracle"
+                else "IF @@ROWCOUNT<>1 THROW 50001,'Model Move changed',1;",
+                move_event,
+            )
+        )
     if writer.dialect == "oracle":
         from branespace.data_layer.oracle.database.statements import execute
 
@@ -377,10 +509,15 @@ def _turn_and_graph_receipts(writer, graph_part, names, turn, graph_bound):
     if turn.reservation is not None:
         parts += (turn.reservation.rows.part(),)
     bound = graph_bound + 128 + int(turn.reservation is not None)
-    rows = (writer_receipt_records(writer.transactions._storage_phase, components, parts, bound)
-            if turn.previous is not None or turn.reservation is not None else NotImplemented)
+    rows = (
+        writer_receipt_records(writer.transactions._storage_phase, components, parts, bound)
+        if turn.previous is not None or turn.reservation is not None
+        else NotImplemented
+    )
     if rows is NotImplemented:
-        query, parameters = statement(parts, dialect=writer.dialect, maximum_rows=bound, independent_owners=True)
+        query, parameters = statement(
+            parts, dialect=writer.dialect, maximum_rows=bound, independent_owners=True
+        )
         rows = components.read(writer.connection, query, parameters)
     if turn.reservation is not None:
         kept = [row for row in rows if row["record_role"] == "idempotency_receipt"]
@@ -396,8 +533,23 @@ def _turn_and_graph_receipts(writer, graph_part, names, turn, graph_bound):
     return graph_rows, turn_rows
 
 
-def _receipt(writer, expected, values, nodes, links, owners, body=None, pending_input=None, input_index=0,
-             *, confirm_writer=False, turn=None, command_capture=None, notice=None, model_move=None):
+def _receipt(
+    writer,
+    expected,
+    values,
+    nodes,
+    links,
+    owners,
+    body=None,
+    pending_input=None,
+    input_index=0,
+    *,
+    confirm_writer=False,
+    turn=None,
+    command_capture=None,
+    notice=None,
+    model_move=None,
+):
     projections = []
     for family in (nodes, links, owners):
         grouped = defaultdict(list)
@@ -439,26 +591,43 @@ def _receipt(writer, expected, values, nodes, links, owners, body=None, pending_
         from .write import _graph_bind
 
         bound = _graph_bind(writer, "body_limit")
-        length = {"sqlite": "length", "postgresql": "length", "mysql": "CHAR_LENGTH",
-                  "sqlserver": "DATALENGTH", "oracle": "DBMS_LOB.GETLENGTH"}[writer.dialect]
-        params.update(body_id=body.stored.object_id.value, body_brane=body.brane_id,
-                      body_limit=body.stored.size_bytes * (2 if writer.dialect == "sqlserver" else 1))
-        fields += ["bo.size_bytes AS body_size", "br.schema_id AS body_schema",
-                   f"CASE WHEN {length}(bo.payload_text)<={bound} THEN bo.payload_text END AS body_text"]
-        body_joins = (f" LEFT JOIN {table('structured_content_objects')} bo ON s.selector_index=0 AND "
-                      f"bo.object_id={_graph_bind(writer, 'body_id')} "
-                      f"LEFT JOIN {table('structured_content_references')} br ON br.object_id=bo.object_id AND "
-                      f"br.brane_id={_graph_bind(writer, 'body_brane')} ")
+        length = {
+            "sqlite": "length",
+            "postgresql": "length",
+            "mysql": "CHAR_LENGTH",
+            "sqlserver": "DATALENGTH",
+            "oracle": "DBMS_LOB.GETLENGTH",
+        }[writer.dialect]
+        params.update(
+            body_id=body.stored.object_id.value,
+            body_brane=body.brane_id,
+            body_limit=body.stored.size_bytes * (2 if writer.dialect == "sqlserver" else 1),
+        )
+        fields += [
+            "bo.size_bytes AS body_size",
+            "br.schema_id AS body_schema",
+            f"CASE WHEN {length}(bo.payload_text)<={bound} THEN bo.payload_text END AS body_text",
+        ]
+        body_joins = (
+            f" LEFT JOIN {table('structured_content_objects')} bo ON s.selector_index=0 AND "
+            f"bo.object_id={_graph_bind(writer, 'body_id')} "
+            f"LEFT JOIN {table('structured_content_references')} br ON br.object_id=bo.object_id AND "
+            f"br.brane_id={_graph_bind(writer, 'body_brane')} "
+        )
     if pending_input is not None:
         from branespace.data_layer.agent_custody.inputs.transitions import input_column
 
         from .write import _graph_bind
 
         params["projected_input"] = pending_input.input_id
-        fields.extend("ip." + input_column(writer.dialect, name) + " AS input_" + name
-                      for name in pending_input.payload())
-        body_joins += (f" LEFT JOIN {table('conversation_pending_inputs')} ip ON "
-                       f"ip.input_id={_graph_bind(writer, 'projected_input')} AND ip.latest_event_id=e.id")
+        fields.extend(
+            "ip." + input_column(writer.dialect, name) + " AS input_" + name
+            for name in pending_input.payload()
+        )
+        body_joins += (
+            f" LEFT JOIN {table('conversation_pending_inputs')} ip ON "
+            f"ip.input_id={_graph_bind(writer, 'projected_input')} AND ip.latest_event_id=e.id"
+        )
     if notice is not None:
         notice_fields, joins, binds = notice.receipt_fields(writer.dialect)
         fields.extend(notice_fields)
@@ -479,8 +648,10 @@ def _receipt(writer, expected, values, nodes, links, owners, body=None, pending_
         ctes, columns = _command_row_parts(writer.dialect)
         sources.extend(ctes)
         params.update(command_parameters(command_capture.brane_id, command_capture.object_id))
-        fields.extend("CASE WHEN s.selector_index=0 THEN " + expression + " END AS cmd_" + name
-                      for name, expression in columns)
+        fields.extend(
+            "CASE WHEN s.selector_index=0 THEN " + expression + " END AS cmd_" + name
+            for name, expression in columns
+        )
     query = (
         "SELECT s.selector_index,e.*,"
         + ",".join(fields)
@@ -488,8 +659,7 @@ def _receipt(writer, expected, values, nodes, links, owners, body=None, pending_
         + members
         + f" AS member_rows FROM rel_set_graph_receipts s JOIN {table('events')} e ON e.id=s.event_id "
         f"LEFT JOIN {table('branes')} b ON b.id=s.brane_id LEFT JOIN {table('relations')} r ON r.id=s.edge_id "
-        f"LEFT JOIN {table('resource_ownerships')} o ON o.resource_id=s.resource_id"
-        + body_joins
+        f"LEFT JOIN {table('resource_ownerships')} o ON o.resource_id=s.resource_id" + body_joins
     )
     rows = NotImplemented
     if confirm_writer or turn is not None:
@@ -498,16 +668,36 @@ def _receipt(writer, expected, values, nodes, links, owners, body=None, pending_
             final_command_rows,
         )
 
-        names = ("selector_index", "id", "sequence", "event_type", "actor_id", "source", "payload_json", "created_at",
-                 *(field.rsplit(" AS ", 1)[1] for field in fields), "member_rows")
+        names = (
+            "selector_index",
+            "id",
+            "sequence",
+            "event_type",
+            "actor_id",
+            "source",
+            "payload_json",
+            "created_at",
+            *(field.rsplit(" AS ", 1)[1] for field in fields),
+            "member_rows",
+        )
         if turn is not None:
             part = command_receipt_part((source,), query, names, "id", "selector_index", params)
             rows, turn_rows = _turn_and_graph_receipts(writer, part, names, turn, len(plan))
         else:
-            rows = final_command_rows(writer, ctes=sources, query=query, names=names, key="id",
-                                      position="selector_index", parameters=params, bound=len(plan))
+            rows = final_command_rows(
+                writer,
+                ctes=sources,
+                query=query,
+                names=names,
+                key="id",
+                position="selector_index",
+                parameters=params,
+                bound=len(plan),
+            )
     if rows is NotImplemented:
-        rows = _graph_rows(writer, "WITH " + ",".join(sources) + " " + query + " ORDER BY s.selector_index", params)
+        rows = _graph_rows(
+            writer, "WITH " + ",".join(sources) + " " + query + " ORDER BY s.selector_index", params
+        )
     if len(rows) != len(plan):
         raise TransactionScopeError("Ordered graph receipts are incomplete.")
     if notice is not None:
@@ -516,9 +706,14 @@ def _receipt(writer, expected, values, nodes, links, owners, body=None, pending_
         model_move.check_receipt(rows, writer.dialect)
     if body is not None:
         row = rows[0]
-        if (row["body_schema"] != body.schema_id or row["body_size"] != body.stored.size_bytes
-                or verified_structured_content(body.stored.object_id, row["body_size"], row["body_text"])
-                != body.text.encode("utf-8")):
+        if (
+            row["body_schema"] != body.schema_id
+            or row["body_size"] != body.stored.size_bytes
+            or verified_structured_content(
+                body.stored.object_id, row["body_size"], row["body_text"]
+            )
+            != body.text.encode("utf-8")
+        ):
             raise ObjectStoreIntegrityError("Message graph content differs from its publication.")
     if pending_input is not None:
         row = next(row for row, (i, *_) in zip(rows, plan, strict=True) if i == input_index)

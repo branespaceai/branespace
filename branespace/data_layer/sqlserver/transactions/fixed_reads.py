@@ -51,17 +51,23 @@ def _maintenance_controls(connection):
     for key in keys:
         # Keys are adapter-generated hexadecimal digests, never caller SQL.
         mode = f"APPLOCK_MODE('public','{key}','Session')"
-        acquire.extend((
-            f"IF {mode}<>'NoLock' BEGIN RAISERROR('Fixed read exclusion already owned.',16,1); RETURN; END; ",
-            f"EXEC @result={prefix}sp_getapplock @Resource='{key}',@LockMode='Shared',"
-            "@LockOwner='Session',@LockTimeout=0,@DbPrincipal='public'; ",
-            "IF @result NOT IN (0,1) BEGIN RAISERROR('Fixed read maintenance is unavailable.',16,1); RETURN; END; ",
-        ))
-        held.append(f"IF {mode}<>'Shared' BEGIN RAISERROR('Fixed read exclusion was lost.',16,1); RETURN; END; ")
-        release.extend((
-            f"EXEC @result={prefix}sp_releaseapplock @Resource='{key}',@LockOwner='Session',@DbPrincipal='public'; ",
-            "IF @result<>0 BEGIN RAISERROR('Fixed read exclusion cleanup failed.',16,1); RETURN; END; ",
-        ))
+        acquire.extend(
+            (
+                f"IF {mode}<>'NoLock' BEGIN RAISERROR('Fixed read exclusion already owned.',16,1); RETURN; END; ",
+                f"EXEC @result={prefix}sp_getapplock @Resource='{key}',@LockMode='Shared',"
+                "@LockOwner='Session',@LockTimeout=0,@DbPrincipal='public'; ",
+                "IF @result NOT IN (0,1) BEGIN RAISERROR('Fixed read maintenance is unavailable.',16,1); RETURN; END; ",
+            )
+        )
+        held.append(
+            f"IF {mode}<>'Shared' BEGIN RAISERROR('Fixed read exclusion was lost.',16,1); RETURN; END; "
+        )
+        release.extend(
+            (
+                f"EXEC @result={prefix}sp_releaseapplock @Resource='{key}',@LockOwner='Session',@DbPrincipal='public'; ",
+                "IF @result<>0 BEGIN RAISERROR('Fixed read exclusion cleanup failed.',16,1); RETURN; END; ",
+            )
+        )
     begin = _BEGIN.removesuffix(start) + "DECLARE @result int; " + "".join(acquire) + start
     end = "".join(held) + _END + " DECLARE @result int; " + "".join(release)
     abort = _ABORT + " DECLARE @result int; " + "".join(release)
@@ -71,16 +77,29 @@ def _maintenance_controls(connection):
 def _profile_observation(connection, *, structural=True):
     from branespace.data_layer.sqlserver.transactions.unit_of_work import _native_context
 
-    records = rows(connection,
-        "SELECT TOP (2) " + ("core_schema_current.*," if structural else "") +
-        "DB_ID() AS profile_database_id,"
+    records = rows(
+        connection,
+        "SELECT TOP (2) "
+        + ("core_schema_current.*," if structural else "")
+        + "DB_ID() AS profile_database_id,"
         "USER_ID() AS profile_user_id,SUSER_SID() AS profile_login_sid,"
         "SCHEMA_NAME() AS profile_namespace,(SELECT TOP(1) phase "
         "FROM managed_namespace_history ORDER BY revision DESC) AS profile_phase "
-        + ("FROM core_schema_current" if structural else ""))
-    contexts = tuple({name: record.pop("profile_" + name) for name in (
-        "database_id", "user_id", "login_sid", "namespace", "phase",
-    )} for record in records)
+        + ("FROM core_schema_current" if structural else ""),
+    )
+    contexts = tuple(
+        {
+            name: record.pop("profile_" + name)
+            for name in (
+                "database_id",
+                "user_id",
+                "login_sid",
+                "namespace",
+                "phase",
+            )
+        }
+        for record in records
+    )
     if len(contexts) != 1:
         raise TransactionScopeError("Fixed SQL Server native profile is ambiguous.")
     head = decode_head(records) if structural else None
@@ -113,8 +132,11 @@ def currentness_snapshot(session, components):
         with read_boundary(session):
             physical = transactions._physical_clock_profile()
             head, context = _profile_observation(connection, structural=physical is None)
-            eligible = (transactions._physical_clock_profile(context) if physical is not None
-                        else retained_clock_profile(transactions, components, head, context))
+            eligible = (
+                transactions._physical_clock_profile(context)
+                if physical is not None
+                else retained_clock_profile(transactions, components, head, context)
+            )
             observation, clock = _current_clock(session, components, eligible=eligible)
             yield observation, clock, transactions._native_read_state if eligible else None
     except BaseException:
@@ -150,7 +172,8 @@ def _initial_read_observation(transactions):
     physical = transactions._physical_clock_profile()
     head_columns = "core_schema_current.*," if physical is None else ""
     head_join = " CROSS JOIN core_schema_current" if physical is None else ""
-    records = rows(connection,
+    records = rows(
+        connection,
         "SELECT TOP (2) " + head_columns + _READ_STATE_SQL + ","
         "APPLOCK_MODE('public',%(initialization)s,'Session') AS initialization_mode,"
         "APPLOCK_MODE('public',%(barrier)s,'Session') AS barrier_mode,"
@@ -158,11 +181,26 @@ def _initial_read_observation(transactions):
         "FROM sys.dm_exec_sessions s" + head_join + " WHERE s.session_id=@@SPID",
         dict(zip(("initialization", "barrier"), transactions._read_exclusion, strict=True)),
     )
-    native = tuple({name: record.pop(name) for name in (
-        "transaction_id", "nesting", "state", "isolation", "writes",
-        "database_id", "user_id", "login_sid", "namespace", "initialization_mode",
-        "barrier_mode", "profile_phase",
-    )} for record in records)
+    native = tuple(
+        {
+            name: record.pop(name)
+            for name in (
+                "transaction_id",
+                "nesting",
+                "state",
+                "isolation",
+                "writes",
+                "database_id",
+                "user_id",
+                "login_sid",
+                "namespace",
+                "initialization_mode",
+                "barrier_mode",
+                "profile_phase",
+            )
+        }
+        for record in records
+    )
     if len(native) != 1:
         raise TransactionScopeError("SQL Server snapshot admission is ambiguous.")
     head = decode_head(records) if physical is None else None
@@ -295,10 +333,16 @@ def _snapshot(transactions, *, maintenance=False):
     # This private SELECT program changes only isolation. If it starts at the
     # original pool borrow, acknowledged END restores that setting and proves
     # native idle. Carry that fact to return instead of querying it again.
-    returnable = native is not None and native._runtime_owned and (
-        native._fixed_read_origin == (native._native_activity, native._execution_failures)
-        and not native._raw_exposed and not native._cursor_count
-        and not native._cursor_failed and not native._session_locks
+    returnable = (
+        native is not None
+        and native._runtime_owned
+        and (
+            native._fixed_read_origin == (native._native_activity, native._execution_failures)
+            and not native._raw_exposed
+            and not native._cursor_count
+            and not native._cursor_failed
+            and not native._session_locks
+        )
     )
     failures = None if native is None else native._execution_failures
     if native is not None:
@@ -373,7 +417,10 @@ def confirm_admission(owner, *, cursor=None, frontier_runtime_only=None):
                 raise ValueError
             owner._used = True
             inputs = current_confirmation_inputs(owner, cursor=cursor)
-            with owner._open(require_cleanup=True), _snapshot(SQLServerUnitOfWork(owner._connection, readonly=True)):
+            with (
+                owner._open(require_cleanup=True),
+                _snapshot(SQLServerUnitOfWork(owner._connection, readonly=True)),
+            ):
                 if frontier_runtime_only is None:
                     observation = _read_current_admission(owner._connection, **inputs)
                 else:
@@ -382,11 +429,15 @@ def confirm_admission(owner, *, cursor=None, frontier_runtime_only=None):
                     )
 
                     observation, changes = read_current_preparation_frontier(
-                        owner._connection, dialect="sqlserver", runtime_only=frontier_runtime_only, **inputs,
+                        owner._connection,
+                        dialect="sqlserver",
+                        runtime_only=frontier_runtime_only,
+                        **inputs,
                     )
-                require_current_confirmation(observation, **(
-                    inputs if frontier_runtime_only is None else dict(inputs, cursor=None)
-                ))
+                require_current_confirmation(
+                    observation,
+                    **(inputs if frontier_runtime_only is None else dict(inputs, cursor=None)),
+                )
             return observation if frontier_runtime_only is None else changes
         except BaseException as error:
             with suppress(BaseException):

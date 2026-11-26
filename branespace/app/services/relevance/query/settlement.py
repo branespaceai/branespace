@@ -43,12 +43,14 @@ def _deferred_settlement_owner(owner):
     provider = require_relevance_storage_provider(owner._storage_provider)
     history, principal = owner._storage_history, owner._storage_principal
     with provider.session() as session:
+
         @contextmanager
         def writer():
             with session.transaction() as scope:
                 session.require_participants(scope)
-                source = RelevanceSourceStorage(session=session,
-                    expected_history=history, existing_snapshot=True)
+                source = RelevanceSourceStorage(
+                    session=session, expected_history=history, existing_snapshot=True
+                )
                 storage = QueryStorage(source, principal=principal)
                 yield storage, scope
                 source._require_current(scope)

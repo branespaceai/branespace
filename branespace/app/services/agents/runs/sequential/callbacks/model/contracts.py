@@ -401,9 +401,12 @@ def model_input_selection_payload(
     move: Move,
     layout: SequentialAgentResolvedModelLayout,
 ) -> Mapping[str, Any]:
-    return AgentRunSequentialModelInputSelection({
-        **model_input_selection_fields(identity=identity, layout=layout), "move_id": move.id,
-    }).payload
+    return AgentRunSequentialModelInputSelection(
+        {
+            **model_input_selection_fields(identity=identity, layout=layout),
+            "move_id": move.id,
+        }
+    ).payload
 
 
 def model_input_selection_fields(
@@ -466,12 +469,16 @@ def model_inference_intent_payload(
     child_model_invocation_id: str,
     selection_event_id: str,
 ) -> Mapping[str, Any]:
-    return AgentRunSequentialModelInferenceIntent({
-        **model_inference_intent_fields(
-            identity=identity, child_model_invocation_id=child_model_invocation_id,
-        ),
-        "move_id": move.id, "model_input_selection_event_id": selection_event_id,
-    }).payload
+    return AgentRunSequentialModelInferenceIntent(
+        {
+            **model_inference_intent_fields(
+                identity=identity,
+                child_model_invocation_id=child_model_invocation_id,
+            ),
+            "move_id": move.id,
+            "model_input_selection_event_id": selection_event_id,
+        }
+    ).payload
 
 
 def model_inference_intent_fields(

@@ -51,8 +51,10 @@ class SQLiteLexicalQueryContextTests(unittest.TestCase):
             ),
             record=parent,
             vector_space=case.maintenance_authorization.embedding_preplan.document_embedding_child.binding.vector_space,
-            history=history, open_snapshot=open_snapshot,
-            require_authority=lambda: None, require_selected_authority=lambda storage: None,
+            history=history,
+            open_snapshot=open_snapshot,
+            require_authority=lambda: None,
+            require_selected_authority=lambda storage: None,
         )
         self.addCleanup(controller.revoke)
         return controller, case
@@ -84,7 +86,9 @@ class SQLiteLexicalQueryContextTests(unittest.TestCase):
         for malformed in (None, 1, "true"):
             with (
                 self.subTest(proof=malformed),
-                patch.object(self.message_store_type, "growth_preserves_messages", return_value=malformed),
+                patch.object(
+                    self.message_store_type, "growth_preserves_messages", return_value=malformed
+                ),
                 self.assertRaises(ProjectionStorageUnavailable),
             ):
                 controller.with_snapshot(lambda view: view.lexical_revision())
@@ -93,7 +97,8 @@ class SQLiteLexicalQueryContextTests(unittest.TestCase):
             with case.storage.session() as session, session.transaction():
                 session.events.append(
                     event_type="kernel.conversation.session." + action,
-                    source="kernel.conversation.runtime", actor_id=None,
+                    source="kernel.conversation.runtime",
+                    actor_id=None,
                     payload={"session_id": case.target_conversation},
                 )
             revision, items = controller.with_snapshot(
@@ -102,7 +107,9 @@ class SQLiteLexicalQueryContextTests(unittest.TestCase):
             self.assertNotIn(revision, observed)
             observed.append(revision)
             self.assertEqual(len(items), 1 if action == "archived" else 2)
-            self.assertEqual(case.target in {item.message_id for item in items}, action == "restored")
+            self.assertEqual(
+                case.target in {item.message_id for item in items}, action == "restored"
+            )
 
 
 @unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
@@ -514,7 +521,6 @@ class SQLiteRecordQueryContextTests(unittest.TestCase):
             controller.with_snapshot(read)
         self.assertEqual(received, [])
 
-
     def test_record_sets_reject_another_valid_private_selector(self):
         from branespace.app.services.relevance.sources.storage import relevance_source_read
         from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -522,36 +528,43 @@ class SQLiteRecordQueryContextTests(unittest.TestCase):
         controller, fixture, created = self.bind()
         other, _ = fixture.create("Another private record")
         identity = fixture.record_identity
-        wanted = (
-            identity["declaring_plugin_id"], identity["record_type_id"], created["record_id"]
-        )
-        with relevance_source_read(
-            provider=fixture.storage, expected_history=controller._history
-        ) as source, source.snapshot():
+        wanted = (identity["declaring_plugin_id"], identity["record_type_id"], created["record_id"])
+        with (
+            relevance_source_read(
+                provider=fixture.storage, expected_history=controller._history
+            ) as source,
+            source.snapshot(),
+        ):
             different = source.domain_records.get(
                 declaring_plugin_id=identity["declaring_plugin_id"],
-                record_type_id=identity["record_type_id"], record_id=other["record_id"],
+                record_type_id=identity["record_type_id"],
+                record_id=other["record_id"],
             )
-            different_owner = source.session.ownership.get_owned(other["record_id"], source.principal)
+            different_owner = source.session.ownership.get_owned(
+                other["record_id"], source.principal
+            )
             self.assertIsNotNone(different)
             self.assertIsNotNone(different_owner)
             for kind in ("current_record", "ownership"):
                 with self.subTest(kind=kind):
                     if kind == "current_record":
                         with (
-                            patch.object(type(source.domain_records), "get_many", return_value=(different,)),
+                            patch.object(
+                                type(source.domain_records), "get_many", return_value=(different,)
+                            ),
                             self.assertRaises(CoreStorageUnavailable),
                         ):
                             source.current_record_rows((wanted,))
                     else:
                         with (
                             patch.object(
-                                type(source.session.ownership), "get_owned_many", return_value=(different_owner,)
+                                type(source.session.ownership),
+                                "get_owned_many",
+                                return_value=(different_owner,),
                             ),
                             self.assertRaises(CoreStorageUnavailable),
                         ):
                             source.require_owned_records((created["record_id"],))
-
 
 
 class SQLiteProjectionQuerySessionTests(unittest.TestCase):

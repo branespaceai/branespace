@@ -53,7 +53,8 @@ def _observe_boundaries(boundaries):
         ),
         boundaries.observe(DeferredStorageSession, "admitted_transaction", kind="phase.write"),
         boundaries.observe(
-            SQLiteConversationStorageProvider, "projection_operation_session",
+            SQLiteConversationStorageProvider,
+            "projection_operation_session",
             kind="phase.projection_operation",
         ),
         boundaries.observe(

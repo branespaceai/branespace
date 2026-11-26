@@ -172,32 +172,65 @@ def complete_turn_in_current_transaction(
     except (OSError, ObjectStoreIntegrityError) as exc:
         raise AgentSessionUnavailable("Agent Run artifact output could not be stored.") from exc
     completion = partial(
-        completion_event_fields, current=current, actor_id=actor_id, invocation_id=agent_run_invocation_id,
-        job_id=job_id, run_id=run_id, move_id=move_id, terminal_id=terminal_event_id,
+        completion_event_fields,
+        current=current,
+        actor_id=actor_id,
+        invocation_id=agent_run_invocation_id,
+        job_id=job_id,
+        run_id=run_id,
+        move_id=move_id,
+        terminal_id=terminal_event_id,
         input_ids=lineage_message_ids,
     )
     lineage = preceding_input if isinstance(preceding_input, PreparedModelInputLineage) else None
     if not artifact_drafts:
         selected = publish_completed_turn_message(
-            turns=turns, registry=registry, content_store=content_store, events=events, scope=scope,
-            current=current, content=stored_output, fields_for_message=completion, timestamp=timestamp,
-            reason="Core completed the durable turn.", job_id=job_id, run_id=run_id, move_id=move_id,
+            turns=turns,
+            registry=registry,
+            content_store=content_store,
+            events=events,
+            scope=scope,
+            current=current,
+            content=stored_output,
+            fields_for_message=completion,
+            timestamp=timestamp,
+            reason="Core completed the durable turn.",
+            job_id=job_id,
+            run_id=run_id,
+            move_id=move_id,
             preceding_input=lineage,
         )
         if selected is not NotImplemented:
             return selected
     output, output_artifacts = record_completed_message_graph(
-        registry=registry, scope=scope, conversation_id=claimed.conversation_id,
-        turn_id=claimed.turn_id, content=stored_output, content_store=content_store,
-        job_id=job_id, run_id=run_id, move_id=move_id, actor_id=actor_id, drafts=artifact_drafts,
-        stored_objects=stored_artifacts, ownership=artifact_ownership, principal_scope=artifact_principal_scope,
+        registry=registry,
+        scope=scope,
+        conversation_id=claimed.conversation_id,
+        turn_id=claimed.turn_id,
+        content=stored_output,
+        content_store=content_store,
+        job_id=job_id,
+        run_id=run_id,
+        move_id=move_id,
+        actor_id=actor_id,
+        drafts=artifact_drafts,
+        stored_objects=stored_artifacts,
+        ownership=artifact_ownership,
+        principal_scope=artifact_principal_scope,
         preceding_input=lineage,
     )
     fields = completion(output.message_id, output.content_object_id, output_artifacts)
     write = getattr(type(turns), "append_transition", None)
     if write is not None and scope is not None:
-        selected = write(turns, scope=scope, events=events, previous=current, fields=fields,
-                         timestamp=timestamp, reason="Core completed the durable turn.")
+        selected = write(
+            turns,
+            scope=scope,
+            events=events,
+            previous=current,
+            fields=fields,
+            timestamp=timestamp,
+            reason="Core completed the durable turn.",
+        )
         if selected is not NotImplemented:
             return selected
     event = events.append_in_current_transaction(scope=scope, **fields)

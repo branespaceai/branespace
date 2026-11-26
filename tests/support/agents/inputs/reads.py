@@ -21,7 +21,9 @@ def assert_owned_queue_stage_acquires_input_graph_once_until_write(case):
     with case.transaction() as (_, store, __):
         store.put(record, content=case.input_content)
         store.put(other, content=case.input_content)
-    execution = PersonalExecutionStorage(case.storage, expected_history=case.storage.expected_history)
+    execution = PersonalExecutionStorage(
+        case.storage, expected_history=case.storage.expected_history
+    )
     with personal_turn_session(execution) as current:
         store = current.session.personal_inputs.bound(current.principal_scope, current.scope)
         with patch.object(personal_reads, "_rows", wraps=personal_reads._rows) as graphs:
@@ -40,16 +42,23 @@ def assert_owned_queue_stage_acquires_input_graph_once_until_write(case):
             # One conditional write and one canonical receipt, including when
             # the receipt and the writer's final admission share a statement.
             for operation in ("write_state", "acknowledge_state"):
-                case.assertEqual(sum(
-                    row["method"] == "execute" and any(site.endswith(":" + operation) for site in row["sites"])
-                    for row in report["calls"]
-                ), 1, operation)
+                case.assertEqual(
+                    sum(
+                        row["method"] == "execute"
+                        and any(site.endswith(":" + operation) for site in row["sites"])
+                        for row in report["calls"]
+                    ),
+                    1,
+                    operation,
+                )
             case.assertEqual(changed, record.advance(state="dispatching"))
             case.assertEqual(store.get(record.input_id), changed)
             case.assertEqual(graphs.call_count, 1)
-    with (personal_turn_session(execution, readonly=True) as current,
-          current.session.personal_inputs.reader(current.principal_scope) as store,
-          patch.object(personal_reads, "_rows", wraps=personal_reads._rows) as graphs):
+    with (
+        personal_turn_session(execution, readonly=True) as current,
+        current.session.personal_inputs.reader(current.principal_scope) as store,
+        patch.object(personal_reads, "_rows", wraps=personal_reads._rows) as graphs,
+    ):
         case.assertEqual(store.get(record.input_id), changed)
         case.assertEqual(graphs.call_count, 1)
 
@@ -63,8 +72,13 @@ def assert_direct_intake_acquires_routing_queue_and_schedule_in_a_single_call(ca
     meter = PortableDriverCalls(root=root)
     with case.transaction() as (session, _store, scope), meter.enabled(), meter.measure("intake"):
         session.intake.require_direct_submission_available(conversation, "new-turn", scope=scope)
-    calls = [call for call in meter.calls if call["method"] == "execute" and not call["driver_internal"]
-             and any(site.endswith(":read_current_intake") for site in call["sites"])]
+    calls = [
+        call
+        for call in meter.calls
+        if call["method"] == "execute"
+        and not call["driver_internal"]
+        and any(site.endswith(":read_current_intake") for site in call["sites"])
+    ]
     case.assertEqual(len(calls), 1)
     case.assertTrue(meter.report()["valid"])
 

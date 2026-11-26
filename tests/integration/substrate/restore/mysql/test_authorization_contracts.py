@@ -40,7 +40,10 @@ class _MySQLAuthorizationFixture(SelectedMySQLFixture):
 
             revision = self.storage.expected_revision
             self.storage = select_initialized_native_provider(
-                self, self.storage, engine="mysql", identity=self.identity,
+                self,
+                self.storage,
+                engine="mysql",
+                identity=self.identity,
             )
             self.assertEqual(self.storage.expected_revision, revision)
             self.assertEqual(self.storage.expected_history, self.history)
@@ -83,8 +86,12 @@ class MySQLCeremonyStoreContractTests(CeremonyStoreContract, _MySQLAuthorization
 
         def observe_owner(connection, sql, *args):
             record = native_row(connection, sql, *args)
-            if ("IS_USED_LOCK" in sql and record and record.get("owner") is not None
-                    and record["owner"] != record["current"]):
+            if (
+                "IS_USED_LOCK" in sql
+                and record
+                and record.get("owner") is not None
+                and record["owner"] != record["current"]
+            ):
                 observed_foreign_owner.set()
             return record
 
@@ -645,9 +652,7 @@ class MySQLFactRevisionTests(MySQLRestoreFixture):
                             "authority_scope": (authority_a, authority_b)[last]
                         }
                         selector_name = (
-                            f'"\\u{ord(field[0]):04x}{field[1:]}"'
-                            if escaped
-                            else json.dumps(field)
+                            f'"\\u{ord(field[0]):04x}{field[1:]}"' if escaped else json.dumps(field)
                         )
                         raw = (
                             "{"

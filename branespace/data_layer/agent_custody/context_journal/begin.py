@@ -57,7 +57,9 @@ def begin_context_operation(provider, command, *, dialect, expected_history=None
         raise
     except BaseException as error:
         if committed:
-            raise TransactionOutcomeUnknownError("Committed Context begin cleanup is unconfirmed.") from error
+            raise TransactionOutcomeUnknownError(
+                "Committed Context begin cleanup is unconfirmed."
+            ) from error
         raise
 
 
@@ -69,8 +71,13 @@ def _execute(owner, command, *, dialect):
 def apply_context_begin(session, command, *, scope, dialect):
     """Append the fixed start graph after host policy in the same writer."""
     admitted = session.transactions._storage_phase
-    if (type(admitted) is not StorageObservationPhase or admitted.session is not session
-            or scope is None or admitted.scope is not scope or session.transactions._scope is not scope):
+    if (
+        type(admitted) is not StorageObservationPhase
+        or admitted.session is not session
+        or scope is None
+        or admitted.scope is not scope
+        or session.transactions._scope is not scope
+    ):
         raise TransactionScopeError("Context begin requires its original admitted writer.")
     fixed = None
     try:
@@ -81,9 +88,14 @@ def apply_context_begin(session, command, *, scope, dialect):
         command.__post_init__()
         admitted.require_unchanged(scope, admitted._initial)
         session.ownership.require_private_scope(command.principal)
-        if session.ownership.get_owned(
-            command.conversation_id, command.principal, brane_type="core.conversation",
-        ) is None:
+        if (
+            session.ownership.get_owned(
+                command.conversation_id,
+                command.principal,
+                brane_type="core.conversation",
+            )
+            is None
+        ):
             raise ResourceAuthorityError("Context resource is unavailable.")
         admitted.require_unchanged(scope, admitted._initial)
         fixed = _ClosedCommandPhase(session, scope, admitted.observation, dialect, parent=admitted)
@@ -111,58 +123,115 @@ def apply_context_begin(session, command, *, scope, dialect):
 def _write(phase, command, *, dialect):
     operation_id = str(uuid4())
 
-    facts = [(BRANE_CREATED_EVENT_TYPE, BRANE_EVENT_SOURCE, {
-        "brane_id": operation_id, "brane_type": CONTEXT_OPERATION_BRANE,
-    })]
+    facts = [
+        (
+            BRANE_CREATED_EVENT_TYPE,
+            BRANE_EVENT_SOURCE,
+            {
+                "brane_id": operation_id,
+                "brane_type": CONTEXT_OPERATION_BRANE,
+            },
+        )
+    ]
     relations = []
     for kind, members in (
-        (RESOURCE_OWNERSHIP_RELATION_TYPE, (
-            ("resource", operation_id), ("owner", command.principal.principal_id),
-            ("space", command.principal.private_space_id),
-        )),
-        (CONVERSATION_CONTEXT_OPERATION, (
-            ("conversation", command.conversation_id), ("operation", operation_id),
-        )),
+        (
+            RESOURCE_OWNERSHIP_RELATION_TYPE,
+            (
+                ("resource", operation_id),
+                ("owner", command.principal.principal_id),
+                ("space", command.principal.private_space_id),
+            ),
+        ),
+        (
+            CONVERSATION_CONTEXT_OPERATION,
+            (
+                ("conversation", command.conversation_id),
+                ("operation", operation_id),
+            ),
+        ),
     ):
         relation_id = str(uuid4())
         participants = tuple(
             RelationParticipant(role, "brane", identity, index)
             for index, (role, identity) in enumerate(members, 1)
         )
-        facts.append((RELATION_CREATED_EVENT_TYPE, RELATION_EVENT_SOURCE, {
-            "relation_id": relation_id, "relation_type": kind, "weight": 1.0,
-            "schema_version": 1, "participants": relation_participants_payload(participants),
-        }))
+        facts.append(
+            (
+                RELATION_CREATED_EVENT_TYPE,
+                RELATION_EVENT_SOURCE,
+                {
+                    "relation_id": relation_id,
+                    "relation_type": kind,
+                    "weight": 1.0,
+                    "schema_version": 1,
+                    "participants": relation_participants_payload(participants),
+                },
+            )
+        )
         relations.append((relation_id, kind, participants))
     # Preserve the original four-event order. The fixed projection below uses
     # only these freshly appended canonical facts and the validated parent.
-    facts.append((CONTEXT_OPERATION_STARTED, CONTEXT_EVENT_SOURCE, {
-        "operation_id": operation_id, "conversation_id": command.conversation_id,
-        "turn_id": command.turn_id, "parent_operation_id": command.turn_id or command.routing_attempt_id,
-        "routing_attempt_id": command.routing_attempt_id, "model_target": asdict(command.model_target),
-        "compaction_provider_id": command.compaction_provider_id,
-        "profile_revision": command.profile_revision, "process_generation": command.process_generation,
-        "compaction_revision": command.compaction_revision,
-    }))
+    facts.append(
+        (
+            CONTEXT_OPERATION_STARTED,
+            CONTEXT_EVENT_SOURCE,
+            {
+                "operation_id": operation_id,
+                "conversation_id": command.conversation_id,
+                "turn_id": command.turn_id,
+                "parent_operation_id": command.turn_id or command.routing_attempt_id,
+                "routing_attempt_id": command.routing_attempt_id,
+                "model_target": asdict(command.model_target),
+                "compaction_provider_id": command.compaction_provider_id,
+                "profile_revision": command.profile_revision,
+                "process_generation": command.process_generation,
+                "compaction_revision": command.compaction_revision,
+            },
+        )
+    )
     if preserved_context_domains(phase.session, dialect, _COMMAND_IMPLEMENTATIONS):
         from branespace.data_layer.agent_custody.graph_sets.command import write_graph
         from branespace.data_layer.agent_custody.graph_sets.write import RelationProjectionWriter
         from branespace.kernel.domain.substrate.branes import RelationDraft
 
-        writer = RelationProjectionWriter(phase.session._connection, phase.session.transactions, dialect)
-        fields = tuple(dict(event_type=kind, source=source, actor_id=command.actor_id, payload=payload)
-                       for kind, source, payload in facts)
-        result = write_graph(writer, phase.session.events, fields, allowed=event_sets._ALLOWED, confirm_writer=True,
+        writer = RelationProjectionWriter(
+            phase.session._connection, phase.session.transactions, dialect
+        )
+        fields = tuple(
+            dict(event_type=kind, source=source, actor_id=command.actor_id, payload=payload)
+            for kind, source, payload in facts
+        )
+        result = write_graph(
+            writer,
+            phase.session.events,
+            fields,
+            allowed=event_sets._ALLOWED,
+            confirm_writer=True,
             nodes=((operation_id, CONTEXT_OPERATION_BRANE, 0),),
-            links=tuple((key, RelationDraft(kind, participants), i)
-                        for i, (key, kind, participants) in enumerate(relations, 1)),
-            owners=((operation_id, command.principal.principal_id, command.principal.private_space_id,
-                     relations[0][0], 1),))
+            links=tuple(
+                (key, RelationDraft(kind, participants), i)
+                for i, (key, kind, participants) in enumerate(relations, 1)
+            ),
+            owners=(
+                (
+                    operation_id,
+                    command.principal.principal_id,
+                    command.principal.private_space_id,
+                    relations[0][0],
+                    1,
+                ),
+            ),
+        )
         if result is not NotImplemented:
             return operation_id
-    creation, ownership, link, _started = append_context_events(phase, dialect, command.actor_id, facts)
-    projected = tuple((identity, kind, event, participants) for (identity, kind, participants), event
-                      in zip(relations, (ownership, link), strict=True))
+    creation, ownership, link, _started = append_context_events(
+        phase, dialect, command.actor_id, facts
+    )
+    projected = tuple(
+        (identity, kind, event, participants)
+        for (identity, kind, participants), event in zip(relations, (ownership, link), strict=True)
+    )
     project_operation(phase, command, operation_id, creation, projected, dialect=dialect)
     return operation_id
 

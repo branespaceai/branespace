@@ -128,7 +128,9 @@ class MySQLToolProposalRejectionStore:
         )
         if len(rows) > MAX_PROPOSALS:
             raise ToolProposalRejectionPersistenceError("tool_rejection_limit_invalid")
-        return replay_rejections(self, run_id, metadata, (self._events.get_event(row["id"]) for row in rows))
+        return replay_rejections(
+            self, run_id, metadata, (self._events.get_event(row["id"]) for row in rows)
+        )
 
     def _root(self, run_id):
         run = self._runtime.get_run(run_id)
@@ -227,5 +229,7 @@ class MySQLToolProposalRejectionStore:
 
 
 _REJECTION_READERS = graph_reader_implementations(
-    MySQLToolProposalRejectionStore, MySQLRuntimeStore, MySQLEventStore,
+    MySQLToolProposalRejectionStore,
+    MySQLRuntimeStore,
+    MySQLEventStore,
 )

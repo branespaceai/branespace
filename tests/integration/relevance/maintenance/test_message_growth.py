@@ -56,9 +56,12 @@ class MessageGrowthWorkerTests(unittest.TestCase):
             response=lambda *_: dict(_receipt(record=self.record, operation=self.operation).payload)
         )
         object.__setattr__(
-            self.prepared, "source", SimpleNamespace(
-                source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID, semantic_facets=(),
-            )
+            self.prepared,
+            "source",
+            SimpleNamespace(
+                source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID,
+                semantic_facets=(),
+            ),
         )
         self.planner = _ordinary_planner(harness._storage, self.prepared)
         self.invoker = RelevanceHostProjectionWorkerInvoker(

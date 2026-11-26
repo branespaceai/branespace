@@ -127,7 +127,10 @@ class SQLServerToolOperationApprovalStore:
         require_correlation_id(approval_id)
         with self._read_boundary(), authority_snapshot(self._connection, self._transactions):
             acquired = read_approval_snapshot(
-                self, approval_id, dialect="sqlserver", implementations=_APPROVAL_READERS,
+                self,
+                approval_id,
+                dialect="sqlserver",
+                implementations=_APPROVAL_READERS,
                 lineage_sql=_APPROVAL_LINEAGE_SQL,
             )
             if acquired is not NotImplemented:
@@ -361,9 +364,7 @@ class SQLServerToolOperationApprovalStore:
     ) -> tuple[ToolOperationApproval | None, str | None, str | None]:
         rows = native_rows(
             self._connection,
-            (
-                _APPROVAL_LINEAGE_SQL
-            ),
+            (_APPROVAL_LINEAGE_SQL),
             (approval_id,),
         )
         if len(rows) > 3:
@@ -429,8 +430,13 @@ class SQLServerToolOperationApprovalStore:
         return canonical_json_bytes(approval.payload).decode("utf-8")
 
     def _readback(self, expected: ToolOperationApproval) -> ToolOperationApproval:
-        persisted = final_approval_snapshot(self, expected, dialect="sqlserver", implementations=_APPROVAL_READERS,
-                                            lineage_sql=_APPROVAL_LINEAGE_SQL)
+        persisted = final_approval_snapshot(
+            self,
+            expected,
+            dialect="sqlserver",
+            implementations=_APPROVAL_READERS,
+            lineage_sql=_APPROVAL_LINEAGE_SQL,
+        )
         if persisted is None or persisted.payload != expected.payload:
             raise ToolApprovalPersistenceError("approval_readback_uncertain")
         return persisted
@@ -882,9 +888,9 @@ class SQLServerToolDelegationStore:
 
     def _require_parent(self, publication):
         value, allowance = (publication.payload, publication.allowance.payload)
-        challenge = SQLServerSequentialRunChallengeStore(self._db, transactions=self._transactions).get(
-            value["initial_challenge_id"]
-        )
+        challenge = SQLServerSequentialRunChallengeStore(
+            self._db, transactions=self._transactions
+        ).get(value["initial_challenge_id"])
         if challenge is None:
             raise ToolDelegationPersistenceError("tool_allowance_challenge_missing")
         parent = challenge.payload
@@ -920,7 +926,9 @@ _APPROVAL_LINEAGE_SQL = (
     "(LEN((([__core__].core_json_scalar(payload_json,N'$',N'approval_id',N'1') COLLATE "
     "Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "
     "([__core__].core_json_scalar(payload_json,N'$',N'approval_id',N'1') COLLATE "
-    'Latin1_General_100_BIN2_UTF8) END) = %(1)s ORDER BY sequence OFFSET 0 ROWS FETCH NEXT 4 ROWS '
-    'ONLY'
+    "Latin1_General_100_BIN2_UTF8) END) = %(1)s ORDER BY sequence OFFSET 0 ROWS FETCH NEXT 4 ROWS "
+    "ONLY"
 )
-_APPROVAL_READERS = graph_reader_implementations(SQLServerToolOperationApprovalStore, SQLServerBraneStore)
+_APPROVAL_READERS = graph_reader_implementations(
+    SQLServerToolOperationApprovalStore, SQLServerBraneStore
+)

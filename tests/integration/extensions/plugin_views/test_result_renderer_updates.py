@@ -93,8 +93,12 @@ class ResultRendererUpdateTests(ToolResultFixture, unittest.TestCase):
 
     def test_updated_chart_opens_original_rows_and_retires_the_old_mount(self):
         original_bytes = self.read(self.original).json()
-        self.assertEqual(self.read(self.original, include_record_labels=True).json(), original_bytes)
-        self.assertEqual(self.read(self.original, record_id=self.original["result_id"]).status_code, 422)
+        self.assertEqual(
+            self.read(self.original, include_record_labels=True).json(), original_bytes
+        )
+        self.assertEqual(
+            self.read(self.original, record_id=self.original["result_id"]).status_code, 422
+        )
         self.publish("2.0.0")
         with patch(
             "branespace.app.services.extensions.views.tool_results.prepare_tool_services",

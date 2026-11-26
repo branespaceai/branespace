@@ -125,10 +125,12 @@ class InvocationGraphAdapter:
         modules = {loaded_modules[cls.__module__] for cls in classes}
         modules.update((self.identity, self.challenges))
         self.ownership = loaded_modules[classes[-1].__module__]
-        modules.update((
-            import_module(root + "runtime.exclusions"),
-            import_module("branespace.data_layer.agent_custody.turns.candidates"),
-        ))
+        modules.update(
+            (
+                import_module(root + "runtime.exclusions"),
+                import_module("branespace.data_layer.agent_custody.turns.candidates"),
+            )
+        )
         if dialect not in ("sqlite", "postgresql"):
             modules.add(import_module(root + "agents.conversations.personal_queries"))
         self.functions = tuple(
@@ -150,8 +152,13 @@ class InvocationGraphAdapter:
     def model_selectors(self, request):
         expected = request.expected_turn
         return FunctionToolInvocationCurrentnessRequest(
-            request.history, request.job_id, request.run_id, request.delegation_id,
-            expected.turn_id, expected.conversation_id, expected.accepted_event_sequence,
+            request.history,
+            request.job_id,
+            request.run_id,
+            request.delegation_id,
+            expected.turn_id,
+            expected.conversation_id,
+            expected.accepted_event_sequence,
             expected.execution_profile,
         )
 
@@ -166,13 +173,25 @@ class InvocationGraphAdapter:
 
     def fixed_readers(self, session):
         """Recognize the fixed native program before borrowing a visit check."""
-        return all(getattr(getattr(self, name), "__func__", None) is method
-                   for name, method in _GRAPH_METHODS) and native_readers_match((
-            session.function_tool_turns, session.turns, session.local_identity,
-            session.sequential_challenges, session.personal_turns, session.history,
-            session.ownership,
-        ), self.readers, session._connection) and all(
-            getattr(module, name) is function for module, name, function in self.functions
+        return (
+            all(
+                getattr(getattr(self, name), "__func__", None) is method
+                for name, method in _GRAPH_METHODS
+            )
+            and native_readers_match(
+                (
+                    session.function_tool_turns,
+                    session.turns,
+                    session.local_identity,
+                    session.sequential_challenges,
+                    session.personal_turns,
+                    session.history,
+                    session.ownership,
+                ),
+                self.readers,
+                session._connection,
+            )
+            and all(getattr(module, name) is function for module, name, function in self.functions)
         )
 
     def acquire(self, session, request, *, scope, parents_request=None):
@@ -200,7 +219,9 @@ class InvocationGraphAdapter:
         if selection is NotImplemented:
             return NotImplemented
         history, parts, maximum = selection
-        pair, pair_components = invocation_pair_parts(session, request.memory_authority, dialect=self.dialect)
+        pair, pair_components = invocation_pair_parts(
+            session, request.memory_authority, dialect=self.dialect
+        )
 
         from branespace.data_layer.agent_custody.model_start.inputs import claim_reads
 
@@ -213,37 +234,71 @@ class InvocationGraphAdapter:
                 separate_invocation_resource,
             )
 
-            resource = invocation_resource_parts(session, dialect=self.dialect) if phase is not None else None
+            resource = (
+                invocation_resource_parts(session, dialect=self.dialect)
+                if phase is not None
+                else None
+            )
             extra, resource_bound = ((), 0) if resource is None else resource[1:]
             readback = getattr(getattr(phase, "observation", None), "tool_readback", None)
-            select_moves = (parents_request is None and scope is not None and readback is not None
-                            and readback.selection.approval_id is not None)
+            select_moves = (
+                parents_request is None
+                and scope is not None
+                and readback is not None
+                and readback.selection.approval_id is not None
+            )
             moves = (invocation_move_part(request, self.dialect),) if select_moves else ()
             checkpoint = phase.read_checkpoint(scope) if pair or extra or moves else None
             graph_parts = (*parts, *pair, *steering, *moves)
-            graph_bound = maximum + (MAX_FACT_ROWS if pair else 0) + (2 if steering else 0) + (65 if moves else 0)
+            graph_bound = (
+                maximum
+                + (MAX_FACT_ROWS if pair else 0)
+                + (2 if steering else 0)
+                + (65 if moves else 0)
+            )
             bound = graph_bound + resource_bound
-            sql, parameters = statement((*graph_parts, *extra), dialect=self.dialect, maximum_rows=bound,
-                                        independent_owners=bool(pair or steering or moves or extra))
+            sql, parameters = statement(
+                (*graph_parts, *extra),
+                dialect=self.dialect,
+                maximum_rows=bound,
+                independent_owners=bool(pair or steering or moves or extra),
+            )
             records = _read(
-                session._connection, sql, parameters, dialect=self.dialect, bound=bound + int(bool(extra))
+                session._connection,
+                sql,
+                parameters,
+                dialect=self.dialect,
+                bound=bound + int(bool(extra)),
             )
             if extra and len(records) > bound:
                 # A stale resource locator cannot truncate or reject the invocation's own graph.
                 phase.require_read_unchanged(scope, checkpoint)
-                sql, parameters = statement(graph_parts, dialect=self.dialect, maximum_rows=graph_bound,
-                                            independent_owners=bool(pair or steering or moves))
-                records = _read(session._connection, sql, parameters, dialect=self.dialect, bound=graph_bound)
+                sql, parameters = statement(
+                    graph_parts,
+                    dialect=self.dialect,
+                    maximum_rows=graph_bound,
+                    independent_owners=bool(pair or steering or moves),
+                )
+                records = _read(
+                    session._connection, sql, parameters, dialect=self.dialect, bound=graph_bound
+                )
             elif resource is not None:
                 records = separate_invocation_resource(phase, resource, records, checkpoint)
             if steering:
                 claim.require()
-                claim.steering_rows = tuple((row["model_input_turn_id"], row["model_input_deleted"])
-                                            for row in records if row["record_role"] == "model_steering")
+                claim.steering_rows = tuple(
+                    (row["model_input_turn_id"], row["model_input_deleted"])
+                    for row in records
+                    if row["record_role"] == "model_steering"
+                )
                 records = [row for row in records if row["record_role"] != "model_steering"]
             if pair:
                 records = separate_invocation_pair(
-                    session, request.memory_authority, records, checkpoint, components=pair_components
+                    session,
+                    request.memory_authority,
+                    records,
+                    checkpoint,
+                    components=pair_components,
                 )
             if moves:
                 move_rows = invocation_move_rows(records)
@@ -255,7 +310,12 @@ class InvocationGraphAdapter:
                 observe_runtime_parents(session, request, records)
                 if moves:
                     phase.require_read_unchanged(scope, checkpoint)
-                    phase._invocation_move_inputs = checkpoint, request, facts.parents[:2], move_rows
+                    phase._invocation_move_inputs = (
+                        checkpoint,
+                        request,
+                        facts.parents[:2],
+                        move_rows,
+                    )
             return facts
 
         if phase is None or scope is not None or pair:
@@ -270,12 +330,24 @@ class InvocationGraphAdapter:
         # writer memo adds native checks and cannot prove foreign-write absence
         # on READ COMMITTED engines.
         # Replaced native readers took the ordinary path above on every access.
-        return read_observed_record(session.function_tool_turns, participant="function_tool_turns", key=(
-            "invocation_graph", self.dialect, request.history, request.job_id, request.run_id,
-            request.delegation_id, request.turn_id, request.conversation_id,
-            request.accepted_event_sequence, request.execution_profile,
-            None if parents_request is None else parents_request.prefix_read_limit,
-        ), read=acquire)
+        return read_observed_record(
+            session.function_tool_turns,
+            participant="function_tool_turns",
+            key=(
+                "invocation_graph",
+                self.dialect,
+                request.history,
+                request.job_id,
+                request.run_id,
+                request.delegation_id,
+                request.turn_id,
+                request.conversation_id,
+                request.accepted_event_sequence,
+                request.execution_profile,
+                None if parents_request is None else parents_request.prefix_read_limit,
+            ),
+            read=acquire,
+        )
 
     def selection_parts(self, session, request, *, parents_request=None):
         """Build the native graph only for the selected participants and their pinned history."""
@@ -289,7 +361,11 @@ class InvocationGraphAdapter:
             session.ownership,
         )
         history = session._expected_history
-        if history is None or history.transition_event_id is not None or not self.fixed_readers(session):
+        if (
+            history is None
+            or history.transition_event_id is not None
+            or not self.fixed_readers(session)
+        ):
             return NotImplemented
         personal, function = session.personal_turns, session.function_tool_turns
         for participant in owners:
@@ -474,13 +550,19 @@ class InvocationGraphAdapter:
             identity,
             history,
             decode_private_ownership(
-                records, PrincipalScope(identity.principal_id, identity.private_space_id),
-                reader=ownership_reader, columns=self.ownership._FACT_COLUMNS,
+                records,
+                PrincipalScope(identity.principal_id, identity.private_space_id),
+                reader=ownership_reader,
+                columns=self.ownership._FACT_COLUMNS,
             ),
             tuple(row["iv_private_turn_id"] for row in rows("iv_private_candidate")),
-            parents[3], parents[4],
+            parents[3],
+            parents[4],
         )
 
 
-_GRAPH_METHODS = tuple((name, method) for name, method in vars(InvocationGraphAdapter).items()
-                       if type(method) is FunctionType)
+_GRAPH_METHODS = tuple(
+    (name, method)
+    for name, method in vars(InvocationGraphAdapter).items()
+    if type(method) is FunctionType
+)

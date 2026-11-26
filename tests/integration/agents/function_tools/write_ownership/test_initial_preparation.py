@@ -39,16 +39,21 @@ class WebInitialTurnPreparationTests(unittest.TestCase):
         self.case.setUp()
         self.roles, _ = self.case.web_roles()
         authority = test_submission.FunctionToolProfileAuthority(
-            profile=self.roles.profile, computer=self.roles.computer)
+            profile=self.roles.profile, computer=self.roles.computer
+        )
         self.addCleanup(authority.close)
         review = authority.inspect()
         authority.authorize_all(
             grant_requirements_snapshot_id=review.grant_requirements_snapshot_id,
             expected_preset_revision=review.preset_revision,
-            idempotency_key=str(uuid4()), command_origin="local.http",
+            idempotency_key=str(uuid4()),
+            command_origin="local.http",
         )
         _, self.turn = self.case.submit_web(self.roles)
-        with self.case.sessions._execution.provider.session(readonly=True) as session, session.read_snapshot():
+        with (
+            self.case.sessions._execution.provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
             self.jobs_before = tuple(job.id for job in session.runtime.list_jobs())
 
     def prepare(self):
@@ -72,10 +77,13 @@ class WebInitialTurnPreparationTests(unittest.TestCase):
                 yield connection
 
         _, request, _ = self.fixture.consent_fixture.payloads(self.turn.execution_profile)
-        with (patch.object(initial, "_prepare_initial_consent", observe),
-              patch.object(ConnectionOwner, "lease", counted)):
+        with (
+            patch.object(initial, "_prepare_initial_consent", observe),
+            patch.object(ConnectionOwner, "lease", counted),
+        ):
             result = self.fixture.prepare_function_tool_web_turn(
-                roles=self.roles, claimed=self.turn,
+                roles=self.roles,
+                claimed=self.turn,
                 computer_predicates=request["computer_predicates"],
             )
         self.assertEqual(len(captured), 1)
@@ -85,15 +93,20 @@ class WebInitialTurnPreparationTests(unittest.TestCase):
         prepared, _, acquisitions = self.prepare()
         self.assertEqual(len(acquisitions), 1)
         self.assertEqual(prepared.prepare_result.plan.payload["command_origin"], "local.http")
-        with self.case.sessions._execution.provider.session(readonly=True) as session, session.read_snapshot():
+        with (
+            self.case.sessions._execution.provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
             self.assertEqual(tuple(job.id for job in session.runtime.list_jobs()), self.jobs_before)
             self.assertEqual(session.turns.get(self.turn.turn_id), self.turn)
 
     def test_web_initial_writer_reads_committed_cancellation(self):
         _, inputs, _ = self.prepare()
         self.case.sessions.cancel_turn(
-            session_id=self.turn.conversation_id, turn_id=self.turn.turn_id,
-            command_origin="local.cli", authority_scope=f"app_home:{self.case.sessions.app_home}",
+            session_id=self.turn.conversation_id,
+            turn_id=self.turn.turn_id,
+            command_origin="local.cli",
+            authority_scope=f"app_home:{self.case.sessions.app_home}",
             idempotency_key=str(uuid4()),
         )
         with self.assertRaises(initial.FunctionToolInitialConsentUnavailable):
@@ -111,8 +124,10 @@ class WebInitialTurnPreparationTests(unittest.TestCase):
             reached.append(True)
             raise RuntimeError("synthetic writer cleanup failure")
 
-        with (patch.object(ConnectionOwner, "lease", fail_cleanup),
-              self.assertRaises(initial.FunctionToolInitialConsentUnavailable)):
+        with (
+            patch.object(ConnectionOwner, "lease", fail_cleanup),
+            self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
+        ):
             initial._prepare_initial_consent(**inputs)
         self.assertEqual(reached, [True])
 
@@ -127,9 +142,11 @@ class WebInitialTurnPreparationTests(unittest.TestCase):
         def refuse(**arguments):
             raise ValueError("synthetic custom construction refusal")
 
-        with (patch.object(initial, "_prepare_initial_consent_in_storage", observe),
-              patch.object(initial, "prepare_function_tool_construction", refuse),
-              self.assertRaises(initial.FunctionToolInitialConsentUnavailable)):
+        with (
+            patch.object(initial, "_prepare_initial_consent_in_storage", observe),
+            patch.object(initial, "prepare_function_tool_construction", refuse),
+            self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
+        ):
             initial._prepare_initial_consent(**inputs)
         self.assertEqual(joined, [False])
 
@@ -168,8 +185,12 @@ class WebInitialTurnPreparationTests(unittest.TestCase):
             sys.setprofile(previous)
         self.assertEqual(len(prepared_sessions), 1)
         self.assertGreaterEqual(len(binding_sessions), 3)
-        self.assertTrue(all(session._prompt_observations is None
-                            for session in (*prepared_sessions, *binding_sessions)))
+        self.assertTrue(
+            all(
+                session._prompt_observations is None
+                for session in (*prepared_sessions, *binding_sessions)
+            )
+        )
         self.assertFalse(observed._closed)
 
     def test_web_initial_rejects_prompt_owner_from_another_provider(self):
@@ -180,13 +201,20 @@ class WebInitialTurnPreparationTests(unittest.TestCase):
         _, inputs, _ = self.prepare()
         observed = self.roles._observations
         source = inputs["_conversation_source"]
-        with PreparationObservations(provider=replace(observed.provider), history=observed.history,
-                                     require_local=lambda: None) as foreign:
-            source = replace(source, context_owner=replace(source.context_owner,
-                                                          prompt_observations=foreign))
+        with PreparationObservations(
+            provider=replace(observed.provider),
+            history=observed.history,
+            require_local=lambda: None,
+        ) as foreign:
+            source = replace(
+                source, context_owner=replace(source.context_owner, prompt_observations=foreign)
+            )
             with self.assertRaises(initial.FunctionToolInitialConsentUnavailable):
                 initial._prepare_initial_consent(**{**inputs, "_conversation_source": source})
-        with self.case.sessions._execution.provider.session(readonly=True) as session, session.read_snapshot():
+        with (
+            self.case.sessions._execution.provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
             self.assertEqual(tuple(job.id for job in session.runtime.list_jobs()), self.jobs_before)
 
 
@@ -236,8 +264,9 @@ class InitialPreparationOwnerTests(unittest.TestCase):
     def _assert_generation_callback(self, *, restores):
         inputs, _ = self.capture()
         with (
-            generation_refusal(inputs["profile"], _initial_observation(),
-                               "profile_read_session", restores=restores) as reached,
+            generation_refusal(
+                inputs["profile"], _initial_observation(), "profile_read_session", restores=restores
+            ) as reached,
             self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
         ):
             initial._prepare_initial_consent(**inputs)
@@ -303,7 +332,8 @@ class InitialPreparationOwnerTests(unittest.TestCase):
         with self.case.reopen().session() as writer, writer.transaction():
             head = writer.events.head_sequence()
             cursor = writer._connection.execute(
-                "DELETE FROM relation_adjacency WHERE relation_id = ?", (identity,),
+                "DELETE FROM relation_adjacency WHERE relation_id = ?",
+                (identity,),
             )
             try:
                 self.assertGreater(cursor.rowcount, 0)
@@ -318,9 +348,13 @@ class InitialPreparationOwnerTests(unittest.TestCase):
                 self.assertEqual(reader.runtime.list_jobs(), ())
         finally:
             with self.case.reopen().session() as writer, writer.transaction() as scope:
-                self.assertEqual(writer.catalog_operations.rebuild(
-                    scope=scope, operation_id=identity,
-                ), journal)
+                self.assertEqual(
+                    writer.catalog_operations.rebuild(
+                        scope=scope,
+                        operation_id=identity,
+                    ),
+                    journal,
+                )
 
     def test_read_transaction_replacement_attempt_withholds_preparation(self):
         import sqlite3
@@ -376,12 +410,15 @@ class InitialPreparationOwnerTests(unittest.TestCase):
         inputs, _ = self.capture()
         options, reached = self.case.catalog_authority._options, []
         with active_read(_initial_observation(), "profile_read_session") as active:
+
             def clock():
                 reached.append(bool(active))
                 raise RuntimeError("Synthetic supplied clock refusal.")
 
-            with (patch.object(options, "_clock", clock),
-                  self.assertRaises(initial.FunctionToolInitialConsentUnavailable)):
+            with (
+                patch.object(options, "_clock", clock),
+                self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
+            ):
                 initial._prepare_initial_consent(**inputs)
         self.assertEqual(reached, [False])
         self.assertEqual(self.case.source.requests(), [])
@@ -389,16 +426,22 @@ class InitialPreparationOwnerTests(unittest.TestCase):
     def test_inherited_catalog_refusal_keeps_ordinary_preparation(self):
         inputs, _ = self.capture()
         catalog = inputs["computer"]._catalog
-        for name in ("_require_live_preparation_locked", "_require_current_challenge_runtime_identity_locked"):
+        for name in (
+            "_require_live_preparation_locked",
+            "_require_current_challenge_runtime_identity_locked",
+        ):
             with self.subTest(name=name):
                 reached = []
                 with active_read(_initial_observation(), "profile_read_session") as active:
+
                     def refuse(owner, *args, reached=reached, active=active):
                         reached.append((owner is catalog, bool(active)))
                         raise ValueError("Synthetic inherited custody refusal.")
 
-                    with (patch.object(type(catalog), name, refuse),
-                          self.assertRaises(initial.FunctionToolInitialConsentUnavailable)):
+                    with (
+                        patch.object(type(catalog), name, refuse),
+                        self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
+                    ):
                         initial._prepare_initial_consent(**inputs)
                 self.assertEqual(reached, [(True, False)])
         self.assertEqual(self.case.source.requests(), [])
@@ -406,8 +449,9 @@ class InitialPreparationOwnerTests(unittest.TestCase):
     def _assert_cleanup_expiry(self, *, backwards):
         inputs, _ = self.capture()
         with (
-            expire_during_cleanup(self.case, _initial_observation(), "profile_read_session",
-                                  backwards=backwards) as closed,
+            expire_during_cleanup(
+                self.case, _initial_observation(), "profile_read_session", backwards=backwards
+            ) as closed,
             self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
         ):
             initial._prepare_initial_consent(**inputs)
@@ -420,12 +464,12 @@ class InitialPreparationOwnerTests(unittest.TestCase):
     def test_cleanup_rejects_wall_time_before_the_observation(self):
         self._assert_cleanup_expiry(backwards=True)
 
-
     def test_self_restoring_profile_field_uses_ordinary_preparation(self):
         inputs, _ = self.capture()
         descriptor = PreparedFunctionToolProfile.__dict__["_configuration"]
         reached = []
         with active_read(_initial_observation(), "profile_read_session") as active:
+
             def read(profile):
                 reached.append(bool(active))
                 PreparedFunctionToolProfile._configuration = descriptor
@@ -443,6 +487,7 @@ class InitialPreparationOwnerTests(unittest.TestCase):
         kind, reached = type(catalog), []
         self.assertNotIn("_authority", vars(kind))
         with active_read(_initial_observation(), "profile_read_session") as active:
+
             def read(owner):
                 reached.append(bool(active))
                 delattr(kind, "_authority")
@@ -458,18 +503,20 @@ class InitialPreparationOwnerTests(unittest.TestCase):
         self.assertIs(result.profile, inputs["profile"])
         self.assertEqual(self.case.source.requests(), [])
 
-
     def test_replaced_initial_materializer_keeps_ordinary_call(self):
         inputs, _ = self.capture()
         reached = []
         with active_read(_initial_observation(), "profile_read_session") as active:
+
             def refuse(**arguments):
                 reached.append(bool(active))
                 self.assertIsNone(arguments["selection"])
                 raise ValueError("Synthetic construction materializer refusal.")
 
-            with (patch.object(initial, "prepare_function_tool_construction", refuse),
-                  self.assertRaises(initial.FunctionToolInitialConsentUnavailable)):
+            with (
+                patch.object(initial, "prepare_function_tool_construction", refuse),
+                self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
+            ):
                 initial._prepare_initial_consent(**inputs)
         self.assertEqual(reached, [False])
         self.assertEqual(self.case.source.requests(), [])
@@ -480,27 +527,32 @@ class InitialPreparationOwnerTests(unittest.TestCase):
         inputs, _ = self.capture()
         reached = []
         with active_read(_initial_observation(), "profile_read_session") as active:
+
             def refuse(*arguments, **keywords):
                 reached.append(bool(active))
                 raise ValueError("Synthetic scalar catalog materializer refusal.")
 
-            with (patch.object(participants, "prepare_catalog_participants", refuse),
-                  self.assertRaises(initial.FunctionToolInitialConsentUnavailable)):
+            with (
+                patch.object(participants, "prepare_catalog_participants", refuse),
+                self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
+            ):
                 initial._prepare_initial_consent(**inputs)
         self.assertEqual(reached, [False])
         self.assertEqual(self.case.source.requests(), [])
-
 
     def test_replaced_mount_scope_keeps_ordinary_call(self):
         inputs, _ = self.capture()
         mounted, reached = inputs["profile"].mounted_runtime, []
         with active_read(_initial_observation(), "profile_read_session") as active:
+
             def refuse(owner):
                 reached.append((owner is mounted, bool(active)))
                 raise ValueError("Synthetic mounted scope refusal.")
 
-            with (patch.object(type(mounted), "open_operation_scope", refuse),
-                  self.assertRaises(initial.FunctionToolInitialConsentUnavailable)):
+            with (
+                patch.object(type(mounted), "open_operation_scope", refuse),
+                self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
+            ):
                 initial._prepare_initial_consent(**inputs)
         self.assertEqual(reached, [(True, False)])
         self.assertEqual(self.case.source.requests(), [])

@@ -106,7 +106,8 @@ def _validate_profile_structural_inputs(
     if command_origin == "remote.channel":
         prepared_owner._require_remote_channel_origin()
     final_plan, lane_custodies, identities = prepared_owner._fanout_inputs(
-        runtime_observation=runtime_observation, preparing_intent=preparing_intent,
+        runtime_observation=runtime_observation,
+        preparing_intent=preparing_intent,
     )
     snapshot = prepared_owner._plan_snapshot()
     participants = final_plan.participants if snapshot is None else snapshot.participant_tokens

@@ -268,7 +268,8 @@ class SQLiteManagedNamespaceTests(_LifecycleCases, unittest.TestCase):
                 with session.transactions.transaction() as scope:
                     admission.validate_transaction(session, scope)
                 for sql in (
-                    "PRAGMA cache_size=17", "PRAGMA query_only=ON",
+                    "PRAGMA cache_size=17",
+                    "PRAGMA query_only=ON",
                     "CREATE TABLE forbidden(value INTEGER)",
                     "DELETE FROM managed_namespace_history",
                 ):
@@ -338,8 +339,8 @@ class PostgreSQLManagedNamespaceTests(_LifecycleCases, unittest.TestCase):
         from psycopg import sql
 
         from branespace.data_layer.postgresql.agents.composition.provider import (
-    PostgreSQLConversationProofProvider,
-)
+            PostgreSQLConversationProofProvider,
+        )
         from branespace.data_layer.postgresql.database.connection import (
             PostgreSQLDestination,
             open_connection,

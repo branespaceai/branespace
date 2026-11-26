@@ -144,13 +144,17 @@ class RunStorageTests(unittest.TestCase):
         with self.assertRaises(TransactionScopeError):
             snapshot.supports_stable_reads()
 
-        with (self.provider.phase_session(expected_history=self.history) as owner,
-              owner.admitted_transaction() as (session, scope, _)):
+        with (
+            self.provider.phase_session(expected_history=self.history) as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
             self.assertTrue(owner.supports_stable_reads(session, scope))
             self.assertFalse(owner.supports_stable_reads(session, None))
             self.assertFalse(owner.supports_stable_reads(object(), scope))
-            with patch("branespace.data_layer.transactions.observations.fixed_writer_reads_excluded",
-                       return_value=False):
+            with patch(
+                "branespace.data_layer.transactions.observations.fixed_writer_reads_excluded",
+                return_value=False,
+            ):
                 self.assertFalse(owner.supports_stable_reads(session, scope))
         self.assertFalse(owner.supports_stable_reads(session, scope))
 
@@ -164,8 +168,12 @@ class RunStorageTests(unittest.TestCase):
                     admitted_read=owner.admitted_read,
                     admitted_transaction=owner.admitted_transaction,
                     admitted_readback_transaction=lambda: owner.admitted_readback_transaction(),
-                    select_tool_readback=lambda **_: self.fail("Supplied owner received receipt selectors"),
-                    supports_stable_reads=lambda *_: self.fail("Supplied owner claimed stable reads"),
+                    select_tool_readback=lambda **_: self.fail(
+                        "Supplied owner received receipt selectors"
+                    ),
+                    supports_stable_reads=lambda *_: self.fail(
+                        "Supplied owner claimed stable reads"
+                    ),
                 )
 
         selectors = dict(invocation_id=str(uuid4()), grants=(), catalog=None)
@@ -220,15 +228,18 @@ class RunStorageTests(unittest.TestCase):
         original = type(self.provider).phase_session
         for receipt in (None, SimpleNamespace(confirmed=False)):
             with self.subTest(missing=receipt is None):
+
                 @contextmanager
                 def unconfirmed(provider, _receipt=receipt, **options):
                     with original(provider, **options) as native:
                         yield native
                     native._session._fact_cleanup_receipt = _receipt
 
-                with (patch.object(type(self.provider), "phase_session", unconfirmed),
-                      self.assertRaises(TransactionCommittedCleanupError),
-                      self.storage.model_start_writer() as phase):
+                with (
+                    patch.object(type(self.provider), "phase_session", unconfirmed),
+                    self.assertRaises(TransactionCommittedCleanupError),
+                    self.storage.model_start_writer() as phase,
+                ):
                     phase.require()
                 self.assertEqual(self.native.state().active, 0)
                 with self.assertRaises(TransactionOutcomeUnknownError):

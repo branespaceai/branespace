@@ -278,7 +278,9 @@ class SQLiteConversationSession(NativeContextJournalReads):
     def admitted_history(self):
         return self._expected_history
 
-    def require_observed_history(self, expected: CoreHistoryAdmission | None) -> CoreHistoryAdmission:
+    def require_observed_history(
+        self, expected: CoreHistoryAdmission | None
+    ) -> CoreHistoryAdmission:
         """Check an exact phase observation, or inspect history outside an owned phase."""
         phase = self.transactions._storage_phase
         if phase is None:
@@ -310,10 +312,14 @@ class SQLiteConversationSession(NativeContextJournalReads):
         self._expected_history = expected_history
         self._idle_proof = idle_proof
         self._preparation_snapshot_active = False
-        self.transactions = transactions if transactions is not None else SQLiteUnitOfWork(connection)
+        self.transactions = (
+            transactions if transactions is not None else SQLiteUnitOfWork(connection)
+        )
         self.transactions._prompt_session = self
         self.transactions._prompt_dialect = "sqlite"
-        self.agent_run_policy = SQLiteAgentRunPolicyStore(connection, transactions=self.transactions)
+        self.agent_run_policy = SQLiteAgentRunPolicyStore(
+            connection, transactions=self.transactions
+        )
         self.computer_delegation_policy = SQLiteComputerDelegationPolicyStore(
             connection, transactions=self.transactions
         )
@@ -339,9 +345,15 @@ class SQLiteConversationSession(NativeContextJournalReads):
         self.notifications = SQLiteNotificationRepository(connection)
         self.idempotency = SQLiteCommandIdempotencyRegistry(connection, self.transactions)
         self.origin_attempts = SQLiteOriginAttemptStore(connection, transactions=self.transactions)
-        self.managed_contexts = SQLiteManagedContextStore(connection, transactions=self.transactions)
-        self.local_node_bindings = SQLiteLocalNodeBindingStore(connection, transactions=self.transactions)
-        self.managed_identities = SQLiteManagedIdentityStore(connection, transactions=self.transactions)
+        self.managed_contexts = SQLiteManagedContextStore(
+            connection, transactions=self.transactions
+        )
+        self.local_node_bindings = SQLiteLocalNodeBindingStore(
+            connection, transactions=self.transactions
+        )
+        self.managed_identities = SQLiteManagedIdentityStore(
+            connection, transactions=self.transactions
+        )
         self.local_identity = SQLiteLocalIdentityStore(connection, transactions=self.transactions)
         self.ownership = SQLiteResourceOwnershipStore(
             connection, transactions=self.transactions, local_identity=self.local_identity
@@ -377,7 +389,9 @@ class SQLiteConversationSession(NativeContextJournalReads):
             presets=self.presets,
             require_readable=self.require_coherent_read,
         )
-        self.embedding_presets = SQLiteModelEmbeddingTargetPresetStore(connection, transactions=self.transactions)
+        self.embedding_presets = SQLiteModelEmbeddingTargetPresetStore(
+            connection, transactions=self.transactions
+        )
         self.sequential_presets = SQLiteSequentialAgentRunCompositionPresetStore(
             connection, transactions=self.transactions, legacy_only=True
         )
@@ -385,20 +399,33 @@ class SQLiteConversationSession(NativeContextJournalReads):
             connection, transactions=self.transactions
         )
         self.sequential_revision_use = SQLiteSequentialPresetRevisionUse(
-            connection, self.transactions, turns=self.turns, history=self.history, expected_history=expected_history
+            connection,
+            self.transactions,
+            turns=self.turns,
+            history=self.history,
+            expected_history=expected_history,
         )
-        self.computer_quarantine = SQLiteComputerExecutionStore(connection, transactions=self.transactions)
-        self.computer_executions = SQLiteComputerExecutionStore(connection, transactions=self.transactions)
+        self.computer_quarantine = SQLiteComputerExecutionStore(
+            connection, transactions=self.transactions
+        )
+        self.computer_executions = SQLiteComputerExecutionStore(
+            connection, transactions=self.transactions
+        )
         self.sequential_computer_operations = SQLiteSequentialRunComputerExecutionStore(
             connection, transactions=self.transactions
         )
         self.sequential_computer_approvals = SQLiteSequentialComputerOperationApprovalStore(
             connection, transactions=self.transactions
         )
-        self.sequential_challenges = SQLiteSequentialRunChallengeStore(connection, transactions=self.transactions)
+        self.sequential_challenges = SQLiteSequentialRunChallengeStore(
+            connection, transactions=self.transactions
+        )
         self.runtime = SQLiteRuntimeStore(connection, transactions=self.transactions)
         self.runtime_commands = ObservedRuntimeCommands(
-            runtime=self.runtime, events=self.events, transactions=self.transactions, dialect="sqlite"
+            runtime=self.runtime,
+            events=self.events,
+            transactions=self.transactions,
+            dialect="sqlite",
         )
         self.brane_commands = ObservedBraneCommands(
             branes=self.branes,
@@ -412,12 +439,22 @@ class SQLiteConversationSession(NativeContextJournalReads):
         self.background_work = SQLiteBackgroundWorkReader(
             connection, identities=self.local_identity, conversations=self.conversations
         )
-        self.artifact_approvals = SQLiteComputerArtifactApprovalStore(connection, transactions=self.transactions)
-        self.sequential_diagnostics = SQLiteSequentialDiagnosticReader(self._connection, self.transactions)
+        self.artifact_approvals = SQLiteComputerArtifactApprovalStore(
+            connection, transactions=self.transactions
+        )
+        self.sequential_diagnostics = SQLiteSequentialDiagnosticReader(
+            self._connection, self.transactions
+        )
         self.client_setups = SQLiteOAuthClientSetupStore(self._connection, self.transactions)
-        self.native_tool_checks = SQLiteNativeToolCheckStore(self._connection, transactions=self.transactions)
-        self.tool_approvals = SQLiteToolOperationApprovalStore(connection, transactions=self.transactions)
-        self.tool_invocations = SQLiteToolInvocationStore(connection, transactions=self.transactions)
+        self.native_tool_checks = SQLiteNativeToolCheckStore(
+            self._connection, transactions=self.transactions
+        )
+        self.tool_approvals = SQLiteToolOperationApprovalStore(
+            connection, transactions=self.transactions
+        )
+        self.tool_invocations = SQLiteToolInvocationStore(
+            connection, transactions=self.transactions
+        )
         self.plugin_view_results = SQLitePluginViewResultStore(
             connection,
             self.transactions,
@@ -431,16 +468,32 @@ class SQLiteConversationSession(NativeContextJournalReads):
         self.direct_resource_invocations = SQLiteDirectResourceInvocationStore(
             self._connection, transactions=self.transactions
         )
-        self.catalog_operations = SQLiteCatalogOperationStore(connection, transactions=self.transactions)
-        self.recipient_acceptance = SQLiteRecipientAcceptanceStore(connection, transactions=self.transactions)
-        self.remote_client_selections = SQLiteRemoteClientSelectionStore(connection, transactions=self.transactions)
-        self.remote_sources = SQLiteRemoteSourceStore(connection, transactions=self.transactions)
-        self.tool_rejections = SQLiteToolProposalRejectionStore(connection, transactions=self.transactions)
-        self.sequential_delegations = SQLiteSequentialRunDelegationStore(connection, transactions=self.transactions)
-        self.plugin_activity = SQLitePluginLifecycleActivityReader(
-            connection, self.transactions, turns=self.turns, history=self.history, expected_history=expected_history
+        self.catalog_operations = SQLiteCatalogOperationStore(
+            connection, transactions=self.transactions
         )
-        self.routing_profiles = SQLiteRoutingProfileStore(connection, transactions=self.transactions)
+        self.recipient_acceptance = SQLiteRecipientAcceptanceStore(
+            connection, transactions=self.transactions
+        )
+        self.remote_client_selections = SQLiteRemoteClientSelectionStore(
+            connection, transactions=self.transactions
+        )
+        self.remote_sources = SQLiteRemoteSourceStore(connection, transactions=self.transactions)
+        self.tool_rejections = SQLiteToolProposalRejectionStore(
+            connection, transactions=self.transactions
+        )
+        self.sequential_delegations = SQLiteSequentialRunDelegationStore(
+            connection, transactions=self.transactions
+        )
+        self.plugin_activity = SQLitePluginLifecycleActivityReader(
+            connection,
+            self.transactions,
+            turns=self.turns,
+            history=self.history,
+            expected_history=expected_history,
+        )
+        self.routing_profiles = SQLiteRoutingProfileStore(
+            connection, transactions=self.transactions
+        )
         self.routing_attempts = SQLiteRoutingAttemptStore(connection, self.transactions)
         self.schedules = SQLiteScheduleStore(
             connection,
@@ -453,13 +506,19 @@ class SQLiteConversationSession(NativeContextJournalReads):
         self.lifecycle = SQLitePluginLifecycleStore(connection)
         self.settings = SQLitePluginSettingsStore(connection)
         self.settings_registry = SQLiteSettingsStore(connection)
-        self.registry_sources = SQLitePluginRegistrySourceStore(connection, transactions=self.transactions)
+        self.registry_sources = SQLitePluginRegistrySourceStore(
+            connection, transactions=self.transactions
+        )
         self.operational_failures = SQLiteOperationalFailureStore(connection, self.transactions)
         self.relevance_projections = SQLiteRelevanceHostProjectionCoordinationStore(
             connection, transactions=self.transactions
         )
-        self.relevance_queries = SQLiteRelevanceQueryOperationStore(connection, transactions=self.transactions)
-        self.relevance_messages = SQLiteMessageRelevanceSource(connection, transactions=self.transactions)
+        self.relevance_queries = SQLiteRelevanceQueryOperationStore(
+            connection, transactions=self.transactions
+        )
+        self.relevance_messages = SQLiteMessageRelevanceSource(
+            connection, transactions=self.transactions
+        )
         self.relevance_journal = SQLiteRelevanceProjectionJournalStore(
             connection,
             self.transactions,
@@ -512,7 +571,9 @@ class SQLiteConversationSession(NativeContextJournalReads):
             input_prefix=None if idle_proof is None else idle_proof.inputs,
         )
         self.permissions = SQLitePermissionGrantStore(connection, transactions=self.transactions)
-        self.scoped_permissions = SQLiteScopedPermissionGrantStore(connection, transactions=self.transactions)
+        self.scoped_permissions = SQLiteScopedPermissionGrantStore(
+            connection, transactions=self.transactions
+        )
         self.connections = SQLiteConnectionStore(connection, transactions=self.transactions)
         self.enrolled_nodes = SQLiteEnrolledNodeStore(connection, transactions=self.transactions)
 
@@ -528,7 +589,9 @@ class SQLiteConversationSession(NativeContextJournalReads):
         try:
             with ExitStack() as lifetime:
                 try:
-                    scope = lifetime.enter_context(self.transactions.transaction(defer_unstarted=defer_unstarted))
+                    scope = lifetime.enter_context(
+                        self.transactions.transaction(defer_unstarted=defer_unstarted)
+                    )
                 except SQLiteWriterAdmissionTimeout as error:
                     if type(error) is not SQLiteWriterAdmissionTimeout:
                         raise
@@ -560,10 +623,15 @@ class SQLiteConversationSession(NativeContextJournalReads):
     def sequential_initialization_commands(self, *, scope, job_id, run_id):
         self.require_active(scope)
         runtime = SQLiteSequentialInitializationRuntimeStore(
-            self._connection, job_id=job_id, run_id=run_id, transactions=self.transactions, scope=scope
+            self._connection,
+            job_id=job_id,
+            run_id=run_id,
+            transactions=self.transactions,
+            scope=scope,
         )
-        return ObservedRuntimeCommands(runtime=runtime, events=self.events, transactions=self.transactions,
-                                       dialect="sqlite")
+        return ObservedRuntimeCommands(
+            runtime=runtime, events=self.events, transactions=self.transactions, dialect="sqlite"
+        )
 
     def require_active(self, scope):
         if not require_admitted_participants(self, scope):
@@ -577,7 +645,9 @@ class SQLiteConversationSession(NativeContextJournalReads):
         self.transactions.require_rolled_back(scope)
 
     def settings_schema_reader(self, resolver):
-        return SQLitePluginSettingsSchemaCurrentReader(connection=self._connection, resolver=resolver)
+        return SQLitePluginSettingsSchemaCurrentReader(
+            connection=self._connection, resolver=resolver
+        )
 
     def authorization_ceremony_store(
         self, *, require_parents_current, require_presenter_decision, require_coordinator_start
@@ -596,12 +666,16 @@ class SQLiteConversationSession(NativeContextJournalReads):
 
     def registration_store(self, *, require_origin_current):
         return SQLiteAuthorizationRegistrationStore(
-            self._connection, transactions=self.transactions, require_origin_current=require_origin_current
+            self._connection,
+            transactions=self.transactions,
+            require_origin_current=require_origin_current,
         )
 
     def registration_selection_store(self, *, require_choice_current):
         return SQLiteAuthorizationRegistrationSelectionStore(
-            self._connection, transactions=self.transactions, require_choice_current=require_choice_current
+            self._connection,
+            transactions=self.transactions,
+            require_choice_current=require_choice_current,
         )
 
     def require_participant_lifetime(self, scope: TransactionScope) -> None:
@@ -632,7 +706,13 @@ class SQLiteConversationSession(NativeContextJournalReads):
             phase.require_scope(scope)
             return
         self.transactions.require_active_for_connection(scope, connection=self._connection)
-        key = (scope, self.history, self._expected_identity, self._expected_revision, self._expected_history)
+        key = (
+            scope,
+            self.history,
+            self._expected_identity,
+            self._expected_revision,
+            self._expected_history,
+        )
         if self._checked_admission != key or not self.transactions.pristine_writer(scope):
             self._checked_admission = None
             self._require_selection(scope=scope)
@@ -646,7 +726,8 @@ class SQLiteConversationSession(NativeContextJournalReads):
             phase.require_scope(scope)
             return
         if any(
-            value is not None for value in (self._expected_identity, self._expected_revision, self._expected_history)
+            value is not None
+            for value in (self._expected_identity, self._expected_revision, self._expected_history)
         ):
             require_current_session_admission(
                 self._connection,
@@ -761,13 +842,19 @@ class SQLiteConversationSession(NativeContextJournalReads):
         return query_messages.read_relevance_query_messages(self, request, dialect="sqlite")
 
     def memory_pair_authority_facts(self, request, *, scope=None):
-        return memory_authority.read_memory_pair_authority(self, request, dialect="sqlite", scope=scope)
+        return memory_authority.read_memory_pair_authority(
+            self, request, dialect="sqlite", scope=scope
+        )
 
     def memory_participant_facts(self, request, *, scope=None):
-        return memory_authority.read_memory_participant_facts(self, request, dialect="sqlite", scope=scope)
+        return memory_authority.read_memory_participant_facts(
+            self, request, dialect="sqlite", scope=scope
+        )
 
     def history_graph_counts(self, required, selectors, expected):
-        return history_graph_reads.history_graph_counts(self, required, selectors, expected, adapter=_CONTEXT_GRAPH)
+        return history_graph_reads.history_graph_counts(
+            self, required, selectors, expected, adapter=_CONTEXT_GRAPH
+        )
 
     def conversation_context_owner_facts(self, request):
         return conversation_reads.current_conversation(self, request, adapter=_CONTEXT_GRAPH)
@@ -779,7 +866,10 @@ class SQLiteConversationSession(NativeContextJournalReads):
 
     def context_message_material(self, sources, *, conversation_id):
         return context_source_reads.read_source_material(
-            self, sources, conversation_id=conversation_id, adapter=_CONTEXT_GRAPH,
+            self,
+            sources,
+            conversation_id=conversation_id,
+            adapter=_CONTEXT_GRAPH,
             graph_reader=_CONTEXT_MESSAGE_GRAPHS,
         )
 
@@ -800,7 +890,9 @@ class SQLiteConversationSession(NativeContextJournalReads):
     def apply_context_tool_sources(self, command, *, scope):
         return context_tool_sources.apply_tool_sources(self, command, scope=scope, dialect="sqlite")
 
-    def prepare_sequential_terminal(self, *, job_id, run_id, delegation_id, expected_move_count, scope):
+    def prepare_sequential_terminal(
+        self, *, job_id, run_id, delegation_id, expected_move_count, scope
+    ):
         return terminal_facts.prepare_sequential_terminal(
             self,
             job_id=job_id,
@@ -823,12 +915,18 @@ class SQLiteConversationSession(NativeContextJournalReads):
 
     def prepare_function_tool_model_start(self, *, job_id, run_id, delegation_id, scope):
         return model_start_facts.prepare_model_start(
-            self, job_id=job_id, run_id=run_id, delegation_id=delegation_id, scope=scope, dialect="sqlite"
+            self,
+            job_id=job_id,
+            run_id=run_id,
+            delegation_id=delegation_id,
+            scope=scope,
+            dialect="sqlite",
         )
 
     def apply_function_tool_model_start(self, command, *, scope):
-        return model_start_command.apply_model_move(self, command, scope=scope, dialect="sqlite",
-                                write_program=_MODEL_SETTLEMENT)
+        return model_start_command.apply_model_move(
+            self, command, scope=scope, dialect="sqlite", write_program=_MODEL_SETTLEMENT
+        )
 
     def apply_function_tool_model_settlement(self, command, *, scope):
         return _MODEL_SETTLEMENT.apply(self, command, scope=scope)
@@ -857,7 +955,10 @@ class SQLiteConversationSession(NativeContextJournalReads):
         from branespace.data_layer.transactions.observations import observe_prompt_read_set
 
         return observe_prompt_read_set(
-            self, dialect="sqlite", dependencies=dependencies, original=_PROMPT_READ_OBSERVER,
+            self,
+            dialect="sqlite",
+            dependencies=dependencies,
+            original=_PROMPT_READ_OBSERVER,
         )
 
     def observe_core_writer_reads(self, *, scope):
@@ -879,7 +980,9 @@ class SQLiteConversationSession(NativeContextJournalReads):
     def observation_phase(self, acquire, confirm, *, writer=False, defer_unstarted=False):
         if type(defer_unstarted) is not bool or (defer_unstarted and not writer):
             raise TransactionScopeError("Only a writer can defer unstarted admission.")
-        return sqlite_observation_phase(self, acquire, confirm, writer=writer, defer_unstarted=defer_unstarted)
+        return sqlite_observation_phase(
+            self, acquire, confirm, writer=writer, defer_unstarted=defer_unstarted
+        )
 
     @contextmanager
     def read_snapshot(self):
@@ -913,7 +1016,12 @@ class SQLiteConversationSession(NativeContextJournalReads):
         )
 
         return read_invocation_currentness(
-            self, request, scope=scope, checkpoint=checkpoint, dialect="sqlite", graph_adapter=_INVOCATION_GRAPH
+            self,
+            request,
+            scope=scope,
+            checkpoint=checkpoint,
+            dialect="sqlite",
+            graph_adapter=_INVOCATION_GRAPH,
         )
 
     def _preparation_snapshot_current(self):
@@ -963,7 +1071,12 @@ _PERSONAL_READS = PersonalTurnReadAdapter(
 )
 
 _MODEL_SETTLEMENT = ModelSettlementAdapter(
-    "sqlite", SQLiteRuntimeStore, SQLiteEventStore, SQLiteRelationStore, SQLiteBraneStore, SQLiteUnitOfWork
+    "sqlite",
+    SQLiteRuntimeStore,
+    SQLiteEventStore,
+    SQLiteRelationStore,
+    SQLiteBraneStore,
+    SQLiteUnitOfWork,
 )
 
 

@@ -138,8 +138,12 @@ def observe_preparation_current(reader, *, cursor=None, frontier_runtime_only=No
             )
             with owner._closed_read_connection(retirement=(), confirmation=True) as connection:
                 _require_preparation_statement(connection)
-                inputs = dict(expected_identity=expected, expected_revision=reader._expected_revision,
-                              expected_history=reader._expected_history, cursor=cursor)
+                inputs = dict(
+                    expected_identity=expected,
+                    expected_revision=reader._expected_revision,
+                    expected_history=reader._expected_history,
+                    cursor=cursor,
+                )
                 if frontier_runtime_only is None:
                     observation = _read_current_admission(connection, **inputs)
                 else:
@@ -148,17 +152,26 @@ def observe_preparation_current(reader, *, cursor=None, frontier_runtime_only=No
                     )
 
                     observation, changes = read_current_preparation_frontier(
-                        connection, dialect="sqlite", runtime_only=frontier_runtime_only, **inputs,
+                        connection,
+                        dialect="sqlite",
+                        runtime_only=frontier_runtime_only,
+                        **inputs,
                     )
                 if expected is not None:
                     require_observation(
-                        observation, identity=expected,
-                        revision=reader._expected_revision, history=reader._expected_history,
+                        observation,
+                        identity=expected,
+                        revision=reader._expected_revision,
+                        history=reader._expected_history,
                     )
-                if frontier_runtime_only is None and cursor is not None and (
-                    observation.cursor.sequence < cursor.sequence
-                    or (observation.cursor.store_id, observation.cursor.history_id)
-                    != (cursor.store_id, cursor.history_id)
+                if (
+                    frontier_runtime_only is None
+                    and cursor is not None
+                    and (
+                        observation.cursor.sequence < cursor.sequence
+                        or (observation.cursor.store_id, observation.cursor.history_id)
+                        != (cursor.store_id, cursor.history_id)
+                    )
                 ):
                     raise ValueError
                 if reader._closed or _database_identity(path) != identity:

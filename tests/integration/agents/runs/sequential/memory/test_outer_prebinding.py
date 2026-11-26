@@ -228,8 +228,11 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
                 patch.object(
                     changes, "connect_readonly_database", wraps=changes.connect_readonly_database
                 ) as opened,
-                patch.object(fixed_reads, "observe_preparation_current",
-                             wraps=fixed_reads.observe_preparation_current) as snapshots,
+                patch.object(
+                    fixed_reads,
+                    "observe_preparation_current",
+                    wraps=fixed_reads.observe_preparation_current,
+                ) as snapshots,
             ):
                 for outer in outers:
                     outer._revalidate_currentness()
@@ -242,8 +245,11 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
                 self.assertFalse(proof._state.owns_reader)
 
             with (
-                patch.object(admission_rows, "read_current_preparation_frontier",
-                             side_effect=RuntimeError("fixture read fault")),
+                patch.object(
+                    admission_rows,
+                    "read_current_preparation_frontier",
+                    side_effect=RuntimeError("fixture read fault"),
+                ),
                 self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable),
             ):
                 outers[0]._revalidate_currentness()
@@ -277,8 +283,11 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
         revision = activation.runtime_artifact_revision
         try:
             with patch.object(
-                outer_evidence, "verify_plugin_runtime_artifact_stage",
-                side_effect=AssertionError("published preparation must not reload executable bytes"),
+                outer_evidence,
+                "verify_plugin_runtime_artifact_stage",
+                side_effect=AssertionError(
+                    "published preparation must not reload executable bytes"
+                ),
             ):
                 for _ in range(3):
                     outer._revalidate_currentness()
@@ -290,8 +299,10 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
                     object.__setattr__(activation, "runtime_artifact_revision", revision)
                 outer._revalidate_currentness()
                 disable_plugin(
-                    home=self.fixture.app_home, plugin_id=AGENT_PLUGIN_ID,
-                    plugin_source_roots=(self.fixture.source_root,), command_origin="local.cli",
+                    home=self.fixture.app_home,
+                    plugin_id=AGENT_PLUGIN_ID,
+                    plugin_source_roots=(self.fixture.source_root,),
+                    command_origin="local.cli",
                 )
                 with self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable):
                     outer._revalidate_currentness()

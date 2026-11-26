@@ -661,7 +661,11 @@ class SelectedModelPersistenceContract:
         provider = _ModelEventFaultProvider(self.provider, phase)
         runtime, context = self.prepare(provider)
         provider.enabled = True
-        expected = TransactionCommittedCleanupError if phase == "cleanup" else TransactionOutcomeUnknownError
+        expected = (
+            TransactionCommittedCleanupError
+            if phase == "cleanup"
+            else TransactionOutcomeUnknownError
+        )
         with self.assertRaises(expected):
             record_model_invocation_started_event(
                 app_home=self.home, context=context, runtime_snapshot=runtime

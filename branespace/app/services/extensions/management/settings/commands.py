@@ -213,7 +213,8 @@ def _resolve_activated_plugin_settings_schema_from_facts(
         normalized_plugin_id = validate_plugin_settings_plugin_id(plugin_id)
         discovery = (
             discover_source_plugins(plugin_source_roots)
-            if _source_discovery is None else _source_discovery
+            if _source_discovery is None
+            else _source_discovery
         )
         activation_candidates = discover_activation_manifest_candidates(discovery)
         activation_statuses = activation_statuses_from_events(activation_events)
@@ -376,7 +377,10 @@ def prepare_plugin_settings_replacement(
         )
     except PluginSettingsContractResolutionError as exc:
         raise PluginSettingsUnavailableError(PLUGIN_SETTINGS_COMMAND_UNAVAILABLE_REASON) from exc
-    if expected_manifest_digest is not None and schema_artifact.manifest_digest != expected_manifest_digest:
+    if (
+        expected_manifest_digest is not None
+        and schema_artifact.manifest_digest != expected_manifest_digest
+    ):
         raise PluginSettingsRevisionConflictError("The reviewed plugin release changed.")
     try:
         document = validate_plugin_settings_document(settings, schema_artifact.schema)
@@ -401,11 +405,22 @@ def prepare_plugin_settings_replacement(
         ):
             try:
                 compatible = settings_release_matches(
-                    manifest, current_snapshot, document, reviewed_digest=expected_manifest_digest,
-                    home=app_home, storage_provider=storage_provider,
+                    manifest,
+                    current_snapshot,
+                    document,
+                    reviewed_digest=expected_manifest_digest,
+                    home=app_home,
+                    storage_provider=storage_provider,
                 )
-            except (ConversationStorageError, EventReadError, PluginConfigurationStorageError, TransactionError) as exc:
-                raise PluginSettingsUnavailableError(PLUGIN_SETTINGS_COMMAND_UNAVAILABLE_REASON) from exc
+            except (
+                ConversationStorageError,
+                EventReadError,
+                PluginConfigurationStorageError,
+                TransactionError,
+            ) as exc:
+                raise PluginSettingsUnavailableError(
+                    PLUGIN_SETTINGS_COMMAND_UNAVAILABLE_REASON
+                ) from exc
             if not compatible:
                 raise PluginSettingsReleaseReviewError(
                     "The saved settings could not be verified against this release."

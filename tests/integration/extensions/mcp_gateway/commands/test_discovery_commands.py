@@ -69,8 +69,11 @@ class CatalogDiscoveryCommandTests(unittest.TestCase):
 
         with (
             fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool()]})) as seen,
-            patch.object(context._CatalogContext, "_admit_normalized",
-                         side_effect=RuntimeError("private catalog response canary")),
+            patch.object(
+                context._CatalogContext,
+                "_admit_normalized",
+                side_effect=RuntimeError("private catalog response canary"),
+            ),
             self.assertLogs(runtime_observation.__name__, level="WARNING") as logs,
         ):
             result = self.discover()
@@ -87,10 +90,15 @@ class CatalogDiscoveryCommandTests(unittest.TestCase):
             )
         self.assertIn("diagnostic_code=unavailable", logs.output[0])
         self.assertNotIn("private-code", logs.output[0])
-        with patch.object(runtime_observation.logging.getLogger(runtime_observation.__name__),
-                          "warning", side_effect=RuntimeError("private logger canary")):
+        with patch.object(
+            runtime_observation.logging.getLogger(runtime_observation.__name__),
+            "warning",
+            side_effect=RuntimeError("private logger canary"),
+        ):
             for phase in ("dispatch", "credential_release", "response_admission", "catalog_result"):
-                runtime_observation.report_catalog_review_failure(ValueError("private"), phase=phase)
+                runtime_observation.report_catalog_review_failure(
+                    ValueError("private"), phase=phase
+                )
 
     def test_http_command_waits_for_busy_preparation_without_false_selection_conflict(self):
         from branespace.app.server.features.governance.connections.remote_tools import (
@@ -113,6 +121,7 @@ class CatalogDiscoveryCommandTests(unittest.TestCase):
             from branespace.app.services.governance.connections.catalog.discovery import (
                 RemoteCatalogDiscoveryBusy,
             )
+
             try:
                 return discover(**values)
             except RemoteCatalogDiscoveryBusy:
@@ -120,8 +129,11 @@ class CatalogDiscoveryCommandTests(unittest.TestCase):
                 raise
 
         with (
-            patch("branespace.app.services.governance.connections.catalog.discovery."
-                  "prepare_catalog_credentials", side_effect=credentials),
+            patch(
+                "branespace.app.services.governance.connections.catalog.discovery."
+                "prepare_catalog_credentials",
+                side_effect=credentials,
+            ),
             patch.object(self.f.discovery, "discover_command", side_effect=observed),
             fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool()]})) as seen,
             ThreadPoolExecutor(max_workers=2) as pool,
@@ -129,7 +141,9 @@ class CatalogDiscoveryCommandTests(unittest.TestCase):
             first = pool.submit(endpoint.discover_catalog, **command)
             try:
                 self.assertTrue(preparing.wait(5))
-                second = pool.submit(endpoint.discover_catalog, **(command | {"idempotency_key": str(uuid4())}))
+                second = pool.submit(
+                    endpoint.discover_catalog, **(command | {"idempotency_key": str(uuid4())})
+                )
                 self.assertTrue(busy_seen.wait(5))
                 self.assertFalse(second.done())
                 release.set()
@@ -237,14 +251,18 @@ class CatalogDiscoveryCommandTests(unittest.TestCase):
             raise RuntimeError("terminal completion interrupted")
 
         before = last_event_sequence(self.f.home)
-        with (fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool()]})) as sent,
-              patch.object(SQLiteCommandIdempotencyRegistry, "complete", refuse_after_write),
-              self.assertRaises(RemoteCatalogDiscoveryOutcomeUnknown)):
+        with (
+            fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool()]})) as sent,
+            patch.object(SQLiteCommandIdempotencyRegistry, "complete", refuse_after_write),
+            self.assertRaises(RemoteCatalogDiscoveryOutcomeUnknown),
+        ):
             self.discover()
         self.assertTrue(called)
         self.assertEqual(len(sent), 1)
         self.assertEqual(last_event_sequence(self.f.home), before + 2)
-        with patch("socket.getaddrinfo", side_effect=AssertionError("replayed unresolved dispatch")):
+        with patch(
+            "socket.getaddrinfo", side_effect=AssertionError("replayed unresolved dispatch")
+        ):
             retry = self.discover()
         self.assertTrue(retry.duplicate)
         self.assertIsNone(retry.response)

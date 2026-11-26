@@ -47,10 +47,14 @@ def fixed_resource_components(value):
     """Private fixed-reader composition; generic callback readers stay unchanged."""
     require_components(value)
     native = clock_components(value.dialect)
-    result = replace(value, mutation_revision=None,
-        mutation_parts=native.parts, mutation_decode=native.decode,
+    result = replace(
+        value,
+        mutation_revision=None,
+        mutation_parts=native.parts,
+        mutation_decode=native.decode,
         mutation_witness=native.witness,
-        mutation_require_witness=native.require_witness)
+        mutation_require_witness=native.require_witness,
+    )
     _ISSUED_COMPONENTS[id(result)] = result
     return result
 

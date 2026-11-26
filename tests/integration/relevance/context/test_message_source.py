@@ -138,7 +138,10 @@ class MessageRelevanceSourceTests(unittest.TestCase):
             self.assertEqual(len(calls), 1)
             self.assertEqual(self.store.get_many(("first",) * 256), (first,) * 256)
             for selectors in (("first",) * 257, ["first"], ("",), (1,), None):
-                with self.subTest(selectors=type(selectors).__name__), self.assertRaises(ValueError):
+                with (
+                    self.subTest(selectors=type(selectors).__name__),
+                    self.assertRaises(ValueError),
+                ):
                     self.store.get_many(selectors)
             self.assertEqual(len(calls), 2)
         finally:
@@ -155,7 +158,9 @@ class MessageRelevanceSourceTests(unittest.TestCase):
         for action, eligible in (("archived", False), ("restored", True), ("deleted", False)):
             sequence = self.event("kernel.conversation.session." + action, {"session_id": "focus"})
             current = self.store.get_many(("message-1",))[0]
-            self.assertEqual((current.eligible, current.changed_event_sequence), (eligible, sequence))
+            self.assertEqual(
+                (current.eligible, current.changed_event_sequence), (eligible, sequence)
+            )
 
     def test_all_adapter_sets_reject_duplicate_and_foreign_native_rows(self):
         from dataclasses import asdict
@@ -166,20 +171,37 @@ class MessageRelevanceSourceTests(unittest.TestCase):
         self.message(message="first")
         self.message(message="second")
         first, second = self.store.get("first"), self.store.get("second")
-        for dialect, name in (("sqlite", "SQLite"), ("postgresql", "PostgreSQL"),
-                              ("mysql", "MySQL"), ("oracle", "Oracle"), ("sqlserver", "SQLServer")):
-            path = "relevance.projections.message_source" if dialect == "sqlite" else "relevance.messages"
+        for dialect, name in (
+            ("sqlite", "SQLite"),
+            ("postgresql", "PostgreSQL"),
+            ("mysql", "MySQL"),
+            ("oracle", "Oracle"),
+            ("sqlserver", "SQLServer"),
+        ):
+            path = (
+                "relevance.projections.message_source"
+                if dialect == "sqlite"
+                else "relevance.messages"
+            )
             module = import_module(f"branespace.data_layer.{dialect}.{path}")
             values = [asdict(second), asdict(first)]
             connection = SimpleNamespace(
                 execute=lambda *args, values=values: SimpleNamespace(fetchall=lambda: values)
             )
             store = getattr(module, name + "MessageRelevanceSource")(connection)
-            with self.subTest(dialect=dialect), patch.object(
-                module, "native_rows", side_effect=lambda *args, values=values: values, create=True
+            with (
+                self.subTest(dialect=dialect),
+                patch.object(
+                    module,
+                    "native_rows",
+                    side_effect=lambda *args, values=values: values,
+                    create=True,
+                ),
             ):
-                self.assertEqual(store.get_many(("first", "absent", "second", "first")),
-                                 (first, None, second, first))
+                self.assertEqual(
+                    store.get_many(("first", "absent", "second", "first")),
+                    (first, None, second, first),
+                )
                 values[:] = [asdict(first), asdict(first)]
                 with self.assertRaises(ValueError):
                     store.get_many(("first", "second"))
@@ -200,18 +222,20 @@ class MessageRelevanceSourceTests(unittest.TestCase):
         owner = object.__new__(RelevanceSourceStorage)
         owner.session = SimpleNamespace(require_coherent_read=Mock())
         owner.messages = SimpleNamespace(get=self.store.get)
-        self.assertEqual(owner.current_message_rows(("second", "absent", "first", "second")),
-                         {"second": self.store.get("second"), "absent": None,
-                          "first": self.store.get("first")})
+        self.assertEqual(
+            owner.current_message_rows(("second", "absent", "first", "second")),
+            {"second": self.store.get("second"), "absent": None, "first": self.store.get("first")},
+        )
 
         class LegacyStore(RelevanceMessageSourceStore):
             def get(_self, identity):
                 return self.store.get(identity)
 
         owner.messages = LegacyStore()
-        self.assertEqual(owner.current_message_rows(("second", "absent", "first")),
-                         {"second": self.store.get("second"), "absent": None,
-                          "first": self.store.get("first")})
+        self.assertEqual(
+            owner.current_message_rows(("second", "absent", "first")),
+            {"second": self.store.get("second"), "absent": None, "first": self.store.get("first")},
+        )
         for values in ((), (self.store.get("second"), self.store.get("first")), (None,)):
             owner.messages = SimpleNamespace(get_many=lambda _ids, values=values: values)
             with self.subTest(size=len(values)), self.assertRaises(CoreStorageUnavailable):

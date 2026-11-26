@@ -48,8 +48,10 @@ class _FileFenceHandle:
             raise _unavailable()
         if self.native_custody is not None:
             self.native_custody.require_active()
-        elif (_regular_file_identity(self.path) != self.identity
-              or _descriptor_identity(self.descriptor) != self.identity):
+        elif (
+            _regular_file_identity(self.path) != self.identity
+            or _descriptor_identity(self.descriptor) != self.identity
+        ):
             raise _unavailable()
 
     def release(self):
@@ -293,8 +295,9 @@ def _acquire_file_fence(path, *, exclusive, fence_kind, key_digest):
             from .windows_coordination import WindowsMemoryFenceFile
 
             native = WindowsMemoryFenceFile(path)
-            handle = _FileFenceHandle(path, descriptor=native.descriptor,
-                                      identity=None, native_custody=native)
+            handle = _FileFenceHandle(
+                path, descriptor=native.descriptor, identity=None, native_custody=native
+            )
         elif os.name == "posix":
             descriptor, identity = _open_persistent_lock_file(path)
             handle = _FileFenceHandle(path, descriptor=descriptor, identity=identity)
@@ -333,8 +336,10 @@ def _lock_file(handle, *, exclusive, deadline):
             import fcntl
 
             try:
-                fcntl.flock(handle.descriptor,
-                            (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+                fcntl.flock(
+                    handle.descriptor,
+                    (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB,
+                )
                 acquired = True
             except OSError as error:
                 if error.errno not in {errno.EACCES, errno.EAGAIN}:
@@ -360,8 +365,12 @@ def _unlock_file(handle):
 
 
 def _identity_bytes(fence_kind, key_digest):
-    if (fence_kind not in {"provider", "scope"} or type(key_digest) is not str
-            or len(key_digest) != 64 or any(c not in "0123456789abcdef" for c in key_digest)):
+    if (
+        fence_kind not in {"provider", "scope"}
+        or type(key_digest) is not str
+        or len(key_digest) != 64
+        or any(c not in "0123456789abcdef" for c in key_digest)
+    ):
         raise ValueError("Memory coordination key is invalid")
     return f"{_DIGEST_DOMAIN}\n{fence_kind}\n{key_digest}\n".encode("ascii")
 
@@ -392,8 +401,12 @@ def _validate_identity(handle, *, expected, content):
 
 def _descriptor_identity(descriptor):
     metadata = os.fstat(descriptor)
-    if (not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1
-            or _owned_by_another_user(metadata) or metadata.st_mode & 0o077):
+    if (
+        not stat.S_ISREG(metadata.st_mode)
+        or metadata.st_nlink != 1
+        or _owned_by_another_user(metadata)
+        or metadata.st_mode & 0o077
+    ):
         raise OSError("coordination file custody is unsafe")
     return metadata.st_dev, metadata.st_ino
 

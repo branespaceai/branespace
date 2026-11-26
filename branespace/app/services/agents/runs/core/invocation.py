@@ -204,12 +204,14 @@ def _prepare_agent_run_invocation(
         try:
             runtime = runtime_loading_result
             if runtime is None:
-                runtime = owners.enter_context(load_plugin_runtime_providers(
-                    home=app_home,
-                    plugin_source_roots=source_roots,
-                    storage_provider=storage_provider,
-                    native_stats_repository=native_stats_repository,
-                ))
+                runtime = owners.enter_context(
+                    load_plugin_runtime_providers(
+                        home=app_home,
+                        plugin_source_roots=source_roots,
+                        storage_provider=storage_provider,
+                        native_stats_repository=native_stats_repository,
+                    )
+                )
             if storage_provider is None and runtime._publication_metadata is not None:
                 storage_provider = runtime._publication_metadata.storage_provider
             if direct_operator:
@@ -254,7 +256,6 @@ def _prepare_agent_run_invocation(
                 reason=NOT_ROUTED_REASON,
             )
 
-
         from .model_authority import (
             AUTHORITY_SERVICE_UNAVAILABLE_REASON,
             AgentRunModelAuthorityRejected,
@@ -262,9 +263,14 @@ def _prepare_agent_run_invocation(
         )
 
         try:
-            require_initial_grants(home=app_home, runtime=runtime, prepared=prepared,
-                                   storage_provider=storage_provider)
-        except AgentRunAuthorityUnavailable, AgentRunModelAuthorityRejected, PermissionGrantReadError:
+            require_initial_grants(
+                home=app_home, runtime=runtime, prepared=prepared, storage_provider=storage_provider
+            )
+        except (
+            AgentRunAuthorityUnavailable,
+            AgentRunModelAuthorityRejected,
+            PermissionGrantReadError,
+        ):
             return invocation_result(
                 app_home=app_home,
                 decision=decision,
@@ -311,13 +317,17 @@ def read_initialized_run(preparation, locator):
     prepared, runtime = preparation.binding, preparation.runtime_loading_result
     try:
         binding = revalidate_prepared_agent_run_binding(runtime_snapshot=runtime, prepared=prepared)
-    except (AgentRunBindingError, OSError, RuntimeError, ValueError):
+    except AgentRunBindingError, OSError, RuntimeError, ValueError:
         return NotImplemented
     try:
         combined = read_published_scoped_admission(
-            preparation.app_home, storage_provider=preparation._storage_provider,
-            runtime_loading_result=runtime, selectors=exact_agent_run_grant_selectors(binding), run_locator=locator)
-    except (PermissionGrantReadError, ScopedPermissionGrantReadError):
+            preparation.app_home,
+            storage_provider=preparation._storage_provider,
+            runtime_loading_result=runtime,
+            selectors=exact_agent_run_grant_selectors(binding),
+            run_locator=locator,
+        )
+    except PermissionGrantReadError, ScopedPermissionGrantReadError:
         # Reacquire through the ordinary readers to distinguish a broken Run
         # from an unavailable grant. No provider has been entered.
         return NotImplemented
@@ -325,7 +335,9 @@ def read_initialized_run(preparation, locator):
         return NotImplemented
     authority, run = combined
     try:
-        require_exact_agent_run_grant_records(binding, tuple(fact.record for fact in authority.scoped_grants))
+        require_exact_agent_run_grant_records(
+            binding, tuple(fact.record for fact in authority.scoped_grants)
+        )
     except AgentRunAuthorityUnavailable:
         binding = None
     return run, binding
@@ -396,22 +408,37 @@ def require_exact_agent_run_grants(
             if type(preparation_read) is not ModelAdmissionRead or storage_session is not None:
                 raise PermissionGrantReadError("Bound model preparation changed its read owner.")
             records = preparation_read.child_grants(
-                app_home, storage_provider, runtime_loading_result, prepared.agent_provider_plugin_id,
+                app_home,
+                storage_provider,
+                runtime_loading_result,
+                prepared.agent_provider_plugin_id,
                 exact_agent_run_grant_selectors(prepared),
             )
             if records is not NotImplemented:
                 return require_exact_agent_run_grant_records(prepared, records)
             storage_session = preparation_read.child_session
         if storage_session is None:
-            facts = read_published_scoped_admission(app_home, storage_provider=storage_provider,
-                runtime_loading_result=runtime_loading_result, selectors=exact_agent_run_grant_selectors(prepared))
+            facts = read_published_scoped_admission(
+                app_home,
+                storage_provider=storage_provider,
+                runtime_loading_result=runtime_loading_result,
+                selectors=exact_agent_run_grant_selectors(prepared),
+            )
             if facts is not NotImplemented:
-                return require_exact_agent_run_grant_records(prepared, tuple(f.record for f in facts.scoped_grants))
+                return require_exact_agent_run_grant_records(
+                    prepared, tuple(f.record for f in facts.scoped_grants)
+                )
         # A supplied session belongs to the enclosing fresh boundary. Never
         # retain it or carry its grant result into another operation.
-        with (permission_read_session(
-            app_home, storage_provider, runtime_loading_result=runtime_loading_result,
-        ) if storage_session is None else nullcontext(storage_session)) as session:
+        with (
+            permission_read_session(
+                app_home,
+                storage_provider,
+                runtime_loading_result=runtime_loading_result,
+            )
+            if storage_session is None
+            else nullcontext(storage_session)
+        ) as session:
             _require_exact_agent_run_grants_in_session(session, prepared)
     except (PermissionGrantReadError, ScopedPermissionGrantReadError) as exc:
         raise AgentRunAuthorityUnavailable(ADMISSION_DENIED_REASON) from exc
@@ -443,7 +470,9 @@ def exact_agent_run_grant_selectors(prepared):
 
 def _require_exact_agent_run_grants_in_session(session, prepared) -> None:
     session.require_coherent_read()
-    records = read_current_scoped_grants(session.scoped_permissions, exact_agent_run_grant_selectors(prepared))
+    records = read_current_scoped_grants(
+        session.scoped_permissions, exact_agent_run_grant_selectors(prepared)
+    )
     require_exact_agent_run_grant_records(prepared, records)
 
 
@@ -528,25 +557,33 @@ def admitted_http_binding(preparation, session, scope):
         AgentRunModelAuthorityRejected,
         AgentRunModelAuthorityUnavailable,
     )
+
     runtime, prepared = preparation.runtime_loading_result, preparation.binding
     try:
         current = revalidate_prepared_agent_run_binding(runtime_snapshot=runtime, prepared=prepared)
     except AgentRunHandlerMissingError:
         return "handler_missing", HANDLER_MISSING_REASON
-    except (AgentRunBindingError, OSError, RuntimeError, ValueError):
+    except AgentRunBindingError, OSError, RuntimeError, ValueError:
         return "not_routed", NOT_ROUTED_REASON
     exact = exact_agent_run_grant_selectors(current)
     requirements = ()
     if agent_run_execution_profile_uses_conversation_history(current.execution_profile):
-        requirements = derived_from_prepared(app_home=preparation.app_home, prepared=current).requirements
+        requirements = derived_from_prepared(
+            app_home=preparation.app_home, prepared=current
+        ).requirements
     selectors = tuple(dict.fromkeys((*exact, *(r.grant() for r in requirements))))
     try:
-        with runtime_authority_snapshot(home=preparation.app_home, runtime_loading_result=runtime,
-                storage_provider=preparation._storage_provider, storage_session=session, transaction_scope=scope):
+        with runtime_authority_snapshot(
+            home=preparation.app_home,
+            runtime_loading_result=runtime,
+            storage_provider=preparation._storage_provider,
+            storage_session=session,
+            transaction_scope=scope,
+        ):
             _require_grant_set(session, runtime, current, exact, requirements, selectors)
-    except (AgentRunAuthorityUnavailable, AgentRunModelAuthorityRejected, PermissionGrantReadError):
+    except AgentRunAuthorityUnavailable, AgentRunModelAuthorityRejected, PermissionGrantReadError:
         return "admission_denied", ADMISSION_DENIED_REASON
-    except (AgentRunModelAuthorityUnavailable, ScopedPermissionGrantReadError):
+    except AgentRunModelAuthorityUnavailable, ScopedPermissionGrantReadError:
         return "unavailable", AUTHORITY_SERVICE_UNAVAILABLE_REASON
     return None
 
@@ -557,12 +594,16 @@ def current_http_preparation(preparation):
         require_prepared_agent_run_conversation_history_authority,
     )
 
-    return (type(preparation) is _PreparedAgentRunInvocation
-            and preparation.decision.allowed and preparation.decision.origin == LOCAL_HTTP_COMMAND_ORIGIN
-            and preparation.decision.command_name == AGENT_RUN_INVOKE_COMMAND
-            and preparation.binding.caller_plugin_id is None and has_native_scoped_reader(preparation._storage_provider)
-            and preparation.runtime_loading_result._publication_metadata is not None
-            and require_prepared_agent_run_conversation_history_authority is _HISTORY_AUTHORITY_READER)
+    return (
+        type(preparation) is _PreparedAgentRunInvocation
+        and preparation.decision.allowed
+        and preparation.decision.origin == LOCAL_HTTP_COMMAND_ORIGIN
+        and preparation.decision.command_name == AGENT_RUN_INVOKE_COMMAND
+        and preparation.binding.caller_plugin_id is None
+        and has_native_scoped_reader(preparation._storage_provider)
+        and preparation.runtime_loading_result._publication_metadata is not None
+        and require_prepared_agent_run_conversation_history_authority is _HISTORY_AUTHORITY_READER
+    )
 
 
 def require_initial_grants(*, home, runtime, prepared, storage_provider):
@@ -575,38 +616,66 @@ def require_initial_grants(*, home, runtime, prepared, storage_provider):
     )
 
     history = agent_run_execution_profile_uses_conversation_history(prepared.execution_profile)
-    if (not history or not has_native_scoped_reader(storage_provider)
-            or require_prepared_agent_run_conversation_history_authority is not _HISTORY_AUTHORITY_READER):
-        require_exact_agent_run_grants(app_home=home, prepared=prepared,
-            runtime_loading_result=runtime, storage_provider=storage_provider)
+    if (
+        not history
+        or not has_native_scoped_reader(storage_provider)
+        or require_prepared_agent_run_conversation_history_authority
+        is not _HISTORY_AUTHORITY_READER
+    ):
+        require_exact_agent_run_grants(
+            app_home=home,
+            prepared=prepared,
+            runtime_loading_result=runtime,
+            storage_provider=storage_provider,
+        )
         if history:
             require_prepared_agent_run_conversation_history_authority(
-                home=home, runtime_snapshot=runtime, prepared=prepared, storage_provider=storage_provider)
+                home=home,
+                runtime_snapshot=runtime,
+                prepared=prepared,
+                storage_provider=storage_provider,
+            )
         return
     exact = exact_agent_run_grant_selectors(prepared)
     requirements = derived_from_prepared(app_home=home, prepared=prepared).requirements
     selectors = tuple(dict.fromkeys((*exact, *(r.grant() for r in requirements))))
     acquisition_error = None
     try:
-        facts = read_published_scoped_admission(home, storage_provider=storage_provider,
-            runtime_loading_result=runtime, selectors=selectors)
+        facts = read_published_scoped_admission(
+            home,
+            storage_provider=storage_provider,
+            runtime_loading_result=runtime,
+            selectors=selectors,
+        )
     except (PermissionGrantReadError, ScopedPermissionGrantReadError) as exc:
         acquisition_error = exc
         # Only the original owner distinguishes an unreadable history grant from
         # an unreadable leaf. Reacquire and classify the exact grants there.
         facts = NotImplemented
     if facts is not NotImplemented:
-        return _validate_grant_set(runtime, prepared, exact, requirements, selectors,
-                                   tuple(f.record for f in facts.scoped_grants))
+        return _validate_grant_set(
+            runtime,
+            prepared,
+            exact,
+            requirements,
+            selectors,
+            tuple(f.record for f in facts.scoped_grants),
+        )
     with permission_read_session(home, storage_provider, runtime_loading_result=runtime) as session:
         try:
-            with runtime_authority_snapshot(home=home, runtime_loading_result=runtime,
-                    storage_provider=storage_provider, storage_session=session):
+            with runtime_authority_snapshot(
+                home=home,
+                runtime_loading_result=runtime,
+                storage_provider=storage_provider,
+                storage_session=session,
+            ):
                 _require_grant_set(session, runtime, prepared, exact, requirements, selectors)
         except ScopedPermissionGrantReadError as exc:
             raise AgentRunModelAuthorityUnavailable(AUTHORITY_SERVICE_UNAVAILABLE_REASON) from exc
     if acquisition_error is not None:
-        raise AgentRunModelAuthorityUnavailable(AUTHORITY_SERVICE_UNAVAILABLE_REASON) from acquisition_error
+        raise AgentRunModelAuthorityUnavailable(
+            AUTHORITY_SERVICE_UNAVAILABLE_REASON
+        ) from acquisition_error
 
 
 def _require_grant_set(session, runtime, prepared, exact, requirements, selectors):
@@ -617,10 +686,16 @@ def _require_grant_set(session, runtime, prepared, exact, requirements, selector
 
     try:
         rows = read_current_scoped_grants(session.scoped_permissions, selectors)
-    except (PermissionGrantReadError, ScopedPermissionGrantReadError,
-            PermissionValidationError, ScopedPermissionValidationError) as error:
+    except (
+        PermissionGrantReadError,
+        ScopedPermissionGrantReadError,
+        PermissionValidationError,
+        ScopedPermissionValidationError,
+    ) as error:
         if not requirements:
-            raise AgentRunAuthorityUnavailable("Exact agent run authority is unavailable.") from error
+            raise AgentRunAuthorityUnavailable(
+                "Exact agent run authority is unavailable."
+            ) from error
         # On a failed combined acquisition preserve the separate owners' original
         # classifications. A malformed history-only fact is storage unavailability.
         try:
@@ -648,13 +723,19 @@ def _validate_grant_set(runtime, prepared, exact, requirements, selectors, rows)
         records = tuple(by_grant[requirement.grant()] for requirement in requirements)
         try:
             validate_record_scopes(records, requirements=requirements)
-        except (ScopedPermissionGrantReadError, PermissionValidationError, ScopedPermissionValidationError) as exc:
+        except (
+            ScopedPermissionGrantReadError,
+            PermissionValidationError,
+            ScopedPermissionValidationError,
+        ) as exc:
             raise AgentRunModelAuthorityUnavailable(AUTHORITY_SERVICE_UNAVAILABLE_REASON) from exc
         if not _all_active(records):
             raise AgentRunModelAuthorityRejected(AUTHORITY_MISSING_REASON)
 
 
-def current_model_disclosure(session, *, home, runtime, prepared, context_request, storage_provider=None):
+def current_model_disclosure(
+    session, *, home, runtime, prepared, context_request, storage_provider=None
+):
     """Validate the binding, leaf, optional agent and history grants at this exit."""
     try:
         current = revalidate_prepared_agent_run_binding(runtime_snapshot=runtime, prepared=prepared)
@@ -668,15 +749,27 @@ def current_model_disclosure(session, *, home, runtime, prepared, context_reques
     grants = tuple(dict.fromkeys((*exact, *historical)))
     if session is None:
         try:
-            result = read_published_scoped_admission(home, storage_provider=storage_provider,
-                runtime_loading_result=runtime, selectors=grants, context=context_request)
-        except (PermissionGrantReadError, ScopedPermissionGrantReadError):
+            result = read_published_scoped_admission(
+                home,
+                storage_provider=storage_provider,
+                runtime_loading_result=runtime,
+                selectors=grants,
+                context=context_request,
+            )
+        except PermissionGrantReadError, ScopedPermissionGrantReadError:
             return "unavailable"
         if result is NotImplemented:
             return NotImplemented
         facts, context = (result, None) if context_request is None else result
         try:
-            _validate_grant_set(runtime, current, exact, history, grants, tuple(f.record for f in facts.scoped_grants))
+            _validate_grant_set(
+                runtime,
+                current,
+                exact,
+                history,
+                grants,
+                tuple(f.record for f in facts.scoped_grants),
+            )
         except AgentRunAuthorityUnavailable:
             return "authority_denied"
         return context
@@ -685,4 +778,8 @@ def current_model_disclosure(session, *, home, runtime, prepared, context_reques
         _require_grant_set(session, runtime, current, exact, history, grants)
     except AgentRunAuthorityUnavailable:
         return "authority_denied"
-    return None if context_request is None else session.context_currentness_facts(context_request, scope=None)
+    return (
+        None
+        if context_request is None
+        else session.context_currentness_facts(context_request, scope=None)
+    )

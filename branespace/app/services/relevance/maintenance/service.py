@@ -566,7 +566,8 @@ class RelevanceHostProjectionMaintenanceService:
             )
         except ProjectionChildNotEntered as error:
             return self._recover_operation(
-                record=record, prepared=self._planner.prepare_recovery_for_record(record),
+                record=record,
+                prepared=self._planner.prepare_recovery_for_record(record),
                 _no_entry=error.proof,
             )
         except ProjectionReadAdmissionBusy:
@@ -711,15 +712,26 @@ class RelevanceHostProjectionMaintenanceService:
                 values["record"],
             )
 
-    def _advance_checkpoint(self, *, record, prepared, operation, receipt, recovered,
-                            effective_coverage):
-        if (type(self) is RelevanceHostProjectionMaintenanceService
-                and all(getattr(getattr(self, name), "__func__", None) is original
-                    for name, original in _FIXED_WRITER_METHODS)
-                and uses_original_projection_writer(self._storage)):
-            return advance_projection_checkpoint_fixed(self, record=record, prepared=prepared,
-                operation=operation, receipt=receipt, recovered=recovered,
-                effective_coverage=effective_coverage)
+    def _advance_checkpoint(
+        self, *, record, prepared, operation, receipt, recovered, effective_coverage
+    ):
+        if (
+            type(self) is RelevanceHostProjectionMaintenanceService
+            and all(
+                getattr(getattr(self, name), "__func__", None) is original
+                for name, original in _FIXED_WRITER_METHODS
+            )
+            and uses_original_projection_writer(self._storage)
+        ):
+            return advance_projection_checkpoint_fixed(
+                self,
+                record=record,
+                prepared=prepared,
+                operation=operation,
+                receipt=receipt,
+                recovered=recovered,
+                effective_coverage=effective_coverage,
+            )
         with self._write_projection(
             None if recovered else prepared.maintenance_authority_scope
         ) as storage:
@@ -764,8 +776,12 @@ class RelevanceHostProjectionMaintenanceService:
         )
         try:
             settled = self._advance_checkpoint(
-                record=record, prepared=prepared, operation=operation, receipt=receipt,
-                recovered=recovered, effective_coverage=effective_coverage,
+                record=record,
+                prepared=prepared,
+                operation=operation,
+                receipt=receipt,
+                recovered=recovered,
+                effective_coverage=effective_coverage,
             )
         except _ProjectionAdmissionBusy:
             # Keep the exact operation for receipt recovery; never redispatch.
@@ -804,7 +820,9 @@ class RelevanceHostProjectionMaintenanceService:
             from ..runtime.planner_facts import try_revalidate_settled_text
 
             current = try_revalidate_settled_text(
-                self._planner, record=settled, prepared=prepared,
+                self._planner,
+                record=settled,
+                prepared=prepared,
                 require_maintenance_authorization=self._require_authorization,
             )
             if current is None:
@@ -1006,5 +1024,7 @@ __all__ = (
     "materialize_relevance_host_projection_batch",
 )
 
-_FIXED_WRITER_METHODS = tuple((name, getattr(RelevanceHostProjectionMaintenanceService, name))
-    for name in ("_require_authorization", "_write_projection"))
+_FIXED_WRITER_METHODS = tuple(
+    (name, getattr(RelevanceHostProjectionMaintenanceService, name))
+    for name in ("_require_authorization", "_write_projection")
+)

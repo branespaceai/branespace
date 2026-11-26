@@ -81,8 +81,11 @@ def publish_reservation(store, scope, record, fact, *, dialect, implementations)
         f"({native.bind('connection_revision')},{native.bind('grant_revision')})"
     )
     rows = _read(
-        store._connection, query, dict(op=identity, connection_revision=revisions[0], grant_revision=revisions[1]),
-        dialect=dialect, bound=2,
+        store._connection,
+        query,
+        dict(op=identity, connection_revision=revisions[0], grant_revision=revisions[1]),
+        dialect=dialect,
+        bound=2,
     )
     if any(row["has_projection"] for row in rows):
         # Preserve the original repair/conflict rules for pre-existing projections.
@@ -94,11 +97,19 @@ def publish_reservation(store, scope, record, fact, *, dialect, implementations)
     event_id = str(uuid4())
     members = reservation_participants(record, event_id, *(parents[key] for key in revisions))
     event_type = CATALOG_EVENTS[0]
-    fields = dict(event_type=event_type, source=CATALOG_EVENT_SOURCE, actor_id="local.node.operator", payload=fact)
+    fields = dict(
+        event_type=event_type,
+        source=CATALOG_EVENT_SOURCE,
+        actor_id="local.node.operator",
+        payload=fact,
+    )
     try:
         with repository_write(store, scope):
             receipt = command.write_graph(
-                writer, store._events, (fields,), allowed={(event_type, CATALOG_EVENT_SOURCE)},
+                writer,
+                store._events,
+                (fields,),
+                allowed={(event_type, CATALOG_EVENT_SOURCE)},
                 nodes=((identity, CATALOG_OPERATION_SCHEMA_ID, 0),),
                 links=((identity, RelationDraft(CATALOG_OPERATION_RELATION, members), 0),),
                 event_id_prefix=(event_id,),

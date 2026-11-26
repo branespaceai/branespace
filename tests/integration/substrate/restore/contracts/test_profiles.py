@@ -152,7 +152,9 @@ class NativeProfileGenerationContract:
         )
         self.namespace.drain()
         with (
-            patch.object(preparation.SchemaJournal, "materialize", side_effect=OSError("interrupted")),
+            patch.object(
+                preparation.SchemaJournal, "materialize", side_effect=OSError("interrupted")
+            ),
             self.assertRaises((OSError, ConversationStorageError)),
             self.namespace.maintenance() as custody,
         ):

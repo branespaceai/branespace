@@ -18,9 +18,18 @@ from branespace.kernel.domain.relevance.message_source import MessageRelevanceSo
 from branespace.kernel.ports.relevance.projection_current import ProjectionTextMaterialFact
 
 _MESSAGE_FIELDS = tuple(MessageRelevanceSource.__dataclass_fields__)
-_CONVERSATION_FIELDS = (*AgentSessionRecord.__dataclass_fields__, "owner_relation_id", "owner_event_id")
-_PREFIX = {"sqlite": "SQLite", "postgresql": "PostgreSQL", "mysql": "MySQL",
-           "oracle": "Oracle", "sqlserver": "SQLServer"}
+_CONVERSATION_FIELDS = (
+    *AgentSessionRecord.__dataclass_fields__,
+    "owner_relation_id",
+    "owner_event_id",
+)
+_PREFIX = {
+    "sqlite": "SQLite",
+    "postgresql": "PostgreSQL",
+    "mysql": "MySQL",
+    "oracle": "Oracle",
+    "sqlserver": "SQLServer",
+}
 
 
 class TextMaterialComponents:
@@ -36,47 +45,68 @@ class TextMaterialComponents:
         else:
             metadata = import_module(prefix + "agents.conversations.metadata")
             self.metadata = getattr(metadata, _PREFIX[dialect] + "ConversationMetadataStore")
-            self.private_select = metadata._PRIVATE_SELECT if dialect == "postgresql" else (
-                import_module(prefix + "agents.conversations.queries").SELECT_PRIVATE_SESSION
+            self.private_select = (
+                metadata._PRIVATE_SELECT
+                if dialect == "postgresql"
+                else (import_module(prefix + "agents.conversations.queries").SELECT_PRIVATE_SESSION)
             )
-            ownership = import_module(prefix + "governance.identity." + (
-                "resource_ownership" if dialect == "postgresql" else "ownership"
-            ))
+            ownership = import_module(
+                prefix
+                + "governance.identity."
+                + ("resource_ownership" if dialect == "postgresql" else "ownership")
+            )
             messages = import_module(prefix + "relevance.messages")
         self.ownership = getattr(ownership, _PREFIX[dialect] + "ResourceOwnershipStore")
         self.batch_query = ownership._BATCH_QUERY
         self.message = getattr(messages, _PREFIX[dialect] + "MessageRelevanceSource")._decode
 
     def parts(self, request, *, conversation_ids=()):
-        bind = (lambda name: ":" + name) if self.dialect in ("sqlite", "oracle") else (
-            lambda name: "%(" + name + ")s"
+        bind = (
+            (lambda name: ":" + name)
+            if self.dialect in ("sqlite", "oracle")
+            else (lambda name: "%(" + name + ")s")
         )
-        values = {f"material_id_{index}": identity for index, identity in enumerate(request.message_ids)}
+        values = {
+            f"material_id_{index}": identity for index, identity in enumerate(request.message_ids)
+        }
         selected = ",".join(bind(name) for name in values)
-        values.update(material_principal=request.principal.principal_id,
-                      material_space=request.principal.private_space_id,
-                      material_exclusion_kind=RESTORED_DELETION_EVENT)
+        values.update(
+            material_principal=request.principal.principal_id,
+            material_space=request.principal.private_space_id,
+            material_exclusion_kind=RESTORED_DELETION_EVENT,
+        )
         message = "SELECT * FROM conversation_relevance_messages WHERE " + (
             "message_id IN (" + selected + ")" if selected else "1=0"
         )
         conversation_selection = "b.id IN (SELECT conversation_id FROM material_message)"
         if conversation_ids:
-            extra = {f"material_conversation_{index}": value
-                     for index, value in enumerate(conversation_ids)}
+            extra = {
+                f"material_conversation_{index}": value
+                for index, value in enumerate(conversation_ids)
+            }
             values.update(extra)
-            conversation_selection = "(" + conversation_selection + " OR b.id IN (" + (
-                ",".join(bind(name) for name in extra)
-            ) + "))"
+            conversation_selection = (
+                "("
+                + conversation_selection
+                + " OR b.id IN ("
+                + (",".join(bind(name) for name in extra))
+                + "))"
+            )
         private = self.private_select + (
-            " AND own.principal_id=" + bind("material_principal")
-            + " AND own.private_space_id=" + bind("material_space")
-            + " AND " + conversation_selection
+            " AND own.principal_id="
+            + bind("material_principal")
+            + " AND own.private_space_id="
+            + bind("material_space")
+            + " AND "
+            + conversation_selection
         )
         scalar_from = " FROM dual" if self.dialect == "oracle" else ""
         exclusions = (
             "SELECT CASE WHEN EXISTS (SELECT 1 FROM core_history_deletion_exclusions) "
-            "OR EXISTS (SELECT 1 FROM events WHERE event_type=" + bind("material_exclusion_kind")
-            + ") THEN 1 ELSE 0 END AS present" + scalar_from
+            "OR EXISTS (SELECT 1 FROM events WHERE event_type="
+            + bind("material_exclusion_kind")
+            + ") THEN 1 ELSE 0 END AS present"
+            + scalar_from
         )
         result = []
         for role, query, fields in (
@@ -85,20 +115,25 @@ class TextMaterialComponents:
             ("material_exclusion", exclusions, ("present",)),
         ):
             null = "CAST(NULL AS bigint)" if self.dialect == "postgresql" else "NULL"
-            result.append((
-                [role + " AS (" + query + ")"],
-                [f"SELECT '{role}' AS record_role,'1' AS record_key,{null} AS record_position{scalar_from}"],
-                [f"{role}.{name} AS {role}_{name}" for name in fields],
-                [f"LEFT JOIN {role} ON k.record_role='{role}'"],
-                values if not result else {},
-            ))
+            result.append(
+                (
+                    [role + " AS (" + query + ")"],
+                    [
+                        f"SELECT '{role}' AS record_role,'1' AS record_key,{null} AS record_position{scalar_from}"
+                    ],
+                    [f"{role}.{name} AS {role}_{name}" for name in fields],
+                    [f"LEFT JOIN {role} ON k.record_role='{role}'"],
+                    values if not result else {},
+                )
+            )
         return tuple(result)
 
     @staticmethod
     def _rows(records, role, fields, primary):
         values = [
             {name: row[role + "_" + name] for name in fields}
-            for row in records if row["record_role"] == role
+            for row in records
+            if row["record_role"] == role
         ]
         if not values:
             raise ValueError("Projection material owner is absent.")
@@ -109,19 +144,27 @@ class TextMaterialComponents:
         return values
 
     def decode(self, connection, records, request, identity, components):
-        messages, conversations = self.decode_rows(connection, records, request, identity, components)
+        messages, conversations = self.decode_rows(
+            connection, records, request, identity, components
+        )
         return tuple(
             ProjectionTextMaterialFact(
-                key, None if key not in messages else messages[key].conversation_id,
+                key,
+                None if key not in messages else messages[key].conversation_id,
                 None if key not in messages else conversations.get(messages[key].conversation_id),
                 None if key not in messages else messages[key].eligible,
             )
             for key in request.message_ids
         )
 
-    def decode_rows(self, connection, records, request, identity, components, *, conversation_ids=()):
+    def decode_rows(
+        self, connection, records, request, identity, components, *, conversation_ids=()
+    ):
         """Share the exact original canonical message/metadata/ownership validators."""
-        if identity is None or PrincipalScope(identity.principal_id, identity.private_space_id) != request.principal:
+        if (
+            identity is None
+            or PrincipalScope(identity.principal_id, identity.private_space_id) != request.principal
+        ):
             raise ValueError("Projection material personal authority changed.")
         exclusions = self._rows(records, "material_exclusion", ("present",), "present")
         if len(exclusions) != 1 or exclusions[0]["present"] != 0:
@@ -132,27 +175,44 @@ class TextMaterialComponents:
             if value.message_id in messages or value.message_id not in request.message_ids:
                 raise ValueError("Projection material has duplicate or foreign messages.")
             messages[value.message_id] = value
-        wanted_conversations = {value.conversation_id for value in messages.values()} | set(conversation_ids)
-        for row in self._rows(records, "material_conversation", _CONVERSATION_FIELDS, "conversation_id"):
+        wanted_conversations = {value.conversation_id for value in messages.values()} | set(
+            conversation_ids
+        )
+        for row in self._rows(
+            records, "material_conversation", _CONVERSATION_FIELDS, "conversation_id"
+        ):
             value = self.metadata._session_record(row)
-            if value.conversation_id in conversations or value.conversation_id not in wanted_conversations:
+            if (
+                value.conversation_id in conversations
+                or value.conversation_id not in wanted_conversations
+            ):
                 raise ValueError("Projection material has duplicate or foreign conversations.")
-            conversations[value.conversation_id] = self.metadata._ownership_record(row, request.principal)
+            conversations[value.conversation_id] = self.metadata._ownership_record(
+                row, request.principal
+            )
         if conversations:
             parameters = {
                 "kind": RESOURCE_OWNERSHIP_RELATION_TYPE,
-                "wanted": json.dumps([
-                    {"resource_id": value.resource_id, "relation_id": value.ownership_relation_id,
-                     "event_id": value.source_event_id}
-                    for value in conversations.values()
-                ]),
+                "wanted": json.dumps(
+                    [
+                        {
+                            "resource_id": value.resource_id,
+                            "relation_id": value.ownership_relation_id,
+                            "event_id": value.source_event_id,
+                        }
+                        for value in conversations.values()
+                    ]
+                ),
             }
             # Reuse the native bounded canonical graph query and pure validator.
             # Match the native fixed-query selector threshold. Small JSON binds
             # need no temporary LOB; large batches retain the original CLOB path.
             if self.dialect == "oracle":
                 rows = components.statements.rows(
-                    connection, self.batch_query, parameters, clob_parameters=(
+                    connection,
+                    self.batch_query,
+                    parameters,
+                    clob_parameters=(
                         ("wanted",) if len(parameters["wanted"].encode("utf-8")) > 4000 else ()
                     ),
                 )

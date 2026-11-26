@@ -165,6 +165,7 @@ class SQLiteObservationConfirmationTests(unittest.TestCase):
 
         for rollback in (False, True):
             reached_proof = []
+
             def acquire(scope, rollback=rollback, reached_proof=reached_proof):
                 self.assertIsNone(scope)
                 self.assertIsNotNone(self.transactions._read_acquisition)
@@ -174,11 +175,20 @@ class SQLiteObservationConfirmationTests(unittest.TestCase):
                 if rollback:
                     self.connection.execute("ROLLBACK TO callback")
                 reached_proof.append(True)
-                observe_closed_prompt_reads(self.session, dialect="sqlite",
-                    observation=self.observation, clock=0, dependency="authorization")
+                observe_closed_prompt_reads(
+                    self.session,
+                    dialect="sqlite",
+                    observation=self.observation,
+                    clock=0,
+                    dependency="authorization",
+                )
                 return self.observation, "must not escape"
-            with (self.subTest(rollback=rollback), self.assertRaises(TransactionScopeError),
-                  sqlite_observation_phase(self.session, acquire, None)):
+
+            with (
+                self.subTest(rollback=rollback),
+                self.assertRaises(TransactionScopeError),
+                sqlite_observation_phase(self.session, acquire, None),
+            ):
                 self.fail("Callback mutation released an acquisition.")
             self.assertEqual(reached_proof, [True])
             self.assertIsNone(self.transactions._read_acquisition)

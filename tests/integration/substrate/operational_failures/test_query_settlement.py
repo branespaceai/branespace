@@ -374,6 +374,7 @@ class QuerySettlementTests(unittest.TestCase):
         @contextmanager
         def interleave(owner):
             with original(owner) as (store, write):
+
                 @contextmanager
                 def writer():
                     # The proof finished, but the write fence has not been acquired.
@@ -386,6 +387,7 @@ class QuerySettlementTests(unittest.TestCase):
                     interleaved.append(True)
                     with write() as value:
                         yield value
+
                 yield store, writer
 
         with patch.object(settlement, "_settlement_owner", interleave):
@@ -685,11 +687,13 @@ class QuerySettlementTests(unittest.TestCase):
         @contextmanager
         def lost_ack(owner):
             with original(owner) as (store, write):
+
                 @contextmanager
                 def writer():
                     with write() as value:
                         yield value
                     raise RuntimeError("commit acknowledgement lost")
+
                 yield store, writer
 
         with (

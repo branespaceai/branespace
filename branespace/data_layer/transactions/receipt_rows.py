@@ -13,24 +13,50 @@ from branespace.kernel.domain.governance.command_idempotency import (
 
 _NATIVE = {
     "sqlite": ("sqlite.governance.command_idempotency.store", "SQLiteCommandIdempotencyRegistry"),
-    "postgresql": ("postgresql.governance.commands.receipts", "PostgreSQLCommandIdempotencyRegistry"),
+    "postgresql": (
+        "postgresql.governance.commands.receipts",
+        "PostgreSQLCommandIdempotencyRegistry",
+    ),
     "mysql": ("mysql.governance.authority.commands", "MySQLCommandIdempotencyRegistry"),
     "oracle": ("oracle.governance.authority.commands", "OracleCommandIdempotencyRegistry"),
     "sqlserver": ("sqlserver.governance.authority.commands", "SQLServerCommandIdempotencyRegistry"),
 }
-_SCOPE = ("command_name", "command_origin", "authority_scope", "profile_namespace",
-          "caller_plugin_id", "capability_name", "requested_provider_id")
-_FIELDS = (*_SCOPE, "idempotency_key", "request_digest", "state", "selected_provider_id", "invocation_id",
-           "trace_event_id", "trace_event_sequence", "failure_category", "failure_reason", "created_at",
-           "updated_at", "expires_at")
+_SCOPE = (
+    "command_name",
+    "command_origin",
+    "authority_scope",
+    "profile_namespace",
+    "caller_plugin_id",
+    "capability_name",
+    "requested_provider_id",
+)
+_FIELDS = (
+    *_SCOPE,
+    "idempotency_key",
+    "request_digest",
+    "state",
+    "selected_provider_id",
+    "invocation_id",
+    "trace_event_id",
+    "trace_event_sequence",
+    "failure_category",
+    "failure_reason",
+    "created_at",
+    "updated_at",
+    "expires_at",
+)
 
 
 def native_registry(session, store, dialect):
     path, name = _NATIVE[dialect]
     module = import_module("branespace.data_layer." + path)
-    if (type(store) is getattr(module, name) and session.idempotency is store
-            and store._transactions is session.transactions and store._connection is session._connection
-            and command_implementations_current(module._RECEIPT_IMPLEMENTATIONS, participants=(store,))):
+    if (
+        type(store) is getattr(module, name)
+        and session.idempotency is store
+        and store._transactions is session.transactions
+        and store._connection is session._connection
+        and command_implementations_current(module._RECEIPT_IMPLEMENTATIONS, participants=(store,))
+    ):
         return module
     return None
 
@@ -51,7 +77,10 @@ class ReceiptRows:
 
     def criteria(self):
         if self.native.dialect in ("sqlite", "postgresql"):
-            keys = dict(zip(_SCOPE, self.registry._scope_key(self.scope), strict=True), idempotency_key=self.key)
+            keys = dict(
+                zip(_SCOPE, self.registry._scope_key(self.scope), strict=True),
+                idempotency_key=self.key,
+            )
         else:
             keys = {"storage_key": self.registry._storage_key(self.scope, self.key)}
         return keys
@@ -100,11 +129,26 @@ class QueuedReceipt:
 
         store, record, scope, key, provider, now = request
         rows = ReceiptRows.select(session, store, _Native(dialect), scope, key)
-        if (rows is None or type(record) is not CommandIdempotencyRecord or record.scope != scope
-                or record.idempotency_key != key or record.state is not CommandIdempotencyRecordState.IN_PROGRESS
-                or record.selected_provider_id != provider or record.updated_at != now or record.created_at != now
-                or any(getattr(record, name) is not None for name in (
-                    "invocation_id", "trace_event_id", "trace_event_sequence", "failure_category", "failure_reason"))):
+        if (
+            rows is None
+            or type(record) is not CommandIdempotencyRecord
+            or record.scope != scope
+            or record.idempotency_key != key
+            or record.state is not CommandIdempotencyRecordState.IN_PROGRESS
+            or record.selected_provider_id != provider
+            or record.updated_at != now
+            or record.created_at != now
+            or any(
+                getattr(record, name) is not None
+                for name in (
+                    "invocation_id",
+                    "trace_event_id",
+                    "trace_event_sequence",
+                    "failure_category",
+                    "failure_reason",
+                )
+            )
+        ):
             return None
         return cls(rows, record)
 
@@ -138,13 +182,18 @@ class QueuedReceipt:
                 tests.append(f"DBMS_LOB.COMPARE({name},{bind(key)})=0")
                 clobs.append(key)
             elif native.dialect == "sqlserver" and type(value) is str:
-                tests.append(f"CONVERT(varbinary(max),CONVERT(nvarchar(max),{name}))="
-                             f"CONVERT(varbinary(max),CONVERT(nvarchar(max),{bind(key)}))")
+                tests.append(
+                    f"CONVERT(varbinary(max),CONVERT(nvarchar(max),{name}))="
+                    f"CONVERT(varbinary(max),CONVERT(nvarchar(max),{bind(key)}))"
+                )
             else:
                 tests.append(f"{name}={bind(key)}")
         eid = bind("receipt_event")
-        sql = (f"UPDATE {table} SET state='completed',invocation_id={bind('receipt_turn')},trace_event_id={eid},"
-               f"trace_event_sequence=(SELECT sequence FROM {events} WHERE id={eid}) WHERE " + " AND ".join(tests))
+        sql = (
+            f"UPDATE {table} SET state='completed',invocation_id={bind('receipt_turn')},trace_event_id={eid},"
+            f"trace_event_sequence=(SELECT sequence FROM {events} WHERE id={eid}) WHERE "
+            + " AND ".join(tests)
+        )
         return sql, params, clobs
 
     def confirm(self, turn, event):
@@ -155,8 +204,13 @@ class QueuedReceipt:
         )
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
-        expected = replace(self.before, state=CommandIdempotencyRecordState.COMPLETED,
-                           invocation_id=turn.turn_id, trace_event_id=event.id, trace_event_sequence=event.sequence)
+        expected = replace(
+            self.before,
+            state=CommandIdempotencyRecordState.COMPLETED,
+            invocation_id=turn.turn_id,
+            trace_event_id=event.id,
+            trace_event_sequence=event.sequence,
+        )
         if self.confirmed != expected:
             raise TransactionScopeError("Queued turn receipt differs from its accepted event.")
         return self.confirmed

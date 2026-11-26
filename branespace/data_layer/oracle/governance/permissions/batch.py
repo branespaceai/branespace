@@ -121,7 +121,9 @@ def candidate_definition(filters, status, types, *, bind=_bind):
 def candidate_facts(store, filters, status, limit, types):
     ctes, columns, joins, parameters = candidate_definition(filters, status, types)
     query = "WITH " + ctes + " SELECT " + ", ".join(columns) + joins
-    with closing(iter_rows(store._connection, query, parameters, clob_parameters=tuple(filters))) as records:
+    with closing(
+        iter_rows(store._connection, query, parameters, clob_parameters=tuple(filters))
+    ) as records:
         return select_candidates(store, records, filters, limit)
 
 

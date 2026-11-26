@@ -32,8 +32,11 @@ class ManagedHumanSelectors:
         if type(self.key) is not ExternalIdentityKey:
             raise ValueError("Managed identity selectors are invalid.")
         self.key.__post_init__()
-        if (type(self.issued_at) is not int or type(self.expires_at) is not int
-                or not 0 <= self.issued_at < self.expires_at):
+        if (
+            type(self.issued_at) is not int
+            or type(self.expires_at) is not int
+            or not 0 <= self.issued_at < self.expires_at
+        ):
             raise ValueError("Managed proof lifetime is invalid.")
 
 
@@ -58,22 +61,30 @@ class ManagedConversationInspectionRequest:
         from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
         from branespace.kernel.ports.substrate.namespace import NamespaceStamp
 
-        if (self.expected_history is not None and type(self.expected_history) is not CoreHistoryAdmission
-                or type(self.namespace) is not NamespaceStamp
-                or type(self.human) is not ManagedHumanSelectors):
+        if (
+            self.expected_history is not None
+            and type(self.expected_history) is not CoreHistoryAdmission
+            or type(self.namespace) is not NamespaceStamp
+            or type(self.human) is not ManagedHumanSelectors
+        ):
             raise ValueError("Managed inspection requires exact coordinates.")
         self.namespace.__post_init__()
         self.human.__post_init__()
         if self.expected_history is not None:
             self.expected_history.__post_init__()
             self.expected_history.identity.__post_init__()
-        if self.expected_history is not None and (self.namespace.store_id, self.namespace.history_id) != (
-            self.expected_history.identity.store_id, self.expected_history.history_id
-        ):
+        if self.expected_history is not None and (
+            self.namespace.store_id,
+            self.namespace.history_id,
+        ) != (self.expected_history.identity.store_id, self.expected_history.history_id):
             raise ValueError("Managed inspection coordinates differ.")
-        if (type(self.kind) is not str or self.kind not in {"profile", "get", "list"}
-                or type(self.limit) is not int or not 1 <= self.limit <= 100
-                or type(self.include_archived) is not bool):
+        if (
+            type(self.kind) is not str
+            or self.kind not in {"profile", "get", "list"}
+            or type(self.limit) is not int
+            or not 1 <= self.limit <= 100
+            or type(self.include_archived) is not bool
+        ):
             raise ValueError("Managed inspection selectors are invalid.")
         if self.kind == "get":
             if type(self.conversation_id) is not str:
@@ -91,9 +102,12 @@ class ManagedConversationInspection:
     records: tuple[AgentSessionRecord, ...]
 
     def __post_init__(self):
-        if (type(self.membership) is not ManagedMembership or type(self.records) is not tuple
-                or len(self.records) > 100
-                or any(type(value) is not AgentSessionRecord for value in self.records)):
+        if (
+            type(self.membership) is not ManagedMembership
+            or type(self.records) is not tuple
+            or len(self.records) > 100
+            or any(type(value) is not AgentSessionRecord for value in self.records)
+        ):
             raise ValueError("Managed inspection facts are invalid.")
 
 

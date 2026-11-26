@@ -334,15 +334,29 @@ class PostgreSQLConversationMetadataStore:
     get_private_terminal_notice = private_terminal_notice
 
     def get_private_session(
-        self, conversation_id: str, principal_scope: PrincipalScope, *, _queue_heads=None, _turn_id=None, _notice=None
+        self,
+        conversation_id: str,
+        principal_scope: PrincipalScope,
+        *,
+        _queue_heads=None,
+        _turn_id=None,
+        _notice=None,
     ) -> AgentSessionRecord | None:
         if not private_session_readers_current(self, _PRIVATE_SESSION_READERS):
             return self._get_private_session(conversation_id, principal_scope)
         return read_observed_record(
-            self, participant="conversations", key=("private_session", conversation_id, principal_scope),
+            self,
+            participant="conversations",
+            key=("private_session", conversation_id, principal_scope),
             read=lambda: read_private_session(
-                self, conversation_id, principal_scope, dialect="postgresql", selector=_PRIVATE_SELECT,
-                queue_heads=_queue_heads, turn_id=_turn_id, notice=_notice,
+                self,
+                conversation_id,
+                principal_scope,
+                dialect="postgresql",
+                selector=_PRIVATE_SELECT,
+                queue_heads=_queue_heads,
+                turn_id=_turn_id,
+                notice=_notice,
             ),
         )
 
@@ -448,5 +462,7 @@ _CANONICAL_UNARCHIVED = """
 
 
 _PRIVATE_SESSION_READERS = private_session_reader_implementations(
-    PostgreSQLConversationMetadataStore, PostgreSQLResourceOwnershipStore, PostgreSQLLocalIdentityStore,
+    PostgreSQLConversationMetadataStore,
+    PostgreSQLResourceOwnershipStore,
+    PostgreSQLLocalIdentityStore,
 )

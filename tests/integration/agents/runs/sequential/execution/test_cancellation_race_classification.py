@@ -374,12 +374,19 @@ def _coordinator(*, runtime, delegations, claim):
         ),
         patch.object(SQLiteRuntimeStore, "get_job", side_effect=runtime.get_job),
         patch.object(SQLiteRuntimeStore, "get_run", side_effect=runtime.get_run),
-        patch.object(SQLiteRuntimeStore, "list_moves_for_run", side_effect=runtime.list_moves_for_run),
+        patch.object(
+            SQLiteRuntimeStore, "list_moves_for_run", side_effect=runtime.list_moves_for_run
+        ),
         patch.object(SQLiteSequentialRunDelegationStore, "get", side_effect=delegations.get),
-        patch.object(SQLiteSequentialRunDelegationStore, "compare_and_set", side_effect=delegations.compare_and_set),
+        patch.object(
+            SQLiteSequentialRunDelegationStore,
+            "compare_and_set",
+            side_effect=delegations.compare_and_set,
+        ),
     ):
         yield SequentialAgentRunCancellationCoordinator(
-            storage=storage, fence_for_phase=lambda phase: _NoMutationFence(),
+            storage=storage,
+            fence_for_phase=lambda phase: _NoMutationFence(),
             terminalizer=None,
         )
 

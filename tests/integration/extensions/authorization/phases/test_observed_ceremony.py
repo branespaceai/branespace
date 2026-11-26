@@ -632,15 +632,18 @@ class RecipientPhaseRowsTests(unittest.TestCase):
     @contextmanager
     def recipient_statements(self):
         statements = []
-        self.database.set_trace_callback(lambda sql: statements.append(sql)
-            if "FROM oauth_recipient_rejections" in sql else None)
+        self.database.set_trace_callback(
+            lambda sql: statements.append(sql) if "FROM oauth_recipient_rejections" in sql else None
+        )
         try:
             yield statements
         finally:
             self.database.set_trace_callback(None)
 
     def rejection(self, binding):
-        event = self.database.execute("SELECT id FROM events ORDER BY sequence DESC LIMIT 1").fetchone()[0]
+        event = self.database.execute(
+            "SELECT id FROM events ORDER BY sequence DESC LIMIT 1"
+        ).fetchone()[0]
         self.database.execute(
             "INSERT INTO oauth_recipient_rejections(binding_digest,source_event_id) VALUES (?,?)",
             (binding, event),
