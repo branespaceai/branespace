@@ -73,9 +73,21 @@ class RealCoreDependenciesTests(unittest.TestCase):
                 )
             before = python_runtime.runtime_inventory(runtime)
             moved = runtime.rename(output / "relocated application runtime")
-            code = """
+            code = r"""
 import importlib, json, sys
 from pathlib import Path
+from branespace.app.runtime.desktop.selection import runtime_path
+root = runtime_path(sys.argv[1])
+assert runtime_path(sys.prefix) == root, sys.prefix
+
+def inside_runtime(origin):
+    return Path(origin).is_absolute() and runtime_path(origin).is_relative_to(root)
+
+stdlib = root / 'Lib' / 'importlib' / '_bootstrap.py'
+sibling = root.with_name(root.name + '-sibling') / 'foreign.py'
+for prefix in ('', '\\\\?\\'):
+    assert inside_runtime(prefix + str(stdlib))
+    assert not inside_runtime(prefix + str(sibling))
 for name in ('branespace.app.cli.main','fastapi','uvicorn','pydantic','PIL.Image',
              'cryptography.hazmat.bindings._rust','authlib','httpx2','joserfc','tuf',
              'psycopg','oracledb','pymysql','pyodbc'):
@@ -83,12 +95,12 @@ for name in ('branespace.app.cli.main','fastapi','uvicorn','pydantic','PIL.Image
 for module in tuple(sys.modules.values()):
     origin=getattr(module,'__file__',None)
     if origin and not origin.startswith('<'):
-        assert Path(origin).is_relative_to(sys.prefix), origin
+        assert inside_runtime(origin), origin
 print(json.dumps({'real_core_and_providers_imported':True,'isolated':bool(sys.flags.isolated)}))
 """
             imports = json.loads(
                 commands.run_step(
-                    ["\\\\?\\" + str(moved / "python.exe"), "-I", "-B", "-c", code],
+                    ["\\\\?\\" + str(moved / "python.exe"), "-I", "-B", "-c", code, str(moved)],
                     workspace=output,
                     label="relocated-imports",
                 )
