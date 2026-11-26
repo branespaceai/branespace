@@ -344,6 +344,7 @@ class PreparationObservations:
                 history_selection=selected,
                 refresh=refresh,
                 skip_result=None,
+                allow_snapshot_result=True,
             )
 
     def _read_in_session(

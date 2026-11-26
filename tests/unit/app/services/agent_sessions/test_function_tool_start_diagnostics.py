@@ -159,6 +159,7 @@ class FunctionToolExecutionDiagnosticsTests(unittest.TestCase):
         run_id = str(uuid4())
         owner._begin = Mock()
         owner._protocol = Mock()
+        owner._app = None
         owner._pending = SimpleNamespace(handle=object(), tool=object())
         owner._custody = SimpleNamespace(
             require_proposal=Mock(return_value=(None, None, None, None))
@@ -208,6 +209,7 @@ class FunctionToolExecutionDiagnosticsTests(unittest.TestCase):
                 self.assertIn("database_errors=storage_admission_busy", captured.output[0])
                 self.assertIn("function_tools.execution.callbacks:", captured.output[0])
                 self.assertNotIn("PRIVATE", str(captured.output))
+                owner._presenter.present.assert_called_once()
                 owner.close.assert_called_once_with()
                 self.assertFalse(owner._busy)
 

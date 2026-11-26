@@ -15,6 +15,9 @@ from branespace.app.services.agents.runs.function_tools.preparation.initial impo
 )
 from branespace.app.services.agents.sessions.context import function_tool_context as context
 from branespace.app.services.agents.tools.preparation.observations import PreparationObservations
+from tests.integration.agents.function_tool_preparation.observations.history_confirmation import (
+    confirm_during_history_read,
+)
 from tests.integration.agents.function_tool_preparation.observations.oracle_writer_history import (
     OracleWriterHistoryChecks,
 )
@@ -216,6 +219,9 @@ class OraclePromptProofTests(_NativePromptFixture, OracleRestoreFixture):
 
     def test_background_commit_during_quarantine_read_allows_initial_consumption(self):
         history_fixture.consume_during_background_commit(self, self.warm)
+
+    def test_background_commit_during_history_confirmation_preserves_launch(self):
+        confirm_during_history_read(self, self.warm)
 
 
 class OracleWriterHistoryObservationTests(OracleWriterHistoryChecks, OracleRestoreFixture):

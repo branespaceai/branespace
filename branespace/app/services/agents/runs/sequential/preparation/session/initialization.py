@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from threading import get_ident
@@ -684,7 +684,16 @@ def _initialize_sequential_agent_session(
                 confirmed_turn = _require_initialization_turn_readback(
                     challenge=durable_consumed, authority=sealed_authority, storage_phase=phase
                 )
-    except Exception:
+    except Exception as error:
+        with suppress(BaseException):
+            report_run_failure(
+                challenge_id=None
+                if consumed_challenge is None
+                else consumed_challenge.challenge_id,
+                run_id=run.id,
+                stage="initialization",
+                error=error,
+            )
         return SequentialAgentSessionInitializationResult(
             state="outcome_unknown",
             reason=SEQUENTIAL_SESSION_INITIALIZATION_OUTCOME_UNKNOWN_REASON,

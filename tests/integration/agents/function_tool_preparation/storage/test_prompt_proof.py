@@ -30,6 +30,9 @@ from branespace.kernel.services.permissions.scoped_grants import ScopedPermissio
 from tests.integration.agents.function_tool_preparation.observations.fixed_prompt_loan import (
     FixedPromptLoanChecks,
 )
+from tests.integration.agents.function_tool_preparation.observations.history_confirmation import (
+    confirm_during_history_read,
+)
 from tests.integration.agents.function_tool_preparation.storage import (
     fixture,
     test_consent,
@@ -170,6 +173,12 @@ class SQLitePromptProofTests(fixture.ProfileFixture, unittest.TestCase):
         with closing(sqlite3.connect(database_path(self.home))) as connection:
             self.assertEqual(connection.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
         consume_during_background_commit(self, self.warm_consent)
+
+    def test_background_commit_during_history_confirmation_preserves_launch(self):
+        confirm_during_history_read(self, self.warm_consent)
+
+    def test_explicit_discard_during_history_confirmation_withholds_launch(self):
+        confirm_during_history_read(self, self.warm_consent, discard=True)
 
     def test_explicit_discard_during_quarantine_read_still_stops_preparation(self):
         from branespace.data_layer.agent_custody.graph_sets import observations as inventories

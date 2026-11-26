@@ -712,6 +712,8 @@ def _history(connection, home, turn, *, storage, observations=None):
         read,
         dependency="history",
         retain=lambda value: len(value[0].messages) <= 4096 and len(value[1]) <= 2048,
+        # A peer commit retires reuse. This snapshot still contains the complete selected prefix.
+        allow_snapshot_result=True,
     )
 
 

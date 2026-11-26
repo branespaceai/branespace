@@ -350,8 +350,13 @@ class ConsentContract(fixture.ProfileFixture):
         self.arrange_consent()
         captured = capture_function_tool_initial_authority(self.consent)
         self.approve()
-        with patch.object(
-            initialization, "_require_initialization_turn_readback", side_effect=OSError("injected")
+        with (
+            self.assertLogs(initialization.report_run_failure.__module__, level="WARNING") as log,
+            patch.object(
+                initialization,
+                "_require_initialization_turn_readback",
+                side_effect=OSError("injected"),
+            ),
         ):
             result = self.consume(captured)
         self.assertEqual(result.state, "outcome_unknown", result.reason)
@@ -363,6 +368,9 @@ class ConsentContract(fixture.ProfileFixture):
             self.assertEqual(len(session.runtime.list_jobs()), 1)
             challenge = session.sequential_challenges.get(self.approved.challenge_id)
             self.assertEqual(challenge.state.value, "consumed")
+        self.assertIn(f"run={challenge.payload['run_id']}", log.output[0])
+        self.assertIn(f"challenge={challenge.challenge_id}", log.output[0])
+        self.assertNotIn("injected", log.output[0])
         read_bound_function_tool_turn(
             consent=self.consent,
             challenge=challenge,
