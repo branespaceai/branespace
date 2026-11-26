@@ -14,7 +14,7 @@ from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
     SQLiteCatalogOperationStore,
 )
-from branespace.data_layer.transactions.leased_handles import LeaseConnection
+from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     static_mcp_recipient_acceptance_id,
 )

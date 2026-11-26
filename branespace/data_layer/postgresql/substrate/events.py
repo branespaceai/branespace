@@ -29,7 +29,7 @@ from branespace.data_layer.authorization_journal.resource.resource_custody impor
 )
 from branespace.data_layer.postgresql.extensions.plugins import project_activation_event
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
-from branespace.data_layer.transactions.event_commands import (
+from branespace.data_layer.transactions.canonical_commands.event_commands import (
     ObservedEventCommands,
     capture_event_implementations,
     read_stored_event,

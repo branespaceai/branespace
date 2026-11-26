@@ -89,7 +89,7 @@ def publish_initial_identity(connection, transactions, identity, *, scope):
             "p_digest)s, %(source_event_id)s)",
             {**identity.to_payload(), "source_event_id": confirmation[0].id},
         )
-        from branespace.data_layer.transactions.schema_maintenance import complete
+        from branespace.data_layer.transactions.schema_current.maintenance import complete
 
         complete(
             connection,

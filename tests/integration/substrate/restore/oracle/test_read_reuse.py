@@ -1,8 +1,6 @@
 """Bounded native read reuse preserves admission, lease and failure boundaries."""
 
-import unittest
 from dataclasses import replace
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -12,7 +10,6 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionScopeError,
 )
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
-from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED, OracleFixture
 
 
 def session_identity(connection):
@@ -24,247 +21,6 @@ def session_identity(connection):
         "SYS_CONTEXT('USERENV','SESSIONID') AS audit_id FROM dual",
     )
     return value["sid"], value["audit_id"]
-
-
-@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
-class OracleTransactionObservationTests(OracleFixture, unittest.TestCase):
-    """Minimal native transactions, independent of the full storage schema."""
-
-    initialize_storage = False
-
-    @classmethod
-    def setUpClass(cls):
-        import time
-
-        import oracledb
-
-        super().setUpClass()
-        with oracledb.connect(
-            user=cls.owner.user, password=cls.owner.password(), **cls.native
-        ) as connection:
-            with connection.cursor() as cursor:
-                cursor.execute("CREATE TABLE evidence(id NUMBER PRIMARY KEY,value NUMBER)")
-                cursor.execute("INSERT INTO evidence VALUES(1,1)")
-                cursor.execute("CREATE TABLE core_write_serialization(singleton NUMBER)")
-                cursor.execute("INSERT INTO core_write_serialization VALUES(1)")
-                cursor.execute(
-                    "CREATE TABLE conversation_pending_inputs(input_id VARCHAR2(36) PRIMARY KEY, "
-                    "session_id VARCHAR2(36), turn_id VARCHAR2(36), revision NUMBER, state VARCHAR2(16))"
-                )
-                cursor.execute(
-                    "INSERT INTO conversation_pending_inputs VALUES('input','session','turn',2,'running')"
-                )
-            connection.commit()
-        # Oracle can reject READ ONLY immediately after a new table's DDL with
-        # ORA-01466. This fixture starts beyond that native DDL timestamp window.
-        time.sleep(1.1)
-
-    def setUp(self):
-        import oracledb
-
-        from branespace.data_layer.oracle.database.statements import execute, row
-        from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-
-        self.connection = self.enterContext(
-            oracledb.connect(user=self.owner.user, password=self.owner.password(), **self.native)
-        )
-        self.connection.call_timeout = 5000
-        execute(self.connection, "UPDATE evidence SET value=1")
-        self.connection.commit()
-        self.manager_type, self.execute, self.row = OracleUnitOfWork, execute, row
-
-    def test_answer_row_lock_acknowledges_only_its_own_native_step(self):
-        from branespace.data_layer.agent_custody.inputs.turn_publication import InputHandoff
-        from branespace.data_layer.transactions.phase import StorageObservationPhase
-        from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
-
-        work = self.manager_type(self.connection)
-        personal = SimpleNamespace(_transactions=work)
-        # The canonical graph reader can legitimately decline the handoff after locking its row.
-        adapter = SimpleNamespace(
-            dialect="oracle",
-            group_creation_links=lambda store: True,
-            read=lambda *args, **kwargs: ((None, False),),
-        )
-        store = SimpleNamespace(
-            _connection=self.connection,
-            _transactions=work,
-            _personal_turns=personal,
-            _input_reads=adapter,
-        )
-        inputs = SimpleNamespace(bound=lambda principal, scope: store)
-        session = SimpleNamespace(transactions=work, personal_inputs=inputs)
-        turn = SimpleNamespace(
-            state=AgentSessionTurnState.RUNNING,
-            command_origin="local.http",
-            conversation_id="session",
-            turn_id="turn",
-        )
-        with work.transaction() as scope:
-            phase = StorageObservationPhase(
-                session=session,
-                scope=scope,
-                observation=None,
-                observe=work._callback_witness,
-                active=lambda: True,
-            )
-            try:
-                with patch.object(work, "_storage_phase", phase):
-                    before = phase.finish()
-                    self.assertIsNone(
-                        InputHandoff.for_answer(("input", 2), personal, phase, None, turn)
-                    )
-                    self.assertNotEqual(phase.finish(), before)
-                    self.execute(self.connection, "UPDATE evidence SET value=2")
-                    with self.assertRaises(TransactionScopeError):
-                        InputHandoff.for_answer(("input", 2), personal, phase, None, turn)
-                    with self.assertRaises(TransactionScopeError):
-                        phase.finish()
-            finally:
-                phase.close()
-
-    def test_stable_read_identity_is_not_changed_by_queries_and_dml_remains_denied(self):
-        import oracledb
-
-        manager = self.manager_type(self.connection, readonly=True)
-        with manager.read_snapshot():
-            witness = manager._observation_witness()
-            for _ in range(2):
-                self.assertEqual(
-                    self.row(self.connection, "SELECT value FROM evidence")["value"], 1
-                )
-                self.assertIs(manager._observation_witness(), witness)
-            with self.assertRaises(oracledb.DatabaseError) as denied:
-                self.execute(self.connection, "UPDATE evidence SET value=2")
-            self.assertEqual(denied.exception.args[0].code, 1456)
-
-    def test_fixed_refresh_read_is_coherent_and_native_read_only_without_witness_rpcs(self):
-        import oracledb
-
-        from branespace.data_layer.oracle.transactions.fixed_reads import _snapshot
-
-        manager = self.manager_type(self.connection, readonly=True)
-        with (
-            patch.object(manager, "_native_witness", side_effect=AssertionError("witness RPC")),
-            _snapshot(manager),
-        ):
-            self.assertEqual(self.row(self.connection, "SELECT value FROM evidence")["value"], 1)
-            with self.assertRaises(oracledb.DatabaseError) as denied:
-                self.execute(self.connection, "UPDATE evidence SET value=2")
-            self.assertEqual(denied.exception.args[0].code, 1456)
-            with oracledb.connect(
-                user=self.owner.user, password=self.owner.password(), **self.native
-            ) as writer:
-                self.execute(writer, "UPDATE evidence SET value=3")
-                writer.commit()
-            self.assertEqual(self.row(self.connection, "SELECT value FROM evidence")["value"], 1)
-        self.assertFalse(self.connection.transaction_in_progress)
-        self.assertEqual(self.row(self.connection, "SELECT value FROM evidence")["value"], 3)
-
-    def test_replacement_read_transaction_is_permanently_retired(self):
-        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-
-        manager = self.manager_type(self.connection, readonly=True)
-        with self.assertRaises(TransactionScopeError), manager.read_snapshot():
-            manager._observation_witness()
-            self.connection.commit()
-            self.execute(self.connection, "SET TRANSACTION READ WRITE")
-            self.execute(self.connection, "SAVEPOINT hidden_write")
-            self.execute(self.connection, "UPDATE evidence SET value=2")
-            self.execute(self.connection, "ROLLBACK TO hidden_write")
-            with self.assertRaises(TransactionScopeError):
-                manager._observation_witness()
-        with self.assertRaises(TransactionScopeError), manager.read_snapshot():
-            self.fail("A replaced read transaction was reused.")
-        self.assertEqual(self.row(self.connection, "SELECT value FROM evidence")["value"], 1)
-
-    def test_ddl_implicit_commit_and_new_read_transaction_cannot_keep_old_proof(self):
-        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-
-        manager = self.manager_type(self.connection, readonly=True)
-        with self.assertRaises(TransactionScopeError), manager.read_snapshot():
-            manager._observation_witness()
-            self.execute(self.connection, "CREATE TABLE ddl_transaction_replacement(id NUMBER)")
-            self.execute(self.connection, "SET TRANSACTION READ ONLY")
-            manager._observation_witness()
-
-    def test_pristine_writer_replacement_marks_original_outcome_unknown(self):
-        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-
-        manager = self.manager_type(self.connection)
-        with (
-            self.assertRaises(TransactionRollbackOutcomeUnknownError),
-            manager.transaction() as scope,
-        ):
-            self.assertIs(manager._observation_witness(), scope)
-            self.connection.commit()
-            self.execute(self.connection, "SET TRANSACTION READ WRITE")
-            manager._observation_witness()
-        self.assertEqual(scope.outcome, "unknown")
-        with self.assertRaises(TransactionScopeError), manager.transaction():
-            self.fail("A replaced writer was reused.")
-
-    def test_callback_replacement_cannot_claim_previously_committed_owner_writes_rolled_back(self):
-        manager = self.manager_type(self.connection)
-        with (
-            self.assertRaises(TransactionRollbackOutcomeUnknownError),
-            manager.transaction() as scope,
-        ):
-            self.execute(self.connection, "UPDATE evidence SET value=2")
-            checkpoint = manager.phase_checkpoint(scope)
-            self.connection.commit()
-            self.execute(self.connection, "SET TRANSACTION READ WRITE")
-            manager.require_phase_unchanged(scope, checkpoint)
-        self.assertEqual(scope.outcome, "unknown")
-        self.assertEqual(self.row(self.connection, "SELECT value FROM evidence")["value"], 2)
-
-    def test_same_transaction_callback_savepoint_write_still_rolls_back_normally(self):
-        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-
-        manager = self.manager_type(self.connection)
-        with self.assertRaises(TransactionScopeError), manager.transaction() as scope:
-            self.execute(self.connection, "UPDATE evidence SET value=2")
-            checkpoint = manager.phase_checkpoint(scope)
-            self.execute(self.connection, "SAVEPOINT hidden_write")
-            self.execute(self.connection, "UPDATE evidence SET value=3")
-            self.execute(self.connection, "ROLLBACK TO hidden_write")
-            manager.require_phase_unchanged(scope, checkpoint)
-        self.assertEqual(scope.outcome, "rolled_back")
-        self.assertEqual(self.row(self.connection, "SELECT value FROM evidence")["value"], 1)
-
-    def test_replacement_is_detected_on_both_exits_without_a_later_callback(self):
-        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-
-        for body_error in (False, True):
-            with self.subTest(body_error=body_error):
-                self.execute(self.connection, "UPDATE evidence SET value=1")
-                self.connection.commit()
-                manager = self.manager_type(self.connection)
-                with (
-                    self.assertRaises(TransactionRollbackOutcomeUnknownError),
-                    manager.transaction() as scope,
-                ):
-                    self.execute(self.connection, "UPDATE evidence SET value=2")
-                    self.connection.commit()
-                    self.execute(self.connection, "SET TRANSACTION READ WRITE")
-                    if body_error:
-                        raise RuntimeError("Synthetic body failure after native replacement.")
-                self.assertEqual(scope.outcome, "unknown")
-                self.assertEqual(
-                    self.row(self.connection, "SELECT value FROM evidence")["value"], 2
-                )
-                with self.assertRaises(TransactionScopeError), manager.transaction():
-                    self.fail("The replaced writer owner was reused.")
-
-    def test_original_statement_error_remains_a_confirmed_rollback(self):
-        import oracledb
-
-        manager = self.manager_type(self.connection)
-        with self.assertRaises(oracledb.DatabaseError), manager.transaction() as scope:
-            self.execute(self.connection, "UPDATE evidence SET value=2")
-            self.row(self.connection, "SELECT 1/0 AS value FROM dual")
-        self.assertEqual(scope.outcome, "rolled_back")
-        self.assertEqual(self.row(self.connection, "SELECT value FROM evidence")["value"], 1)
 
 
 class OracleReadReuseTests(OracleRestoreFixture):
@@ -637,7 +393,7 @@ class OracleReadReuseTests(OracleRestoreFixture):
         self.assertEqual(self.connection_owner.state().cleanup_failures, 0)
 
     def test_lost_commit_acknowledgement_preserves_event_and_discards_transport(self):
-        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
         from branespace.kernel.ports.substrate.transactions import (
             TransactionCommitOutcomeUnknownError,
             TransactionOutcomeUnknownError,

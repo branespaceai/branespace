@@ -7,7 +7,6 @@ from collections.abc import Callable, Iterable
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
-from uuid import RFC_4122, UUID
 
 import branespace.app.services.agents.sessions as agent_sessions
 from branespace.app.runtime.inspection.status import local_status_service
@@ -119,7 +118,6 @@ from branespace.app.services.relevance.runtime.production import (
     create_production_relevance_composition,
 )
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
-from branespace.bootstrap.storage.runtime import personal_storage_runtime
 
 from ..features.agents.agent_runs.composition import (
     AppAgentRunCommand,
@@ -208,7 +206,9 @@ from ..features.substrate_inspection.composition import (
     AppSettingRegistryReader,
 )
 from ..features.substrate_inspection.notifications import AppNotificationCenterEndpoint
+from .local_transport import run_standalone_server
 from .runtime_restart import AppRuntimeRestartCommand
+from .shell_launch import validate_shell_launch_identity
 
 DEFAULT_SERVER_HOST = "127.0.0.1"
 DEFAULT_SERVER_PORT = 8765
@@ -238,21 +238,11 @@ def create_server_app(
     relevance_federation_query_service: RelevanceFederationQueryService | None = None,
 ) -> Any:
     require_server_dependency("fastapi")
-    if type(issue_initial_trusted_shell_launch) is not bool:
-        raise ValueError("initial trusted Shell launch policy is invalid.")
-    if (installed_runtime_installation_id is None) != (supervisor_lifetime_id is None):
-        raise ValueError("installed runtime supervisor identity is invalid.")
-    if supervisor_lifetime_id is not None:
-        try:
-            parsed_supervisor_lifetime_id = UUID(supervisor_lifetime_id)
-        except AttributeError, TypeError, ValueError:
-            raise ValueError("installed runtime supervisor identity is invalid.") from None
-        if (
-            str(parsed_supervisor_lifetime_id) != supervisor_lifetime_id
-            or parsed_supervisor_lifetime_id.variant != RFC_4122
-            or parsed_supervisor_lifetime_id.version != 4
-        ):
-            raise ValueError("installed runtime supervisor identity is invalid.")
+    validate_shell_launch_identity(
+        issue_initial_trusted_shell_launch,
+        installed_runtime_installation_id,
+        supervisor_lifetime_id,
+    )
     source_roots = skill_source_roots(app_home, plugin_source_roots)
     registry_recommendation = plugin_registry_source_recommendation_from_environment(os.environ)
     if local_shell_authority_handoff_shell_url is not None:
@@ -994,29 +984,12 @@ def run_server(
     if storage_setup:
         raise ValueError("Storage setup requires an explicit native Shell launch.")
 
-    with personal_storage_runtime(app_home):
-        import uvicorn
-
-        request_drain_signal = asyncio.Event()
-        app = create_server_app(
-            app_home=app_home,
-            core_port=port,
-            plugin_source_roots=plugin_source_roots,
-            local_shell_authority_handoff_shell_url=shell_launch_url,
-            request_drain_signal=request_drain_signal,
-            reconcile_standard_agentic_foundation_on_start=True,
-        )
-        launch_url = getattr(app.state, "shell_authority_handoff_launch_url", None)
-        if launch_url is not None:
-            print(f"Trusted Web Shell launch URL: {launch_url}", flush=True)
-            delattr(app.state, "shell_authority_handoff_launch_url")
-            del launch_url
-        _run_uvicorn(
-            uvicorn=uvicorn,
-            app=app,
-            host=host,
-            port=port,
-            request_drain_signal=request_drain_signal,
-            timeout_graceful_shutdown=SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
-        )
-        return 0
+    return run_standalone_server(
+        app_home=app_home,
+        host=host,
+        port=port,
+        plugin_source_roots=plugin_source_roots,
+        create_app=create_server_app,
+        serve=_run_uvicorn,
+        graceful_shutdown_seconds=SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
+    )

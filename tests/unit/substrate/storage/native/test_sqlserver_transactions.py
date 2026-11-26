@@ -67,7 +67,7 @@ class SQLServerConnectionSetupTests(unittest.TestCase):
         )
         from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
         from branespace.data_layer.transactions.connections import ConnectionLease
-        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
         native = SQLServerConnection(SimpleNamespace(), SimpleNamespace())
         lease = ConnectionLease(

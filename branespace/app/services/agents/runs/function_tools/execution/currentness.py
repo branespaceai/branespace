@@ -67,18 +67,15 @@ from branespace.app.services.agents.tools.preparation.profile import (
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeOperationScopeUnavailable,
 )
-from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
-    SequentialRunDelegationState,
-)
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.extensions.runtime import JobState, Move, MoveState, RunState
+from branespace.kernel.domain.extensions.runtime import Move, MoveState
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantStatus
 from branespace.kernel.domain.tools.agent.authority.initial_consent import (
-    FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
+    FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE as FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
 )
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
@@ -88,9 +85,7 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.ports.extensions.runtime import read_job_and_run
 
-
-class FunctionToolSessionUnavailable(RuntimeError):
-    """No current callback authority could be established; not an effect result."""
+from .lifecycle import FunctionToolSessionUnavailable, _FunctionToolTurnCurrentness
 
 
 class _FunctionToolCurrentnessReadUnavailable(FunctionToolSessionUnavailable):
@@ -99,6 +94,18 @@ class _FunctionToolCurrentnessReadUnavailable(FunctionToolSessionUnavailable):
 
 class FunctionToolRunCurrentness:
     """Exact live claim and process affinity, owned by one Run thread."""
+
+    # Keep these methods directly on the owner for its captured dispatch identity.
+    _require_parent_facts = _FunctionToolTurnCurrentness._require_parent_facts
+    _turn_cancellation_requested = _FunctionToolTurnCurrentness._turn_cancellation_requested
+    _require_turn_current = _FunctionToolTurnCurrentness._require_turn_current
+    _read_turn_claim = _FunctionToolTurnCurrentness._read_turn_claim
+    _require_live_worker = _FunctionToolTurnCurrentness._require_live_worker
+
+    def _require_turn_claim_rows(self, rows, *, allow_cancellation=False):
+        return _FunctionToolTurnCurrentness._validate_turn_claim_rows(
+            self, rows, require_function_tool_turn, allow_cancellation=allow_cancellation
+        )
 
     def __init__(
         self,
@@ -885,149 +892,6 @@ class FunctionToolRunCurrentness:
         self._require_turn_current(phase=phase, allow_cancellation=allow_cancellation)
         return delegation
 
-    def _require_parent_facts(self, job, run, delegation):
-        self._check()
-        if (
-            job is None
-            or run is None
-            or delegation is None
-            or job.state is not JobState.RUNNING
-            or run.state is not RunState.RUNNING
-            or delegation.state
-            not in {
-                SequentialRunDelegationState.ACTIVE,
-                SequentialRunDelegationState.EXPIRED,
-                SequentialRunDelegationState.EXHAUSTED,
-            }
-            or delegation.active_operation_id is not None
-            or delegation.revision < self._delegation.revision
-            or not self._lineage.matches(
-                captured_job=self._job,
-                captured_run=self._run,
-                captured_delegation=self._delegation,
-                binding=self._binding,
-                authority_scope=self._authority,
-                job=job,
-                run=run,
-                delegation=delegation,
-            )
-        ):
-            raise FunctionToolSessionUnavailable("function_tool_session_lineage_changed")
-
-    def _turn_cancellation_requested(self, *, storage_phase=None, row_read=None):
-        if current_thread() is not self._thread:
-            raise FunctionToolSessionUnavailable("function_tool_session_turn_changed")
-        if storage_phase is None:
-            if row_read is not None:
-                raise FunctionToolSessionUnavailable("function_tool_terminal_phase_missing")
-            with self._storage.read("artifact.cancellation") as phase:
-                return self._turn_cancellation_requested(storage_phase=phase)
-        self._require_persistence(storage_phase, storage_phase.scope)
-        rows = None
-        if row_read is not None:
-            from .terminal_facts import read_terminal_parent_rows
-
-            rows = read_terminal_parent_rows(row_read, live=self, phase=storage_phase).turn
-        turn = self._require_turn_current(phase=storage_phase, allow_cancellation=True, rows=rows)
-        return turn is not None and turn.state is AgentSessionTurnState.CANCELLATION_REQUESTED
-
-    def _require_turn_current(
-        self, *, phase, allow_cancellation=False, connection=None, persistence=None, rows=None
-    ):
-        turn = self._read_turn_claim(
-            phase=phase,
-            allow_cancellation=allow_cancellation,
-            connection=connection,
-            persistence=persistence,
-            rows=rows,
-        )
-        current = turn
-        if (
-            allow_cancellation
-            and turn is not None
-            and self._turn is not None
-            and turn.state is AgentSessionTurnState.CANCELLATION_REQUESTED
-            and turn.revision == self._turn.revision + 1
-            and turn.latest_event_sequence > self._turn.latest_event_sequence
-        ):
-            current = replace(
-                turn,
-                **{
-                    key: getattr(self._turn, key)
-                    for key in (
-                        "state",
-                        "revision",
-                        "latest_event_id",
-                        "latest_event_sequence",
-                        "reason_code",
-                        "reason",
-                        "updated_at",
-                    )
-                },
-            )
-        if current != self._turn:
-            raise FunctionToolSessionUnavailable("function_tool_session_turn_changed")
-        return turn
-
-    def _read_turn_claim(
-        self, *, phase, allow_cancellation=False, connection=None, persistence=None, rows=None
-    ):
-        # Legacy fixture Runs have no canonical association. Once present, the
-        # immutable event prevents a projection edit from erasing this fence.
-        try:
-            selected = self._selected if persistence is None else persistence
-            if connection is not None:
-                raise ValueError
-            if rows is None:
-                rows = selected.turn(job_id=self._job.id, run_id=self._run.id, phase=phase)
-            if rows is None:
-                return None
-            return self._require_turn_claim_rows(rows, allow_cancellation=allow_cancellation)
-        except ValueError, StopIteration:
-            raise FunctionToolSessionUnavailable("function_tool_session_turn_changed") from None
-
-    def _require_turn_claim_rows(self, rows, *, allow_cancellation=False):
-        try:
-            turn = require_function_tool_turn(rows)
-            bound = next(
-                event
-                for event in rows.lifecycle
-                if event.event_type == FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE
-            )
-            metadata = self._job.payload
-            if (
-                turn.state is not AgentSessionTurnState.RUNNING
-                and not (
-                    allow_cancellation
-                    and turn.state is AgentSessionTurnState.CANCELLATION_REQUESTED
-                )
-                or turn.selection.preset_id != self._profile.record.preset_id
-                or turn.selection.preset_revision != self._profile.record.revision
-                or turn.execution_profile != self._binding.payload["execution_profile"]
-                or (turn.job_id, turn.run_id, turn.agent_run_invocation_id)
-                != (self._job.id, self._run.id, metadata["invocation_id"])
-                or bound.payload["agent_binding_digest"]
-                != self._current_binding_digest("function_tool_session_turn_changed")
-                or bound.payload["host_generation_id"]
-                != self._binding.payload["host_generation_id"]
-                or bound.payload["plan_commitment"] != metadata["plan_commitment"]
-                or rows.challenge.payload["delegation_id"] != self._delegation.delegation_id
-                or any(
-                    getattr(turn.selection, key) != self._binding.payload[key]
-                    for key in (
-                        "agent_provider_id",
-                        "agent_provider_plugin_id",
-                        "model_provider_id",
-                        "model_provider_plugin_id",
-                        "model_id",
-                    )
-                )
-            ):
-                raise ValueError
-            return turn
-        except ValueError, StopIteration:
-            raise FunctionToolSessionUnavailable("function_tool_session_turn_changed") from None
-
     def _current_binding_digest(self, reason):
         """Join current payload bytes; entry owners retain their custody checks."""
         binding, facts = self._binding, self._execution_facts
@@ -1055,37 +919,6 @@ class FunctionToolRunCurrentness:
             self._worker_generation,
         ):
             raise FunctionToolSessionUnavailable("function_tool_session_affinity_changed")
-
-    def _require_live_worker(self, *, allow_ready=True):
-        self._check()
-        worker, recipe = self._worker, self._profile.agent.worker_recipe
-        with worker._lock:
-            affinity = worker._semantic_affinity
-            if (
-                worker._process.poll() is not None
-                or worker._state not in ({"ready", "executing"} if allow_ready else {"executing"})
-                or worker.worker_generation_id != self._worker_generation
-                or worker.provider_identity != (recipe.provider_id, recipe.provider_plugin_id)
-                or worker.launch_identity[:9]
-                != (
-                    recipe.activated_manifest_digest,
-                    recipe.runtime_artifact_revision,
-                    *recipe.contract_sidecar_identity,
-                    recipe.execution_profile,
-                    recipe.facet_id,
-                    recipe.staged_module_name,
-                    recipe.handler_name,
-                )
-                or (
-                    worker._state == "executing"
-                    and (
-                        affinity is None
-                        or affinity.run_id != self._run.id
-                        or affinity.session_id != self._session_id
-                    )
-                )
-            ):
-                raise FunctionToolSessionUnavailable("function_tool_session_worker_changed")
 
     def _check(self):
         if current_thread() is not self._thread or self._closed.is_set():

@@ -74,7 +74,9 @@ class _Native:
 class SQLServerConnectionOwnershipTests(unittest.TestCase):
     def setUp(self):
         from branespace.data_layer.sqlserver.database import change_tracking, locks
-        from branespace.data_layer.transactions import schema_maintenance
+        from branespace.data_layer.transactions.schema_current import (
+            maintenance as schema_maintenance,
+        )
 
         self.eligibility = change_tracking.change_tracking_eligible
         self.profile_audit = self.enterContext(

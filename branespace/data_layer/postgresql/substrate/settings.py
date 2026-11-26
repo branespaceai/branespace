@@ -148,7 +148,7 @@ class _CanonicalSettingStore:
     def _current(self, coordinate=None):
         self._snapshot_required()
         coordinate = self._coordinate if coordinate is None else coordinate
-        from branespace.data_layer.transactions.setting_facts import current_setting
+        from branespace.data_layer.transactions.fact_readers.settings import current_setting
 
         observed = current_setting(
             self,

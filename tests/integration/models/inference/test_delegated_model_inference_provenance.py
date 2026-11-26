@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 from threading import Event as ThreadEvent
 from threading import Thread
+from unittest.mock import Mock
 
 from branespace.app.services.agents.conversations.messages.storage import registry_for
 from branespace.app.services.models.inference.binding_inspection import (
@@ -482,7 +483,15 @@ class SelectedModelInspectionContract:
                 invocation_id=self.parent.payload["invocation_id"],
                 after_sequence=0,
             )
-        binding = self.binding(provider=RuntimeReadIntercept(self.provider, configure))
+
+        def uncertain_catalog_read(**values):
+            self.provider.runtime_catalog_facts(**values)
+            raise TransactionOutcomeUnknownError("fixture-private-diagnostic")
+
+        provider = Mock(wraps=self.provider)
+        provider.runtime_catalog_facts.side_effect = uncertain_catalog_read
+        binding = self.binding(provider=provider)
+        provider.runtime_catalog_facts.assert_called_once()
         self.assertEqual(binding.database_error, "Model binding storage is unavailable.")
         self.assertFalse(binding.binding_available)
         self.assertIsNone(binding.binding_context)
@@ -649,18 +658,6 @@ class SelectedModelInspectionContract:
         self.assertIsNone(result.binding_context)
         self.assertFalse(self.primary_calls.exists())
         self.assertFalse(self.child_calls.exists())
-
-
-class RuntimeReadIntercept(SessionIntercept):
-    @contextmanager
-    def runtime_session(self, *, readonly=False):
-        self.sessions.append(readonly)
-        with self.provider.runtime_session(readonly=readonly) as session:
-            self.configure(session, len(self.sessions), readonly)
-            yield session
-
-    def preparation_reader(self):
-        return self.provider.preparation_reader()
 
 
 class SQLiteSelectedModelInspectionTests(SelectedModelInspectionContract, SQLiteProvenanceFixture):

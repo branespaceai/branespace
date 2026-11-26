@@ -723,7 +723,7 @@ class SQLiteCurrentAdmissionTests(unittest.TestCase):
         from branespace.data_layer.sqlite.runtime import provider_selection
         from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
         from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-        from branespace.data_layer.transactions.schema_maintenance import complete
+        from branespace.data_layer.transactions.schema_current.maintenance import complete
 
         store, measurements = SQLiteEventStore(self.db), []
         for target in (1, 10, 1000):

@@ -51,7 +51,7 @@ from tests.integration.agents.function_tools.storage.test_currentness_facts impo
     _NativeFactsFixture,
 )
 from tests.integration.agents.function_tools.storage.test_launch import SelectedLaunchContract
-from tests.integration.extensions.runtime_core import (
+from tests.integration.extensions.runtime_agents import (
     test_function_tool_contributions as declarations,
 )
 from tests.integration.models.context.agent_fixture import setup_context_worker

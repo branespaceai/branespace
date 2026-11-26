@@ -10,7 +10,7 @@ from threading import get_ident
 
 from branespace.data_layer.sqlserver.database.connection import SQLServerConnection
 from branespace.data_layer.sqlserver.database.statements import identifier, row
-from branespace.data_layer.transactions.leased_handles import LeaseConnection
+from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,

@@ -5,7 +5,7 @@ from dataclasses import asdict, replace
 from branespace.data_layer.transactions.canonical_commands import (
     capture_command_implementations,
 )
-from branespace.data_layer.transactions.event_commands import _enter
+from branespace.data_layer.transactions.canonical_commands.event_commands import _enter
 from branespace.data_layer.transactions.fact_retention import (
     initial_event_admission,
     remember_event_prefix,

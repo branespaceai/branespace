@@ -12,7 +12,10 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.resources import ordinary_connection
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.transactions.run_statistics import admitted_run_usage, aggregate_usage
+from branespace.data_layer.transactions.query_parts.run_statistics import (
+    admitted_run_usage,
+    aggregate_usage,
+)
 from branespace.kernel.domain.substrate.native_stats import (
     INPUT_TOKENS,
     NATIVE_METRICS,

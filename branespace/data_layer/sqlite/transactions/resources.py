@@ -143,7 +143,7 @@ class SQLiteConnectionOwner:
                     change_tracking_eligible,
                 )
                 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-                from branespace.data_layer.transactions.schema_maintenance import _head
+                from branespace.data_layer.transactions.schema_current.maintenance import _head
 
                 generation = self.changes.structure_generation
                 with sqlite_read_snapshot(connection):

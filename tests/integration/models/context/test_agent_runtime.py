@@ -432,7 +432,7 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
         self.assertNotIn("Facts.", str(restored.context_compaction))
 
     def test_settled_tool_exchange_is_compacted_without_replaying_the_tool(self):
-        from branespace.app.services.models.inference.reasoning import save_preference
+        from branespace.app.services.agents.composition_presets.reasoning import save_preference
 
         save_preference(
             self.home,

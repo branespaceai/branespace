@@ -113,7 +113,9 @@ class MySQLConversationMetadataStore:
     def corpus_revision_watermarks(
         self, *, event_types, feedback_event_type, projection_job_type
     ) -> tuple[int, int]:
-        from branespace.data_layer.agent_custody.inputs.corpus_revision import read_watermarks
+        from branespace.data_layer.agent_custody.context_currentness.corpus_revision import (
+            read_watermarks,
+        )
 
         return read_watermarks(
             self._connection,

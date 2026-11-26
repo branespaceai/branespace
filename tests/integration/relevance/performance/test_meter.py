@@ -17,7 +17,7 @@ class SQLiteMeterTests(unittest.TestCase):
             SQLiteMessageRelevanceSource,
         )
         from branespace.data_layer.transactions.connections import ConnectionOwner
-        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
         @contextmanager
         def open_connection(_profile, _binding):

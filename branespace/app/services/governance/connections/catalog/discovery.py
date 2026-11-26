@@ -42,7 +42,6 @@ from branespace.app.services.governance.connections.catalog.runtime_observation 
 )
 from branespace.app.services.governance.connections.catalog.saved_observations import (
     _original_source_pipeline,
-    saved_binding_observation,
 )
 from branespace.app.services.governance.connections.catalog.saved_observations import (
     _SavedBindingObservation as _SavedBindingObservation,
@@ -82,19 +81,12 @@ from branespace.kernel.domain.tools.remote.operations import (
 from branespace.kernel.services.commands import CommandPolicy
 
 from .outcomes import (
-    CatalogDiscoveryResult as CatalogDiscoveryResult,
-)
-from .outcomes import (
-    RemoteCatalogDiscoveryBusy as RemoteCatalogDiscoveryBusy,
-)
-from .outcomes import (
-    RemoteCatalogDiscoveryConflict as RemoteCatalogDiscoveryConflict,
-)
-from .outcomes import (
-    RemoteCatalogDiscoveryOutcomeUnknown as RemoteCatalogDiscoveryOutcomeUnknown,
-)
-from .outcomes import (
-    RemoteCatalogDiscoveryUnavailable as RemoteCatalogDiscoveryUnavailable,
+    CatalogDiscoveryResult,
+    RemoteCatalogDiscoveryBusy,
+    RemoteCatalogDiscoveryConflict,
+    RemoteCatalogDiscoveryOutcomeUnknown,
+    RemoteCatalogDiscoveryUnavailable,
+    RemoteCatalogReviewExpiredAfterRefresh,
 )
 from .outcomes import (
     RemoteCatalogObservationChanged as RemoteCatalogObservationChanged,
@@ -102,9 +94,7 @@ from .outcomes import (
 from .outcomes import (
     RemoteCatalogReadinessExpired as RemoteCatalogReadinessExpired,
 )
-from .outcomes import (
-    RemoteCatalogReviewExpiredAfterRefresh as RemoteCatalogReviewExpiredAfterRefresh,
-)
+from .runtime_observation import _CatalogDiscoveryObservation
 
 _COMMAND = "kernel.agent_tools.catalog.discover"
 _POLICY = CommandPolicy(
@@ -147,6 +137,25 @@ class RemoteCatalogDiscovery:
     Deadlines reject late admission; they do not terminate arbitrary Python.
     Closing the owner revokes contexts immediately and clears catalog custody.
     """
+
+    # Keep these methods directly on the owner for its captured dispatch identity.
+    _response = staticmethod(_CatalogDiscoveryObservation._response)
+    _mark = _CatalogDiscoveryObservation._mark
+    _require_current = _CatalogDiscoveryObservation._require_current
+    _duplicate = _CatalogDiscoveryObservation._duplicate
+    _duplicate_record = staticmethod(_CatalogDiscoveryObservation._duplicate_record)
+    _read = _CatalogDiscoveryObservation._read
+    _failed = _CatalogDiscoveryObservation._failed
+    observation = _CatalogDiscoveryObservation.observation
+    _saved_binding_observation_at = _CatalogDiscoveryObservation._saved_binding_observation_at
+    _saved_run_source_observation_at = _CatalogDiscoveryObservation._saved_run_source_observation_at
+    _saved_result_source_observation_at = (
+        _CatalogDiscoveryObservation._saved_result_source_observation_at
+    )
+    inspect_operation = _CatalogDiscoveryObservation.inspect_operation
+    _inspect_current = staticmethod(_CatalogDiscoveryObservation._inspect_current)
+    inspect_latest = _CatalogDiscoveryObservation.inspect_latest
+    _expire = _CatalogDiscoveryObservation._expire
 
     def __init__(self, *, authority: RemoteCatalogAuthority, vault=None):
         if type(authority) is not RemoteCatalogAuthority:
@@ -734,42 +743,6 @@ class RemoteCatalogDiscovery:
             elif prompt is not None:
                 prompt.close()
 
-    def _mark(self, context):
-        context._require_live()
-        self._network.require_current(context._pin, deadline_ns=context._cutoff)
-        # Dispatch is authorized by the following writer's current parent
-        # checks, before the durable marker can release network permission.
-        context._prefix = self._write(
-            "mark_dispatch_started",
-            expected=context._prefix,
-            dispatched_at_epoch_ms=time.time_ns() // 1_000_000,
-            context=context,
-        )
-        context._require_live()
-        # A lost commit acknowledgement does not reach this point. Neither
-        # clock movement nor delivery delay can enlarge the prepared cutoff.
-        now = time.monotonic_ns()
-        remaining = context._record.payload["deadline_epoch_ms"] - time.time_ns() // 1_000_000
-        cutoff = min(context._cutoff, now + remaining * 1_000_000, now + 60_000_000_000)
-        if not now < cutoff < 2**63:
-            raise ValueError
-        return cutoff
-
-    def _require_current(self, context, *, _storage_session=None, _transaction_scope=None):
-        context._require_live()
-        with self._authority._lock:
-            self._authority._require_operation_current(
-                context._requirement,
-                _storage_session=_storage_session,
-                _transaction_scope=_transaction_scope,
-                _prompt_observations=context._observations,
-            )
-        _revalidate_exact_provider_runtime_route(
-            runtime_snapshot=context._requirement.generation,
-            seal=context._route,
-        )
-        context._require_live()
-
     def _write(
         self,
         method,
@@ -840,93 +813,6 @@ class RemoteCatalogDiscovery:
                 raise ValueError
             return (result, reservation) if command is not None else result
 
-    def _duplicate(self, command):
-        with _catalog_read_session(self) as storage:
-            current = self._duplicate_record(storage, command)
-        return None if current is None else replace(self._inspect_current(current), duplicate=True)
-
-    @staticmethod
-    def _duplicate_record(storage, command):
-        entry = storage.idempotency.get(scope=command.scope, idempotency_key=command.key)
-        if entry is None:
-            return None
-        if entry.request_digest != command.digest:
-            raise RemoteCatalogDiscoveryConflict("remote_catalog_idempotency_conflict")
-        # Registry state suppresses replay; canonical operation facts describe outcome.
-        current = storage.catalog_operations.get(entry.invocation_id)
-        if current is None or (
-            current.record.payload["authority_scope"]["remote_source_id"],
-            current.record.payload["connection_id"],
-            current.record.payload["grant_event_revision"],
-            current.record.payload["authority_scope"]["provider"]["provider_id"],
-        ) != (
-            command.source_id,
-            command.connection_id,
-            command.grant_revision,
-            entry.selected_provider_id,
-        ):
-            raise RemoteCatalogDiscoveryOutcomeUnknown("remote_catalog_command_outcome_unknown")
-        return current
-
-    def _read(self, identity):
-        with _catalog_read_session(self) as storage:
-            return storage.catalog_operations.get(identity)
-
-    def _failed(self, operation_id, diagnostic, command, reservation):
-        # Never reconstruct dispatch state from a possibly stale local value.
-        try:
-            current = self._read(operation_id)
-            if current is None:
-                return CatalogDiscoveryResult(
-                    operation_id, "unavailable", "not_started", diagnostic
-                )
-            if command is not None and reservation is None:
-                # A reserve acknowledgement can be lost after commit. Recover
-                # only this operation's original receipt, never a successor's.
-                with _catalog_read_session(self) as storage:
-                    reservation = storage.idempotency.get(
-                        scope=command.scope, idempotency_key=command.key
-                    )
-                if (
-                    reservation is None
-                    or reservation.invocation_id != operation_id
-                    or reservation.request_digest != command.digest
-                ):
-                    raise ValueError
-            if current.state in ("reserved", "dispatch_started"):
-                current = self._write(
-                    "reject", expected=current, diagnostic_code=diagnostic, reservation=reservation
-                )
-            elif current.state == "rejected" and reservation is not None:
-                # Credential reflection owns an earlier atomic rejection and
-                # recipient invalidation. Complete its command without a new event.
-                with _catalog_writer(self) as (storage, _):
-                    if storage.catalog_operations.get(operation_id) != current:
-                        raise ValueError
-                    completed = finish_reservation(storage, reservation, current)
-                acknowledge_terminal(self, current, completed)
-            # A failed publication acknowledgement with an observed journal
-            # still releases no contents. Explicit discovery is needed again.
-            return CatalogDiscoveryResult(
-                operation_id,
-                "rejected" if current.state == "rejected" else "unavailable",
-                "started" if current.dispatched else "not_started",
-                diagnostic,
-            )
-        except RemoteCatalogDiscoveryOutcomeUnknown:
-            raise
-        except Exception:
-            if command is not None and reservation is not None:
-                raise RemoteCatalogDiscoveryOutcomeUnknown(
-                    "remote_catalog_command_outcome_unknown"
-                ) from None
-            return CatalogDiscoveryResult(operation_id, "unavailable", "unknown", diagnostic)
-
-    def observation(self, *, operation_id: str, maintenance=False):
-        """Read admitted transient contents; perform no network work or new grants."""
-        item, _ = self._binding_observation(operation_id, maintenance=maintenance)
-        return item.result
-
     def _binding_observation(self, operation_id, *, maintenance=False, _storage_session=None):
         """Return contents and revision from the same completed observation."""
         try:
@@ -974,135 +860,6 @@ class RemoteCatalogDiscovery:
             raise RemoteCatalogDiscoveryUnavailable(
                 "remote_catalog_observation_unavailable"
             ) from None
-
-    def _saved_binding_observation_at(
-        self,
-        revision,
-        snapshot_id,
-        *,
-        maintenance=False,
-        readiness_revision=None,
-        _storage_session=None,
-        _transaction_scope=None,
-        _source_inputs=None,
-        _source_id=None,
-        _prompt_observations=None,
-        _selected_definitions=None,
-    ):
-        """Require current readiness without recovering discovery contents."""
-        return saved_binding_observation(
-            self,
-            revision,
-            snapshot_id,
-            maintenance=maintenance,
-            readiness_revision=readiness_revision,
-            require_readiness=True,
-            storage_session=_storage_session,
-            transaction_scope=_transaction_scope,
-            source_inputs=_source_inputs,
-            source_id=_source_id,
-            prompt_observations=_prompt_observations,
-            selected_definitions=_selected_definitions,
-        )
-
-    def _saved_run_source_observation_at(
-        self,
-        revision,
-        snapshot_id,
-        *,
-        readiness_revision,
-        maintenance=False,
-        _storage_session=None,
-        _transaction_scope=None,
-        _source_inputs=None,
-        _source_id=None,
-        _prompt_observations=None,
-        _selected_definitions=None,
-        _with_authorization=False,
-    ):
-        """Read an admitted Run's exact lineage; never renew its original lease."""
-        return saved_binding_observation(
-            self,
-            revision,
-            snapshot_id,
-            maintenance=maintenance,
-            readiness_revision=readiness_revision,
-            require_readiness=False,
-            storage_session=_storage_session,
-            transaction_scope=_transaction_scope,
-            source_inputs=_source_inputs,
-            source_id=_source_id,
-            prompt_observations=_prompt_observations,
-            selected_definitions=_selected_definitions,
-            with_authorization=_with_authorization,
-        )
-
-    def _saved_result_source_observation_at(
-        self,
-        revision,
-        snapshot_id,
-        *,
-        readiness_revision,
-        _storage_session=None,
-        _transaction_scope=None,
-        _source_inputs=None,
-        _source_id=None,
-        _prompt_observations=None,
-        _selected_definitions=None,
-    ):
-        """Revalidate a completed result's pinned lineage, never invocation readiness.
-
-        The exact earlier readiness event is mandatory. This cannot select a new
-        witness, restore catalog contents or renew any prepared tool deadline.
-        """
-        return self._saved_run_source_observation_at(
-            revision,
-            snapshot_id,
-            readiness_revision=readiness_revision,
-            maintenance=True,
-            _storage_session=_storage_session,
-            _transaction_scope=_transaction_scope,
-            _source_inputs=_source_inputs,
-            _source_id=_source_id,
-            _prompt_observations=_prompt_observations,
-            _selected_definitions=_selected_definitions,
-        )
-
-    def inspect_operation(self, *, operation_id: str, source_id=None, connection_id=None):
-        """Durable metadata only, including prefixes interrupted by process loss."""
-        try:
-            current = self._read(operation_id)
-            if current is None:
-                raise ValueError
-            if (source_id is not None or connection_id is not None) and (
-                current.record.payload["authority_scope"]["remote_source_id"],
-                current.record.payload["connection_id"],
-            ) != (source_id, connection_id):
-                raise ValueError
-            return self._inspect_current(current)
-        except Exception:
-            raise RemoteCatalogDiscoveryUnavailable(
-                "remote_catalog_operation_unavailable"
-            ) from None
-
-    @staticmethod
-    def _inspect_current(current):
-        return CatalogDiscoveryResult(
-            current.record.payload["operation_id"],
-            current.state,
-            "started" if current.dispatched else "not_started",
-            current.terminal_fact.get("diagnostic_code") if current.terminal_fact else None,
-            operation_deadline_epoch_ms=current.record.payload["deadline_epoch_ms"],
-            expires_at_epoch_ms=(
-                current.terminal_fact.get("expires_at_epoch_ms") if current.terminal_fact else None
-            ),
-            accepted_count=(
-                current.terminal_fact["accepted_count"] if current.state == "observed" else None
-            ),
-            rejected_count=(
-                current.terminal_fact["rejected_count"] if current.state == "observed" else None
-            ),
-        )
 
     def inspect_catalog_view(self, *, source_id, connection_id, operation_id=None):
         """Read the operation and its live availability under a single mounted read."""
@@ -1156,31 +913,6 @@ class RemoteCatalogDiscovery:
                 "remote_catalog_operation_unavailable"
             ) from None
 
-    def inspect_latest(self, *, source_id: str, connection_id: str):
-        """Find durable state after response or page loss without live custody."""
-        try:
-            with _catalog_read_session(self) as storage:
-                current = storage.catalog_operations.latest_for_source(
-                    source_id=source_id, connection_id=connection_id
-                )
-            if current is None:
-                return None
-            return self._inspect_current(current)
-        except Exception:
-            raise RemoteCatalogDiscoveryUnavailable(
-                "remote_catalog_operation_unavailable"
-            ) from None
-
-    def _expire(self):
-        if self._closed.is_set():
-            raise RemoteCatalogDiscoveryUnavailable("remote_catalog_discovery_closed")
-        for identity, item in tuple(self._observations.items()):
-            if (
-                time.monotonic_ns() >= item.cutoff_ns
-                or time.time_ns() // 1_000_000 >= item.result.expires_at_epoch_ms
-            ):
-                del self._observations[identity]
-
     def close(self):
         self._closed.set()
         with self._lock:
@@ -1224,26 +956,6 @@ class RemoteCatalogDiscovery:
             selected_risk_class=provider.risk_class.value,
             payload={"schema_version": 1},
         )
-
-    @staticmethod
-    def _response(request, returned):
-        if type(returned) is CapabilityInvocationResponseEnvelope:
-            if (
-                returned.invocation_id,
-                returned.provider_id,
-                returned.provider_plugin_id,
-                returned.capability_name,
-            ) != (
-                request.invocation_id,
-                request.selected_provider_id,
-                request.selected_provider_plugin_id,
-                request.selected_capability_name,
-            ):
-                raise ValueError
-            returned = returned.data
-        elif type(returned) is McpCatalogReadResponse:
-            returned = returned.payload
-        return McpCatalogReadResponse(returned)
 
 
 def _admit(origin):

@@ -64,10 +64,6 @@ from branespace.kernel.domain.models.model_inference_authority import (
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from tests.integration.models.embedding.test_bound_model_embedding_invocations import (
-    _child,
-    _invoke,
-)
 from tests.integration.models.embedding.test_model_embedding_invocation_events import event_context
 from tests.support.conversations.selected import (
     PostgreSQLProvenanceFixture,
@@ -76,6 +72,8 @@ from tests.support.conversations.selected import (
 from tests.support.models import embedding_provider as embedding_fixture
 from tests.support.models.embedding_invocations import (
     EmbeddingFactFaultProvider,
+    _child,
+    _invoke,
     all_events,
     embedding_event_types,
     forbidden_payload_key_present,

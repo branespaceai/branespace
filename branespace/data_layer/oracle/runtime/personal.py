@@ -154,7 +154,7 @@ class OraclePersonalCoreStorageBootstrap:
                 )
 
     def maintain(self, before, after, migration_digest):
-        from branespace.data_layer.oracle.models.embedding_space_upgrade import (
+        from branespace.data_layer.oracle.models.embedding_space_setup import (
             upgrade_message_spaces,
         )
         from branespace.data_layer.transactions.connections import fence_local_storage_mutation

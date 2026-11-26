@@ -338,7 +338,7 @@ class SQLServerNativeRecordFieldTests(unittest.TestCase):
         )
         from branespace.data_layer.sqlserver.runtime import history, personal, provider_selection
         from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
-        from branespace.data_layer.transactions.schema_maintenance import complete
+        from branespace.data_layer.transactions.schema_current.maintenance import complete
         from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
 
         current = migrations.load_migrations()

@@ -3,7 +3,7 @@
 from dataclasses import replace
 from uuid import uuid4
 
-from branespace.data_layer.agent_custody.graph_sets.ordered_events import _ordered_values
+from branespace.data_layer.agent_custody.graph_sets.events import _ordered_values
 from branespace.data_layer.agent_custody.graph_sets.write import _graph_rows, _value_rows
 from branespace.data_layer.agent_custody.model_start.events import start_events
 from branespace.data_layer.agent_custody.terminal.runtime_batch import _NOW, _json, read_receipt

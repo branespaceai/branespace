@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.data_layer.transactions import event_commands
+from branespace.data_layer.transactions.canonical_commands import event_commands
 from branespace.kernel.domain.substrate.events import Event, EventValidationError
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.events import CanonicalEventAppend

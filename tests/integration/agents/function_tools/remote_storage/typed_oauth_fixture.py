@@ -26,7 +26,9 @@ from tests.integration.agents.function_tools.remote_storage.test_launch import _
 from tests.integration.extensions.authorization.registration_storage import (
     typed_selection_fixture as typed,
 )
-from tests.integration.extensions.runtime_core import test_function_tool_contributions as contracts
+from tests.integration.extensions.runtime_agents import (
+    test_function_tool_contributions as contracts,
+)
 
 HANDLER = """
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import protected_resource_request_commitment

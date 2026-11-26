@@ -40,35 +40,33 @@ class ImportReferenceTests(unittest.TestCase):
     def test_prompt_decode_composition_admits_only_exact_inert_helpers(self):
         source = (
             "from branespace.data_layer.transactions.connections import PROMPT_DEPENDENCIES\n"
-            "from branespace.data_layer.transactions.event_commands import "
+            "from branespace.data_layer.transactions.canonical_commands.event_commands import "
             "StoredEventDecodeMemo, bind_stored_event_decoding\n"
         )
-        self.assertEqual(len(prompt_decode_composition_imports(source)), 5)
-        rejected = (
-            source.replace("StoredEventDecodeMemo,", "StoredEventDecodeMemo as substituted,"),
-            source
-            + "from branespace.data_layer.transactions.phase import StorageObservationPhase\n",
-            source + "import branespace.data_layer.transactions.event_commands\n",
-            source.replace("StoredEventDecodeMemo, bind_stored_event_decoding", "*"),
-            source.replace("StoredEventDecodeMemo,", "read_stored_event, StoredEventDecodeMemo,"),
-            source + "open('unexpected.db')\n",
-            source + "query = 'SELECT * FROM events'\n",
-            source + "cursor.execute(statement)\n",
+        imports = prompt_decode_composition_imports(source)
+        self.assertEqual(len(imports), 5)
+        statements = source.splitlines(keepends=True)
+        self.assertEqual(prompt_decode_composition_imports("".join(reversed(statements))), imports)
+        disallowed_statements = (
+            statements[0],
+            "from branespace.data_layer.transactions.phase import StorageObservationPhase",
+            "import branespace.data_layer.transactions.canonical_commands.event_commands",
+            "open('unexpected.db')",
+            "query = 'SELECT * FROM events'",
+            "cursor.execute(statement)",
+            "import sqlite3",
+            "import psycopg",
+            "import psycopg2",
+            "import oracledb",
+            "import pymysql",
+            "import mysql.connector",
+            "import pyodbc",
         )
         for candidate in (
-            *rejected,
-            *(
-                source + f"import {driver}\n"
-                for driver in (
-                    "sqlite3",
-                    "psycopg",
-                    "psycopg2",
-                    "oracledb",
-                    "pymysql",
-                    "mysql.connector",
-                    "pyodbc",
-                )
-            ),
+            source.replace("StoredEventDecodeMemo,", "StoredEventDecodeMemo as substituted,"),
+            source.replace("StoredEventDecodeMemo, bind_stored_event_decoding", "*"),
+            source.replace("StoredEventDecodeMemo,", "read_stored_event, StoredEventDecodeMemo,"),
+            *(source + statement for statement in disallowed_statements),
         ):
             with self.subTest(source=candidate):
                 self.assertEqual(prompt_decode_composition_imports(candidate), frozenset())

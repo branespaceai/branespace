@@ -18,7 +18,7 @@ from branespace.data_layer.oracle.database.locks import (
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.data_layer.transactions import AtomicCommands
 from branespace.data_layer.transactions.connections import publishes_storage_changes
-from branespace.data_layer.transactions.leased_handles import LeaseConnection
+from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 from branespace.data_layer.transactions.observations import TransactionObservations
 from branespace.data_layer.transactions.phase import (
     StorageObservationPhase,
@@ -173,7 +173,7 @@ class OracleUnitOfWork(AtomicCommands):
 
     def _read_profile_eligible(self):
         from branespace.data_layer.oracle.database.change_tracking import change_tracking_eligible
-        from branespace.data_layer.transactions.schema_maintenance import _head
+        from branespace.data_layer.transactions.schema_current.maintenance import _head
 
         owner = self._structural_profile_owner
         if owner is not None and getattr(owner, "_lifecycle_profile", False):

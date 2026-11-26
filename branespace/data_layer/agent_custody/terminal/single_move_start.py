@@ -1,6 +1,6 @@
 """Start the complete single-Move Run and return its actual running rows and six event receipts."""
 
-from branespace.data_layer.agent_custody.graph_sets.ordered_events import _ordered_values
+from branespace.data_layer.agent_custody.graph_sets.events import _ordered_values
 from branespace.data_layer.agent_custody.terminal import runtime_batch
 from branespace.kernel.domain.extensions.runtime import (
     JOB_CREATED_EVENT_TYPE,

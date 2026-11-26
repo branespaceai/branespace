@@ -4,7 +4,7 @@ import sqlite3
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
-from branespace.data_layer.transactions.event_commands import read_stored_event
+from branespace.data_layer.transactions.canonical_commands.event_commands import read_stored_event
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
     AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE,

@@ -192,7 +192,8 @@ class NoticeProjection:
                 "FROM written_notice RETURNING published_event_sequence)",
                 "written_watermark AS (UPDATE notification_projection SET event_sequence=a.published_event_sequence,"
                 "notice_count=notice_count+1,inbox_count=inbox_count+1,unread_count=unread_count+1 "
-                "FROM written_attention a WHERE singleton=1 AND event_sequence<a.published_event_sequence RETURNING singleton)",
+                "FROM written_attention a WHERE singleton=1 AND event_sequence<a.published_event_sequence "
+                "RETURNING singleton)",
             )
         )
         expected.update(notice=1, attention=1, watermark=1)

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable
 from contextlib import ExitStack, nullcontext
 from dataclasses import replace
 from pathlib import Path
@@ -15,9 +15,6 @@ from branespace.app.services.extensions.runtime import (
 from branespace.app.services.extensions.runtime.loading.lifetime import (
     runtime_result_handoff,
     runtime_result_scope,
-)
-from branespace.app.services.governance.capabilities.invocation_envelopes.queries import (
-    request_envelope_from_preflight,
 )
 from branespace.app.services.governance.capabilities.invocation_traces import (
     CapabilityProviderTracedInvocationResult,
@@ -75,13 +72,17 @@ from ._local_invocation_values import (
     LOCAL_MODEL_INPUT_EMPTY_REASON as LOCAL_MODEL_INPUT_EMPTY_REASON,
 )
 from ._local_invocation_values import (
-    local_model_inference_request_payload as local_model_inference_request_payload,
+    _is_contextual_model_request_payload,
+    _model_response_invalid_result,
+    local_model_inference_request_payload,
+    local_model_inference_result_from_trace,
+    model_request_payload,
+    prepared_with_model_preparation_state,
+    prepared_with_scoped_model_authority,
+    scoped_model_authority_route_eligible,
 )
 from ._local_invocation_values import (
     local_model_inference_request_payload_from_text_blocks as local_model_inference_request_payload_from_text_blocks,
-)
-from ._local_invocation_values import (
-    local_model_inference_result_from_trace as local_model_inference_result_from_trace,
 )
 from ._local_invocation_values import (
     selected_metadata_from_invocation as selected_metadata_from_invocation,
@@ -90,7 +91,9 @@ from ._local_invocation_values import (
     text_outputs_from_invocation as text_outputs_from_invocation,
 )
 from .authority_queries import (
-    MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON as MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON,
+    MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON,
+    ModelAdmissionRead,
+    decide_model_inference_authority,
 )
 from .authority_queries import (
     SCOPED_MODEL_AUTHORITY_REQUIRED_REASON as SCOPED_MODEL_AUTHORITY_REQUIRED_REASON,
@@ -98,12 +101,8 @@ from .authority_queries import (
 from .authority_queries import (
     SELECTED_MODEL_ID_REQUIRED_REASON as SELECTED_MODEL_ID_REQUIRED_REASON,
 )
-from .authority_queries import ModelAdmissionRead
 from .authority_queries import (
     ModelInferenceAuthorityDecision as ModelInferenceAuthorityDecision,
-)
-from .authority_queries import (
-    decide_model_inference_authority as decide_model_inference_authority,
 )
 from .delegation_runtime import (
     CompositeModelDelegationController,
@@ -894,15 +893,6 @@ def model_inference_operation_binding_context_matches_preflight(
     return True
 
 
-def model_request_payload(
-    prepared: PreparedCapabilityProviderInvocation,
-    original_payload: Any,
-) -> Any:
-    if prepared.request_envelope is not None:
-        return prepared.request_envelope.payload
-    return original_payload
-
-
 def selected_model_inference_authority(
     prepared: PreparedCapabilityProviderInvocation,
 ) -> ModelInferenceProviderAuthorityDescriptor | None:
@@ -938,60 +928,6 @@ def runtime_loading_result_for_prepared(
     )
 
 
-def scoped_model_authority_route_eligible(
-    prepared: PreparedCapabilityProviderInvocation,
-) -> bool:
-    preparation = prepared.preparation
-    preflight = preparation.preflight
-    if preflight is None or preparation.app_home is None:
-        return False
-    return (
-        preflight.route_state == "selected"
-        and preflight.caller_active
-        and preflight.caller_declares_capability
-        and preflight.selected_provider_handler_registered is True
-        and preflight.selected_provider_id is not None
-        and preflight.selected_provider_plugin_id is not None
-        and preflight.selected_capability_name == MODEL_INFER_CAPABILITY_NAME
-        and preflight.selected_risk_class is not None
-    )
-
-
-def prepared_with_scoped_model_authority(
-    *,
-    prepared: PreparedCapabilityProviderInvocation,
-    request: ModelInferenceRequest | ContextualModelInferenceRequest,
-    reason: str,
-) -> PreparedCapabilityProviderInvocation:
-    request_envelope = prepared.request_envelope
-    if request_envelope is None:
-        request_envelope = request_envelope_from_preflight(
-            preflight=prepared.preparation.preflight,
-            payload=request.payload,
-        )
-
-    preparation = replace(
-        prepared.preparation,
-        preparation_state="ready",
-        preparation_reason=reason,
-        request_envelope=request_envelope,
-    )
-    return replace(
-        prepared,
-        preparation=preparation,
-        request_envelope=request_envelope,
-    )
-
-
-def _is_contextual_model_request_payload(payload: Any) -> bool:
-    if not isinstance(payload, Mapping):
-        return False
-    blocks = payload.get("input")
-    if not isinstance(blocks, Sequence) or isinstance(blocks, str | bytes | bytearray):
-        return False
-    return any(isinstance(block, Mapping) and block.get("type") == "artifact" for block in blocks)
-
-
 def _contextual_provider_contract_is_exact(
     prepared: PreparedCapabilityProviderInvocation,
 ) -> bool:
@@ -1014,35 +950,3 @@ def _contextual_provider_contract_is_exact(
         and sidecar.contract_digest == MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST
     )
     return len(matches) == 1
-
-
-def prepared_with_model_preparation_state(
-    *,
-    prepared: PreparedCapabilityProviderInvocation,
-    state: str,
-    reason: str,
-    request_envelope: Any | None,
-) -> PreparedCapabilityProviderInvocation:
-    preparation = replace(
-        prepared.preparation,
-        preparation_state=state,
-        preparation_reason=reason,
-        request_envelope=request_envelope,
-    )
-    return replace(prepared, preparation=preparation, request_envelope=request_envelope)
-
-
-def _model_response_invalid_result(
-    *,
-    result: CapabilityProviderInvocationResult,
-    reason: str,
-) -> CapabilityProviderInvocationResult:
-    return replace(
-        result,
-        invocation_state="response_invalid",
-        invocation_reason=reason,
-        response_envelope=None,
-        provider_error_type=None,
-        provider_error_reason=None,
-        response_error=reason,
-    )

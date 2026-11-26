@@ -182,7 +182,9 @@ def read_memory_pair_authority(session, request, *, dialect, scope=None):
 
 
 def _decode_pair(request, rows, observation, components):
-    from branespace.data_layer.transactions.event_commands import read_stored_event
+    from branespace.data_layer.transactions.canonical_commands.event_commands import (
+        read_stored_event,
+    )
 
     (cursor,) = request.runtime_cursors
     frontier_rows = tuple(

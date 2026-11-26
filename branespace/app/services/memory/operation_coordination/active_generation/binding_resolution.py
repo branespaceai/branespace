@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass
-from inspect import getattr_static
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -106,7 +105,6 @@ from branespace.kernel.domain.extensions.plugin_settings import (
 )
 from branespace.kernel.domain.memory.memory_active_generation_pins import (
     MemoryActiveGenerationPinDatabaseBinding,
-    MemoryRevectorizationActiveGenerationPinDatabaseBinding,
 )
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CONTRACT_DIGEST,
@@ -118,6 +116,20 @@ from branespace.kernel.domain.memory.memory_operations import (
 )
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginDiscovery
+
+from .admission import _exact_memory_profile_pin_resolver as _exact_memory_profile_pin_resolver
+from .admission import (
+    _exact_memory_profile_pin_resolver_or_none as _exact_memory_profile_pin_resolver_or_none,
+)
+from .admission import _exact_pin_resolver as _exact_pin_resolver
+from .admission import _exact_pin_resolver_for_provider as _exact_pin_resolver_for_provider
+from .admission import (
+    _exact_pin_resolver_for_typed_evidence_or_none as _exact_pin_resolver_for_typed_evidence_or_none,
+)
+from .admission import _exact_pin_resolver_or_none as _exact_pin_resolver_or_none
+from .admission import (
+    _static_memory_profile_resolver_identity as _static_memory_profile_resolver_identity,
+)
 
 
 def _current_memory_profile_runtime_evidence(
@@ -543,153 +555,6 @@ def _preflight_profile_digests(
             identity=selection.limits.limits_id,
         ),
     )
-
-
-def _exact_pin_resolver(
-    runtime: PluginRuntimeLoadingResult,
-    evidence: _MemoryRuntimeEvidence,
-) -> MemoryActiveGenerationPinResolverReference:
-    resolver = _exact_pin_resolver_or_none(runtime, evidence)
-    if resolver is None:
-        raise _pin_unavailable()
-    return resolver
-
-
-def _exact_pin_resolver_or_none(
-    runtime: PluginRuntimeLoadingResult,
-    evidence: _MemoryRuntimeEvidence,
-) -> MemoryActiveGenerationPinResolverReference | None:
-    return _exact_pin_resolver_for_typed_evidence_or_none(runtime, evidence)
-
-
-def _exact_memory_profile_pin_resolver(
-    runtime: PluginRuntimeLoadingResult,
-    evidence: _MemoryRuntimeEvidence,
-) -> MemoryActiveGenerationPinResolverReference:
-    resolver = _exact_memory_profile_pin_resolver_or_none(runtime, evidence)
-    if resolver is None:
-        raise _pin_unavailable()
-    return resolver
-
-
-def _exact_memory_profile_pin_resolver_or_none(
-    runtime: PluginRuntimeLoadingResult,
-    evidence: _MemoryRuntimeEvidence,
-) -> MemoryActiveGenerationPinResolverReference | None:
-    """Inspect only the exact selected route; unrelated resolver noise is irrelevant."""
-
-    if (
-        type(runtime) is not PluginRuntimeLoadingResult
-        or type(evidence) is not _MemoryRuntimeEvidence
-    ):
-        raise _pin_unavailable()
-    selected_identity = (
-        evidence.provider.provider_id,
-        evidence.provider.provider_plugin_id,
-        evidence.provider.capability_name,
-    )
-    references = runtime.memory_active_generation_pin_resolvers
-    if type(references) is not tuple:
-        raise _pin_unavailable()
-    matches: list[MemoryActiveGenerationPinResolverReference] = []
-    for reference in references:
-        if type(reference) is not MemoryActiveGenerationPinResolverReference:
-            if _static_memory_profile_resolver_identity(reference) == selected_identity:
-                raise _pin_unavailable()
-            continue
-        provider_id = object.__getattribute__(reference, "provider_id")
-        provider_plugin_id = object.__getattribute__(reference, "provider_plugin_id")
-        capability_name = object.__getattribute__(reference, "capability_name")
-        if any(
-            type(value) is not str for value in (provider_id, provider_plugin_id, capability_name)
-        ):
-            continue
-        raw_identity = (provider_id, provider_plugin_id, capability_name)
-        if raw_identity != selected_identity:
-            continue
-        MemoryActiveGenerationPinResolverReference(
-            provider_id=raw_identity[0],
-            provider_plugin_id=raw_identity[1],
-            capability_name=raw_identity[2],
-            resolver=object.__getattribute__(reference, "resolver"),
-        )
-        matches.append(reference)
-    if len(matches) > 1:
-        raise _pin_unavailable()
-    return matches[0] if matches else None
-
-
-def _static_memory_profile_resolver_identity(value: object) -> tuple[str, str, str] | None:
-    identity: list[str] = []
-    for field_name in ("provider_id", "provider_plugin_id", "capability_name"):
-        try:
-            field_value = getattr_static(value, field_name)
-        except Exception:
-            return None
-        if type(field_value) is not str:
-            return None
-        identity.append(field_value)
-    return identity[0], identity[1], identity[2]
-
-
-def _exact_pin_resolver_for_provider(
-    runtime: PluginRuntimeLoadingResult,
-    *,
-    provider: MemoryRevectorizationActiveGenerationPinDatabaseBinding,
-) -> MemoryActiveGenerationPinResolverReference:
-    resolver = _exact_pin_resolver_for_typed_evidence_or_none(runtime, provider)
-    if resolver is None:
-        raise _pin_unavailable()
-    return resolver
-
-
-def _exact_pin_resolver_for_typed_evidence_or_none(
-    runtime: PluginRuntimeLoadingResult,
-    evidence: _MemoryRuntimeEvidence | MemoryRevectorizationActiveGenerationPinDatabaseBinding,
-) -> MemoryActiveGenerationPinResolverReference | None:
-    if type(runtime) is not PluginRuntimeLoadingResult:
-        raise _pin_unavailable()
-    if type(evidence) is _MemoryRuntimeEvidence:
-        provider_id = evidence.provider.provider_id
-        provider_plugin_id = evidence.provider.provider_plugin_id
-        capability_name = evidence.provider.capability_name
-    elif type(evidence) is MemoryRevectorizationActiveGenerationPinDatabaseBinding:
-        provider_id = evidence.provider_id
-        provider_plugin_id = evidence.provider_plugin_id
-        capability_name = evidence.capability_name
-    else:
-        raise _pin_unavailable()
-    references = runtime.memory_active_generation_pin_resolvers
-    if type(references) is not tuple:
-        raise _pin_unavailable()
-    identities: set[tuple[str, str, str]] = set()
-    matches: list[MemoryActiveGenerationPinResolverReference] = []
-    for reference in references:
-        if type(reference) is not MemoryActiveGenerationPinResolverReference:
-            raise _pin_unavailable()
-        exact = MemoryActiveGenerationPinResolverReference(
-            provider_id=object.__getattribute__(reference, "provider_id"),
-            provider_plugin_id=object.__getattribute__(reference, "provider_plugin_id"),
-            capability_name=object.__getattribute__(reference, "capability_name"),
-            resolver=object.__getattribute__(reference, "resolver"),
-        )
-        identity = (
-            exact.provider_id,
-            exact.provider_plugin_id,
-            exact.capability_name,
-        )
-        if identity in identities:
-            raise _pin_unavailable()
-        identities.add(identity)
-        if identity == (
-            provider_id,
-            provider_plugin_id,
-            capability_name,
-        ):
-            matches.append(exact)
-    if len(matches) > 1:
-        raise _pin_unavailable()
-    return matches[0] if matches else None
 
 
 def _resolve_active_embedding_binding(

@@ -4,6 +4,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from branespace.kernel.domain.governance.scoped_permissions import (
+    ScopedPermissionGrant,
+    ScopedPermissionGrantRecord,
+)
+
 SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_AVAILABLE = "available"
 SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_UNAVAILABLE = "unavailable"
 SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_INDETERMINATE = "indeterminate"
@@ -153,3 +158,63 @@ class SequentialAgentRunCompositionPresetAvailabilityResult:
             or len(self.reason.encode("utf-8")) > 160
         ):
             raise ValueError("unavailable sequential preset requires a bounded reason.")
+
+
+class FunctionToolAuthorityUnavailable(RuntimeError):
+    """Content-free failed preparation or command, never a tool settlement."""
+
+
+class FunctionToolAuthorityToolsChanged(FunctionToolAuthorityUnavailable):
+    """The saved catalog lineage requires Profile review, not another grant."""
+
+
+class FunctionToolAuthorityCatalogExpired(FunctionToolAuthorityUnavailable):
+    """The saved tool catalog needs an explicit refresh before grant review."""
+
+
+class FunctionToolAuthorityConflict(FunctionToolAuthorityUnavailable):
+    """An exact requirement, revision, or idempotency coordinate changed."""
+
+
+class FunctionToolAuthorityOutcomeUnknown(FunctionToolAuthorityUnavailable):
+    """The local grant transaction could not be acknowledged; inspect before retrying."""
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionToolGrantRequirement:
+    requirement_id: str
+    role: str
+    grant: ScopedPermissionGrant
+    grant_status: str
+    grant_revision: int | None
+    tool_binding_id: str | None
+    destination: str
+    effect_class: str
+    data_egress_class: str
+    operation_approval_class: str | None
+    # Exact grants are shared authority, including with other saved Profiles.
+    # This is deliberately not a claim that revocation affects only this row.
+    revocation_scope: str = "all_exact_grant_dependents"
+    authentication_class: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionToolGrantInspection:
+    grant_requirements_snapshot_id: str
+    preset_id: str
+    preset_revision: str
+    binding_digest: str
+    requirements: tuple[FunctionToolGrantRequirement, ...]
+    expires_in_seconds: int
+    compaction_configuration_revision: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionToolAuthorityMutationResult:
+    preset_id: str
+    preset_revision: str
+    operation: str
+    duplicate: bool
+    grant_states: tuple[
+        tuple[ScopedPermissionGrant, ScopedPermissionGrantRecord | None, int | None], ...
+    ] = ()

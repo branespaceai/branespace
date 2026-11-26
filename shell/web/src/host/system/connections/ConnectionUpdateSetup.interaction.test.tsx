@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js";
-import { chooseConnectionOption } from "./connectionTestControls";
+import { chooseConnectionOption } from "../../../../test-support/connectionControls";
 import { render } from "solid-js/web";
 import { afterEach, expect, test, vi } from "vitest";
 import { ConnectionMutationError, type ConnectionList, type ConnectionOperations, type ConnectionRecord } from "../../../contracts/connections/connections";

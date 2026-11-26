@@ -56,6 +56,8 @@ from tests.support.agents.sequential.runtime import sequential_runtime_fixture
 from tests.support.memory.operations import operation_plans as plan_fixtures
 from tests.support.memory.profiles.profile_fanout import _memory_events_at
 
+from .pair_fixture import bound_memory_fixture
+
 _OWNER = "_PreparedMemoryProfileCoordination"
 _SEAL = "_FinalizedProfileCallerSeal"
 _PARTICIPANT = "_ProfileScopedParticipantSeal"
@@ -65,17 +67,7 @@ _IDENTITY = "_MemoryProfileCallerExecutionIdentity"
 class SequentialMemorySealValidationTests(unittest.TestCase):
     @contextmanager
     def arranged(self):
-        source = (
-            "def handle(request, context):\n"
-            "    return {'schema_version': 1, 'output': "
-            "[{'type': 'text', 'text': request['goal'][0]['text']}]}\n"
-        )
-        with (
-            tempfile.TemporaryDirectory(prefix="branespace-memory-seal-") as temporary,
-            sequential_runtime_fixture(
-                Path(temporary), handler_source=source, memory_mode="bound"
-            ) as fixture,
-        ):
+        with bound_memory_fixture(self) as fixture:
             owners = fixture.memory_owners
             assert owners is not None
             proof = owners.currentness
@@ -91,8 +83,6 @@ class SequentialMemorySealValidationTests(unittest.TestCase):
                     }
                 )
             yield fixture, lanes
-            self.assertFalse(fixture.model_call_log.exists())
-            self.assertTrue(all(not path.exists() for path in fixture.memory_call_logs))
 
     @staticmethod
     def complete(lane, **changes):

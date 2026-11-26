@@ -54,7 +54,7 @@ class PostgreSQLUnitOfWork(AtomicCommands):
 
     def _require_structure_revision(self, revision):
         from branespace.data_layer.postgresql.database.connection import PostgreSQLConnectionOwner
-        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
         connection = self._connection
         if type(connection) is LeaseConnection:

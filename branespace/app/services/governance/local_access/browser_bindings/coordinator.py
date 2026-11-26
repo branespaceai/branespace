@@ -35,6 +35,7 @@ from branespace.kernel.ports.governance.browser_bindings import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
+from . import contracts as contracts
 from .authority_gate import BrowserBindingAuthorityGate
 from .challenge_messages import (
     BrowserBindingChallengeEncoder,
@@ -51,26 +52,6 @@ from .challenge_messages import (
     _text,
     _utc_snapshot,
     _verify_ecdsa,
-)
-from .contracts import (
-    BindingInventoryResult,
-    BrowserAuthorityGeneration,
-    BrowserBindingChallengeResult,
-    BrowserBindingProtocolError,
-    InventoryProof,
-    ManagementChallengeRequest,
-    ManagementChallengeResult,
-    PairingChallengeRequest,
-    PairingProof,
-    PairingResult,
-    RegistrationChallengeRequest,
-    RegistrationProof,
-    RegistrationResult,
-    RenewalChallengeRequest,
-    RenewalProof,
-    RenewalResult,
-    RevocationProof,
-    RevocationResult,
 )
 
 BROWSER_BINDING_CHALLENGE_TTL_SECONDS = 30
@@ -205,20 +186,20 @@ class BrowserBindingAuthorityCoordinator:
         self._challenges: dict[str, _Challenge] = {}
         self._registration_grants: dict[str, _RegistrationGrant] = {}
         self._registration_allocation_history: dict[str, deque[float]] = defaultdict(deque)
-        self._registration_requests: dict[str, RegistrationChallengeRequest] = {}
+        self._registration_requests: dict[str, contracts.RegistrationChallengeRequest] = {}
         self._registration_challenges: dict[str, str] = {}
-        self._renewal_requests: dict[str, RenewalChallengeRequest] = {}
+        self._renewal_requests: dict[str, contracts.RenewalChallengeRequest] = {}
         self._renewal_challenges: dict[str, str] = {}
         self._renewal_results: dict[str, _RenewalReadback] = {}
         self._renewal_result_order: deque[str] = deque()
-        self._pairing_requests: dict[str, PairingChallengeRequest] = {}
+        self._pairing_requests: dict[str, contracts.PairingChallengeRequest] = {}
         self._pairing_challenges: dict[str, str] = {}
-        self._pairing_results: dict[str, PairingResult] = {}
+        self._pairing_results: dict[str, contracts.PairingResult] = {}
         self._expired_pairing_requests: dict[str, float] = {}
         self._pairing_sources: dict[str, str] = {}
         self._pairing_launch_deadlines: dict[str, float] = {}
         self._pairing_history: dict[str, deque[float]] = defaultdict(deque)
-        self._management_requests: dict[str, ManagementChallengeRequest] = {}
+        self._management_requests: dict[str, contracts.ManagementChallengeRequest] = {}
         self._management_challenges: dict[str, str] = {}
         self._allocation_history: dict[str, deque[float]] = defaultdict(deque)
         self._closed = False
@@ -239,27 +220,27 @@ class BrowserBindingAuthorityCoordinator:
         return type(shell_host) is str and shell_host == self._shell_origin.removeprefix("http://")
 
     def create_registration_challenge(
-        self, request: RegistrationChallengeRequest
-    ) -> BrowserBindingChallengeResult:
-        if type(request) is not RegistrationChallengeRequest:
-            raise BrowserBindingProtocolError("invalid_request")
+        self, request: contracts.RegistrationChallengeRequest
+    ) -> contracts.BrowserBindingChallengeResult:
+        if type(request) is not contracts.RegistrationChallengeRequest:
+            raise contracts.BrowserBindingProtocolError("invalid_request")
         with self._lock:
             self._require_healthy()
             committed = self._store.get_by_registration_request(request.registration_request_id)
             if committed is not None:
                 if _registration_matches_binding(request, committed):
-                    raise BrowserBindingProtocolError("registration_committed")
-                raise BrowserBindingProtocolError("registration_conflict")
+                    raise contracts.BrowserBindingProtocolError("registration_committed")
+                raise contracts.BrowserBindingProtocolError("registration_conflict")
             prior = self._registration_requests.get(request.registration_request_id)
             if prior is not None and prior != request:
                 if not _same_pending_registration(prior, request):
-                    raise BrowserBindingProtocolError("idempotency_conflict")
+                    raise contracts.BrowserBindingProtocolError("idempotency_conflict")
                 existing = self._registration_challenges.get(request.registration_request_id)
                 if self._reusable_challenge(existing, request=prior) is not None:
-                    raise BrowserBindingProtocolError("idempotency_conflict")
+                    raise contracts.BrowserBindingProtocolError("idempotency_conflict")
             grant = self._registration_grants.get(request.launch_presenter_session_id)
             if grant is not None and grant.request != request:
-                raise BrowserBindingProtocolError("idempotency_conflict")
+                raise contracts.BrowserBindingProtocolError("idempotency_conflict")
             if not self._presenter_registry.launch_session_is_active(
                 presenter_session_id=request.launch_presenter_session_id,
                 shell_origin=self._shell_origin,
@@ -267,7 +248,7 @@ class BrowserBindingAuthorityCoordinator:
                 authority_scope=self._authority_scope,
                 host_generation_id=self._host_generation_id,
             ):
-                raise BrowserBindingProtocolError("pairing_not_authorized")
+                raise contracts.BrowserBindingProtocolError("pairing_not_authorized")
             existing = self._registration_challenges.get(request.registration_request_id)
             reusable = self._reusable_challenge(existing, request=request)
             if reusable is not None:
@@ -293,16 +274,18 @@ class BrowserBindingAuthorityCoordinator:
             self._challenges[challenge.challenge_id] = challenge
             return _challenge_result(challenge, created=True)
 
-    def complete_registration(self, proof: RegistrationProof) -> RegistrationResult:
-        if type(proof) is not RegistrationProof:
-            raise BrowserBindingProtocolError("invalid_request")
+    def complete_registration(
+        self, proof: contracts.RegistrationProof
+    ) -> contracts.RegistrationResult:
+        if type(proof) is not contracts.RegistrationProof:
+            raise contracts.BrowserBindingProtocolError("invalid_request")
         with self._lock:
             challenge = self._consume_challenge(proof.challenge_id, operation="registration")
             if (
                 proof.binding_id != challenge.binding_id
                 or proof.launch_presenter_session_id != challenge.launch_presenter_session_id
             ):
-                raise BrowserBindingProtocolError("proof_invalid")
+                raise contracts.BrowserBindingProtocolError("proof_invalid")
             _verify_ecdsa(challenge, proof.ecdsa_signature_base64url)
             assert challenge.registration_grant_id is not None
             assert challenge.launch_presenter_session_id is not None
@@ -325,11 +308,11 @@ class BrowserBindingAuthorityCoordinator:
                         active_binding_limit=self._active_binding_limit,
                     )
                 except BindingQuotaExceededError:
-                    raise BrowserBindingProtocolError("quota_exceeded") from None
+                    raise contracts.BrowserBindingProtocolError("quota_exceeded") from None
                 except BindingConflictError:
-                    raise BrowserBindingProtocolError("registration_conflict") from None
+                    raise contracts.BrowserBindingProtocolError("registration_conflict") from None
                 except BindingStoreError:
-                    raise BrowserBindingProtocolError("coordinator_unavailable") from None
+                    raise contracts.BrowserBindingProtocolError("coordinator_unavailable") from None
 
             try:
                 mutation = self._presenter_registry.apply_launch_registration_proof(
@@ -339,7 +322,7 @@ class BrowserBindingAuthorityCoordinator:
                     durable_commit=commit,
                 )
             except WebShellPresenterProofRejectedError:
-                raise BrowserBindingProtocolError("proof_invalid") from None
+                raise contracts.BrowserBindingProtocolError("proof_invalid") from None
             self._registration_grants.pop(
                 challenge.launch_presenter_session_id,
                 None,
@@ -350,22 +333,22 @@ class BrowserBindingAuthorityCoordinator:
             )
             self._registration_requests.pop(challenge.request_id, None)
             self._registration_challenges.pop(challenge.request_id, None)
-            return RegistrationResult.from_binding(
+            return contracts.RegistrationResult.from_binding(
                 mutation.binding,
                 created=mutation.created,
             )
 
     def create_renewal_challenge(
-        self, request: RenewalChallengeRequest
-    ) -> BrowserBindingChallengeResult:
-        if type(request) is not RenewalChallengeRequest:
-            raise BrowserBindingProtocolError("invalid_request")
+        self, request: contracts.RenewalChallengeRequest
+    ) -> contracts.BrowserBindingChallengeResult:
+        if type(request) is not contracts.RenewalChallengeRequest:
+            raise contracts.BrowserBindingProtocolError("invalid_request")
         with self._lock:
             self._require_healthy()
             binding = self._active_binding(request.binding_id)
             prior = self._renewal_requests.get(request.renewal_request_id)
             if prior is not None and prior != request:
-                raise BrowserBindingProtocolError("idempotency_conflict")
+                raise contracts.BrowserBindingProtocolError("idempotency_conflict")
             existing = self._renewal_challenges.get(request.renewal_request_id)
             reusable = self._reusable_challenge(existing, request=request)
             if reusable is not None:
@@ -381,20 +364,20 @@ class BrowserBindingAuthorityCoordinator:
             self._challenges[challenge.challenge_id] = challenge
             return _challenge_result(challenge, created=True)
 
-    def complete_renewal(self, proof: RenewalProof) -> RenewalResult:
-        if type(proof) is not RenewalProof:
-            raise BrowserBindingProtocolError("invalid_request")
+    def complete_renewal(self, proof: contracts.RenewalProof) -> contracts.RenewalResult:
+        if type(proof) is not contracts.RenewalProof:
+            raise contracts.BrowserBindingProtocolError("invalid_request")
         with self._lock:
             challenge = self._consume_challenge(proof.challenge_id, operation="renewal")
             if proof.binding_id != challenge.binding_id:
-                raise BrowserBindingProtocolError("proof_invalid")
+                raise contracts.BrowserBindingProtocolError("proof_invalid")
             binding = self._active_binding(challenge.binding_id)
             _verify_ecdsa(challenge, proof.ecdsa_signature_base64url)
             binding = self._active_binding(challenge.binding_id)
             cached = self._renewal_results.get(challenge.request_id)
             if cached is not None:
                 if cached.result is None:
-                    raise BrowserBindingProtocolError("expired")
+                    raise contracts.BrowserBindingProtocolError("expired")
                 presenter_session = cached.result.authority_generation.presenter_session
                 live = self._presenter_registry.resolve_session(
                     presenter_session_id=presenter_session.presenter_session_id,
@@ -409,8 +392,8 @@ class BrowserBindingAuthorityCoordinator:
                     or live.page_instance_id != cached.page_instance_id
                 ):
                     cached.result = None
-                    raise BrowserBindingProtocolError("expired")
-                return RenewalResult(
+                    raise contracts.BrowserBindingProtocolError("expired")
+                return contracts.RenewalResult(
                     binding_id=cached.result.binding_id,
                     installation_id=cached.result.installation_id,
                     shell_origin=cached.result.shell_origin,
@@ -425,12 +408,12 @@ class BrowserBindingAuthorityCoordinator:
                     page_instance_id=challenge.page_instance_id,
                 )
             except WebShellPresenterUnavailableError:
-                raise BrowserBindingProtocolError("coordinator_unavailable") from None
-            result = RenewalResult(
+                raise contracts.BrowserBindingProtocolError("coordinator_unavailable") from None
+            result = contracts.RenewalResult(
                 binding_id=binding.binding_id,
                 installation_id=self._installation_id,
                 shell_origin=self._shell_origin,
-                authority_generation=BrowserAuthorityGeneration(
+                authority_generation=contracts.BrowserAuthorityGeneration(
                     generation_id=self._host_generation_id,
                     supervisor_lifetime_id=self._supervisor_lifetime_id,
                     authority_token=self._authority_token,
@@ -449,16 +432,16 @@ class BrowserBindingAuthorityCoordinator:
             return result
 
     def create_pairing_challenge(
-        self, request: PairingChallengeRequest
-    ) -> BrowserBindingChallengeResult:
-        if type(request) is not PairingChallengeRequest:
-            raise BrowserBindingProtocolError("invalid_request")
+        self, request: contracts.PairingChallengeRequest
+    ) -> contracts.BrowserBindingChallengeResult:
+        if type(request) is not contracts.PairingChallengeRequest:
+            raise contracts.BrowserBindingProtocolError("invalid_request")
         with self._lock:
             self._require_healthy()
             binding = self._active_binding(request.binding_id)
             prior = self._pairing_requests.get(request.pairing_request_id)
             if prior is not None and prior != request:
-                raise BrowserBindingProtocolError("idempotency_conflict")
+                raise contracts.BrowserBindingProtocolError("idempotency_conflict")
             existing = self._pairing_challenges.get(request.pairing_request_id)
             reusable = self._reusable_challenge(existing, request=request)
             if reusable is not None:
@@ -474,26 +457,26 @@ class BrowserBindingAuthorityCoordinator:
             self._challenges[challenge.challenge_id] = challenge
             return _challenge_result(challenge, created=True)
 
-    def complete_pairing(self, proof: PairingProof) -> PairingResult:
-        if type(proof) is not PairingProof:
-            raise BrowserBindingProtocolError("invalid_request")
+    def complete_pairing(self, proof: contracts.PairingProof) -> contracts.PairingResult:
+        if type(proof) is not contracts.PairingProof:
+            raise contracts.BrowserBindingProtocolError("invalid_request")
         with self._lock:
             challenge = self._consume_challenge(proof.challenge_id, operation="pairing")
             if proof.binding_id != challenge.binding_id:
-                raise BrowserBindingProtocolError("proof_invalid")
+                raise contracts.BrowserBindingProtocolError("proof_invalid")
             self._active_binding(challenge.binding_id)
             _verify_ecdsa(challenge, proof.ecdsa_signature_base64url)
             self._active_binding(challenge.binding_id)
             if challenge.request_id in self._expired_pairing_requests:
-                raise BrowserBindingProtocolError("expired")
+                raise contracts.BrowserBindingProtocolError("expired")
             prior = self._pairing_results.get(challenge.request_id)
             if prior is not None:
                 deadline = self._pairing_launch_deadlines.get(challenge.request_id)
                 now = _monotonic_snapshot(self._monotonic_now)
                 if deadline is None or now >= deadline:
                     self._expire_pairing_launch(challenge.request_id, now=now)
-                    raise BrowserBindingProtocolError("expired")
-                return PairingResult(
+                    raise contracts.BrowserBindingProtocolError("expired")
+                return contracts.PairingResult(
                     pairing_request_id=prior.pairing_request_id,
                     pairing_launch_id=prior.pairing_launch_id,
                     trusted_launch_url=prior.trusted_launch_url,
@@ -502,14 +485,14 @@ class BrowserBindingAuthorityCoordinator:
                 )
             issuer = self._trusted_launch_issuer
             if issuer is None:
-                raise BrowserBindingProtocolError("pairing_not_authorized")
+                raise contracts.BrowserBindingProtocolError("pairing_not_authorized")
             now = _monotonic_snapshot(self._monotonic_now)
             self._admit_pair_launch(challenge.binding_id, now=now)
             try:
                 issued = issuer.issue_launch()
             except TrustedShellLaunchUnavailableError:
-                raise BrowserBindingProtocolError("quota_exceeded") from None
-            result = PairingResult(
+                raise contracts.BrowserBindingProtocolError("quota_exceeded") from None
+            result = contracts.PairingResult(
                 pairing_request_id=challenge.request_id,
                 pairing_launch_id=issued.launch_id,
                 trusted_launch_url=issued.url,
@@ -523,16 +506,16 @@ class BrowserBindingAuthorityCoordinator:
             return result
 
     def create_management_challenge(
-        self, request: ManagementChallengeRequest
-    ) -> ManagementChallengeResult:
-        if type(request) is not ManagementChallengeRequest:
-            raise BrowserBindingProtocolError("invalid_request")
+        self, request: contracts.ManagementChallengeRequest
+    ) -> contracts.ManagementChallengeResult:
+        if type(request) is not contracts.ManagementChallengeRequest:
+            raise contracts.BrowserBindingProtocolError("invalid_request")
         with self._lock:
             self._require_healthy()
             binding = self._active_binding(request.binding_id)
             prior = self._management_requests.get(request.management_request_id)
             if prior is not None and prior != request:
-                raise BrowserBindingProtocolError("idempotency_conflict")
+                raise contracts.BrowserBindingProtocolError("idempotency_conflict")
             existing = self._management_challenges.get(request.management_request_id)
             reusable = self._reusable_challenge(existing, request=request)
             if reusable is not None:
@@ -548,13 +531,15 @@ class BrowserBindingAuthorityCoordinator:
             self._challenges[challenge.challenge_id] = challenge
             return _management_challenge_result(challenge, created=True)
 
-    def complete_inventory(self, proof: InventoryProof) -> BindingInventoryResult:
-        if type(proof) is not InventoryProof:
-            raise BrowserBindingProtocolError("invalid_request")
+    def complete_inventory(
+        self, proof: contracts.InventoryProof
+    ) -> contracts.BindingInventoryResult:
+        if type(proof) is not contracts.InventoryProof:
+            raise contracts.BrowserBindingProtocolError("invalid_request")
         with self._lock:
             challenge = self._consume_challenge(proof.challenge_id, operation="inventory")
             if proof.binding_id != challenge.binding_id:
-                raise BrowserBindingProtocolError("proof_invalid")
+                raise contracts.BrowserBindingProtocolError("proof_invalid")
             self._active_binding(challenge.binding_id)
             _verify_ecdsa(challenge, proof.ecdsa_signature_base64url)
             self._active_binding(challenge.binding_id)
@@ -564,21 +549,21 @@ class BrowserBindingAuthorityCoordinator:
                     limit=self._active_binding_limit,
                 )
             except BindingStoreError, ValueError:
-                raise BrowserBindingProtocolError("coordinator_unavailable") from None
-            return BindingInventoryResult(bindings=bindings)
+                raise contracts.BrowserBindingProtocolError("coordinator_unavailable") from None
+            return contracts.BindingInventoryResult(bindings=bindings)
 
-    def complete_revocation(self, proof: RevocationProof) -> RevocationResult:
-        if type(proof) is not RevocationProof:
-            raise BrowserBindingProtocolError("invalid_request")
+    def complete_revocation(self, proof: contracts.RevocationProof) -> contracts.RevocationResult:
+        if type(proof) is not contracts.RevocationProof:
+            raise contracts.BrowserBindingProtocolError("invalid_request")
         with self._lock:
             challenge = self._consume_challenge(proof.challenge_id, operation="revocation")
             if proof.binding_id != challenge.binding_id:
-                raise BrowserBindingProtocolError("proof_invalid")
+                raise contracts.BrowserBindingProtocolError("proof_invalid")
             self._active_binding(challenge.binding_id)
             _verify_ecdsa(challenge, proof.ecdsa_signature_base64url)
             self._active_binding(challenge.binding_id)
             if challenge.target_binding_id is None or challenge.reason_code is None:
-                raise BrowserBindingProtocolError("coordinator_unavailable")
+                raise contracts.BrowserBindingProtocolError("coordinator_unavailable")
             try:
                 mutation = self._gate.mutate(
                     LocalShellBrowserBindingRevocation(
@@ -594,11 +579,11 @@ class BrowserBindingAuthorityCoordinator:
                 self._gate.disable()
                 raise
             except BindingConflictError:
-                raise BrowserBindingProtocolError("idempotency_conflict") from None
+                raise contracts.BrowserBindingProtocolError("idempotency_conflict") from None
             except BindingStoreError as error:
                 if isinstance(error, BindingNotFoundError):
-                    raise BrowserBindingProtocolError("not_found") from None
-                raise BrowserBindingProtocolError("coordinator_unavailable") from None
+                    raise contracts.BrowserBindingProtocolError("not_found") from None
+                raise contracts.BrowserBindingProtocolError("coordinator_unavailable") from None
             try:
                 self._retire_binding_authority(mutation.binding.binding_id)
             except TransactionOutcomeUnknownError:
@@ -606,8 +591,8 @@ class BrowserBindingAuthorityCoordinator:
                 raise
             except Exception:
                 self._gate.disable()
-                raise BrowserBindingProtocolError("coordinator_unavailable") from None
-            result = RevocationResult.from_binding(
+                raise contracts.BrowserBindingProtocolError("coordinator_unavailable") from None
+            result = contracts.RevocationResult.from_binding(
                 mutation.binding,
                 created=mutation.created,
             )
@@ -617,7 +602,7 @@ class BrowserBindingAuthorityCoordinator:
         """Revoke an old origin under an explicit native control operation."""
 
         if reason_code not in {"origin_rebound", "installation_replaced"}:
-            raise BrowserBindingProtocolError("invalid_request")
+            raise contracts.BrowserBindingProtocolError("invalid_request")
         with self._lock:
             self._require_healthy()
             try:
@@ -644,7 +629,7 @@ class BrowserBindingAuthorityCoordinator:
                 raise
             except Exception:
                 self._gate.disable()
-                raise BrowserBindingProtocolError("coordinator_unavailable") from None
+                raise contracts.BrowserBindingProtocolError("coordinator_unavailable") from None
             return len(active)
 
     def close(self) -> None:
@@ -680,7 +665,7 @@ class BrowserBindingAuthorityCoordinator:
         expires = issued + timedelta(seconds=BROWSER_BINDING_CHALLENGE_TTL_SECONDS)
         nonce = self._random_bytes(32)
         if type(nonce) is not bytes or len(nonce) != 32:
-            raise BrowserBindingProtocolError("coordinator_unavailable")
+            raise contracts.BrowserBindingProtocolError("coordinator_unavailable")
         return (
             _allocate_uuid(self._new_uuid),
             _format_timestamp(issued),
@@ -693,29 +678,29 @@ class BrowserBindingAuthorityCoordinator:
         self._require_healthy(preserve_challenge_id=challenge_id)
         challenge = self._challenges.get(challenge_id)
         if challenge is None:
-            raise BrowserBindingProtocolError("challenge_unknown")
+            raise contracts.BrowserBindingProtocolError("challenge_unknown")
         if challenge.consumed:
-            raise BrowserBindingProtocolError("challenge_consumed")
+            raise contracts.BrowserBindingProtocolError("challenge_consumed")
         challenge.consumed = True
         if challenge.operation != operation:
-            raise BrowserBindingProtocolError("proof_invalid")
+            raise contracts.BrowserBindingProtocolError("proof_invalid")
         if _monotonic_snapshot(self._monotonic_now) >= challenge.deadline:
             self._challenges.pop(challenge_id, None)
             self._discard_challenge_request(challenge_id, challenge)
-            raise BrowserBindingProtocolError("expired")
+            raise contracts.BrowserBindingProtocolError("expired")
         return challenge
 
     def _active_binding(self, binding_id: str) -> LocalShellBrowserBinding:
         binding = self._store.get(binding_id)
         if binding is None:
-            raise BrowserBindingProtocolError("not_found")
+            raise contracts.BrowserBindingProtocolError("not_found")
         if (
             not binding.active
             or binding.installation_id != self._installation_id
             or binding.shell_origin != self._shell_origin
             or not self._gate._allows_observed(binding_id, binding, store=self._store)
         ):
-            raise BrowserBindingProtocolError("binding_revoked")
+            raise contracts.BrowserBindingProtocolError("binding_revoked")
         return binding
 
     def _reusable_challenge(
@@ -723,10 +708,10 @@ class BrowserBindingAuthorityCoordinator:
         challenge_id: str | None,
         *,
         request: (
-            RegistrationChallengeRequest
-            | RenewalChallengeRequest
-            | PairingChallengeRequest
-            | ManagementChallengeRequest
+            contracts.RegistrationChallengeRequest
+            | contracts.RenewalChallengeRequest
+            | contracts.PairingChallengeRequest
+            | contracts.ManagementChallengeRequest
         ),
     ) -> _Challenge | None:
         if challenge_id is None:
@@ -737,7 +722,7 @@ class BrowserBindingAuthorityCoordinator:
         if _monotonic_snapshot(self._monotonic_now) >= challenge.deadline:
             return None
         if challenge.binding_id != request.binding_id:
-            raise BrowserBindingProtocolError("idempotency_conflict")
+            raise contracts.BrowserBindingProtocolError("idempotency_conflict")
         return challenge
 
     def _admit_pair_launch(self, binding_id: str, *, now: float) -> None:
@@ -748,13 +733,13 @@ class BrowserBindingAuthorityCoordinator:
             if source == binding_id and request_id in self._pairing_results
         )
         if outstanding >= OUTSTANDING_PAIR_LAUNCHES_PER_SOURCE:
-            raise BrowserBindingProtocolError("quota_exceeded")
+            raise contracts.BrowserBindingProtocolError("quota_exceeded")
         history = self._pairing_history[binding_id]
         floor = now - PAIR_LAUNCH_ALLOCATION_WINDOW_SECONDS
         while history and history[0] <= floor:
             history.popleft()
         if len(history) >= PAIR_LAUNCH_ALLOCATIONS_PER_SOURCE_WINDOW:
-            raise BrowserBindingProtocolError("quota_exceeded")
+            raise contracts.BrowserBindingProtocolError("quota_exceeded")
 
     def _purge_pairing_launches(self, *, now: float) -> None:
         for request_id, deadline in tuple(self._pairing_launch_deadlines.items()):
@@ -785,7 +770,7 @@ class BrowserBindingAuthorityCoordinator:
         request_id: str,
         binding_id: str,
         page_instance_id: str,
-        result: RenewalResult,
+        result: contracts.RenewalResult,
         deadline: float,
     ) -> None:
         for prior_request_id, prior in self._renewal_results.items():
@@ -879,7 +864,7 @@ class BrowserBindingAuthorityCoordinator:
             if not challenge.consumed and now < challenge.deadline
         )
         if global_live >= self._global_challenge_limit:
-            raise BrowserBindingProtocolError("quota_exceeded")
+            raise contracts.BrowserBindingProtocolError("quota_exceeded")
         live = sum(
             1
             for challenge in self._challenges.values()
@@ -889,13 +874,13 @@ class BrowserBindingAuthorityCoordinator:
             and now < challenge.deadline
         )
         if live >= LIVE_CHALLENGES_PER_BINDING_OPERATION:
-            raise BrowserBindingProtocolError("quota_exceeded")
+            raise contracts.BrowserBindingProtocolError("quota_exceeded")
         history = self._allocation_history[binding_id]
         floor = now - CHALLENGE_ALLOCATION_WINDOW_SECONDS
         while history and history[0] <= floor:
             history.popleft()
         if len(history) >= CHALLENGE_ALLOCATIONS_PER_BINDING_WINDOW:
-            raise BrowserBindingProtocolError("quota_exceeded")
+            raise contracts.BrowserBindingProtocolError("quota_exceeded")
         registration_history = None
         if registration_presenter_id is not None:
             registration_history = self._registration_allocation_history[registration_presenter_id]
@@ -903,14 +888,14 @@ class BrowserBindingAuthorityCoordinator:
             while registration_history and registration_history[0] <= registration_floor:
                 registration_history.popleft()
             if len(registration_history) >= REGISTRATION_ALLOCATIONS_PER_GRANT_WINDOW:
-                raise BrowserBindingProtocolError("quota_exceeded")
+                raise contracts.BrowserBindingProtocolError("quota_exceeded")
         history.append(now)
         if registration_history is not None:
             registration_history.append(now)
 
     def _require_healthy(self, *, preserve_challenge_id: str | None = None) -> None:
         if self._closed or not self._gate.healthy:
-            raise BrowserBindingProtocolError("coordinator_unavailable")
+            raise contracts.BrowserBindingProtocolError("coordinator_unavailable")
         now = _monotonic_snapshot(self._monotonic_now)
         self._purge_expired_challenges(
             now=now,

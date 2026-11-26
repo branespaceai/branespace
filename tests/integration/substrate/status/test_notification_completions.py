@@ -134,7 +134,7 @@ class AgentCompletionNotificationTests(unittest.TestCase):
         self.assertEqual(notices(self.home), ())
         from branespace.data_layer.agent_custody.graph_sets.command import _receipt
         from branespace.data_layer.agent_custody.graph_sets.notifications import NoticeProjection
-        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
         from tests.support.agents.performance.budgets import statement_executions
 
         timer = StageTimer(capture_statement_callsites=True)

@@ -28,7 +28,7 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
 )
-from branespace.data_layer.transactions.schema_maintenance import (
+from branespace.data_layer.transactions.schema_current.maintenance import (
     begin_profile_change,
     complete_profile_change,
 )

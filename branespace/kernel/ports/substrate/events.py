@@ -12,6 +12,7 @@ from branespace.kernel.domain.substrate.events import (
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like, to_json_compatible
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 EventHandler = Callable[[Event], None]
 
@@ -135,6 +136,88 @@ class EventAppender(Protocol):
         source: str,
         payload: Mapping[str, Any],
     ) -> Event: ...
+
+
+class ConversationEventStore(EventAppender, Protocol):
+    def append_in_current_transaction(
+        self,
+        *,
+        scope: TransactionScope,
+        event_type: str,
+        actor_id: str | None,
+        source: str,
+        payload: Mapping[str, Any],
+    ) -> Event:
+        """Append one canonical fact as an owned command within the exact supplied writer."""
+        ...
+
+    def head_sequence(self) -> int:
+        """Latest visible event sequence in the caller's snapshot, or zero if empty."""
+        ...
+
+    def read_results_after(
+        self, *, after_sequence: int, limit: int, event_type: str | None = None
+    ) -> tuple[EventReadResult, ...]:
+        """Read at most 100 append-ordered rows, including invalid-row diagnostics."""
+        ...
+
+    def get_event(self, event_id: str) -> Event | None: ...
+
+    def get_events(self, event_ids: tuple[str, ...]) -> tuple[Event | None, ...]:
+        """Aligned exact-ID rows in the caller's snapshot/writer, in fixed native chunks.
+
+        Missing IDs remain None, duplicate inputs retain every position, and
+        existing Event decoding failures remain errors. No total-history cap,
+        canonical-row deduplication, authorization or retained cache is implied.
+        """
+        ...
+
+    def read_event_windows(
+        self, windows: tuple[EventReadWindow, ...]
+    ) -> tuple[tuple[Event, ...], ...]:
+        """Aligned bounded windows in this owner; fixed chunks, no acquisition/cache."""
+        ...
+
+    def get_event_at_sequence(self, sequence: int) -> Event | None: ...
+
+    def list_events(self) -> tuple[Event, ...]: ...
+
+    def read_context_record_window(
+        self, *, namespace: str, event_type: str, before_sequence: int | None = None
+    ) -> tuple[Event, ...]:
+        """At most 33 newest canonical generation/selection records in this snapshot.
+
+        Namespace is only a metadata selector. Readers verify complete ancestry;
+        this query grants no source, history or model-disclosure authority.
+        """
+        ...
+
+    def list_events_by_type(
+        self,
+        *,
+        event_types: tuple[str, ...],
+        limit: int | None = None,
+        move_id: str | None = None,
+        invocation_id: str | None = None,
+        job_id: str | None = None,
+        run_id: str | None = None,
+        operation_id: str | None = None,
+        parent_operation_id: str | None = None,
+        capability_name: str | None = None,
+        after_sequence: int | None = None,
+    ) -> tuple[Event, ...]:
+        """Append-ordered facts; supplied correlations match exact JSON strings before LIMIT."""
+        ...
+
+    def list_events_for_job_or_run(self, *, job_id: str, run_id: str) -> tuple[Event, ...]:
+        """Complete append-ordered history with exact string correlation IDs."""
+        ...
+
+    def list_events_for_run_by_type(
+        self, *, run_id: str, event_type: str, limit: int, operation_id: str | None = None
+    ) -> tuple[Event, ...]:
+        """Bounded append-ordered facts; exact Run/operation strings filter before LIMIT."""
+        ...
 
 
 class EventPublisher(Protocol):

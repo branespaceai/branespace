@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import unittest
 from contextlib import ExitStack
@@ -13,10 +12,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from branespace.app.runtime.storage.selection import initialize_selected_core
-from branespace.app.services.extensions.management.lifecycle.commands import activate_plugin
 from branespace.app.services.extensions.management.settings import (
     get_plugin_settings,
-    replace_plugin_settings,
 )
 from branespace.app.services.extensions.management.update_setup.inventory import read_inventory
 from branespace.app.services.extensions.management.update_setup.service import UpdateSetupInspection
@@ -59,6 +56,7 @@ from tests.integration.substrate.persistence import test_conversation_storage as
 from tests.integration.substrate.persistence import test_runtime_storage as runtime_fixture
 from tests.support.substrate.home import sqlite_storage_provider
 
+from .update_setup_plugins import PluginReleaseFixture
 from .update_setup_relevance import relevance_owner, retained_relevance
 
 TIME = "2026-10-01T12:00:00.000Z"
@@ -69,7 +67,7 @@ UNRELATED = "fixture.setup.unrelated"
 COMPACTION = "fixture.setup.compaction"
 
 
-class UpdateSetupInspectionTests(unittest.TestCase):
+class UpdateSetupInspectionTests(PluginReleaseFixture, unittest.TestCase):
     activate = runtime_fixture.RuntimeStorageContract.activate
 
     def setUp(self):
@@ -83,62 +81,6 @@ class UpdateSetupInspectionTests(unittest.TestCase):
         self.sources = self.root / "plugins"
         self.sources.mkdir()
         self.manifests = {}
-
-    def plugin(self, plugin_id, *, save_settings=True, connection_types=()):
-        folder = self.sources / plugin_id
-        folder.mkdir()
-        (folder / "provider.py").write_text("def register(context):\n    pass\n")
-        manifest = {
-            "id": plugin_id,
-            "name": plugin_id,
-            "version": "1.0.0",
-            "type": "feature",
-            "entrypoints": {"python": "provider:register"},
-            "runtime_artifacts": ["provider.py"],
-            "capabilities": {"provides": [], "requires": []},
-            "brane_types": [],
-            "relation_types": [],
-            "event_types": [],
-            "projections": [],
-            "streams": [],
-            "migrations": [],
-            "settings_schema": {
-                "type": "object",
-                "properties": {"label": {"type": "string"}},
-                "required": ["label"],
-                "additionalProperties": False,
-            },
-        }
-        self.manifests[plugin_id] = manifest
-        if connection_types:
-            manifest["connection_types"] = list(connection_types)
-        (folder / "plugin.json").write_text(json.dumps(manifest))
-        activated = self.activate(plugin_id, (self.sources,))
-        self.assertTrue(activated.activated, activated.failure_detail)
-        if save_settings:
-            return replace_plugin_settings(
-                storage_provider=self.provider,
-                home=self.home,
-                plugin_source_roots=(self.sources,),
-                plugin_id=plugin_id,
-                settings={"label": "Saved private setting"},
-                expected_revision=None,
-                command_origin="local.cli",
-            )
-
-    def upgrade(self, plugin_id):
-        self.manifests[plugin_id]["version"] = "1.0.1"
-        (self.sources / plugin_id / "plugin.json").write_text(json.dumps(self.manifests[plugin_id]))
-        activated = self.activate(plugin_id, (self.sources,))
-        self.assertTrue(activated.activated, activated.failure_detail)
-        result = activate_plugin(
-            storage_provider=self.provider,
-            home=self.home,
-            plugin_source_roots=(self.sources,),
-            plugin_id=plugin_id,
-            command_origin="local.cli",
-        )
-        self.assertTrue(result.activated, result)
 
     def basic(self, *, model_plugin=MODEL, name="Basic", compaction=None):
         with self.provider.session() as session:

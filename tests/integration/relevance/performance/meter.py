@@ -231,7 +231,8 @@ class SQLiteMeter:
                     path is not None
                     and path.parts
                     and path.parts[0] == "branespace"
-                    and path.as_posix() != "branespace/data_layer/transactions/leased_handles.py"
+                    and path.as_posix()
+                    != "branespace/data_layer/transactions/connections/leased_handles.py"
                 ):
                     return f"{path.as_posix()}:{frame.f_code.co_name}:{frame.f_lineno}"
                 frame = frame.f_back
@@ -429,3 +430,20 @@ class SQLiteMeter:
                 vm_progress_interval=self.progress_interval,
                 unavailable_metrics=["rows_read", "bytes_read", "physical_disk_io"],
             )
+
+
+def measure_vm_steps(connection, operation):
+    """Count SQLite VM progress callbacks during one operation on an existing connection."""
+    steps = 0
+
+    def progress():
+        nonlocal steps
+        steps += 1
+        return 0
+
+    connection.set_progress_handler(progress, 1)
+    try:
+        result = operation()
+    finally:
+        connection.set_progress_handler(None, 0)
+    return result, steps

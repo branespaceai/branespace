@@ -186,7 +186,7 @@ def observed_worker_frontier(personal, read):
         and not fixed_writer_reads_excluded(phase.session)
     ):
         return read()
-    from .worker_visit import admitted_worker_rows
+    from branespace.data_layer.agent_custody.turns.private_visit import admitted_worker_rows
 
     observed = admitted_worker_rows(personal)
     return read_observed_record(
@@ -294,7 +294,8 @@ def worker_page(native, prior, cursor, limit):
         f"SELECT {turn_key} AS turn_id FROM {table('events')} e WHERE e.event_type IN ({kinds}) "
         f"AND e.sequence>{bind('wc_sequence')}",
         f"SELECT turn_id FROM {table('turn_projection_changes')} WHERE revision>{bind('wc_revision')}",
-        f"SELECT turn_id FROM {table('conversation_agent_turns')} WHERE state IN ('queued','running','cancellation_requested')",
+        f"SELECT turn_id FROM {table('conversation_agent_turns')} "
+        "WHERE state IN ('queued','running','cancellation_requested')",
     )
     if dialect in {"sqlite", "mysql", "sqlserver"}:
         indexes = ("turn_projection_change_revision", "turn_worker_state_lookup")
@@ -370,8 +371,7 @@ def worker_page(native, prior, cursor, limit):
 def changed_worker_candidates(personal, principal, current, prior, *, dialect):
     """Stream every changed identity and active turn; the small entry page can satisfy the first read."""
     from branespace.data_layer.agent_custody.currentness.parents import _read
-
-    from .worker_visit import admitted_worker_rows
+    from branespace.data_layer.agent_custody.turns.private_visit import admitted_worker_rows
 
     native = _Native(dialect)
     cursor = None

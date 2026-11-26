@@ -23,7 +23,7 @@ from branespace.plugin_api.runtime.agent_tool_contributions_v1 import AgentToolC
 from tests.integration.extensions.authorization.registration_storage.selection_fixture import (
     SelectionFixture,
 )
-from tests.integration.extensions.runtime_core.test_function_tool_contributions import (
+from tests.integration.extensions.runtime_agents.test_function_tool_contributions import (
     STEWARD,
     declaration,
     manifest_data,

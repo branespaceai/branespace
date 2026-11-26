@@ -135,45 +135,6 @@ class NativeToolCompatibilityHttpTests(NativeToolProviderFixture, unittest.TestC
         self.assertNotIn(PRIVATE_OUTPUT, response.text)
         return response.json()["state"]
 
-    def paid_calls(self):
-        return (
-            []
-            if not self.calls.exists()
-            else [json.loads(line) for line in self.calls.read_text().splitlines()]
-        )
-
-    def pagination_fixture(self):
-        """Two real mounted catalogues; a full first provider cannot hide the next."""
-        self.configure(models=tuple(f"model-{index:03}" for index in range(256)))
-        plugin = PLUGIN + "_z"
-        control = self.directory / "later-provider-control.json"
-        control.write_text(json.dumps({"mode": "supported", "models": [MODEL]}))
-        original = self.root / PLUGIN
-        manifest = json.loads((original / "plugin.json").read_text().replace(PLUGIN, plugin))
-        source = (original / "runtime.py").read_text().replace(PLUGIN, plugin)
-        source = source.replace(repr(str(self.control)), repr(str(control)))
-        self.install(self.root, self.home, plugin, manifest, source)
-        connection_type = CONNECTION.replace(PLUGIN, plugin)
-        connection = create_connection(
-            storage_provider=self.provider,
-            home=self.home,
-            plugin_source_roots=(self.root,),
-            connection_type_id=connection_type,
-            display_name="Later provider",
-            settings={"account": "later"},
-            secret_refs={},
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        )
-        set_global_default_connection(
-            storage_provider=self.provider,
-            home=self.home,
-            connection_type_id=connection_type,
-            connection_id=connection.connection_id,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        )
-        self.restart()
-        return plugin
-
     def test_tool_suggestions_are_account_scoped_and_only_a_check_confirms_support(self):
         other = "another-account-model"
         self.configure(models=(MODEL, other))

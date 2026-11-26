@@ -35,7 +35,7 @@ from branespace.kernel.services.permissions.scoped_grants import ScopedPermissio
 from tests.integration.relevance.maintenance import test_generation_currentness as fixture
 from tests.integration.relevance.maintenance._fixtures import metadata
 
-from .meter import SQLiteMeter
+from .meter import SQLiteMeter, measure_vm_steps
 
 
 class SQLiteProjectionCurrentTests(unittest.TestCase):
@@ -200,7 +200,7 @@ class SQLiteProjectionCurrentTests(unittest.TestCase):
             sum(
                 count
                 for site, count in sites.items()
-                if "transactions/fact_readers.py:read:" in site
+                if "transactions/fact_readers/__init__.py:read:" in site
             ),
             3,
         )
@@ -971,23 +971,13 @@ class SQLiteAdmissionWorkTests(unittest.TestCase):
         history = history_fixture.enroll()
 
         def measure():
-            steps = 0
-
-            def progress():
-                nonlocal steps
-                steps += 1
-                return 0
-
-            # The actual transition writer preserves every canonical receipt,
-            # graph and immutable event; only the admitted current history changes.
             with history_fixture.transactions.transaction():
-                history_fixture.connection.set_progress_handler(progress, 1)
-                try:
-                    current = read_current_admission(
+                current, steps = measure_vm_steps(
+                    history_fixture.connection,
+                    lambda: read_current_admission(
                         history_fixture.connection, expected_history=history
-                    )
-                finally:
-                    history_fixture.connection.set_progress_handler(None, 0)
+                    ),
+                )
             self.assertEqual(current.history, history)
             return steps
 

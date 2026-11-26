@@ -99,6 +99,9 @@ from tests.contract.tools.agent.test_run_approvals import DIGEST, approval_paylo
 from tests.contract.tools.agent.test_worker_session_v2 import function_session_binding
 from tests.integration.agents.function_tools.profiles import test_tool_options as fixture
 from tests.integration.agents.function_tools.profiles.test_saved_presets import document
+from tests.support.agents.runs.model_callback_session import (
+    _OuterSession,
+)
 from tests.support.extensions.contract_sidecars import base_manifest_data
 from tests.support.substrate.home import sqlite_session
 from tools.repository.repository_paths import REPOSITORY_ROOT
@@ -111,33 +114,6 @@ PRIVATE_TOOL_RESULT = "private collection result"
 WORKER_SOURCE = (
     'def handle(request, context):\n    raise AssertionError("Fixture worker is not launched.")\n'
 )
-
-
-class _OuterSession:
-    """Fixture-only retained-role and egress boundary; never a production session."""
-
-    def __init__(self):
-        self.current = True
-        self.delivery = True
-
-    def require_callback_delegation_revision(self, **values):
-        if not self.current:
-            raise ValueError("private stale session")
-        return 1
-
-    def require_model_start_lifetime(self, identity):
-        if not self.current:
-            raise ValueError("private stale session")
-
-    def model_effect_currentness(self, **values):
-        return None if self.current else "authority_denied"
-
-    def accept_callback_settlement(self, **values):
-        return self.delivery and self.current
-
-    def require_frame_delivery_currentness(self, moves):
-        if not moves or not self.delivery or not self.current:
-            raise ValueError("fixture destination disclosure denied")
 
 
 class FunctionToolModelMoveTests(unittest.TestCase):

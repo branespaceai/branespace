@@ -67,7 +67,7 @@ import { createFunctionToolProfileOperations } from "../../functionTools/profile
 import { createRoutingProfileOperations } from "../../routing/routingProfileClient";
 import type { RoutingProfileOperations } from "../../../contracts/routing/routingProfiles";
 import { createFunctionToolGrantOperations } from "../../functionTools/authority/functionToolGrantClient";
-import { createScheduledPresentationVault } from "../../functionTools/execution/scheduledPresentation";
+import { createScheduledPresentationVault } from "../../functionTools/scheduling/scheduledPresentation";
 import { createFunctionToolConversationHost } from "../../functionTools/execution/functionToolRunClient";
 import {
   deriveToolPresenterKey,

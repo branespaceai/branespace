@@ -274,7 +274,7 @@ def bounded_event_groups_rollback(case):
     import sys
 
     from branespace.data_layer.agent_custody.context_journal.event_sets import append_context_events
-    from branespace.data_layer.agent_custody.graph_sets import ordered_events
+    from branespace.data_layer.agent_custody.graph_sets import events as ordered_events
     from branespace.kernel.domain.substrate.branes import BRANE_EVENT_SOURCE
 
     class RollBack(Exception):

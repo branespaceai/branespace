@@ -32,7 +32,7 @@ from branespace.kernel.domain.models.model_inference import (
     ModelInferenceRequest,
     selected_model_id,
 )
-from branespace.kernel.domain.models.model_inference_delegation import (
+from branespace.kernel.domain.models.model_inference_composites import (
     MODEL_INFERENCE_DELEGATION_EVENT_SOURCE,
     MODEL_INFERENCE_DELEGATION_INTENT_EVENT_TYPE,
     ModelInferenceDelegationValidationError,

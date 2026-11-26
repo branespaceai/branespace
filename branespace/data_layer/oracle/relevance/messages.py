@@ -3,7 +3,7 @@
 from branespace.data_layer.oracle.database.statements import numbered_bindings as native_bindings
 from branespace.data_layer.oracle.database.statements import row as native_row
 from branespace.data_layer.oracle.database.statements import rows as native_rows
-from branespace.data_layer.transactions.message_source_facts import (
+from branespace.data_layer.transactions.query_parts.message_sources import (
     decode_message_source_facts,
     message_source_statement,
     read_message_source_facts,

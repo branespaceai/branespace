@@ -15,6 +15,7 @@ import {
   UUID,
   fixtureProfile,
 } from "../../../../../test-support/functionTools";
+import type { SequentialCompositionPresetV5 } from "../../../../contracts/onboarding/onboarding";
 import type { ConnectionOperations } from "../../../../contracts/connections/connections";
 import type { RemoteToolOperations } from "../../../../contracts/connections/remoteTools";
 import {
@@ -286,4 +287,21 @@ export function chooseConnection(host: HTMLElement, sourceId = SOURCE, connectio
   const checkbox = row?.querySelector<HTMLInputElement>('input[type="checkbox"]');
   if (!checkbox) throw new Error("Connection row unavailable");
   if (!checkbox.checked) checkbox.click();
+}
+
+export function plainAgent(overrides: Partial<SequentialCompositionPresetV5> = {}): SequentialCompositionPresetV5 {
+  const { functionToolBindings: _bindings, functionToolBindingSetDigest: _digest, ...preset } = fixtureProfile(COMPACTION_SELECTION);
+  return fixtureFields({ ...preset, family: "agent.run.composition_preset.sequential_trusted_host.v5" as const,
+    executionProfile: "agent.run.sequential.conversation_tools_trusted_host.v4" as const }, overrides);
+}
+
+function fixtureFields<T extends object>(preset: T, input: Partial<T>): T {
+  return { ...preset, ...Object.fromEntries(Object.entries(input).filter(([key]) => key in preset)) };
+}
+
+export function savedToolProfile(input: Partial<FunctionToolProfile> & { readonly bindingIds?: readonly string[] }): FunctionToolProfile {
+  const preset = fixtureFields(fixtureProfile(), input);
+  return { ...preset, functionToolBindings: (input.bindingIds ?? preset.functionToolBindings.map((item) => item.bindingId))
+    .map((bindingId, index) => ({ ...TOOL_OPTIONS.find((item) => item.bindingId === bindingId)!,
+      ordinal: index + 1, catalogOperationId: null, connectionId: null })) };
 }

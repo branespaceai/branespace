@@ -70,7 +70,7 @@ import {
   type WorkspaceCommandRequest,
   type WorkspaceUtilityState,
 } from "../workspace/composition/ShellCompositionWorkspace";
-import { OnboardingWizard } from "../onboarding/OnboardingWizard";
+import { OnboardingWizard } from "../onboarding/wizard/OnboardingWizard";
 import {
   SystemSurface,
   type SystemInventoryState,

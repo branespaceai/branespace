@@ -456,73 +456,9 @@ class DesktopWindow:
             ("storage", self.state != "app_update_required"),
         ):
             self.buttons[key].grid() if visible else self.buttons[key].grid_remove()
-        heading, detail = {
-            "setup_required": (
-                "Welcome to Branespace",
-                (
-                    "Set up your instance in the browser and choose its database. Then return here "
-                    "to enable background startup."
-                ),
-            ),
-            "foreground": (
-                "Finish setting up",
-                (
-                    "Complete browser pairing, then enable or resume background startup. Branespace"
-                    " will restart once and reconnect your workspace."
-                ),
-            ),
-            "prepared": (
-                "Background startup is off",
-                "Open your workspace to use Branespace. You can enable background startup again here.",
-            ),
-            "running": (
-                "Branespace is running",
-                (
-                    "Your workspace is ready. You can close this window; Branespace will keep "
-                    "running and start when you sign in."
-                ),
-            ),
-            "setting_up": (
-                "Complete setup in your browser",
-                (
-                    "Choose your database and finish pairing. Keep this window open until you "
-                    "enable background startup."
-                ),
-            ),
-            "reviewing_storage": (
-                "Review storage in your browser",
-                (
-                    "Review the saved database and confirm any required update there. Then open "
-                    "your workspace and return here to resume background startup."
-                ),
-            ),
-            "app_update_required": (
-                "Finish updating Branespace",
-                (
-                    "Review this app update before resuming background startup. Your existing "
-                    "workspace and browser pairing will be retained."
-                ),
-            ),
-            "update_review_required": (
-                "Finish reviewing this update",
-                (
-                    "Background startup is paused. Choose Review storage, open your workspace, then"
-                    " return here to resume background startup."
-                ),
-            ),
-            "stopped": (
-                "Branespace is stopped",
-                "Open your workspace to start it again. Its background registration is retained.",
-            ),
-            "loading": (
-                "Checking Branespace",
-                "Checking the selected instance and its background service.",
-            ),
-            "starting": (
-                "Starting Branespace",
-                "Please wait. Complete database setup in your browser if it opens.",
-            ),
-        }.get(self.state, ("Branespace needs attention", MESSAGES.get(self.reason, GENERIC_ERROR)))
+        heading, detail = _TEXT["states"].get(
+            self.state, ("Branespace needs attention", MESSAGES.get(self.reason, GENERIC_ERROR))
+        )
         if self.reason == "package_registration_incomplete":
             heading, detail = "Finish enabling background startup", MESSAGES[self.reason]
         if pending:

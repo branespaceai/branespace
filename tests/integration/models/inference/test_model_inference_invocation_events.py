@@ -630,7 +630,7 @@ class SelectedModelPersistenceContract:
 
     def test_model_fact_rejects_unowned_write_before_fixed_append(self):
         from branespace.app.services.models.inference import invocation_events
-        from branespace.data_layer.transactions import event_commands
+        from branespace.data_layer.transactions.canonical_commands import event_commands
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
         self.configure()

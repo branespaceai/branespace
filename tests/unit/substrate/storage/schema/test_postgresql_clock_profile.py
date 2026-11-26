@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from branespace.data_layer.postgresql.database import migrations
 from branespace.data_layer.postgresql.runtime import privileges
 from branespace.data_layer.postgresql.transactions import change_tracking
-from branespace.data_layer.transactions import schema_maintenance
+from branespace.data_layer.transactions.schema_current import maintenance as schema_maintenance
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 

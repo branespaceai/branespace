@@ -1,7 +1,7 @@
 import { Button, DialogWindow } from "@brane-uikit";
 import { Show, createSignal, onCleanup } from "solid-js";
 import { UiAlert, UiLoadingIndicator } from "../ui/UiPrimitives";
-import "./restart-dialog.css";
+import "../../styles/chrome/restart-dialog.css";
 
 export function RestartDialog(props: {
   restart?: (signal?: AbortSignal) => Promise<void>;

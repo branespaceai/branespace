@@ -383,7 +383,10 @@ class ConsentReadAdapter:
                 parts += scoped_grant_parts(grants, grant_owner)
                 bound += len(grants)
         from branespace.data_layer.transactions.canonical_commands import current_message_content
-        from branespace.data_layer.transactions.message_rows import message_part, observe_message
+        from branespace.data_layer.transactions.query_parts.message_rows import (
+            message_part,
+            observe_message,
+        )
 
         content = observed is not None and current_message_content(
             session, session.structured_content, dialect=self.dialect

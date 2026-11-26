@@ -16,7 +16,7 @@ from branespace.data_layer.transactions.canonical_commands import (
     capture_command_implementations,
     command_implementations_current,
 )
-from branespace.data_layer.transactions.command_receipts import (
+from branespace.data_layer.transactions.canonical_commands.command_receipts import (
     command_receipt_write,
     expiry_already_checked,
 )

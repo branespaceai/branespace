@@ -132,7 +132,7 @@ def verify_selected_operational_read_phase(case, provider, home):
 
 
 def verify_operational_readiness_rows(case, provider):
-    """Owned reads reuse detached raw rows; every consumer still rejects corruption."""
+    """Only guarded intervals can reuse detached rows. All consumers reject corruption."""
     from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
     with provider.session(readonly=True) as session, session.read_snapshot():
@@ -156,13 +156,14 @@ def verify_operational_readiness_rows(case, provider):
             case.assertEqual(read.call_count, 1)
     with (
         provider.phase_session(readonly=False, expected_history=history) as owner,
-        owner.admitted_transaction() as (session, _, _),
+        owner.admitted_transaction() as (session, scope, _),
     ):
         store = session.operational_failures
         with patch.object(store, "_read_projection_row", wraps=store._read_projection_row) as read:
             store.require_ready()
             case.assertEqual(store.active_count(), 0)
-            case.assertEqual(read.call_count, 2)
+            expected_reads = 1 if owner.supports_stable_reads(session, scope) else 2
+            case.assertEqual(read.call_count, expected_reads)
     with provider.session(readonly=True) as session, session.read_snapshot():
         store = session.operational_failures
         with patch.object(store, "_read_projection_row", wraps=store._read_projection_row) as read:

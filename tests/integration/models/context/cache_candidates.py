@@ -6,8 +6,15 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.models.context import readback
-from branespace.app.services.models.context.journal import ContextJournal
+from branespace.app.services.models.context.journal import ContextJournal, _brane, _link
+from branespace.app.services.models.context.readback import read_generation
+from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+from branespace.kernel.domain.model_context.compaction import (
+    ContextSourceSpan,
+    ContextUnit,
+    SummaryDerivation,
+)
 from branespace.kernel.domain.model_context.persistence import (
     CONTEXT_GENERATION_PUBLISHED,
     CONTEXT_UNIT_RECORDED,
@@ -342,3 +349,397 @@ def lookup_work_stays_bounded(case):
 
     case.assertEqual(reads(before), reads(after))
     case.assertLessEqual(after["vm_steps_approx"], before["vm_steps_approx"] + 256)
+
+
+class SummaryCandidateContract:
+    def test_summary_cache_skips_raw_bodies_and_keeps_inherited_summaries(self):
+        from unittest.mock import Mock
+
+        raw = self.begin()
+        raw.publish(
+            (self.original,),
+            (),
+            self.measurement,
+            budget=self.budget,
+            validate_source=self.validate,
+            require_authority=lambda session, **_: None,
+        )
+        read = Mock(side_effect=self.read_source)
+        self.assertIsNone(read_generation(raw, read_source=read, summaries_only=True))
+        read.assert_not_called()
+        first = self.begin()
+        summary = ContextUnit("summary", "Facts.", "summary", (self.source,), True, False)
+        publication = first.publish(
+            (summary,),
+            (SummaryDerivation(summary, (self.original,)),),
+            self.measurement,
+            budget=self.budget,
+            validate_source=self.validate,
+            require_authority=lambda session, **_: None,
+        )
+        summaries = publication.summaries
+        inherited = self.begin()
+        inherited.publish(
+            (summary,),
+            (),
+            self.measurement,
+            budget=self.budget,
+            validate_source=self.validate,
+            require_authority=lambda session, **_: None,
+            summary_sources=summaries,
+        )
+        self.assertEqual(
+            read_generation(inherited, read_source=read, summaries_only=True)[1], (summary,)
+        )
+        read.assert_called()
+
+    def test_reusable_generation_keeps_source_reads_in_one_selected_snapshot(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from branespace.app.services.models.context import readback
+        from branespace.app.services.models.context.cache import reusable_context
+
+        journal = self.begin()
+        summary = ContextUnit("summary", "Facts.", "summary", (self.source,), True, False)
+        journal.publish(
+            (summary,),
+            (SummaryDerivation(summary, (self.original,)),),
+            self.measurement,
+            budget=self.budget,
+            validate_source=self.validate,
+            require_authority=lambda session, **_: None,
+        )
+        sessions, sources = [], []
+
+        def require_owner(session):
+            session.require_coherent_read()
+            sessions.append(session)
+
+        def read_source(session, source):
+            self.assertIs(session, sessions[0])
+            sources.append(source)
+            return self.read_source(session, source)
+
+        owner = SimpleNamespace(
+            storage_provider=self.provider,
+            principal=self.principal,
+            conversation_id=self.conversation,
+            require_current=lambda: None,
+            require_in_session=require_owner,
+            read_source=read_source,
+        )
+        with (
+            patch.object(readback, "_summary_text", wraps=readback._summary_text) as summary_reads,
+        ):
+            units, summaries = reusable_context(
+                owner,
+                (self.original,),
+                target=self.target,
+                compactor=SimpleNamespace(
+                    provider_id="compaction.provider",
+                    configuration_revision=None,
+                    require_in_session=lambda session, **_: owner.require_in_session(session),
+                ),
+                profile_revision="profile-r1",
+            )
+        self.assertEqual(units, (summary,))
+        self.assertEqual(len(sessions), 1)
+        self.assertEqual(sources, [self.source])
+        self.assertIn(summary.handle, summaries)
+        self.assertEqual(summary_reads.call_count, 1)
+        self.assertIs(summary_reads.call_args.args[0], sessions[0])
+
+    def _reusable_summary(self):
+        from types import SimpleNamespace
+
+        from branespace.app.services.models.context.cache import reusable_context
+
+        owner = SimpleNamespace(
+            storage_provider=self.provider,
+            principal=self.principal,
+            conversation_id=self.conversation,
+            require_current=lambda: None,
+            require_in_session=lambda session: session.require_coherent_read(),
+            read_source=self.read_source,
+        )
+        return reusable_context(
+            owner,
+            (self.original,),
+            target=self.target,
+            compactor=SimpleNamespace(
+                provider_id="compaction.provider",
+                configuration_revision=None,
+                require_in_session=lambda session, **_: owner.require_in_session(session),
+            ),
+            profile_revision="profile-r1",
+        )
+
+    def _publish_summary(self):
+        journal = self.begin()
+        summary = ContextUnit("summary", "Facts.", "summary", (self.source,), True, False)
+        journal.publish(
+            (summary,),
+            (SummaryDerivation(summary, (self.original,)),),
+            self.measurement,
+            budget=self.budget,
+            validate_source=self.validate,
+            require_authority=lambda session, **_: None,
+        )
+        return journal, summary
+
+    def test_candidate_lookup_excludes_unrelated_corrupt_graph_but_rejects_matching_graph(self):
+
+        from branespace.kernel.domain.model_context.persistence import (
+            CONVERSATION_CONTEXT_OPERATION,
+        )
+
+        selected, summary = self._publish_summary()
+        other = ContextJournal.begin(
+            storage_provider=self.provider,
+            principal=self.principal,
+            conversation_id=self.conversation,
+            actor_id="fixture",
+            require_authority=lambda session, **_: session.require_coherent_read(),
+            model_target=self.target,
+            compaction_provider_id="other.compactor",
+            profile_revision="profile-r1",
+            turn_id="other",
+            process_generation="process",
+        )
+        with self.provider.session() as session, session.transaction() as scope:
+            _link(
+                session,
+                scope,
+                CONVERSATION_CONTEXT_OPERATION,
+                None,
+                ("wrong-role", "brane", self.conversation),
+                ("operation", "brane", other.operation_id),
+            )
+        self.assertEqual(self._reusable_summary()[0], (summary,))
+        with self.provider.session() as session, session.transaction() as scope:
+            _link(
+                session,
+                scope,
+                CONVERSATION_CONTEXT_OPERATION,
+                None,
+                ("wrong-role", "brane", self.conversation),
+                ("operation", "brane", selected.operation_id),
+            )
+        with self.assertRaises(ResourceAuthorityError):
+            self._reusable_summary()
+
+    def test_matching_wrong_source_is_returned_and_rejected(self):
+        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+        from branespace.kernel.domain.model_context.persistence import CONTEXT_OPERATION_STARTED
+
+        selected, _ = self._publish_summary()
+        with self.provider.session() as session, session.transaction():
+            original = session.events.list_events_by_type(
+                event_types=(CONTEXT_OPERATION_STARTED,),
+                operation_id=selected.operation_id,
+            )[0]
+            session.events.append(
+                event_type=CONTEXT_OPERATION_STARTED,
+                actor_id="fixture",
+                source="other.source",
+                payload=dict(original.payload) | {"operation_id": str(uuid4())},
+            )
+        with self.assertRaises(ContextBudgetError):
+            self._reusable_summary()
+
+    def test_matching_candidate_missing_nullable_field_is_not_filtered_out(self):
+        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+        from branespace.kernel.domain.model_context.persistence import CONTEXT_OPERATION_STARTED
+
+        selected, _ = self._publish_summary()
+        with self.provider.session() as session, session.transaction():
+            original = session.events.list_events_by_type(
+                event_types=(CONTEXT_OPERATION_STARTED,),
+                operation_id=selected.operation_id,
+            )[0]
+            payload = dict(original.payload) | {"operation_id": str(uuid4())}
+            del payload["compaction_revision"]
+            malformed = session.events.append(
+                event_type=CONTEXT_OPERATION_STARTED,
+                actor_id="fixture",
+                source=original.source,
+                payload=payload,
+            )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            candidates = session.conversations.read_context_operation_candidates(
+                conversation_id=self.conversation,
+                model_target=self.target,
+                compaction_provider_id="compaction.provider",
+                compaction_revision=None,
+                profile_revision="profile-r1",
+                limit=1,
+            )
+            self.assertEqual(candidates, (malformed,))
+        with self.assertRaises(ContextBudgetError):
+            self._reusable_summary()
+
+    def test_duplicate_start_with_other_binding_cannot_hide_outside_candidate_page(self):
+        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+        from branespace.kernel.domain.model_context.persistence import CONTEXT_OPERATION_STARTED
+
+        selected, _ = self._publish_summary()
+        with self.provider.session() as session, session.transaction():
+            original = session.events.list_events_by_type(
+                event_types=(CONTEXT_OPERATION_STARTED,),
+                operation_id=selected.operation_id,
+            )[0]
+            session.events.append(
+                event_type=CONTEXT_OPERATION_STARTED,
+                actor_id="fixture",
+                source=original.source,
+                payload=dict(original.payload) | {"profile_revision": "other-profile"},
+            )
+        with self.assertRaises(ContextBudgetError):
+            self._reusable_summary()
+
+    def test_context_candidate_cursor_and_exact_nullable_bindings(self):
+        from dataclasses import replace
+
+        first, second = self.begin(), self.begin()
+        values = dict(
+            conversation_id=self.conversation,
+            model_target=self.target,
+            compaction_provider_id="compaction.provider",
+            compaction_revision=None,
+            profile_revision="profile-r1",
+            limit=1,
+        )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            read = session.conversations.read_context_operation_candidates
+            page = read(**values)
+            self.assertEqual(
+                [event.payload["operation_id"] for event in page], [second.operation_id]
+            )
+            older = read(**values, before_sequence=page[0].sequence)
+            self.assertEqual(
+                [event.payload["operation_id"] for event in older], [first.operation_id]
+            )
+            self.assertEqual(read(**(values | {"compaction_revision": "different"})), ())
+            self.assertEqual(
+                read(**(values | {"model_target": replace(self.target, connection_id=None)})), ()
+            )
+            for invalid in (0, True, -1, 2**63):
+                with self.subTest(cursor=invalid), self.assertRaises(ValueError):
+                    read(**values, before_sequence=invalid)
+            for invalid in (0, True, 101):
+                with self.subTest(limit=invalid), self.assertRaises(ValueError):
+                    read(**(values | {"limit": invalid}))
+
+    def test_candidate_coordinates_preserve_long_unicode_and_null_values(self):
+        from dataclasses import asdict, replace
+
+        from branespace.kernel.domain.model_context.persistence import CONTEXT_OPERATION_STARTED
+
+        selected = self.begin()
+        long_value = "fixture-" + "雪🧭" * 2200 + "-end"
+        target = replace(
+            self.target,
+            provider_id=long_value + "provider",
+            connection_id=long_value + "connection",
+            model_id=long_value + "model",
+            revision=long_value + "revision",
+        )
+        values = dict(
+            conversation_id=self.conversation,
+            model_target=target,
+            compaction_provider_id=long_value + "compactor",
+            compaction_revision=long_value + "configuration",
+            profile_revision=long_value + "profile",
+        )
+        with self.provider.session() as session, session.transaction():
+            original = session.events.list_events_by_type(
+                event_types=(CONTEXT_OPERATION_STARTED,),
+                operation_id=selected.operation_id,
+            )[0]
+            records = []
+            for nullable in (False, True):
+                payload = dict(original.payload) | {
+                    "operation_id": str(uuid4()),
+                    "model_target": asdict(
+                        replace(target, connection_id=None) if nullable else target
+                    ),
+                    "compaction_provider_id": values["compaction_provider_id"],
+                    "compaction_revision": None if nullable else values["compaction_revision"],
+                    "profile_revision": values["profile_revision"],
+                }
+                records.append(
+                    session.events.append(
+                        event_type=CONTEXT_OPERATION_STARTED,
+                        source=original.source,
+                        actor_id="fixture",
+                        payload=payload,
+                    )
+                )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            read = session.conversations.read_context_operation_candidates
+            self.assertEqual(read(**values), (records[0],))
+            self.assertEqual(
+                read(
+                    **(
+                        values
+                        | {
+                            "model_target": replace(target, connection_id=None),
+                            "compaction_revision": None,
+                        }
+                    )
+                ),
+                (records[1],),
+            )
+            self.assertEqual(
+                read(**(values | {"profile_revision": long_value + "profile-other"})), ()
+            )
+            self.assertEqual(
+                read(**(values | {"model_target": replace(target, model_id=long_value + "other")})),
+                (),
+            )
+
+    def test_candidate_paging_keeps_older_compatible_coverage(self):
+        from unittest.mock import patch
+
+        _, selected = self._publish_summary()
+        newer = self.begin()
+        with self.provider.session() as session, session.transaction() as scope:
+            other_message = _brane(session, scope, self.principal, "core.message", None)
+        other_source = ContextSourceSpan(
+            other_message, self.source.source_revision, 0, len(self.text)
+        )
+        original = ContextUnit("other", self.text, "user", (other_source,), True, True)
+        summary = ContextUnit(
+            "other-summary", "Other facts.", "summary", (other_source,), True, False
+        )
+        newer.publish(
+            (summary,),
+            (SummaryDerivation(summary, (original,)),),
+            self.measurement,
+            budget=self.budget,
+            validate_source=lambda session, scope, _: session.require_participants(scope),
+            require_authority=lambda session, **_: None,
+        )
+        with self.provider.session(readonly=True) as session:
+            metadata_type = type(session.conversations)
+        read = metadata_type.read_context_operation_candidates
+        cursors = []
+
+        def page(store, **values):
+            cursors.append(values.get("before_sequence"))
+            return read(store, **(values | {"limit": 1}))
+
+        def source(session, span):
+            session.require_coherent_read()
+            self.assertIn(span, (self.source, other_source))
+            return self.text
+
+        with (
+            patch.object(metadata_type, "read_context_operation_candidates", page),
+            patch.object(self, "read_source", source),
+        ):
+            self.assertEqual(self._reusable_summary()[0], (selected,))
+        self.assertEqual(len(cursors), 2)
+        self.assertIsNone(cursors[0])
+        self.assertGreater(cursors[1], 0)

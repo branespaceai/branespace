@@ -281,12 +281,12 @@ class ToolSourceContract:
             raise RuntimeError("synthetic projection failure")
 
         with (
-            self.assertRaises(TransactionScopeError),  # noqa: SIM117 - separate command/close failures
+            self.assertRaises(TransactionScopeError),
             patch.object(publication_graph, "write_links", broken),
             _journal_transaction(self.provider, admitted=True) as (session, scope),
+            self.assertRaises(RuntimeError),
         ):
-            with self.assertRaises(RuntimeError):
-                session.apply_context_tool_sources(self.command(), scope=scope)
+            session.apply_context_tool_sources(self.command(), scope=scope)
         self.assertEqual(self.events(), before)
 
 

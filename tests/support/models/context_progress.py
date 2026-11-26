@@ -208,8 +208,8 @@ def fixed_set_statement_budget(case):
     )
     direct = ("branespace/data_layer/agent_custody/graph_sets/read.py", "_rows")
     admitted = [
-        ("branespace/data_layer/transactions/query_parts.py", "admitted_records"),
-        ("branespace/data_layer/transactions/admission.py", "writer_entry_records"),
+        ("branespace/data_layer/transactions/query_parts/__init__.py", "admitted_records"),
+        ("branespace/data_layer/transactions/admission/__init__.py", "writer_entry_records"),
     ]
     for call in report["calls"]:
         if call["method"] != "execute" or call["driver_internal"] or call["fixture"]:

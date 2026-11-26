@@ -20,6 +20,8 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 
+from branespace.data_layer.transactions.connections import leased_handles
+
 from .native_calls import NativeCallMeter, sql_shape, statement_kind
 
 _FLAG = "BRANESPACE_RND_SQLITE_ACQUISITIONS"
@@ -257,7 +259,7 @@ class AcquisitionFence(NativeCallMeter):
     def _sql(self, frame, method):
         # This is inert AST inspection of the Python call expression. It never
         # evaluates calls, reads bind parameters, or records expanded SQL.
-        if frame.f_code.co_filename.endswith("/transactions/leased_handles.py"):
+        if frame.f_globals is vars(leased_handles):
             args = frame.f_locals.get("args", ())
             return args[0] if args else frame.f_locals.get("kwargs", {}).get("sql")
         path = Path(frame.f_code.co_filename)

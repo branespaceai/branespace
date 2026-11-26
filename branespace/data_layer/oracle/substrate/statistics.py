@@ -36,7 +36,10 @@ from branespace.data_layer.oracle.substrate.statistics_queries import (
     DAILY_VALUES,
 )
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.data_layer.transactions.run_statistics import admitted_run_usage, aggregate_usage
+from branespace.data_layer.transactions.query_parts.run_statistics import (
+    admitted_run_usage,
+    aggregate_usage,
+)
 from branespace.kernel.domain.substrate.native_stats import (
     INPUT_TOKENS,
     NATIVE_METRICS,

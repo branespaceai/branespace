@@ -4,7 +4,7 @@ import type { AgentRunAuthorityGrantKind, ModelOnlyRunAuthority } from "../../..
 import { authorityGrantLabel } from "../../../modules/agentic/profiles/presentation";
 import { egressLabel } from "../../permissions/RelevancePermissionPresentation";
 import { UiAlert, UiAsyncButton, UiKeyValueTable, UiLoadingIndicator } from "../../ui/UiPrimitives";
-import type { OnboardingWizardViewModel } from "../OnboardingWizardView";
+import type { OnboardingWizardViewModel } from "./OnboardingWizardView";
 import type { OnboardingAccessRow } from "./onboardingAccessRows";
 
 type Model = OnboardingWizardViewModel;

@@ -623,7 +623,7 @@ class SQLiteSelectedOwnerTests(unittest.TestCase):
 
     def test_selected_writer_restore_failure_rolls_back_and_discards_settings(self):
         from branespace.data_layer.sqlite.transactions import write_queue
-        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
         from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
         original = LeaseConnection.__getattr__

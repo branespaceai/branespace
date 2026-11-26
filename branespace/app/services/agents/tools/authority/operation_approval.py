@@ -9,9 +9,8 @@ accept an approval Boolean from the caller. Credential-bearing lanes are separat
 
 from __future__ import annotations
 
-import hashlib
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from datetime import timedelta
 from threading import Event, RLock, current_thread
 from uuid import uuid4
@@ -71,41 +70,18 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
     tool_timestamp,
 )
 
+from .operation_review import (
+    FunctionToolOperationApprovalOutcomeUnknown,
+    FunctionToolOperationApprovalUnavailable,
+    FunctionToolOperationReview,
+    _CliPresenterSession,
+    _Pending,
+    _rendering_digest,
+    _timestamp,
+)
+
 MAX_TRUSTED_ARGUMENT_RENDERING_BYTES = 393_216
 _CLI_GUARD = object()
-
-
-class FunctionToolOperationApprovalUnavailable(RuntimeError):
-    """A fixed, content-free failure without any dispatch or settlement claim."""
-
-
-class FunctionToolOperationApprovalOutcomeUnknown(RuntimeError):
-    """Approval persistence was not acknowledged; inspect its durable identity."""
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class FunctionToolOperationReview:
-    """Private host presentation; never an event, provider input or worker value."""
-
-    approval: ToolOperationApproval
-    rendering: str = field(repr=False)
-    remember_scopes: tuple[str, ...] = ()
-
-
-@dataclass(slots=True, repr=False)
-class _Pending:
-    review: FunctionToolOperationReview
-    proposal: object
-    tool: object
-    arguments: object
-    result_limit_bytes: int
-    deadline_monotonic: float
-
-
-@dataclass(frozen=True, slots=True)
-class _CliPresenterSession:
-    presenter_session_id: str
-    expires_at: str
 
 
 class FunctionToolOperationApprovals:
@@ -994,14 +970,6 @@ class FunctionToolOperationApprovals:
 
     def __reduce_ex__(self, protocol):
         raise TypeError("tool_operation_approvals_are_nonserializable")
-
-
-def _rendering_digest(rendering):
-    return "sha256:" + hashlib.sha256(rendering.encode("utf-8")).hexdigest()
-
-
-def _timestamp(value):
-    return value.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 _PENDING_FACTS_DISPATCH = tuple(

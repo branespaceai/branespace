@@ -666,7 +666,9 @@ class PostgreSQLCeremonyStoreTests(CeremonyStoreContract, unittest.TestCase):
         if self._testMethodName == (
             "test_history_dependency_batch_keeps_foreign_effect_collision_and_original_reader"
         ):
-            from branespace.data_layer.transactions.leased_handles import LeaseConnection
+            from branespace.data_layer.transactions.connections.leased_handles import (
+                LeaseConnection,
+            )
 
             from .fixture import RegistrationFixture
 

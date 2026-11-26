@@ -13,7 +13,7 @@ from branespace.data_layer.authorization_journal.ceremony.acquisition import reu
 from branespace.data_layer.authorization_journal.ceremony.acquisition.reuse import CeremonyClosure
 from branespace.data_layer.authorization_journal.phase.acquisition import RefreshPhaseReader
 from branespace.data_layer.authorization_journal.resource import observation
-from branespace.data_layer.transactions.leased_handles import LeaseConnection
+from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
@@ -207,7 +207,7 @@ def verify_prompt_ceremony_reuse(case, *, foreign=False, substituted=False):
     from branespace.app.services.agents.tools.preparation.observations import (
         PreparationObservations,
     )
-    from branespace.data_layer.transactions.leased_handles import LeaseConnection
+    from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
     from tests.support.agents.performance.budgets import statement_executions
     from tests.support.agents.performance.timer import StageTimer
 

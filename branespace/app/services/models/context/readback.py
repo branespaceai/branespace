@@ -2,7 +2,7 @@
 
 import json
 from collections import defaultdict
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError
 from branespace.kernel.domain.model_context.compaction import ContextSourceSpan, ContextUnit
@@ -19,6 +19,7 @@ from branespace.kernel.domain.model_context.persistence import (
 )
 from branespace.kernel.domain.model_context.record_deltas import generation_rows
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.message_content import message_content_payload_from_bytes
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.ports.substrate.relations import RelationMatch
 from branespace.kernel.services.branes.identity_facts import require_relation_fact
@@ -511,3 +512,58 @@ def _require_private_owner(owner, identity, ownership, conversation, creation):
         creation,
         brane_type="core.conversation",
     )
+
+
+def _require_context_owner_facts(owner, facts, selector):
+    """Pure private-conversation proof shared by the existing two context owners."""
+    from branespace.kernel.ports.models.currentness import ContextCurrentnessFacts
+
+    if type(facts) is not ContextCurrentnessFacts or (
+        facts.request.owner != selector
+        or facts.request.principal != owner.principal
+        or facts.request.conversation_id != owner.conversation_id
+        or facts.authority.request != facts.request.authority
+    ):
+        raise ContextBudgetError("context private ownership changed")
+    _require_private_owner(
+        owner,
+        facts.authority.identity,
+        facts.ownership,
+        facts.conversation,
+        facts.conversation_creation,
+    )
+
+
+def _slice_message_content(source, content, decoded):
+    blocks = (
+        tuple(block["text"] for block in message_content_payload_from_bytes(content)["blocks"])
+        if decoded is None
+        else decoded.blocks(content)
+    )
+    text = "\n\n".join(blocks)
+    if source.end > len(text):
+        raise ContextBudgetError("context source coverage changed")
+    return text[source.start : source.end]
+
+
+def _message_graph_facts(session, sources, conversation_id, *, owner=None):
+    acquire = getattr(session, "context_message_graphs", None)
+    observed = getattr(owner, "prompt_observations", None)
+    binding = (
+        nullcontext() if observed is None or observed._closed else observed.bind_session(session)
+    )
+    with binding:
+        facts = (
+            NotImplemented
+            if not callable(acquire)
+            else acquire(sources, conversation_id=conversation_id)
+        )
+    if facts is NotImplemented:
+        return session.branes.get_branes(tuple(source.source_id for source in sources)), None
+    from branespace.kernel.ports.models.currentness import ContextMessageGraphFacts
+
+    if len(facts) != len(sources) or any(
+        type(fact) is not ContextMessageGraphFacts for fact in facts
+    ):
+        raise ContextBudgetError("context source acquisition is invalid")
+    return tuple(fact.message for fact in facts), facts

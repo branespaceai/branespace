@@ -10,7 +10,10 @@ from importlib.util import find_spec
 from inspect import unwrap
 from threading import Condition
 
-from branespace.data_layer.transactions.leased_handles import LeaseConnection, LeaseCursor
+from branespace.data_layer.transactions.connections.leased_handles import (
+    LeaseConnection,
+    LeaseCursor,
+)
 from branespace.data_layer.transactions.observations import ContentDecodeMemo
 from tests.support.agents.performance.timer import StageTimer
 
@@ -333,7 +336,7 @@ def create_timer(*, model_port, observe_statement=None, mcp_http=None, mode="ful
         ),
         ("branespace.kernel.domain.substrate.events", "Event.__post_init__", "event_validation"),
         (
-            "branespace.data_layer.transactions.event_commands",
+            "branespace.data_layer.transactions.canonical_commands.event_commands",
             "_decode_stored_event",
             "stored_event_validation",
         ),

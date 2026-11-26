@@ -21,6 +21,9 @@ from branespace.data_layer.agent_custody.context_journal.progress_reads import (
     NativeContextJournalReads,
 )
 from branespace.data_layer.agent_custody.currentness.invocation_graph import InvocationGraphAdapter
+from branespace.data_layer.agent_custody.currentness.session_participants import (
+    ConversationSessionParticipants,
+)
 from branespace.data_layer.agent_custody.memory_currentness import read as memory_authority
 from branespace.data_layer.agent_custody.model_start import command as model_start_command
 from branespace.data_layer.agent_custody.model_start import facts as model_start_facts
@@ -212,7 +215,6 @@ from branespace.data_layer.sqlite.transactions.snapshots import (
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.data_layer.transactions.admission import (
-    observed_participant_history,
     participant_admission,
     require_admitted_participants,
 )
@@ -220,7 +222,6 @@ from branespace.data_layer.transactions.canonical_commands import (
     ObservedBraneCommands,
     ObservedRuntimeCommands,
 )
-from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionError,
@@ -236,7 +237,7 @@ from .sequential_revision_use import SQLiteSequentialPresetRevisionUse
 from .store import SQLiteAgentSessionTurnStore
 
 
-class SQLiteConversationSession(NativeContextJournalReads):
+class SQLiteConversationSession(ConversationSessionParticipants, NativeContextJournalReads):
     _context_journal_dialect = "sqlite"
 
     def read_browser_binding(self, binding_id):
@@ -273,26 +274,6 @@ class SQLiteConversationSession(NativeContextJournalReads):
         from branespace.data_layer.authorization_journal.phase.components import components
 
         return RefreshPhaseReader(self, components(dialect="sqlite"))
-
-    @property
-    def admitted_history(self):
-        return self._expected_history
-
-    def require_observed_history(
-        self, expected: CoreHistoryAdmission | None
-    ) -> CoreHistoryAdmission:
-        """Check an exact phase observation, or inspect history outside an owned phase."""
-        phase = self.transactions._storage_phase
-        if phase is None:
-            if (history := observed_participant_history(self, expected)) is not None:
-                return history
-            return self.history.require_current(expected)
-        if phase.session is not self:
-            raise TransactionScopeError("Storage observation belongs to another session.")
-        phase.require_scope(phase.scope)
-        if type(expected) is not CoreHistoryAdmission or phase.observation.history != expected:
-            raise CoreStorageUnavailable("Core history differs from its admitted history.")
-        return phase.observation.history
 
     def __init__(
         self,
@@ -639,11 +620,6 @@ class SQLiteConversationSession(NativeContextJournalReads):
         else:
             self.transactions._confirm_dirty_writer_participants(self, scope)
 
-    def require_rolled_back(self, scope):
-        if self.transactions._connection is not self._connection:
-            raise TransactionScopeError("Rollback proof belongs to another storage session.")
-        self.transactions.require_rolled_back(scope)
-
     def settings_schema_reader(self, resolver):
         return SQLitePluginSettingsSchemaCurrentReader(
             connection=self._connection, resolver=resolver
@@ -677,19 +653,6 @@ class SQLiteConversationSession(NativeContextJournalReads):
             transactions=self.transactions,
             require_choice_current=require_choice_current,
         )
-
-    def require_participant_lifetime(self, scope: TransactionScope) -> None:
-        """Check helper custody locally; never substitute for boundary admission."""
-        self._require_read_participants()
-        if self.transactions._connection is not self._connection:
-            raise TransactionScopeError("Transaction owner belongs to another storage session.")
-        phase = self.transactions._storage_phase
-        if phase is not None:
-            if phase.session is not self:
-                raise TransactionScopeError("Storage observation belongs to another session.")
-            phase.require_scope(scope)
-        else:
-            self.transactions.require_active(scope)
 
     def require_participants(self, scope: TransactionScope) -> None:
         # Participant identity is local; native transaction evidence belongs to
@@ -741,97 +704,7 @@ class SQLiteConversationSession(NativeContextJournalReads):
     def _require_read_participants(self):
         if self.transactions._retired:
             raise TransactionScopeError("The SQLite storage session is no longer active.")
-        for participant in (
-            self.sequential_diagnostics,
-            self.client_setups,
-            self.native_tool_checks,
-            self.tool_approvals.delegations,
-            self.tool_approvals.remembered,
-        ):
-            if participant._db is not self._connection:
-                raise TransactionScopeError("Read participant belongs to another storage session.")
-        for participant in (
-            self.history,
-            self.agent_run_policy,
-            self.computer_delegation_policy,
-            self.response_construction_selection,
-            self.deletions,
-            self.preparation_changes,
-            self.lifecycle,
-            self.settings,
-            self.settings_registry,
-            self.registry_sources,
-            self.operational_failures,
-            self.relevance_projections,
-            self.relevance_queries,
-            self.relevance_messages,
-            self.spatial_candidates,
-            self.domain_records,
-            self.record_fields,
-            self.structured_content,
-            self.message_vectors,
-            self.record_vectors,
-            self.memory_corpus,
-            self.relevance_journal,
-            self.relevance_generations,
-            self.managed_input_content,
-            self.domain_record_changes,
-            self.feedback,
-            self.notifications,
-            self.background_work,
-            self.profile_history,
-            self.turns,
-            self.personal_turns,
-            self.function_tool_turns,
-            self.presets,
-            self.routing_profiles,
-            self.routing_attempts,
-            self.schedules,
-            self.channel_records,
-            self.embedding_presets,
-            self.sequential_presets,
-            self.agent_profile_presets,
-            self.sequential_revision_use,
-            self.computer_quarantine,
-            self.computer_executions,
-            self.sequential_computer_operations,
-            self.sequential_computer_approvals,
-            self.runtime,
-            self.memory_authorizations,
-            self.tool_approvals,
-            self.artifact_approvals,
-            self.tool_invocations,
-            self.plugin_view_results,
-            self.direct_resource_invocations,
-            self.tool_rejections,
-            self.remote_sources,
-            self.remote_client_selections,
-            self.recipient_acceptance,
-            self.catalog_operations,
-            self.sequential_delegations,
-            self.sequential_challenges,
-            self.plugin_activity,
-            self.intake,
-            self.pending_inputs,
-            self.personal_inputs,
-            self.permissions,
-            self.scoped_permissions,
-            self.connections,
-            self.enrolled_nodes,
-            self.events,
-            self.branes,
-            self.relations,
-            self.idempotency,
-            self.local_identity,
-            self.managed_identities,
-            self.managed_contexts,
-            self.local_node_bindings,
-            self.origin_attempts,
-            self.conversations,
-            self.ownership,
-        ):
-            if participant._connection is not self._connection:
-                raise TransactionScopeError("Read participant belongs to another storage session.")
+        super()._require_read_participants()
 
     def projection_planning_fixed_facts(self, request, *, scope=None):
         return planning_owned.acquire_owned_planning_fixed(

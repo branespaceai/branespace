@@ -378,7 +378,11 @@ class SubmissionCommandContract(owner_tests.SubmissionOwnerContract):
 
 
 class SQLiteSubmissionCommandTests(SubmissionCommandContract, unittest.TestCase):
-    test_metadata_savepoint_rollback_is_not_admitted_as_command_writes = owner_tests.SQLiteSubmissionOwnerTests.test_metadata_savepoint_rollback_is_not_admitted_as_command_writes
+    def test_metadata_savepoint_rollback_is_not_admitted_as_command_writes(self):
+        owner_tests.SQLiteSubmissionOwnerTests.test_metadata_savepoint_rollback_is_not_admitted_as_command_writes(
+            self
+        )
+
     setUp = test_profile.SQLiteProfileTests.setUp
     reopen = test_profile.SQLiteProfileTests.reopen
 

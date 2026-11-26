@@ -3,7 +3,7 @@
 import asyncio
 import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -50,6 +50,9 @@ from branespace.kernel.ports.governance.permissions import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+from tests.integration.models.provider_options.runtime_authority_facts import (
+    RuntimeAuthorityFactsContract,
+)
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
@@ -63,190 +66,7 @@ from tests.support.models.embedding_provider import (
 from tests.support.models.embedding_routes import _build_profile_embedding_fixture, _runtime
 
 
-class SelectedModelReadContract:
-    def test_runtime_authority_facts_preserve_exact_raw_records_and_regrant(self):
-        from branespace.app.services.governance.identity.local import (
-            initialize_local_identity_in_session,
-        )
-        from branespace.data_layer.transactions.fact_readers import (
-            FactComponents,
-            acquire_runtime_authority,
-        )
-        from branespace.kernel.domain.governance.permissions import PermissionRequest
-        from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
-        from branespace.kernel.ports.governance.authority_storage import RuntimeAuthorityRequest
-        from branespace.kernel.services.permissions.grants import PermissionGrantService
-        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
-            PortableDriverCalls,
-        )
-
-        self.prepare()
-        self.change_grant()
-        with self.storage.session() as writer:
-            with writer.transaction() as scope:
-                initialize_local_identity_in_session(writer, scope=scope)
-                writer.settings.upsert(
-                    plugin_id="test.settings",
-                    plugin_version="1.0.0",
-                    manifest_digest="sha256:" + "b" * 64,
-                    revision=str(uuid4()),
-                    settings={"value": 1},
-                )
-            PermissionGrantService(
-                grants=writer.permissions, events=writer.events, transactions=writer.transactions
-            ).grant(
-                caller_plugin_id="test.caller",
-                capability_name="fixture.ordinary",
-                risk_class="high",
-                actor_id="test-user",
-            )
-        request = RuntimeAuthorityRequest(
-            self.publication.history,
-            (self.publication.cursor,),
-            ("test.settings", "test.absent"),
-            (ScopedPermissionGrant(**self.selectors),),
-            PermissionRequest("test.caller", "fixture.ordinary"),
-            True,
-        )
-        previous = None
-        for status in ("active", "revoked", "active"):
-            with (
-                self.storage.phase_session(readonly=True) as owner,
-                owner.admitted_read() as (session, _),
-            ):
-                meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
-                with meter.enabled(), meter.measure("authority"):
-                    result = acquire_runtime_authority(session, request, dialect=self.dialect)
-                self.assertEqual(result.identity, session.local_identity.read())
-                self.assertEqual(
-                    result.settings,
-                    tuple(
-                        (key, session.settings.get(plugin_id=key))
-                        for key in request.settings_plugin_ids
-                    ),
-                )
-                self.assertEqual(result.scoped_grants[0].record.status.value, status)
-                self.assertEqual(
-                    (result.scoped_grants[0].record, result.scoped_grants[0].event_revision),
-                    session.scoped_permissions.get_current_with_event_revision(**self.selectors),
-                )
-                self.assertEqual(
-                    result.permissions,
-                    session.permissions.list_filtered_grants(
-                        caller_plugin_id="test.caller",
-                        capability_name="fixture.ordinary",
-                        status="active",
-                    ),
-                )
-                self.assertFalse(result.runtime_changes[0].invalidate_all)
-                self.assertFalse(result.runtime_changes[0].changed_keys)
-                self.assertEqual(result.cursor, session.preparation_changes.read().cursor)
-                self.assertTrue(meter.report()["valid"])
-                if self.dialect in ("sqlite", "postgresql"):
-                    self.assertEqual(
-                        meter.report()["windows"]["authority"]["product"]["execute"], 1
-                    )
-                self.assertIsNot(result.request, request)
-                if previous is None:
-                    original_read = FactComponents.read
-
-                    def missing_head(components, *args, original_read=original_read, **kwargs):
-                        rows = original_read(components, *args, **kwargs)
-                        return tuple(
-                            dict(row, authority_settings_0_fact_revision=None)
-                            if row["record_role"] == "authority_settings_0_row"
-                            else row
-                            for row in rows
-                        )
-
-                    with (
-                        patch.object(FactComponents, "read", missing_head),
-                        self.assertRaisesRegex(ValueError, "protected revision head"),
-                    ):
-                        acquire_runtime_authority(session, request, dialect=self.dialect)
-                if previous is not None:
-                    self.assertGreater(result.scoped_grants[0].event_revision, previous)
-                previous = result.scoped_grants[0].event_revision
-            if status == "active" and result.scoped_grants[0].record.revoked_at is None:
-                self.change_grant(revoke=True)
-            else:
-                self.change_grant()
-        missing = tuple(
-            replace(request.scoped_grants[0], capability_name=f"fixture.absent.{i}")
-            for i in range(17)
-        )
-        with (
-            self.storage.phase_session(readonly=True) as owner,
-            owner.admitted_read() as (session, _),
-        ):
-            chunked = acquire_runtime_authority(
-                session,
-                replace(request, scoped_grants=missing, include_identity=False),
-                dialect=self.dialect,
-            )
-        self.assertEqual(tuple(item.selector for item in chunked.scoped_grants), missing)
-        self.assertTrue(
-            all(
-                item.record is None and item.event_revision is None
-                for item in chunked.scoped_grants
-            )
-        )
-        self.assertIsNone(chunked.identity)
-
-    def test_runtime_authority_facts_check_every_original_cursor_and_missing_projection(self):
-        from branespace.data_layer.transactions.fact_readers import acquire_runtime_authority
-        from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
-        from branespace.kernel.ports.governance.authority_storage import RuntimeAuthorityRequest
-
-        self.prepare()
-        self.change_grant()
-        request = RuntimeAuthorityRequest(
-            self.publication.history,
-            (self.publication.cursor,),
-            ("test.absent",),
-            (ScopedPermissionGrant(**self.selectors),),
-        )
-        with self.storage.session() as writer, writer.transaction():
-            if self.dialect in ("sqlite", "postgresql"):
-                writer._connection.execute("DELETE FROM scoped_permission_grants").close()
-            else:
-                from importlib import import_module
-
-                import_module(f"branespace.data_layer.{self.dialect}.database.statements").execute(
-                    writer._connection, "DELETE FROM scoped_permission_grants"
-                )
-        with (
-            self.storage.phase_session(readonly=True) as owner,
-            owner.admitted_read() as (session, _),
-            self.assertRaises((ValueError, ScopedPermissionGrantReadError)),
-        ):
-            acquire_runtime_authority(session, request, dialect=self.dialect)
-        with self.storage.session() as writer, writer.transaction():
-            writer.events.append(
-                event_type=PLUGIN_DISABLED_EVENT_TYPE,
-                source=PLUGIN_EVENT_SOURCE,
-                actor_id="test-user",
-                payload={"plugin_id": "test.unrelated"},
-            )
-        with (
-            self.storage.phase_session(readonly=True) as owner,
-            owner.admitted_read() as (session, _),
-        ):
-            cursor = session.preparation_changes.read().cursor
-            current = replace(request, runtime_cursors=(cursor,), scoped_grants=())
-            self.assertEqual(
-                acquire_runtime_authority(session, current, dialect=self.dialect).settings,
-                (("test.absent", None),),
-            )
-            for cursors in (
-                (cursor, self.publication.cursor),
-                (cursor, replace(cursor, event_id=str(uuid4()))),
-            ):
-                with self.assertRaises(CoreStorageUnavailable):
-                    acquire_runtime_authority(
-                        session, replace(current, runtime_cursors=cursors), dialect=self.dialect
-                    )
-
+class SelectedModelReadContract(RuntimeAuthorityFactsContract):
     def test_event_commands_share_one_writer_and_reject_a_retired_scope(self):
         self.prepare()
         values = dict(
@@ -631,27 +451,31 @@ class SelectedModelReadContract:
     def test_confirmation_failure_withholds_permission_and_embedding_results(self):
         self.prepare()
         self.change_grant()
-        factory = self.storage.preparation_reader
+        phase_session = self.storage.phase_session
+        releases = []
 
-        def failed_reader(_, **options):
-            reader = factory(**options)
+        @contextmanager
+        def failed_release(_, **options):
+            with phase_session(**options) as owner:
+                yield owner
+            releases.append(True)
+            raise CoreStorageUnavailable("synthetic read cleanup failure")
 
-            def fail(**_):
-                raise CoreStorageUnavailable("synthetic confirmation loss")
-
-            return SimpleNamespace(observe_current=fail, close=reader.close)
-
-        with patch.object(type(self.storage), "preparation_reader", failed_reader):
+        with patch.object(type(self.storage), "phase_session", failed_release):
             with (
                 self.assertRaises(PermissionGrantReadError),
                 permission_read_session(self.home, self.storage) as session,
             ):
-                session.scoped_permissions.get_current_with_event_revision(**self.selectors)
+                record, _ = session.scoped_permissions.get_current_with_event_revision(
+                    **self.selectors
+                )
+                self.assertIs(record.status, ScopedPermissionGrantStatus.ACTIVE)
             with self.assertRaises(CoreStorageUnavailable):
                 self.read_grant()
             _, require_current = model_options_storage(self.home, self.runtime)
             with self.assertRaises(ModelProviderOptionsError):
                 require_current()
+        self.assertEqual(len(releases), 3)
 
     def test_foreign_history_and_home_are_rejected(self):
         self.prepare()
@@ -681,45 +505,60 @@ class SQLiteSelectedModelReadTests(SelectedModelReadContract, unittest.TestCase)
         self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
 
     def test_current_runtime_and_grant_reads_each_use_one_statement(self):
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
         self.prepare()
         self.change_grant()
         reader = self.storage.preparation_reader()
         self.addCleanup(reader.close)
         cursor = reader.read().cursor
-        statements = []
-        borrow = reader._borrow
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        with meter.enabled():
+            for index in range(2):
+                with meter.measure(f"current_{index}"):
+                    self.assertEqual(reader.read(cursor=cursor).cursor, cursor)
+            with self.storage.session(readonly=True) as session, session.read_snapshot():
+                for index in range(2):
+                    with meter.measure(f"grant_{index}"):
+                        record, revision = (
+                            session.scoped_permissions.get_current_with_event_revision(
+                                **self.selectors
+                            )
+                        )
+                    self.assertIs(record.status, ScopedPermissionGrantStatus.ACTIVE)
+                    self.assertGreater(revision, 0)
+        report = meter.report()
+        self.assertTrue(report["valid"])
+        for name in ("current_0", "current_1", "grant_0", "grant_1"):
+            with self.subTest(read=name):
+                self.assertEqual(report["windows"][name]["product"]["execute"], 1)
 
-        @contextmanager
-        def traced_borrow(*args, **kwargs):
-            with borrow(*args, **kwargs) as connection:
-                connection.set_trace_callback(statements.append)
-                try:
-                    yield connection
-                finally:
-                    connection.set_trace_callback(None)
+    def test_scoped_grant_validation_failure_closes_only_the_snapshot_it_opened(self):
+        from branespace.data_layer.sqlite.governance.permissions import scoped_store
 
-        with patch.object(reader, "_borrow", traced_borrow):
-            for _ in range(2):
-                statements.clear()
-                self.assertEqual(reader.read(cursor=cursor).cursor, cursor)
-                reads = [
-                    s for s in statements if s.lstrip().split(None, 1)[0] in {"SELECT", "WITH"}
-                ]
-                self.assertEqual(len(reads), 1)
-        with self.storage.session(readonly=True) as session, session.read_snapshot():
-            session._connection.set_trace_callback(statements.append)
-            for _ in range(2):
-                statements.clear()
-                record, revision = session.scoped_permissions.get_current_with_event_revision(
-                    **self.selectors
-                )
-                self.assertIs(record.status, ScopedPermissionGrantStatus.ACTIVE)
-                self.assertGreater(revision, 0)
-                reads = [
-                    s for s in statements if s.lstrip().split(None, 1)[0] in {"SELECT", "WITH"}
-                ]
-                self.assertEqual(len(reads), 1)
-            session._connection.set_trace_callback(None)
+        self.prepare()
+        self.change_grant()
+        with self.storage.session(readonly=True) as session:
+            read = session.scoped_permissions.get_current_with_event_revision
+            for caller_owns_snapshot in (False, True):
+                with (
+                    self.subTest(caller_owns_snapshot=caller_owns_snapshot),
+                    session.read_snapshot() if caller_owns_snapshot else nullcontext(),
+                ):
+                    with (
+                        patch.object(
+                            scoped_store, "_require_canonical_record", side_effect=ValueError
+                        ),
+                        self.assertRaises(ScopedPermissionGrantReadError),
+                    ):
+                        read(**self.selectors)
+                    self.assertEqual(session._connection.in_transaction, caller_owns_snapshot)
+                    record, revision = read(**self.selectors)
+                    self.assertIs(record.status, ScopedPermissionGrantStatus.ACTIVE)
+                    self.assertGreater(revision, 0)
+                    self.assertEqual(session._connection.in_transaction, caller_owns_snapshot)
 
 
 class PostgreSQLSelectedModelReadTests(SelectedModelReadContract, PostgreSQLRestoreFixture):
@@ -733,10 +572,8 @@ class PostgreSQLSelectedModelReadTests(SelectedModelReadContract, PostgreSQLRest
         self.storage = self.provider(history)
 
 
-class _NativeRuntimeAuthorityContract:
+class _NativeRuntimeAuthorityContract(RuntimeAuthorityFactsContract):
     change_grant = SelectedModelReadContract.change_grant
-    test_runtime_authority_facts_preserve_exact_raw_records_and_regrant = SelectedModelReadContract.test_runtime_authority_facts_preserve_exact_raw_records_and_regrant
-    test_runtime_authority_facts_check_every_original_cursor_and_missing_projection = SelectedModelReadContract.test_runtime_authority_facts_check_every_original_cursor_and_missing_projection
 
     def setUp(self):
         super().setUp()

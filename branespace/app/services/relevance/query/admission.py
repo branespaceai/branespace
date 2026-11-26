@@ -5,9 +5,13 @@ from dataclasses import replace
 
 from branespace.app.services.relevance.persistence.operations import (
     ReceiptIdentityUnavailable,
+    matching_query_grants,
+    query_grant_revision,
     query_storage,
 )
+from branespace.app.services.relevance.persistence.query_reads import RelevanceQueryGrantReads
 from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
+from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationKind,
     RelevanceQueryOperationRecord,
@@ -300,6 +304,38 @@ class _ProductionRelevanceQueryAdmissionMixin:
             # in-memory reason. Preserve the original result and its recovery.
             return ()
         return tuple(proved)
+
+    def _grant_is_current(
+        self,
+        grant: ScopedPermissionGrant | None,
+        *,
+        expected: ScopedPermissionGrant | None,
+        expected_revision: int | None = None,
+        reads: RelevanceQueryGrantReads | None = None,
+    ) -> bool:
+        if (
+            type(grant) is not ScopedPermissionGrant
+            or type(expected) is not ScopedPermissionGrant
+            or grant != expected
+        ):
+            return False
+        try:
+            if expected_revision is not None:
+                revision = (
+                    query_grant_revision(self, grant) if reads is None else reads.revision(grant)
+                )
+                return revision == expected_revision
+            records = matching_query_grants(
+                self,
+                caller_plugin_id=grant.caller_plugin_id,
+                capability_name=grant.capability_name,
+                risk_class=grant.risk_class,
+                authority_scope_schema_id=grant.authority_scope_schema_id,
+                authority_scope_digest=grant.authority_scope_digest,
+            )
+            return len(records) == 1 and records[0].to_grant() == grant
+        except Exception:
+            return False
 
 
 def _enabled_lanes(result):

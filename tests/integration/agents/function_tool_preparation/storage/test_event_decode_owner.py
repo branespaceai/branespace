@@ -11,8 +11,8 @@ from unittest.mock import patch
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.tools.preparation.observations import PreparationObservations
-from branespace.data_layer.transactions import event_commands
-from branespace.data_layer.transactions.leased_handles import LeaseConnection
+from branespace.data_layer.transactions.canonical_commands import event_commands
+from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 from tests.integration.substrate.events import test_postgresql_event_decoding as event_fixture
 from tests.support.agents.performance.budgets import statement_executions
 from tests.support.agents.performance.timer import StageTimer

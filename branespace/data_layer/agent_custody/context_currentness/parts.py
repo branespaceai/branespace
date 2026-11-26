@@ -49,7 +49,8 @@ def model_preset_part(preset_id, *, dialect):
             + ")"
         ],
         [
-            "SELECT 'ctx_model_preset' AS record_role,preset_id AS record_key,0 AS record_position FROM ctx_model_preset"
+            "SELECT 'ctx_model_preset' AS record_role,preset_id AS record_key,0 AS record_position "
+            "FROM ctx_model_preset"
         ],
         ["mp." + key + " AS ctx_mp_" + key for key in MODEL_PRESET_FIELDS],
         [

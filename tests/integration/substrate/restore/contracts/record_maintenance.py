@@ -13,7 +13,7 @@ from branespace.app.services.extensions.management.lifecycle.record_preparation 
     prepare_record_schema_under_maintenance,
 )
 from branespace.bootstrap.storage.runtime import personal_storage_maintenance
-from branespace.data_layer.transactions import schema_maintenance
+from branespace.data_layer.transactions.schema_current import maintenance as schema_maintenance
 from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError

@@ -1333,12 +1333,12 @@ BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/brane-planner-inputs-plugins .venv
 # 65 passed; temporary native acquisition-mutation probe included
 .venv/bin/python -B /private/tmp/brane-operation-inputs-full-meter.py /Users/ivansivak/dev/projects/branespace writer_acquisition indexing
 # Six complete stages; one synthetic embedding, durable promotion, then idle
-.venv/bin/ruff check branespace/data_layer/transactions/phase.py tests/unit/substrate/storage/native/test_sqlserver_transactions.py
-.venv/bin/ruff format --check branespace/data_layer/transactions/phase.py tests/unit/substrate/storage/native/test_sqlserver_transactions.py
+.venv/bin/ruff check branespace/data_layer/transactions/phase/__init__.py tests/unit/substrate/storage/native/test_sqlserver_transactions.py
+.venv/bin/ruff format --check branespace/data_layer/transactions/phase/__init__.py tests/unit/substrate/storage/native/test_sqlserver_transactions.py
 # Both passed
 .venv/bin/python -B -m tools.repository.architecture_guard --check
 # Passed; 7,421 source files; 517 existing soft warnings
-git diff --check -- branespace/data_layer/transactions/phase.py tests/unit/substrate/storage/native/test_sqlserver_transactions.py docs/design/performance/persistence-audit.md
+git diff --check -- branespace/data_layer/transactions/phase/__init__.py tests/unit/substrate/storage/native/test_sqlserver_transactions.py docs/design/performance/persistence-audit.md
 # Passed
 ```
 

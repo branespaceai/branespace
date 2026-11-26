@@ -41,7 +41,7 @@ from branespace.data_layer.postgresql.governance.permissions.scoped import (
 )
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore, _event
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
-from branespace.data_layer.transactions.leased_handles import LeaseConnection
+from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 from branespace.kernel.domain.substrate.connections import validate_connection_id
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyConflict,

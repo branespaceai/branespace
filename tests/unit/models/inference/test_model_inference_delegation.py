@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from branespace.kernel.domain.models.model_inference_delegation import (
+from branespace.kernel.domain.models.model_inference_composites import (
     MODEL_INFERENCE_DELEGATION_INTENT_PAYLOAD_FIELDS,
     ModelInferenceDelegationValidationError,
     model_inference_delegation_intent_payload,

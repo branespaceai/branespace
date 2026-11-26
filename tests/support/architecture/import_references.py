@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import re
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -382,7 +383,7 @@ def prompt_decode_composition_imports(source: str) -> frozenset[str]:
         (0, "branespace.data_layer.transactions.connections", (("PROMPT_DEPENDENCIES", None),)),
         (
             0,
-            "branespace.data_layer.transactions.event_commands",
+            "branespace.data_layer.transactions.canonical_commands.event_commands",
             (("StoredEventDecodeMemo", None), ("bind_stored_event_decoding", None)),
         ),
     )
@@ -414,7 +415,7 @@ def prompt_decode_composition_imports(source: str) -> frozenset[str]:
         for node in ast.walk(tree)
     )
     if (
-        tuple(actual) != expected
+        Counter(actual) != Counter(expected)
         or sqlite_boundary_reasons(source)
         or forbidden_calls
         or any(

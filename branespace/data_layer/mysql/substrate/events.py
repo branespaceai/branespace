@@ -30,7 +30,7 @@ from branespace.data_layer.authorization_journal.resource.resource_custody impor
 from branespace.data_layer.mysql.database.statements import execute, row, rows
 from branespace.data_layer.mysql.extensions.plugins import project_activation_event
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
-from branespace.data_layer.transactions.event_commands import (
+from branespace.data_layer.transactions.canonical_commands.event_commands import (
     ObservedEventCommands,
     capture_event_implementations,
     read_stored_event,

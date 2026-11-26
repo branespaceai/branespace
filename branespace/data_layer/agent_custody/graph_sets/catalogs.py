@@ -116,7 +116,6 @@ def saved_binding_implementations(catalog, selection, connection, events, branes
     namespaces = tuple(dict.fromkeys(cls.__module__ for cls in classes)) + (
         __name__,
         "branespace.data_layer.agent_custody.graph_sets.selections",
-        "branespace.data_layer.agent_custody.graph_sets.catalog_selection",
         "branespace.data_layer.agent_custody.graph_sets.catalog_bindings",
     )
     dependencies = tuple(

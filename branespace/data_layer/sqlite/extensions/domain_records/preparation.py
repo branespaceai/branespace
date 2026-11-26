@@ -14,7 +14,7 @@ from branespace.data_layer.sqlite.runtime.provider_selection import (
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.transactions.schema_maintenance import (
+from branespace.data_layer.transactions.schema_current.maintenance import (
     begin_profile_change,
     complete_profile_change,
 )

@@ -277,7 +277,7 @@ def readback_parts(dialect, selected):
         readback_binding_part,
     )
     from branespace.data_layer.transactions.fact_readers import installed_fact_components
-    from branespace.data_layer.transactions.grant_reads import grant_parts
+    from branespace.data_layer.transactions.fact_readers.grants import grant_parts
 
     if selected.approval_id is None:
         receipt = _parts(selected.invocation_id, dialect, lineage_sql=selected.lineage_sql)
@@ -295,7 +295,7 @@ def readback_parts(dialect, selected):
 def readback_groups(records, selection):
     # Discard all other participants' columns before retaining these rows. Parsing
     # and rejection belong to the actual reader, after its authority checks.
-    from branespace.data_layer.transactions.grant_reads import selected_grant_rows
+    from branespace.data_layer.transactions.fact_readers.grants import selected_grant_rows
 
     selected = []
     for row in records:
@@ -360,7 +360,7 @@ def _phase_records(store):
 
 def entry_grants(store, grants, components, scope):
     """Supply only a requested grant's own protected head and projection at this cut."""
-    from branespace.data_layer.transactions.grant_reads import decode_grant
+    from branespace.data_layer.transactions.fact_readers.grants import decode_grant
 
     evidence = _entry_readback(store)
     if evidence is None or not evidence.selection.grants:

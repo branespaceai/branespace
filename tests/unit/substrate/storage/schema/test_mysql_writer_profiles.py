@@ -104,7 +104,9 @@ class MySQLSelectedWriterProfileTests(unittest.TestCase):
 
     def setUp(self):
         from branespace.data_layer.mysql.database import locks
-        from branespace.data_layer.transactions import schema_maintenance
+        from branespace.data_layer.transactions.schema_current import (
+            maintenance as schema_maintenance,
+        )
 
         identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "a" * 64)
         revision = CoreStorageRevision(identity, 1, "b" * 64, identity.bootstrap_digest)

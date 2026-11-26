@@ -110,18 +110,17 @@ def image_material():
 
 
 def resolve_child(fixture, purpose="retrieval_document"):
-    runtime = load_plugin_runtime_providers(
+    with load_plugin_runtime_providers(
         home=fixture.app_home, plugin_source_roots=(fixture.plugin_source_root,)
-    )
-    resolution = resolve_projection_embedding_binding(
-        home=fixture.app_home,
-        plugin_source_roots=(fixture.plugin_source_root,),
-        runtime_snapshot=runtime,
-        caller_plugin_id=fixture_module.FIXTURE_CALLER_PLUGIN_ID,
-        provider_id=fixture_module.FIXTURE_PROVIDER_ID,
-        model_id=fixture_module.FIXTURE_MODEL_ID,
-    )
-    binding = resolution.binding
+    ) as runtime:
+        binding = resolve_projection_embedding_binding(
+            home=fixture.app_home,
+            plugin_source_roots=(fixture.plugin_source_root,),
+            runtime_snapshot=runtime,
+            caller_plugin_id=fixture_module.FIXTURE_CALLER_PLUGIN_ID,
+            provider_id=fixture_module.FIXTURE_PROVIDER_ID,
+            model_id=fixture_module.FIXTURE_MODEL_ID,
+        ).binding
     return _PresealedModelEmbeddingChild(
         binding=binding, authority_scope=_scope_from_binding(binding), purpose=purpose
     )

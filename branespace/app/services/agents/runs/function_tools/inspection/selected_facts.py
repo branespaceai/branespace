@@ -1,6 +1,6 @@
 """Exact role and receipt evidence through one selected persistence session."""
 
-from branespace.app.services.agents.runs.function_tools.proposal_history import (
+from branespace.app.services.agents.runs.function_tools.inspection.proposal_history import (
     app_dispatches_for_rejections,
 )
 from branespace.app.services.agents.sessions.personal.storage import SELECTED_FUNCTION_TOOL_PROFILES

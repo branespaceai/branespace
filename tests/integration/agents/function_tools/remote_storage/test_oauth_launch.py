@@ -27,7 +27,7 @@ from branespace.app.services.governance.connections.execution.tools import (
     RemoteFunctionToolExecutor,
     _InvokeContext,
 )
-from branespace.data_layer.transactions.leased_handles import LeaseConnection
+from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 from branespace.kernel.domain.extensions.runtime import MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.ports.external_authorizations.ceremonies import AuthorizationCeremonyConflict
@@ -547,7 +547,11 @@ class NativeBearerLaunchContract(OAuthWorkerFixture):
     test_public_oauth_turn_completes_worker_and_selected_durable_run = (
         OAuthLaunchContract.test_public_oauth_turn_completes_worker_and_selected_durable_run
     )
-    test_stored_cancellation_revokes_delegation_after_uncertain_remote_dispatch = OAuthLaunchContract.test_stored_cancellation_revokes_delegation_after_uncertain_remote_dispatch
+
+    def test_stored_cancellation_revokes_delegation_after_uncertain_remote_dispatch(self):
+        OAuthLaunchContract.test_stored_cancellation_revokes_delegation_after_uncertain_remote_dispatch(
+            self
+        )
 
     def setUp(self):
         self.setup_launch(SelectionFixture.native_setup)

@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import math
 import threading
 import time
 import uuid
 from contextlib import contextmanager, nullcontext
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import FunctionType as _FunctionType
@@ -15,19 +14,12 @@ from types import FunctionType as _FunctionType
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
 )
-from branespace.app.services.extensions.runtime.loading.health import (
-    runtime_admission_unavailable_reason,
-)
-from branespace.app.services.extensions.runtime.loading.queries import PluginRuntimeLoadingResult
 from branespace.app.services.governance.connections.catalog.client_options import (
     MAX_SNAPSHOTS,
     SNAPSHOT_LIFETIME_SECONDS,
     RemoteToolClientOptionsCatalog,
-    RemoteToolClientSelection,
-    RemoteToolClientSelectionRequired,
 )
 from branespace.app.services.governance.connections.catalog.recipient_review import (
-    StaticRecipientCandidate,
     prepare_static_recipient,
     recipient_review,
 )
@@ -45,7 +37,6 @@ from branespace.app.services.governance.local_access.web_shell_presenter.recipie
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.command_idempotency import (
-    CommandIdempotencyRecordState,
     CommandIdempotencyReservationState,
     CommandIdempotencyScope,
     command_idempotency_request_digest,
@@ -54,104 +45,40 @@ from branespace.kernel.domain.governance.command_idempotency import (
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
-    CommandDescriptor,
-    CommandRequest,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 from branespace.kernel.domain.substrate.connections import validate_connection_id
 from branespace.kernel.domain.tools.agent.authority.scopes import McpAuthorityScope
 from branespace.kernel.domain.tools.agent.declarations.bindings import CONNECTION_COMMITMENT_FIELDS
-from branespace.kernel.domain.tools.agent.declarations.facets import REMOTE_PACKAGE_COORDINATES
 from branespace.kernel.domain.tools.agent.values.json_values import bounded_text
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
-from branespace.kernel.domain.tools.remote.client_selections import SavedRemoteClientSelection
-from branespace.kernel.domain.tools.remote.operations import CATALOG_CALLER_PLUGIN_ID
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
-from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
-from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 
-CATALOG_CALLER = CATALOG_CALLER_PLUGIN_ID
-CATALOG_CAPABILITY = "mcp.catalog.read"
-CATALOG_SCOPE_ID = "mcp.catalog.read.authority_scope.v1"
-_POLICY = CommandPolicy(
-    descriptors=tuple(
-        CommandDescriptor(
-            name="kernel.agent_tools.catalog." + action,
-            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN),
-        )
-        for action in ("authorize", "revoke")
-    )
+from .outcomes import (
+    CATALOG_CALLER,
+    CATALOG_CAPABILITY,
+    RemoteCatalogAuthorityConflict,
+    RemoteCatalogAuthorityOutcomeUnknown,
+    RemoteCatalogAuthorityUnavailable,
+    RemoteCatalogClientSelectionRequired,
+    RemoteCatalogGrantInspection,
+    RemoteCatalogGrantMutation,
+    RemoteCatalogOAuthReauthorizationRequired,
+    _view,
 )
+from .outcomes import RemoteCatalogCallerUnavailable as RemoteCatalogCallerUnavailable
+from .runtime_observation import _POLICY as _POLICY
+from .runtime_observation import (
+    _admit,
+    _boundary,
+    _grant_writer,
+    _Requirement,
+    completed_catalog_grant,
+)
+from .runtime_observation import _require_catalog_caller as _require_catalog_caller
 
-
-class RemoteCatalogAuthorityUnavailable(RuntimeError):
-    """Fixed diagnostic; provider errors and connection material are never echoed."""
-
-
-class RemoteCatalogCallerUnavailable(RemoteCatalogAuthorityUnavailable):
-    """A healthy runtime has no admitted activation of the required catalog caller."""
-
-
-class RemoteCatalogAuthorityConflict(RemoteCatalogAuthorityUnavailable):
-    """An exact selector, reviewed revision or command key changed."""
-
-
-class RemoteCatalogClientSelectionRequired(RemoteCatalogAuthorityConflict):
-    """Review the current source/client/connection choice before catalog authority."""
-
-
-class RemoteCatalogOAuthReauthorizationRequired(RemoteCatalogAuthorityConflict):
-    """A consumed OAuth ceremony no longer covers the current connection or source."""
-
-
-class RemoteCatalogAuthorityOutcomeUnknown(RemoteCatalogAuthorityUnavailable):
-    """An unconfirmed grant command must be inspected without replay."""
-
-
-@dataclass(frozen=True, slots=True)
-class RemoteCatalogGrantInspection:
-    authority_requirement_id: str
-    source_id: str
-    client_id: str
-    endpoint: str = field(repr=False)
-    grant: ScopedPermissionGrant
-    grant_status: str
-    connection_id: str
-    selection_revision: int
-    grant_revision: int | None
-    provider_id: str
-    provider_plugin_id: str
-    network_policy_class: str
-    data_egress_class: str
-    authentication_class: str
-    recipient_review: dict | None
-    expires_in_seconds: int = SNAPSHOT_LIFETIME_SECONDS
-
-
-@dataclass(frozen=True, slots=True)
-class RemoteCatalogGrantMutation:
-    authority_requirement_id: str
-    source_id: str
-    connection_id: str
-    action: str
-    duplicate: bool
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class _Requirement:
-    identity: str
-    selection: RemoteToolClientSelection
-    authority: McpAuthorityScope
-    grant: ScopedPermissionGrant
-    generation: PluginRuntimeLoadingResult = field(compare=False)
-    deadline: float
-    saved_selection: SavedRemoteClientSelection
-    recipient: StaticRecipientCandidate | None
-    issued_at: str
-    expires_at: str
-    refresh_at_ms: int | None = field(default=None, compare=False)
+CATALOG_SCOPE_ID = "mcp.catalog.read.authority_scope.v1"
 
 
 _CLI_CATALOG_GUARD = object()
@@ -522,13 +449,7 @@ class RemoteCatalogAuthority:
     def _completed(self, scope, digest, key):
         with _catalog_read_session(self) as storage:
             record = storage.idempotency.get(scope=scope, idempotency_key=key)
-        if record is None:
-            return False
-        if record.request_digest != digest:
-            raise RemoteCatalogAuthorityConflict("remote_catalog_idempotency_conflict")
-        if record.state is not CommandIdempotencyRecordState.COMPLETED:
-            raise RemoteCatalogAuthorityOutcomeUnknown("remote_catalog_grant_outcome_unknown")
-        return True
+        return completed_catalog_grant(record, digest)
 
     def _mutate_grant(
         self,
@@ -1070,127 +991,6 @@ class RemoteCatalogAuthority:
             self._closed = True
             self._requirements.clear()
             self._options.close()
-
-
-def _require_catalog_caller(runtime, manifest):
-    if (
-        type(runtime) is not PluginRuntimeLoadingResult
-        or not runtime.active_capabilities.sealed
-        or runtime_admission_unavailable_reason(runtime, caller_plugin_id=CATALOG_CALLER)
-        is not None
-        or manifest.entrypoints
-        or manifest.runtime_artifacts
-        or manifest.provider_runtime_artifacts
-        or manifest.capabilities.provides
-        or manifest.capabilities.contracts
-        or tuple(manifest.capabilities.requires) != (CATALOG_CAPABILITY,)
-    ):
-        raise ValueError
-    requirements = manifest.capabilities.contract_requirements
-    if len(requirements) != 1 or requirements[0].name != CATALOG_CAPABILITY:
-        raise ValueError
-    coordinates = tuple(
-        (item.steward_plugin_id, item.contract_id, item.contract_digest)
-        for item in requirements[0].accepts
-    )
-    if coordinates != (
-        (
-            "ai.branespace.core.tools",
-            REMOTE_PACKAGE_COORDINATES["catalog_contract_id"],
-            REMOTE_PACKAGE_COORDINATES["catalog_contract_digest"],
-        ),
-    ):
-        raise ValueError
-    activations = [
-        item for item in runtime.activated_manifest_digests if item.plugin_id == CATALOG_CALLER
-    ]
-    requirements = runtime.active_capabilities.required_by_plugin(CATALOG_CALLER)
-    providers = runtime.active_capabilities.provided_by_plugin(CATALOG_CALLER)
-    if not activations and not requirements and not providers:
-        # Only a consistent, healthy published absence is actionable. Corrupt
-        # or changed runtime facts keep the existing unavailable classification.
-        raise RemoteCatalogCallerUnavailable("remote_catalog_caller_unavailable")
-    if (
-        len(activations) != 1
-        or requirements != (CATALOG_CAPABILITY,)
-        or providers
-        or activations[0].manifest_digest != manifest_contract_digest(manifest)
-        or activations[0].runtime_artifact_revision is not None
-    ):
-        raise ValueError
-
-
-def _view(requirement, record, revision, now):
-    return RemoteCatalogGrantInspection(
-        requirement.identity,
-        requirement.authority.payload["remote_source_id"],
-        requirement.selection.client_binding.payload["client_id"],
-        requirement.selection.endpoint_projection.payload["endpoint"],
-        requirement.grant,
-        "missing" if record is None else record.status.value,
-        requirement.selection.connection_id,
-        requirement.saved_selection.payload["revision"],
-        revision,
-        requirement.authority.payload["provider"]["provider_id"],
-        requirement.authority.payload["provider"]["provider_plugin_id"],
-        requirement.authority.payload["network_policy_class"],
-        requirement.authority.payload["data_egress_class"],
-        requirement.selection.endpoint_projection.payload["authentication_class"],
-        recipient_review(requirement, revision),
-        expires_in_seconds=max(0, math.ceil(requirement.deadline - now)),
-    )
-
-
-def _admit(action, origin):
-    try:
-        _POLICY.require_allowed(
-            CommandRequest(
-                command_name="kernel.agent_tools.catalog." + action, origin=origin, actor_id=None
-            )
-        )
-    except CommandPolicyDenied, ValueError:
-        raise RemoteCatalogAuthorityUnavailable("remote_catalog_command_not_allowed") from None
-
-
-@contextmanager
-def _boundary():
-    try:
-        yield
-    except TransactionOutcomeUnknownError:
-        raise RemoteCatalogAuthorityOutcomeUnknown("remote_catalog_grant_outcome_unknown") from None
-    except RemoteToolClientSelectionRequired:
-        raise RemoteCatalogClientSelectionRequired("remote_client_selection_required") from None
-    except RemoteCatalogAuthorityUnavailable:
-        raise
-    except Exception:
-        raise RemoteCatalogAuthorityUnavailable("remote_catalog_authority_unavailable") from None
-
-
-@contextmanager
-def _grant_writer(provider):
-    committed = False
-    try:
-        with provider.session() as storage:
-            scope = None
-            try:
-                with storage.transaction() as scope:
-                    yield storage, scope
-            except Exception:
-                if scope is not None:
-                    try:
-                        storage.require_rolled_back(scope)
-                    except Exception:
-                        raise RemoteCatalogAuthorityOutcomeUnknown(
-                            "remote_catalog_grant_outcome_unknown"
-                        ) from None
-                raise
-            committed = True
-    except Exception:
-        if committed:
-            raise RemoteCatalogAuthorityOutcomeUnknown(
-                "remote_catalog_grant_outcome_unknown"
-            ) from None
-        raise
 
 
 _TRANSFER_DISPATCH = tuple(

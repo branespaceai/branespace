@@ -41,7 +41,9 @@ def callsite(call):
         (
             site
             for site in call["sites"]
-            if not site.startswith("branespace/data_layer/transactions/leased_handles.py")
+            if not site.startswith(
+                "branespace/data_layer/transactions/connections/leased_handles.py"
+            )
         ),
         "unavailable",
     )

@@ -821,6 +821,9 @@ class BatchedSessionTitleTests(unittest.TestCase):
         verify_native_session_title_page(self, self.provider, self.service.app_home)
 
     def test_page_reuses_raw_ownership_rows_but_revalidates_each_consumer(self):
+        from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+            require_personal_scope,
+        )
         from branespace.data_layer.sqlite.substrate.identity import ownership
 
         self.submit("one")
@@ -837,14 +840,29 @@ class BatchedSessionTitleTests(unittest.TestCase):
 
         store = ownership.SQLiteResourceOwnershipStore
         with (
+            self.provider.phase_session(readonly=True) as owner,
             patch.object(ownership, "read_observed_record", side_effect=observe),
             patch.object(
                 store, "_require_ownership_records", wraps=store._require_ownership_records
             ) as validate,
         ):
             for repeat in range(2):
-                self.assertEqual(len(self.service.list_sessions()), 2)
-                self.assertEqual(len(acquisitions), repeat + 1)
+                with owner.admitted_read() as (session, _):
+                    principal = require_personal_scope(session)
+                    records = session.conversations.list_private_sessions(
+                        principal, limit=100, include_archived=False
+                    )
+                    ids = tuple(record.conversation_id for record in records)
+                    self.assertEqual(len(ids), 2)
+                    bodies = session.conversations.read_first_submission_content(
+                        principal, conversation_ids=ids, max_bytes=1024
+                    )
+                    self.assertEqual(len(bodies), 2)
+                    self.assertTrue(all(bodies))
+                self.assertEqual(
+                    [key[0] for key in acquisitions],
+                    ["restored_exclusions", "ownership_graph"] * (repeat + 1),
+                )
                 self.assertEqual(validate.call_count, 4 * (repeat + 1))
 
     def test_page_uses_bounded_batch_and_preserves_order_empty_and_override(self):

@@ -21,6 +21,7 @@ from tests.integration.extensions.authorization.discovery.test_discovery_attempt
 )
 from tests.integration.extensions.authorization.registration_storage.fixture import storage
 from tests.integration.extensions.authorization.registration_storage.selection_fixture import (
+    DiscoverySelectionFixture,
     SelectionFixture,
 )
 from tests.integration.extensions.authorization.registration_storage.typed_selection_fixture import (
@@ -28,43 +29,10 @@ from tests.integration.extensions.authorization.registration_storage.typed_selec
 )
 
 
-class DiscoveryWriterContract(SelectionFixture):
+class DiscoveryWriterContract(DiscoverySelectionFixture):
     presenter = OAuthDiscoveryScenario.presenter
     documents = OAuthDiscoveryScenario.documents
     network = OAuthDiscoveryScenario.network
-
-    def attempt(self, provider=None):
-        return discovery.open_oauth_metadata_discovery(
-            home=self.home,
-            plugin_source_roots=self.roots,
-            mounted_runtime=self.mounted,
-            core_port=8765,
-            source_id=self.source_id,
-            expected_source_revision=None,
-            connection_id=self.connection.connection_id,
-            consumer_class=getattr(self, "consumer_class", "remote_mcp"),
-            storage_provider=self.provider if provider is None else provider,
-        )
-
-    def select_current(self):
-        return self.select(
-            query=self.query | {"consumer_class": getattr(self, "consumer_class", "remote_mcp")}
-        )
-
-    def inspect(self):
-        def denied(*_):
-            self.fail("readback attempted admission")
-
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            store = session.authorization_ceremony_store(
-                require_parents_current=denied,
-                require_presenter_decision=denied,
-                require_coordinator_start=denied,
-            )
-            return store.get_for_connection(
-                self.connection.connection_id,
-                "connection.authorization.oauth.authorization_code_pkce.v1",
-            )
 
     def test_two_acknowledged_reads_and_cleanup_survive_independent_reopen(self):
         self.select_current()

@@ -17,7 +17,7 @@ def require_physical_mutation_profile(connection, destination):
         CORE_PROTECTED_TABLES,
         require_runtime_privileges,
     )
-    from branespace.data_layer.transactions.schema_maintenance import _head
+    from branespace.data_layer.transactions.schema_current.maintenance import _head
 
     head = _head(connection, "postgresql")
     if head["complete"] != 1:

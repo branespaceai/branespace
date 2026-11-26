@@ -13,9 +13,6 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
 )
 from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.app.services.models.embedding import bound_invocations
-from branespace.app.services.models.embedding.bindings import (
-    resolve_model_embedding_operation_binding,
-)
 from branespace.app.services.models.embedding.bound_invocations import (
     _BOUND_EMBEDDING_AUTHORITY_DENIED_REASON,
     _BOUND_EMBEDDING_OUTCOME_UNKNOWN_REASON,
@@ -24,7 +21,6 @@ from branespace.app.services.models.embedding.bound_invocations import (
     _BOUND_EMBEDDING_SUCCEEDED_REASON,
     _BOUND_EMBEDDING_UNAVAILABLE_REASON,
     _BoundModelEmbeddingInvocationResult,
-    _invoke_presealed_model_embedding,
     _PresealedModelEmbeddingChild,
 )
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
@@ -56,6 +52,8 @@ from branespace.kernel.domain.models.model_embedding_invocations import (
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from tests.support.models import embedding_provider as fixture_module
 from tests.support.models.embedding_invocations import (
+    _child,
+    _invoke,
     all_events,
     embedding_event_types,
     forbidden_payload_key_present,
@@ -64,11 +62,31 @@ from tests.support.models.embedding_invocations import (
 )
 from tests.support.models.embedding_provider import (
     FIXTURE_CALLER_PLUGIN_ID,
-    FIXTURE_MODEL_ID,
-    FIXTURE_PROVIDER_ID,
     ModelEmbeddingProviderFixture,
     build_model_embedding_fixture,
 )
+
+
+def _invoke_with_origins(fixture, child, *, prepared_origin, expected_origin):
+    with load_plugin_runtime_providers(
+        home=fixture.app_home,
+        plugin_source_roots=(fixture.plugin_source_root,),
+    ) as runtime:
+        request = bound_invocations._host_authored_request(
+            child=child, text_inputs=("must not reach handler",)
+        )
+        prepared = bound_invocations._prepared_child_invocation(
+            app_home=fixture.app_home,
+            plugin_source_roots=(fixture.plugin_source_root,),
+            runtime=runtime,
+            child=child,
+            request=request,
+            command_origin=prepared_origin,
+            vault=None,
+        )
+        return bound_invocations._invoke_typed_model_embedding_provider(
+            prepared, expected_command_origin=expected_origin
+        )
 
 
 class BoundModelEmbeddingInvocationTests(unittest.TestCase):
@@ -164,27 +182,8 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             ):
                 fixture = build_model_embedding_fixture(Path(tmpdir))
                 child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
-                runtime = load_plugin_runtime_providers(
-                    home=fixture.app_home,
-                    plugin_source_roots=(fixture.plugin_source_root,),
-                )
-                request = bound_invocations._host_authored_request(
-                    child=child,
-                    text_inputs=("must not reach handler",),
-                )
-                prepared = bound_invocations._prepared_child_invocation(
-                    app_home=fixture.app_home,
-                    plugin_source_roots=(fixture.plugin_source_root,),
-                    runtime=runtime,
-                    child=child,
-                    request=request,
-                    command_origin=prepared_origin,
-                    vault=None,
-                )
-
-                result = bound_invocations._invoke_typed_model_embedding_provider(
-                    prepared,
-                    expected_command_origin=expected_origin,
+                result = _invoke_with_origins(
+                    fixture, child, prepared_origin=prepared_origin, expected_origin=expected_origin
                 )
 
                 self.assertEqual(result.invocation_state, "command_denied")
@@ -738,26 +737,11 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             fixture = build_model_embedding_fixture(Path(tmpdir))
             grant_embedding_authority(fixture)
             child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
-            runtime = load_plugin_runtime_providers(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.plugin_source_root,),
-            )
-            request = bound_invocations._host_authored_request(
-                child=child,
-                text_inputs=("must not reach handler",),
-            )
-            prepared = bound_invocations._prepared_child_invocation(
-                app_home=fixture.app_home,
-                plugin_source_roots=(fixture.plugin_source_root,),
-                runtime=runtime,
-                child=child,
-                request=request,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                vault=None,
-            )
-            denied = bound_invocations._invoke_typed_model_embedding_provider(
-                prepared,
-                expected_command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            denied = _invoke_with_origins(
+                fixture,
+                child,
+                prepared_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                expected_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             )
 
             with patch.object(
@@ -945,58 +929,6 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                     authority_scope=child.authority_scope,
                     purpose="provider_selected",
                 )
-
-
-def _child(
-    fixture: ModelEmbeddingProviderFixture,
-    *,
-    purpose: str,
-) -> _PresealedModelEmbeddingChild:
-    runtime = load_plugin_runtime_providers(
-        home=fixture.app_home,
-        plugin_source_roots=(fixture.plugin_source_root,),
-    )
-    binding = resolve_model_embedding_operation_binding(
-        home=fixture.app_home,
-        plugin_source_roots=(fixture.plugin_source_root,),
-        runtime_snapshot=runtime,
-        caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
-        provider_id=FIXTURE_PROVIDER_ID,
-        model_id=FIXTURE_MODEL_ID,
-    )
-    scope = ModelEmbeddingAuthorityScope.from_parts(
-        provider_id=binding.provider_id,
-        provider_plugin_id=binding.provider_plugin_id,
-        provider_class=binding.provider_class,
-        model_id=binding.model_id,
-        vector_space_digest=binding.vector_space_digest,
-        data_egress_class=binding.data_egress_class,
-        connection_type_id=binding.connection_type_id,
-    )
-    return _PresealedModelEmbeddingChild(
-        binding=binding,
-        authority_scope=scope,
-        purpose=purpose,
-    )
-
-
-def _invoke(
-    fixture: ModelEmbeddingProviderFixture,
-    *,
-    child: _PresealedModelEmbeddingChild,
-    text_inputs: tuple[str, ...],
-    command_origin: str = LOCAL_CLI_COMMAND_ORIGIN,
-    pre_provider_revalidation=lambda: None,
-) -> _BoundModelEmbeddingInvocationResult:
-    return _invoke_presealed_model_embedding(
-        app_home=fixture.app_home,
-        plugin_source_roots=(fixture.plugin_source_root,),
-        child=child,
-        text_inputs=text_inputs,
-        command_origin=command_origin,
-        vault=None,
-        pre_provider_revalidation=pre_provider_revalidation,
-    )
 
 
 if __name__ == "__main__":

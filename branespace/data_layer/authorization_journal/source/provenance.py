@@ -328,7 +328,9 @@ def catalog_activation_selectors(catalog, plugin_ids):
 
 def read_activation_configuration(store, session, *, plugin_ids, dependencies, dialect):
     """Retain only inert canonical facts; caller repeats its source/runtime join."""
-    from branespace.data_layer.transactions.event_commands import _original_stored_event_decoder
+    from branespace.data_layer.transactions.canonical_commands.event_commands import (
+        _original_stored_event_decoder,
+    )
 
     def read():
         return store.current_activation_facts(plugin_ids=plugin_ids)

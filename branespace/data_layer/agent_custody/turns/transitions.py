@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from importlib import import_module
 
 from branespace.data_layer.agent_custody.context_currentness.parts import EVENT_FIELDS
-from branespace.data_layer.agent_custody.graph_sets.ordered_events import (
+from branespace.data_layer.agent_custody.graph_sets.events import (
     _ordered_values,
     original_event_store,
 )
@@ -737,7 +737,7 @@ def publish_turn_message(
         )
     reservation = None
     if queued_reservation is not None:
-        from branespace.data_layer.transactions.receipt_rows import QueuedReceipt
+        from branespace.data_layer.transactions.canonical_commands.receipt_rows import QueuedReceipt
 
         if previous is not None or handoff is None or not handoff.creates_link:
             return NotImplemented

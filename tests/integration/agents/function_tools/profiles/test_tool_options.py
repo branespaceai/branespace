@@ -59,7 +59,7 @@ from tests.integration.agents.function_tools.profiles.test_saved_presets import 
     TIME,
     document,
 )
-from tests.integration.extensions.runtime_core.test_function_tool_contributions import (
+from tests.integration.extensions.runtime_agents.test_function_tool_contributions import (
     PROJECTION,
     PROVIDER,
     PROVIDER_PLUGIN,

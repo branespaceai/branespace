@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
+from branespace.app.services.governance.capabilities.invocation_envelopes.queries import (
+    request_envelope_from_preflight,
+)
 from branespace.app.services.governance.capabilities.invocation_traces import (
     CapabilityProviderTracedInvocationResult,
 )
@@ -22,10 +26,14 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
 )
 from branespace.kernel.domain.capabilities.provider_failures import provider_failure_code_or_default
 from branespace.kernel.domain.models.model_inference import (
+    MODEL_INFER_CAPABILITY_NAME,
     MODEL_INFER_REQUEST_SCHEMA_VERSION,
     ModelInferenceContractValidationError,
     ModelInferenceRequest,
     ModelInferenceResponse,
+)
+from branespace.kernel.domain.models.model_inference_contextual import (
+    ContextualModelInferenceRequest,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
@@ -211,3 +219,98 @@ def _generic_trace_metadata(
             CAPABILITY_INVOCATION_RESPONSE_INVALID_REASON,
         )
     raise ValueError("Bound inference trace state is unavailable.")
+
+
+def model_request_payload(
+    prepared: PreparedCapabilityProviderInvocation,
+    original_payload: Any,
+) -> Any:
+    if prepared.request_envelope is not None:
+        return prepared.request_envelope.payload
+    return original_payload
+
+
+def scoped_model_authority_route_eligible(
+    prepared: PreparedCapabilityProviderInvocation,
+) -> bool:
+    preparation = prepared.preparation
+    preflight = preparation.preflight
+    if preflight is None or preparation.app_home is None:
+        return False
+    return (
+        preflight.route_state == "selected"
+        and preflight.caller_active
+        and preflight.caller_declares_capability
+        and preflight.selected_provider_handler_registered is True
+        and preflight.selected_provider_id is not None
+        and preflight.selected_provider_plugin_id is not None
+        and preflight.selected_capability_name == MODEL_INFER_CAPABILITY_NAME
+        and preflight.selected_risk_class is not None
+    )
+
+
+def prepared_with_scoped_model_authority(
+    *,
+    prepared: PreparedCapabilityProviderInvocation,
+    request: ModelInferenceRequest | ContextualModelInferenceRequest,
+    reason: str,
+) -> PreparedCapabilityProviderInvocation:
+    request_envelope = prepared.request_envelope
+    if request_envelope is None:
+        request_envelope = request_envelope_from_preflight(
+            preflight=prepared.preparation.preflight,
+            payload=request.payload,
+        )
+
+    preparation = replace(
+        prepared.preparation,
+        preparation_state="ready",
+        preparation_reason=reason,
+        request_envelope=request_envelope,
+    )
+    return replace(
+        prepared,
+        preparation=preparation,
+        request_envelope=request_envelope,
+    )
+
+
+def _is_contextual_model_request_payload(payload: Any) -> bool:
+    if not isinstance(payload, Mapping):
+        return False
+    blocks = payload.get("input")
+    if not isinstance(blocks, Sequence) or isinstance(blocks, str | bytes | bytearray):
+        return False
+    return any(isinstance(block, Mapping) and block.get("type") == "artifact" for block in blocks)
+
+
+def prepared_with_model_preparation_state(
+    *,
+    prepared: PreparedCapabilityProviderInvocation,
+    state: str,
+    reason: str,
+    request_envelope: Any | None,
+) -> PreparedCapabilityProviderInvocation:
+    preparation = replace(
+        prepared.preparation,
+        preparation_state=state,
+        preparation_reason=reason,
+        request_envelope=request_envelope,
+    )
+    return replace(prepared, preparation=preparation, request_envelope=request_envelope)
+
+
+def _model_response_invalid_result(
+    *,
+    result: CapabilityProviderInvocationResult,
+    reason: str,
+) -> CapabilityProviderInvocationResult:
+    return replace(
+        result,
+        invocation_state="response_invalid",
+        invocation_reason=reason,
+        response_envelope=None,
+        provider_error_type=None,
+        provider_error_reason=None,
+        response_error=reason,
+    )

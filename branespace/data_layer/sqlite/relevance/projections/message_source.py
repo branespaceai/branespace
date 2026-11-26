@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from branespace.data_layer.transactions.message_source_facts import (
+from branespace.data_layer.transactions.query_parts.message_sources import (
     decode_message_source_facts,
     message_source_statement,
     read_message_source_facts,

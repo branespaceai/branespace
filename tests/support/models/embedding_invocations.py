@@ -4,13 +4,23 @@ from contextlib import ExitStack, closing, contextmanager
 from unittest.mock import patch
 
 from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.app.services.models.embedding import (
     grant_model_embedding_authority,
     revoke_model_embedding_authority,
 )
+from branespace.app.services.models.embedding.bindings import (
+    resolve_model_embedding_operation_binding,
+)
+from branespace.app.services.models.embedding.bound_invocations import (
+    _BoundModelEmbeddingInvocationResult,
+    _invoke_presealed_model_embedding,
+    _PresealedModelEmbeddingChild,
+)
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.models.model_embedding_authority import ModelEmbeddingAuthorityScope
 from branespace.kernel.domain.models.model_embedding_invocations import (
     MODEL_EMBEDDING_EVENT_SOURCE,
     MODEL_EMBEDDING_STARTED_EVENT_TYPE,
@@ -128,3 +138,55 @@ class EmbeddingFactFaultProvider:
             yield session
         if self.enabled and written and self.phase == "cleanup":
             raise CoreStorageUnavailable("synthetic embedding cleanup failure")
+
+
+def _child(
+    fixture: ModelEmbeddingProviderFixture,
+    *,
+    purpose: str,
+) -> _PresealedModelEmbeddingChild:
+    with load_plugin_runtime_providers(
+        home=fixture.app_home,
+        plugin_source_roots=(fixture.plugin_source_root,),
+    ) as runtime:
+        binding = resolve_model_embedding_operation_binding(
+            home=fixture.app_home,
+            plugin_source_roots=(fixture.plugin_source_root,),
+            runtime_snapshot=runtime,
+            caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
+            provider_id=FIXTURE_PROVIDER_ID,
+            model_id=FIXTURE_MODEL_ID,
+        )
+    scope = ModelEmbeddingAuthorityScope.from_parts(
+        provider_id=binding.provider_id,
+        provider_plugin_id=binding.provider_plugin_id,
+        provider_class=binding.provider_class,
+        model_id=binding.model_id,
+        vector_space_digest=binding.vector_space_digest,
+        data_egress_class=binding.data_egress_class,
+        connection_type_id=binding.connection_type_id,
+    )
+    return _PresealedModelEmbeddingChild(
+        binding=binding,
+        authority_scope=scope,
+        purpose=purpose,
+    )
+
+
+def _invoke(
+    fixture: ModelEmbeddingProviderFixture,
+    *,
+    child: _PresealedModelEmbeddingChild,
+    text_inputs: tuple[str, ...],
+    command_origin: str = LOCAL_CLI_COMMAND_ORIGIN,
+    pre_provider_revalidation=lambda: None,
+) -> _BoundModelEmbeddingInvocationResult:
+    return _invoke_presealed_model_embedding(
+        app_home=fixture.app_home,
+        plugin_source_roots=(fixture.plugin_source_root,),
+        child=child,
+        text_inputs=text_inputs,
+        command_origin=command_origin,
+        vault=None,
+        pre_provider_revalidation=pre_provider_revalidation,
+    )

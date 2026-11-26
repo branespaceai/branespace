@@ -46,6 +46,10 @@ from tests.integration.agents.function_tool_preparation.profiles import (
 )
 from tests.integration.agents.function_tools.profiles.test_saved_presets import document
 from tests.integration.extensions.settings import test_update_setup as setup_fixture
+from tests.integration.extensions.settings.update_setup_relevance import (
+    relevance_owner,
+    retained_relevance,
+)
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
 from tests.support.substrate.home import sqlite_storage_provider
 
@@ -392,9 +396,9 @@ class HttpUpdateSetupTests(unittest.TestCase):
         self.assertEqual(self.database_digest(), before)
 
     def test_retained_relevance_dependency_is_reported_without_starting_or_changing_work(self):
-        record = self.fixture.retained_relevance()
+        record = retained_relevance(self.fixture, setup_fixture.MODEL)
         source_id = record.authorization.payload["source_plugin_id"]
-        owner = self.fixture.relevance_owner(record)
+        owner = relevance_owner(record)
         self.inspection.maintenance = owner
         before = self.database_digest()
         result = self.get(ids=(setup_fixture.MODEL,))

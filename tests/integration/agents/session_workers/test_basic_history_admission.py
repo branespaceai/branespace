@@ -13,10 +13,10 @@ from branespace.app.server.features.agents.agent_sessions.worker import _safe_ag
 from branespace.app.services.agents.composition_presets import (
     create_agent_run_composition_preset,
 )
+from branespace.app.services.agents.composition_presets.reasoning import save_preference
 from branespace.app.services.agents.runs.core import inspect_agent_run_model_authority
 from branespace.app.services.agents.sessions import AgentSessionService
 from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
-from branespace.app.services.models.inference.reasoning import save_preference
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (

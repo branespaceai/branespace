@@ -6,9 +6,9 @@ permission to expose a partially implemented backend through onboarding.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from contextlib import AbstractContextManager
-from typing import Any, Protocol
+from typing import Protocol
 
 from branespace.kernel.domain.agents.scheduling.collections import ScheduleWorkAvailability
 from branespace.kernel.domain.extensions.preparation_changes import ProfilePreparationChangeCursor
@@ -180,9 +180,7 @@ from branespace.kernel.ports.scheduling.store import ScheduleStore
 from branespace.kernel.ports.substrate.branes import BraneCommands, BraneStore
 from branespace.kernel.ports.substrate.events import (
     CanonicalEventAppend,
-    EventAppender,
-    EventReadResult,
-    EventReadWindow,
+    ConversationEventStore,
 )
 from branespace.kernel.ports.substrate.feedback import FeedbackStore
 from branespace.kernel.ports.substrate.notifications import (
@@ -237,88 +235,6 @@ from branespace.kernel.ports.tools.remote_sources import RemoteSourceStore
 
 class ConversationStorageError(CoreStorageUnavailable):
     """Content-free failure to open or use the selected conversation storage."""
-
-
-class ConversationEventStore(EventAppender, Protocol):
-    def append_in_current_transaction(
-        self,
-        *,
-        scope: TransactionScope,
-        event_type: str,
-        actor_id: str | None,
-        source: str,
-        payload: Mapping[str, Any],
-    ) -> Event:
-        """Append one canonical fact as an owned command within the exact supplied writer."""
-        ...
-
-    def head_sequence(self) -> int:
-        """Latest visible event sequence in the caller's snapshot, or zero if empty."""
-        ...
-
-    def read_results_after(
-        self, *, after_sequence: int, limit: int, event_type: str | None = None
-    ) -> tuple[EventReadResult, ...]:
-        """Read at most 100 append-ordered rows, including invalid-row diagnostics."""
-        ...
-
-    def get_event(self, event_id: str) -> Event | None: ...
-
-    def get_events(self, event_ids: tuple[str, ...]) -> tuple[Event | None, ...]:
-        """Aligned exact-ID rows in the caller's snapshot/writer, in fixed native chunks.
-
-        Missing IDs remain None, duplicate inputs retain every position, and
-        existing Event decoding failures remain errors. No total-history cap,
-        canonical-row deduplication, authorization or retained cache is implied.
-        """
-        ...
-
-    def read_event_windows(
-        self, windows: tuple[EventReadWindow, ...]
-    ) -> tuple[tuple[Event, ...], ...]:
-        """Aligned bounded windows in this owner; fixed chunks, no acquisition/cache."""
-        ...
-
-    def get_event_at_sequence(self, sequence: int) -> Event | None: ...
-
-    def list_events(self) -> tuple[Event, ...]: ...
-
-    def read_context_record_window(
-        self, *, namespace: str, event_type: str, before_sequence: int | None = None
-    ) -> tuple[Event, ...]:
-        """At most 33 newest canonical generation/selection records in this snapshot.
-
-        Namespace is only a metadata selector. Readers verify complete ancestry;
-        this query grants no source, history or model-disclosure authority.
-        """
-        ...
-
-    def list_events_by_type(
-        self,
-        *,
-        event_types: tuple[str, ...],
-        limit: int | None = None,
-        move_id: str | None = None,
-        invocation_id: str | None = None,
-        job_id: str | None = None,
-        run_id: str | None = None,
-        operation_id: str | None = None,
-        parent_operation_id: str | None = None,
-        capability_name: str | None = None,
-        after_sequence: int | None = None,
-    ) -> tuple[Event, ...]:
-        """Append-ordered facts; supplied correlations match exact JSON strings before LIMIT."""
-        ...
-
-    def list_events_for_job_or_run(self, *, job_id: str, run_id: str) -> tuple[Event, ...]:
-        """Complete append-ordered history with exact string correlation IDs."""
-        ...
-
-    def list_events_for_run_by_type(
-        self, *, run_id: str, event_type: str, limit: int, operation_id: str | None = None
-    ) -> tuple[Event, ...]:
-        """Bounded append-ordered facts; exact Run/operation strings filter before LIMIT."""
-        ...
 
 
 class ConversationStorageSession(

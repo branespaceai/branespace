@@ -23,7 +23,7 @@ from branespace.data_layer.sqlite.runtime.provider_selection import (
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.data_layer.transactions.schema_current import compiled_manifest
-from branespace.data_layer.transactions.schema_maintenance import complete
+from branespace.data_layer.transactions.schema_current.maintenance import complete
 from branespace.kernel.domain.substrate.storage import (
     CORE_PROVIDER_ADMITTED_EVENT,
     CORE_STORE_EVENT_SOURCE,

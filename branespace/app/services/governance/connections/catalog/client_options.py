@@ -6,8 +6,8 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from contextlib import contextmanager, nullcontext
-from dataclasses import asdict, dataclass, field
+from contextlib import nullcontext
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from itertools import islice
 from pathlib import Path
@@ -20,7 +20,6 @@ from branespace.app.services.agents.tools.preparation.tools import (
 )
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
     load_plugin_runtime_providers,
 )
 from branespace.app.services.extensions.runtime.facets.agent_tool_facets import (
@@ -42,7 +41,6 @@ from branespace.app.services.governance.connections.lifecycle.storage import (
     connection_storage,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.capabilities.contract_manifests import capability_contract_digest
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
     CommandIdempotencyReservationState,
@@ -57,12 +55,6 @@ from branespace.kernel.domain.governance.commands import (
     CommandRequest,
 )
 from branespace.kernel.domain.substrate.connections import validate_connection_id
-from branespace.kernel.domain.tools.agent.declarations.facets import (
-    REMOTE_PACKAGE_COORDINATES,
-    AgentToolRemoteClientBinding,
-    AgentToolRemoteEndpointProjection,
-    AgentToolRemoteSourceBinding,
-)
 from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     bounded_text,
@@ -82,9 +74,24 @@ from branespace.kernel.services.extensions.plugins.activated_contracts import (
 )
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 
+from .outcomes import (
+    SNAPSHOT_LIFETIME_SECONDS,
+    RemoteClientSelectionMutation,
+    RemoteToolClientOption,
+    RemoteToolClientOptionsConflict,
+    RemoteToolClientOptionsResult,
+    RemoteToolClientOptionsUnavailable,
+    RemoteToolClientSelection,
+    RemoteToolClientSelectionOutcomeUnknown,
+    RemoteToolClientSelectionRequired,
+)
+from .runtime_observation import _RemoteClientSnapshot, _selection_writer
+from .runtime_observation import (
+    _require_remote_catalog_packages as _require_remote_catalog_packages,
+)
+
 MAX_OPTIONS = 256
 MAX_SNAPSHOTS = 16
-SNAPSHOT_LIFETIME_SECONDS = 60
 _SELECTION_COMMAND_PREFIX = "kernel.agent_tools.remote_client."
 _SELECTION_POLICY = CommandPolicy(
     descriptors=tuple(
@@ -95,71 +102,6 @@ _SELECTION_POLICY = CommandPolicy(
         for action in ("select", "clear")
     )
 )
-
-
-class RemoteToolClientSelectionOutcomeUnknown(RuntimeError):
-    """Save/clear acknowledgement is uncertain; inspect without replay."""
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class RemoteClientSelectionMutation:
-    selection: SavedRemoteClientSelection
-    duplicate: bool
-
-
-class RemoteToolClientOptionsUnavailable(RuntimeError):
-    """Fixed remote selection diagnostic; no provider details are exposed."""
-
-
-class RemoteToolClientOptionsConflict(RemoteToolClientOptionsUnavailable):
-    """Refresh and explicitly select again from a current source/client snapshot."""
-
-
-class RemoteToolClientSelectionRequired(RemoteToolClientOptionsConflict):
-    """The saved source/client/connection choice needs explicit review and selection."""
-
-
-@dataclass(frozen=True, slots=True)
-class RemoteToolClientOption:
-    option_id: str
-    client_id: str
-    public_name: str
-    provider_plugin_id: str
-
-
-@dataclass(frozen=True, slots=True)
-class RemoteToolClientOptionsResult:
-    remote_client_options_snapshot_id: str
-    source_id: str
-    connection_id: str
-    source_public_name: str
-    authentication_class: str
-    options: tuple[RemoteToolClientOption, ...]
-    expires_in_seconds: int = SNAPSHOT_LIFETIME_SECONDS
-    schema_id: str = "agent.tool.remote_client_options.v1"
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class RemoteToolClientSelection:
-    """An explicitly selected metadata commitment. No handler, grant, or credential."""
-
-    source_binding: AgentToolRemoteSourceBinding
-    client_binding: AgentToolRemoteClientBinding
-    endpoint_projection: AgentToolRemoteEndpointProjection
-    connection_id: str
-    connection_binding_digest: str
-    connection_revision: int
-    remote_client_options_snapshot_id: str
-    option_id: str
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class _RemoteClientSnapshot:
-    result: RemoteToolClientOptionsResult
-    selections: tuple[RemoteToolClientSelection, ...]
-    observation_digest: str
-    generation: PluginRuntimeLoadingResult = field(compare=False)
-    deadline: float
 
 
 class RemoteToolClientOptionsCatalog:
@@ -1013,51 +955,6 @@ class RemoteToolClientOptionsCatalog:
             self._snapshots.clear()
             self._published_declarations = None
             self._client_binding_metadata = (None, {})
-
-
-def _require_remote_catalog_packages(manifests):
-    steward = manifests.get("ai.branespace.core.tools")
-    if steward is None:
-        raise ValueError
-    for role in ("catalog", "invoke"):
-        packages = [
-            package
-            for package in steward.capabilities.contracts
-            if package.contract_id == REMOTE_PACKAGE_COORDINATES[f"{role}_contract_id"]
-        ]
-        if (
-            len(packages) != 1
-            or capability_contract_digest(steward_plugin_id=steward.id, package=packages[0])
-            != REMOTE_PACKAGE_COORDINATES[f"{role}_contract_digest"]
-        ):
-            raise ValueError
-
-
-@contextmanager
-def _selection_writer(provider):
-    committed = False
-    try:
-        with provider.session() as storage:
-            scope = None
-            try:
-                with storage.transaction() as scope:
-                    yield storage, scope
-            except Exception:
-                if scope is not None:
-                    try:
-                        storage.require_rolled_back(scope)
-                    except Exception:
-                        raise RemoteToolClientSelectionOutcomeUnknown(
-                            "remote_client_selection_outcome_unknown"
-                        ) from None
-                raise
-            committed = True
-    except Exception:
-        if committed:
-            raise RemoteToolClientSelectionOutcomeUnknown(
-                "remote_client_selection_outcome_unknown"
-            ) from None
-        raise
 
 
 _TRANSFER_DISPATCH = tuple(

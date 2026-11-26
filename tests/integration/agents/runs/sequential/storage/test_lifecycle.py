@@ -453,11 +453,20 @@ class PostgreSQLSelectedLifecycleTests(SelectedLifecycleContract, unittest.TestC
 
 class _OwnedLifecycleNativeContract:
     initialize = SelectedLifecycleContract.initialize
-    test_owned_phase_commits_canonical_lifecycle_and_rolls_back_a_failed_creation = SelectedLifecycleContract.test_owned_phase_commits_canonical_lifecycle_and_rolls_back_a_failed_creation
+
+    def test_owned_phase_commits_canonical_lifecycle_and_rolls_back_a_failed_creation(self):
+        SelectedLifecycleContract.test_owned_phase_commits_canonical_lifecycle_and_rolls_back_a_failed_creation(
+            self
+        )
+
     test_factory_cannot_escape_its_exact_writer_or_reuse_job_identity = (
         SelectedLifecycleContract.test_factory_cannot_escape_its_exact_writer_or_reuse_job_identity
     )
-    test_delegation_input_callback_cannot_smuggle_a_write_into_the_command = SelectedLifecycleContract.test_delegation_input_callback_cannot_smuggle_a_write_into_the_command
+
+    def test_delegation_input_callback_cannot_smuggle_a_write_into_the_command(self):
+        SelectedLifecycleContract.test_delegation_input_callback_cannot_smuggle_a_write_into_the_command(
+            self
+        )
 
     def setUp(self):
         fixture = self.fixture_type()

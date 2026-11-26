@@ -17,7 +17,7 @@ from branespace.data_layer.transactions.canonical_commands import (
     capture_command_implementations,
     command_implementations_current,
 )
-from branespace.data_layer.transactions.setting_facts import setting_sources
+from branespace.data_layer.transactions.fact_readers.settings import setting_sources
 from branespace.kernel.domain.extensions.runtime import (
     JOB_CREATED_EVENT_TYPE,
     RUN_CREATED_EVENT_TYPE,

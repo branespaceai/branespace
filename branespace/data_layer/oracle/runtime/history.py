@@ -3,6 +3,7 @@
 from functools import lru_cache
 from uuid import UUID, uuid5
 
+from branespace.data_layer.oracle.database.event_queries import HISTORY_INSPECTION_QUERY
 from branespace.data_layer.oracle.database.migrations import manifest_digest
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.data_layer.oracle.runtime.identity import (
@@ -41,85 +42,6 @@ from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
     CoreStoreIdentity,
     storage_payload_digest,
-)
-
-_INSPECTION_FIELDS = (
-    (
-        "identity",
-        "h",
-        (
-            "singleton",
-            "store_id",
-            "history_id",
-            "initialization_id",
-            "bootstrap_digest",
-            "source_event_id",
-        ),
-    ),
-    ("brane", "b", ("id", "brane_type", "source_event_id", "created_at")),
-    (
-        "event",
-        "e",
-        (
-            "sequence",
-            "id",
-            "event_type",
-            "actor_id",
-            "source",
-            "payload_json",
-            "created_at",
-        ),
-    ),
-)
-# Only finite locators are combined. Event payloads remain their original CLOB
-# text, acquired once by the ordinary event join and decoded by _event below.
-_INSPECTION_QUERY = (
-    """
-WITH inspection_headers AS (
-    SELECT ROWNUM AS header_position, h.* FROM
-    (SELECT * FROM core_storage_identity FETCH FIRST 2 ROWS ONLY) h
-), inspection_keys AS (
-    SELECT 'heads' AS record_role, 0 AS record_position,
-        CAST(NULL AS VARCHAR2(512)) AS event_id FROM dual
-    UNION ALL
-    SELECT 'identity', header_position, NULL FROM inspection_headers
-    UNION ALL
-    SELECT 'initialization', ROWNUM, id FROM
-    (SELECT id FROM events WHERE event_type=:initialization_kind
-        ORDER BY sequence FETCH FIRST 2 ROWS ONLY)
-    UNION ALL
-    SELECT 'anchor', ROWNUM, id FROM
-    (SELECT id FROM events WHERE event_type=:anchor_kind
-        ORDER BY sequence DESC FETCH FIRST 2 ROWS ONLY)
-    UNION ALL
-    SELECT 'transition', ROWNUM, id FROM
-    (SELECT id FROM events WHERE event_type=:history_kind AND sequence<=:cutoff
-        ORDER BY sequence DESC FETCH FIRST 2 ROWS ONLY)
-)
-SELECT k.record_role, k.record_position,
-"""
-    + ",\n".join(
-        f"{alias}.{name} AS {prefix}_{name}"
-        for prefix, alias, names in _INSPECTION_FIELDS
-        for name in names
-    )
-    + """,
-CASE WHEN k.record_role='heads' THEN
-    (SELECT COUNT(*) FROM (SELECT 1 FROM core_storage_history_receipts WHERE kind='anchor'
-     FETCH FIRST 2 ROWS ONLY)) END AS anchor_count,
-CASE WHEN k.record_role='heads' THEN
-    CASE WHEN EXISTS (SELECT 1 FROM core_storage_history_receipts) THEN 1 ELSE 0 END END AS has_receipts,
-CASE WHEN k.record_role='heads' THEN
-    (SELECT r.source_event_id FROM core_storage_history_receipts r
-        JOIN events latest ON latest.id=r.source_event_id WHERE r.kind='history'
-        AND latest.sequence<=:cutoff ORDER BY latest.sequence DESC FETCH FIRST 1 ROW ONLY)
-    END AS latest_projection
-FROM inspection_keys k
-LEFT JOIN inspection_headers h ON k.record_role='identity' AND h.header_position=k.record_position
-LEFT JOIN branes b ON k.record_role='identity' AND b.id=h.store_id
-LEFT JOIN events e ON e.id=CASE WHEN k.record_role='identity' THEN b.source_event_id ELSE k.event_id END
-ORDER BY k.record_role, k.record_position
-"""
 )
 
 
@@ -251,7 +173,7 @@ class OracleHistoryStore:
         cutoff = (2**63 - 1) if at_sequence is None else at_sequence
         records = rows(
             self._connection,
-            _INSPECTION_QUERY,
+            HISTORY_INSPECTION_QUERY,
             {
                 "initialization_kind": CORE_STORE_INITIALIZED_EVENT,
                 "anchor_kind": CORE_ANCHOR_ENROLLED_EVENT,
@@ -457,7 +379,7 @@ class OracleHistoryStore:
             },
         )
         if type(value) is CoreHistoryTransition and value.recovery is not None:
-            from branespace.data_layer.transactions.schema_maintenance import complete
+            from branespace.data_layer.transactions.schema_current.maintenance import complete
 
             complete(
                 self._connection,
@@ -1054,16 +976,17 @@ def _fixed_admission_dependencies():
     from branespace.data_layer.transactions import (
         ImplementationBindings,
         admission_rows,
-        event_commands,
         schema_current,
     )
+    from branespace.data_layer.transactions.admission_rows import visit
     from branespace.data_layer.transactions.canonical_commands import (
         capture_command_implementations,
+        event_commands,
     )
 
     return ImplementationBindings(
         binding
-        for module in (events, admission_rows, event_commands, schema_current)
+        for module in (events, admission_rows, visit, event_commands, schema_current)
         for binding in capture_command_implementations(vars(module))
     )
 

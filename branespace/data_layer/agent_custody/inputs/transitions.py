@@ -3,7 +3,7 @@
 import sqlite3
 from importlib import import_module
 
-from branespace.data_layer.agent_custody.graph_sets.ordered_events import (
+from branespace.data_layer.agent_custody.graph_sets.events import (
     _ordered_values,
     original_event_store,
 )

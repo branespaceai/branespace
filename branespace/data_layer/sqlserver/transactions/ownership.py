@@ -21,7 +21,7 @@ from branespace.data_layer.sqlserver.database.connection import (
 )
 from branespace.data_layer.sqlserver.database.statements import row
 from branespace.data_layer.transactions.connections import ConnectionOwner
-from branespace.data_layer.transactions.leased_handles import LeaseConnection
+from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
@@ -63,7 +63,7 @@ class SQLServerRuntimeConnections:
             change_tracking_eligible,
         )
         from branespace.data_layer.sqlserver.database.locks import session_lock
-        from branespace.data_layer.transactions.schema_maintenance import _head
+        from branespace.data_layer.transactions.schema_current.maintenance import _head
 
         destination = replace(binding.destination, password=lambda: binding.credential)
         receipt = SQLServerCleanupReceipt()

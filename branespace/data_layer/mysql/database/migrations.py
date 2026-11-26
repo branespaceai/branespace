@@ -65,18 +65,18 @@ _SOURCES = (
     "commands/0049_pending_input_handoff",
     "commands/0050_ordered_graph_command",
     "commands/0051_personal_turn_transition",
-    "commands/0052_notification_publication",
-    "commands/0053_personal_turn_acceptance",
-    "commands/0054_message_graph_publication",
-    "commands/0055_presented_turn_acceptance",
-    "commands/0056_personal_turn_message",
-    "commands/0057_pending_input_publication",
+    "publications/0052_notification_publication",
+    "publications/0053_personal_turn_acceptance",
+    "publications/0054_message_graph_publication",
+    "publications/0055_presented_turn_acceptance",
+    "publications/0056_personal_turn_message",
+    "publications/0057_pending_input_publication",
     "commands/0058_sequential_parent_commands",
-    "commands/0059_queued_turn_message",
-    "commands/0060_queued_turn_answer",
+    "publications/0059_queued_turn_message",
+    "publications/0060_queued_turn_answer",
     "commands/0061_routing_attempt_command",
-    "commands/0062_reserved_queued_turn",
-    "commands/0063_notification_graph_publication",
+    "publications/0062_reserved_queued_turn",
+    "publications/0063_notification_graph_publication",
     "commands/0064_sequential_move",
     "commands/0065_start_single_move",
     "commands/0066_oauth_resource_projection",
@@ -144,12 +144,16 @@ def load_migrations() -> tuple[MySQLMigration, ...]:
     for name in _SOURCES:
         version = name.rsplit("/", 1)[1].split("_", 1)[0]
         source = root.joinpath(name + ".sql").read_text(encoding="utf-8")
+        # Existing migration receipts bind their original logical name and checksum.
+        receipt_name = name
+        if name.startswith("publications/"):
+            receipt_name = "commands/" + name.removeprefix("publications/")
         if not source or len(source.encode("utf-8")) > 1024 * 1024:
             raise CoreStorageUnavailable("MySQL migration resource is invalid.")
         for index, statement in enumerate(
             (value.strip() for value in source.split("\n/\n") if value.strip()), 1
         ):
-            result.append(MySQLMigration(f"{version}.{index:04d}", name, statement))
+            result.append(MySQLMigration(f"{version}.{index:04d}", receipt_name, statement))
     return tuple(result)
 
 
@@ -192,7 +196,7 @@ def run_forward_migrations(connection, *, require_custody, migrations=None):
     migrations = load_migrations() if migrations is None else tuple(migrations)
     pending = require_migration_history(connection, complete=False, migrations=migrations)
     if pending:
-        from branespace.data_layer.transactions.schema_maintenance import invalidate
+        from branespace.data_layer.transactions.schema_current.maintenance import invalidate
 
         invalidate(connection, "mysql")
     for item in pending:

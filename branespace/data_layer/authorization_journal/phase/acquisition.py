@@ -405,7 +405,7 @@ class RefreshPhaseReader:
 
     def _ceremony_parts(self, access, options):
         if "connection_type_id" in options:
-            from branespace.data_layer.authorization_journal.resource.initial_query import (
+            from branespace.data_layer.authorization_journal.resource.observation_queries import (
                 ceremony_parts,
             )
 

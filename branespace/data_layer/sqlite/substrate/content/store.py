@@ -73,7 +73,7 @@ class SQLiteStructuredContentStore:
         self._require_readable()
         require_structured_content_reference(brane_id, schema_id)
         require_content_read_limit(max_bytes)
-        from branespace.data_layer.transactions.message_rows import observed_message
+        from branespace.data_layer.transactions.query_parts.message_rows import observed_message
 
         acquired = observed_message(self, brane_id, schema_id, object_id, max_bytes)
         if acquired is not NotImplemented:

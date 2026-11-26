@@ -35,7 +35,7 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.domain.models.model_inference_delegation import (
+from branespace.kernel.domain.models.model_inference_composites import (
     MODEL_INFERENCE_DELEGATION_INTENT_EVENT_TYPE,
 )
 from branespace.kernel.domain.models.model_invocations import (

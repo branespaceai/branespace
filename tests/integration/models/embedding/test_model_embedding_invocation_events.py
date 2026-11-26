@@ -422,11 +422,9 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
     def test_bound_child_optional_trace_does_not_wait_for_sqlite_contention(self) -> None:
         from branespace.app.services.models.embedding import bound_invocations
         from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_QUERY_PURPOSE
-        from tests.integration.models.embedding.test_bound_model_embedding_invocations import (
+        from tests.support.models.embedding_invocations import (
             _child,
             _invoke,
-        )
-        from tests.support.models.embedding_invocations import (
             all_events,
             grant_embedding_authority,
         )

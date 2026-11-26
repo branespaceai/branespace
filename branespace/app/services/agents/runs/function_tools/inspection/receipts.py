@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from branespace.app.services.agents.runs.function_tools.proposal_history import (
+from branespace.app.services.agents.runs.function_tools.inspection.proposal_history import (
     require_proposal_order,
 )
 from branespace.app.services.agents.runs.sequential.execution.terminal.computer_scope_integrity import (

@@ -435,6 +435,23 @@ class FreshBaselineTests(unittest.TestCase):
                     digest([(m.version, m.name, m.checksum) for m in baseline]), expected
                 )
 
+    def test_moving_publication_sql_preserves_receipts_from_installed_databases(self):
+        from branespace.data_layer.mysql.database.migrations import load_migrations as mysql
+
+        # Captured before the files were regrouped. New migrations may still append.
+        installed = (
+            (mysql, 1287, "1eb0bfaaa1faf7b756ede0c67de3ccba5766433d3544c2297f16bdfc0e719fa5"),
+            (
+                load_migrations,
+                73,
+                "464b3d708757901ed0454955ad8c4a6fefb5a3bb1e22de2c9d93832325bfe7d3",
+            ),
+        )
+        for loader, count, expected in installed:
+            with self.subTest(engine=loader.__module__):
+                receipts = [(m.version, m.name, m.checksum) for m in loader()[:count]]
+                self.assertEqual(digest(receipts), expected)
+
     def test_forward_step_rolls_back_with_ledger_and_preserves_canonical_rows(self):
         with (
             tempfile.TemporaryDirectory() as directory,

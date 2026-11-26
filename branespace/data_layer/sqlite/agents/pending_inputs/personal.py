@@ -7,7 +7,7 @@ from functools import partial
 from itertools import groupby
 from threading import get_ident
 
-from branespace.data_layer.agent_custody.inputs.inventory import (
+from branespace.data_layer.agent_custody.inputs.intake_candidates import (
     candidate_inputs as worker_candidates,
 )
 from branespace.data_layer.agent_custody.inputs.personal_facts import relation_fields
@@ -47,10 +47,6 @@ from branespace.kernel.domain.agents.routing.attempts import (
     RoutingAttemptConflict,
     require_routing_attempt_facts,
 )
-from branespace.kernel.domain.agents.runs.agent_run_primitives import (
-    AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES,
-    AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,
-)
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import CAPTURE_EVENT
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     ACTIVE_INPUT_STATES,
@@ -82,17 +78,17 @@ from branespace.kernel.services.runtime.direct_intake import (
 )
 
 _FIELDS = tuple(PendingInput.__dataclass_fields__)
-_PROFILES = tuple(
-    dict.fromkeys(
-        (
-            *AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,
-            *AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES,
-        )
-    )
-)
 
 
 class SQLitePersonalPendingInputStore(PersonalInputReceiptReads):
+    # Register these shared operations in the concrete native reader inventory.
+    _turn_args = PersonalInputReceiptReads._turn_args
+    get_turn = PersonalInputReceiptReads.get_turn
+    latest_turn = PersonalInputReceiptReads.latest_turn
+    active_route = PersonalInputReceiptReads.active_route
+    routing_since_control = PersonalInputReceiptReads.routing_since_control
+    advance = PersonalInputReceiptReads.advance
+
     def __init__(
         self,
         connection,
@@ -684,24 +680,6 @@ class SQLitePersonalPendingInputStore(PersonalInputReceiptReads):
                             )
             return self.get(record.input_id)
 
-    @_native_operation
-    def advance(self, record, *, content=None, **changes):
-        return self.put(record.advance(**changes), previous=record, content=content)
-
-    def _turn_args(self):
-        return dict(
-            principal_scope=self._principal_scope, allowed_profiles=_PROFILES, scope=self._scope
-        )
-
-    @_native_operation
-    def get_turn(self, turn_id):
-        self._require()
-        return self._personal_turns.get(turn_id, **self._turn_args())
-
-    @_native_operation
-    def latest_turn(self, session_id):
-        return self._latest_turn_facts(session_id)[0]
-
     def _latest_turn_facts(self, session_id):
         from branespace.data_layer.agent_custody.inputs.snapshot import read_latest_turn_facts
 
@@ -950,16 +928,6 @@ class SQLitePersonalPendingInputStore(PersonalInputReceiptReads):
         return values
 
     @_native_operation
-    def active_route(self, session_id):
-        values = self._route_candidates(session_id, active=True)
-        if len(values) > 1 or any(
-            record.state not in {"reserved", "classifying", "selected", "dispatching"}
-            for record, _ in values
-        ):
-            raise PendingInputConflict("Personal conversation has conflicting routes.")
-        return values[0][0] if values else None
-
-    @_native_operation
     def route_by_request(self, digest):
         self._require()
         require_digest(digest)
@@ -975,16 +943,6 @@ class SQLitePersonalPendingInputStore(PersonalInputReceiptReads):
         if result is not None and result[0].request_key_digest != digest:
             raise PendingInputConflict("Personal route receipt differs.")
         return None if result is None else result[0]
-
-    @_native_operation
-    def routing_since_control(self, session_id):
-        _, reviewed = self._control(session_id)
-        newest = max(
-            self._route_candidates(session_id, active=False),
-            key=lambda value: value[1],
-            default=None,
-        )
-        return None if newest is None or newest[1] <= reviewed else newest[0]
 
 
 def _route_facts(events):

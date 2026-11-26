@@ -179,7 +179,7 @@ def _projection_rows(created):
 
 def _project_large_relation(owner, item, event):
     if event is not None:
-        from .ordered_events import write_ordered_values
+        from branespace.data_layer.agent_custody.graph_sets.events import write_ordered_values
 
         write_ordered_values(owner, (event,))
     for table, columns, values in _projection_rows((item,)):
@@ -223,7 +223,7 @@ def _project_headers_and_participants(owner, created, *, return_created=False, n
         return project(owner, parts, new_events, return_created=return_created)
     if len(members) > 100:
         if new_events:
-            from .ordered_events import write_ordered_values
+            from branespace.data_layer.agent_custody.graph_sets.events import write_ordered_values
 
             write_ordered_values(owner, new_events)
         for table, columns, values in parts:
@@ -258,7 +258,7 @@ def _project_headers_and_participants(owner, created, *, return_created=False, n
     header, member = statements
     event_sql = ""
     if new_events:
-        from .ordered_events import ordered_server_statements
+        from branespace.data_layer.agent_custody.graph_sets.events import ordered_server_statements
 
         event_statements, event_parameters, clobs = ordered_server_statements(owner, new_events)
         event_sql = " ".join(event_statements) + " "
@@ -387,7 +387,9 @@ def _require_event_receipt(record, event_id, expected, previous_sequence):
 
 
 def checked_event_receipt(record, event_id, expected, previous_sequence):
-    from branespace.data_layer.transactions.event_commands import read_stored_event
+    from branespace.data_layer.transactions.canonical_commands.event_commands import (
+        read_stored_event,
+    )
 
     event = read_stored_event(
         {

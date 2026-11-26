@@ -12,7 +12,7 @@ import type {
 } from "../../contracts/onboarding/onboarding";
 import { ApiClientError } from "../transport/apiClient";
 import { createFunctionToolProfileOperations } from "../functionTools/profiles/functionToolClient";
-import { profileReasoningOperations } from "./profileReasoning";
+import { profileReasoningOperations } from "../models/profileReasoning";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import {
   parseOnboarding,

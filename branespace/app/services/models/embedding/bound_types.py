@@ -2,10 +2,14 @@
 
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 
 from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _PublishedRuntimeParticipant,
+)
+from branespace.app.services.governance.capabilities.invocations.dtos import (
+    PreparedCapabilityProviderInvocation,
 )
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
@@ -284,3 +288,43 @@ def _generic_trace_metadata(
             None,
         )
     raise ValueError(_BOUND_EMBEDDING_UNAVAILABLE_REASON)
+
+
+def _replace_runtime(
+    prepared: PreparedCapabilityProviderInvocation,
+    *,
+    runtime: PluginRuntimeLoadingResult | None,
+) -> PreparedCapabilityProviderInvocation:
+    return PreparedCapabilityProviderInvocation(
+        preparation=prepared.preparation,
+        request_envelope=prepared.request_envelope,
+        response_envelope=None,
+        plugin_source_roots=prepared.plugin_source_roots,
+        vault=prepared.vault,
+        operation_binding_context=prepared.operation_binding_context,
+        runtime_loading_result=runtime,
+        _storage_provider=prepared._storage_provider,
+        _native_stats_repository=prepared._native_stats_repository,
+    )
+
+
+def _require_source_roots(plugin_source_roots: tuple[Path, ...]) -> tuple[Path, ...]:
+    if type(plugin_source_roots) is not tuple or any(
+        not isinstance(root, Path) for root in plugin_source_roots
+    ):
+        raise ValueError
+    return tuple(Path(root) for root in plugin_source_roots)
+
+
+def _bound_result(
+    state: str,
+    *,
+    response: ModelEmbeddingResponse | None = None,
+    no_entry=None,
+) -> _BoundModelEmbeddingInvocationResult:
+    return _BoundModelEmbeddingInvocationResult(
+        invocation_state=state,
+        invocation_reason=_BOUND_RESULT_REASONS[state],
+        response=response,
+        no_entry=no_entry,
+    )

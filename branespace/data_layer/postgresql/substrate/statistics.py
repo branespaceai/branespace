@@ -20,7 +20,10 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
 )
-from branespace.data_layer.transactions.run_statistics import admitted_run_usage, aggregate_usage
+from branespace.data_layer.transactions.query_parts.run_statistics import (
+    admitted_run_usage,
+    aggregate_usage,
+)
 from branespace.kernel.domain.substrate.native_stats import (
     INPUT_TOKENS,
     NATIVE_METRICS,
@@ -183,7 +186,8 @@ class PostgreSQLNativeStatsRepository:
         if len({scope.invocation_id for scope in scopes}) != len(scopes):
             raise ValueError("Agent statistics scopes must be distinct.")
         requested = ",".join(
-            f'( %(usage_root{i})s::text COLLATE "C",%(usage_job{i})s::text COLLATE "C",%(usage_run{i})s::text COLLATE "C")'
+            f'( %(usage_root{i})s::text COLLATE "C",%(usage_job{i})s::text COLLATE "C",'
+            f'%(usage_run{i})s::text COLLATE "C")'
             for i in range(len(scopes))
         )
         parameters = {

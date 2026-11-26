@@ -111,7 +111,7 @@ class OracleVectorProvisioningTests(
             self.assertEqual(session.message_vectors.read_page(job_id=request.job_id), vectors)
 
     def test_legacy_table_survives_mismatch_and_interrupted_retirement(self):
-        from branespace.data_layer.oracle.models import embedding_space_upgrade as upgrade
+        from branespace.data_layer.oracle.models import embedding_space_setup as upgrade
         from branespace.data_layer.oracle.models.native_vector_journal import LayoutJournal
         from branespace.data_layer.oracle.models.native_vector_layout import (
             create_layout_sql,

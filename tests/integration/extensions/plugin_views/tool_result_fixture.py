@@ -21,7 +21,9 @@ from tests.integration.agents.function_tool_preparation.storage import fixture
 from tests.integration.agents.function_tools.profiles import test_tool_options as options
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
 from tests.integration.agents.function_tools.storage.test_launch import SelectedLaunchContract
-from tests.integration.extensions.runtime_core import test_function_tool_contributions as contracts
+from tests.integration.extensions.runtime_agents import (
+    test_function_tool_contributions as contracts,
+)
 from tests.integration.models.context.agent_fixture import setup_context_worker
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
 

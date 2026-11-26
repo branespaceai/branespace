@@ -3,7 +3,7 @@
 from dataclasses import replace
 from importlib import import_module
 
-from branespace.data_layer.agent_custody.graph_sets.ordered_events import (
+from branespace.data_layer.agent_custody.graph_sets.events import (
     _ordered_values,
     append_runtime_events,
     runtime_event_kinds,
@@ -299,7 +299,7 @@ def initialize_sequential_parents(
     commands, *, scope, job_type, job_payload, job_actor, run_actor, program
 ):
     """Allocate the exact one-use parent IDs and verify their four lifecycle events together."""
-    from branespace.data_layer.agent_custody.graph_sets.ordered_events import original_event_store
+    from branespace.data_layer.agent_custody.graph_sets.events import original_event_store
     from branespace.data_layer.transactions.canonical_commands import (
         command_implementations_current,
     )

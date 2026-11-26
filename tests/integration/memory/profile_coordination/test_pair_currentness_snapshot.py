@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import tempfile
 import unittest
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 from dataclasses import asdict, replace
@@ -54,7 +53,8 @@ from branespace.kernel.services.permissions.scoped_grants import ScopedPermissio
 from tests.integration.extensions.authorization.costs.portable_driver_calls import (
     PortableDriverCalls,
 )
-from tests.support.agents.sequential.runtime import sequential_runtime_fixture
+
+from .pair_fixture import bound_memory_fixture
 
 _OWNER = "_PreparedMemoryProfileCoordination"
 _SNAPSHOT = _OWNER + "__revalidate_snapshot"
@@ -77,21 +77,8 @@ def _replace_staged_bytes(path: Path, content: bytes) -> None:
 class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
     @contextmanager
     def arranged(self):
-        source = (
-            "def handle(request, context):\n"
-            "    return {'schema_version': 1, 'output': "
-            "[{'type': 'text', 'text': request['goal'][0]['text']}]}\n"
-        )
-        with (
-            tempfile.TemporaryDirectory(prefix="branespace-pair-snapshot-") as temporary,
-            sequential_runtime_fixture(
-                Path(temporary), handler_source=source, memory_mode="bound"
-            ) as fixture,
-        ):
-            assert fixture.memory_owners is not None
+        with bound_memory_fixture(self) as fixture:
             yield fixture.memory_owners.currentness
-            self.assertFalse(fixture.model_call_log.exists())
-            self.assertTrue(all(not path.exists() for path in fixture.memory_call_logs))
 
     @staticmethod
     def inspect(proof):

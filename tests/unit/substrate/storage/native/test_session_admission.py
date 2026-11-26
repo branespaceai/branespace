@@ -130,6 +130,24 @@ class SessionParticipantBoundaryTests(unittest.TestCase):
         ):
             yield session, scope, native, admitted
 
+    def test_input_snapshot_and_routing_guards_reject_replaced_shared_operations(self):
+        for dialect, prefix in (*_ADAPTERS, ("sqlite", "SQLite")):
+            with self.subTest(adapter=dialect), self.session(dialect, prefix) as (session, *_):
+                inputs = session.personal_inputs
+                for reader in (inputs._input_reads, inputs._input_reads.routing):
+                    self.assertTrue(reader.eligible(inputs))
+                    for name in (
+                        "_turn_args",
+                        "get_turn",
+                        "latest_turn",
+                        "active_route",
+                        "routing_since_control",
+                        "advance",
+                    ):
+                        for target in (inputs, type(inputs)):
+                            with self.subTest(method=name), patch.object(target, name, object()):
+                                self.assertFalse(reader.eligible(inputs))
+
     def test_native_lifetime_checks_do_not_scale_with_repository_count(self):
         for dialect, prefix in (*_ADAPTERS, ("sqlite", "SQLite")):
             with (

@@ -1,13 +1,16 @@
 """Complete host-authored tool review; transport presenters may not summarize it."""
 
+import hashlib
 import json
 from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass, field
 
 from branespace.app.services.agents.tools.authority.remembered_consent import (
     remembered_consent_scopes,
     selected_connection_tools,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
 
 
 def _can_read_preliminary_review(owner, binding, delegated):
@@ -265,3 +268,44 @@ def _quoted(value):
         .replace(">", "\\u003e")
         .replace("&", "\\u0026")
     )
+
+
+class FunctionToolOperationApprovalUnavailable(RuntimeError):
+    """A fixed, content-free failure without any dispatch or settlement claim."""
+
+
+class FunctionToolOperationApprovalOutcomeUnknown(RuntimeError):
+    """Approval persistence was not acknowledged; inspect its durable identity."""
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FunctionToolOperationReview:
+    """Private host presentation; never an event, provider input or worker value."""
+
+    approval: ToolOperationApproval
+    rendering: str = field(repr=False)
+    remember_scopes: tuple[str, ...] = ()
+
+
+@dataclass(slots=True, repr=False)
+class _Pending:
+    review: FunctionToolOperationReview
+    proposal: object
+    tool: object
+    arguments: object
+    result_limit_bytes: int
+    deadline_monotonic: float
+
+
+@dataclass(frozen=True, slots=True)
+class _CliPresenterSession:
+    presenter_session_id: str
+    expires_at: str
+
+
+def _rendering_digest(rendering):
+    return "sha256:" + hashlib.sha256(rendering.encode("utf-8")).hexdigest()
+
+
+def _timestamp(value):
+    return value.strftime("%Y-%m-%dT%H:%M:%SZ")

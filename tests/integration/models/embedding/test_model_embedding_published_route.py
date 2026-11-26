@@ -7,10 +7,8 @@ import json
 import os
 import sqlite3
 import stat
-import sys
 import tempfile
 import unittest
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from dataclasses import replace
@@ -20,7 +18,6 @@ from unittest.mock import patch
 
 from branespace.app.runtime.plugins.artifact_filesystem import PluginRuntimeArtifactError
 from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
-from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     disable_plugin,
@@ -34,7 +31,7 @@ from branespace.app.services.extensions.runtime.mounted.mounted_currentness impo
 from branespace.app.services.extensions.runtime.mounted.publication_metadata import (
     RuntimePublicationMetadata,
 )
-from branespace.app.services.models.embedding import binding_evidence, bindings
+from branespace.app.services.models.embedding import bindings
 from branespace.app.services.models.embedding.bound_invocations import _PresealedModelEmbeddingChild
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -62,14 +59,11 @@ from branespace.kernel.domain.models.model_embedding_invocations import (
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
-    DeclaredCapabilityContractCatalog,
-)
-from tests.integration.models.embedding.test_bound_model_embedding_invocations import _invoke
 from tests.integration.models.embedding.test_model_embedding_provider_artifact_compatibility import (
     _replace_provider_release,
 )
 from tests.support.models.embedding_invocations import (
+    _invoke,
     embedding_event_types,
     grant_embedding_authority,
 )
@@ -79,7 +73,11 @@ from tests.support.models.embedding_provider import (
     FIXTURE_PROVIDER_ID,
     FIXTURE_PROVIDER_PLUGIN_ID,
 )
-from tests.support.models.embedding_routes import _build_profile_embedding_fixture, _runtime
+from tests.support.models.embedding_routes import (
+    _build_profile_embedding_fixture,
+    _runtime,
+    measure_route_work,
+)
 
 
 class PublishedEmbeddingRouteTests(unittest.TestCase):
@@ -143,47 +141,18 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
         with closing(connect_readonly_database(database_path(self.fixture.app_home))) as database:
             return tuple(database.execute("SELECT COUNT(*), MAX(sequence) FROM events").fetchone())
 
-    @contextmanager
-    def work_counts(self):
-        subjects = {
-            DeclaredCapabilityContractCatalog.from_source_records.__func__.__code__: "catalog_compilation",
-            binding_evidence.declared_contract_catalog.__code__: "catalog_lookup",
-            discover_source_plugins.__code__: "discovery",
-            verify_plugin_runtime_artifact_stage.__code__: "stage",
-            RuntimePublicationMetadata.source_discovery.__code__: "source_materializer",
-            RuntimePublicationMetadata.materialize_activation_candidates.__code__: "activation_materializer",
-            bindings._resolve_model_provider_option_with_captured_resolver.__code__: "options",
-            bindings._resolve_model_embedding_static_evidence.__code__: "static",
-            binding_evidence._contract_package_integrity_matches.__code__: "package_integrity",
-            binding_evidence.manifest_contract_digest.__code__: "manifest_digest",
-        }
-        counts = Counter()
-        previous = sys.getprofile()
-
-        def profile(frame, event, argument):
-            if event == "call" and frame.f_code in subjects:
-                counts[subjects[frame.f_code]] += 1
-            if previous is not None:
-                previous(frame, event, argument)
-
-        sys.setprofile(profile)
-        try:
-            yield counts
-        finally:
-            sys.setprofile(previous)
-
     def assert_no_effect(self, before):
         self.assertEqual(self.event_head(), before)
         self.assertEqual(self.fixture.provider_call_count, 0)
 
     def test_warm_reuse_preserves_static_checks_and_rejects_selected_mutations(self):
-        with self.work_counts() as cold:
+        with measure_route_work() as cold:
             first, first_seal = self.resolve()
             second, second_seal = self.resolve()
         self.assertEqual(cold["options"], 2)
         self.assertEqual(first.digest, second.digest)
         before = self.event_head()
-        with self.work_counts() as warm:
+        with measure_route_work() as warm:
             for seal in (first_seal, second_seal):
                 self.revalidate(seal)
         self.assertEqual(warm["static"], 2)
@@ -245,7 +214,7 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
                 route._static.package.semantic_profile_document + "\nchanged semantics",
             ),
         )
-        with self.work_counts() as mutation_work:
+        with measure_route_work() as mutation_work:
             for target, field, value in changes:
                 with self.subTest(field=field):
                     original = getattr(target, field)
@@ -318,7 +287,7 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
             os.chmod(stage_path, 0o600)
             stage_path.write_bytes(original_stage + b"\n# changed outside lifecycle\n")
             os.chmod(stage_path, original_mode)
-            with self.work_counts() as warm:
+            with measure_route_work() as warm:
                 self.revalidate(seal)
             self.assertEqual(warm["discovery"], 0)
             self.assertEqual(warm["stage"], 0)
@@ -838,7 +807,7 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
             home=self.fixture.app_home, loading_result=self.runtime, source_roots=foreign_roots
         )
         self.addCleanup(lambda: asyncio.run(foreign_mount.stop()))
-        with self.work_counts() as cold_work:
+        with measure_route_work() as cold_work:
             for roots, mounted in ((foreign_roots, self.mounted), (self.roots, foreign_mount)):
                 with (
                     self.subTest(roots=roots),
@@ -931,7 +900,7 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
         callback_work = []
 
         def revalidate_profile_route():
-            with self.work_counts() as work:
+            with measure_route_work() as work:
                 self.revalidate(seal)
             callback_work.append(work)
 

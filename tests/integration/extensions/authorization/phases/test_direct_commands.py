@@ -300,7 +300,7 @@ class ClosedDirectCommandTests(unittest.TestCase):
             SQLiteDirectResourceInvocationStore,
         )
         from branespace.data_layer.sqlite.substrate.events import store
-        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
         projected, statements = [], []
         append = SQLiteDirectResourceInvocationStore._append

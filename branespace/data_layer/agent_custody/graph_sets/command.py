@@ -5,12 +5,9 @@ from collections import defaultdict
 from dataclasses import dataclass
 from itertools import zip_longest
 
-from branespace.data_layer.agent_custody.graph_sets import (
-    ordered_events,
-    rowsets,
-    write,
-)
-from branespace.data_layer.agent_custody.graph_sets.ordered_events import (
+from branespace.data_layer.agent_custody.graph_sets import events as ordered_events
+from branespace.data_layer.agent_custody.graph_sets import rowsets, write
+from branespace.data_layer.agent_custody.graph_sets.events import (
     _ordered_values,
     ordered_server_statements,
     original_event_store,
@@ -307,7 +304,8 @@ def _postgres_graph(
         ctes.extend(
             (
                 "written_body AS (INSERT INTO structured_content_objects(object_id,size_bytes,payload_text) "
-                "VALUES (%(body_id)s,%(body_size)s,%(body_text)s) ON CONFLICT (object_id) DO NOTHING RETURNING object_id)",
+                "VALUES (%(body_id)s,%(body_size)s,%(body_text)s) "
+                "ON CONFLICT (object_id) DO NOTHING RETURNING object_id)",
                 "written_body_ref AS (INSERT INTO structured_content_references(brane_id,object_id,schema_id) "
                 "SELECT b.id,%(body_id)s,%(body_schema)s FROM written_branes b WHERE b.id=%(body_brane)s AND "
                 "(EXISTS (SELECT 1 FROM written_body) OR EXISTS "

@@ -375,7 +375,7 @@ class SQLServerConnection:
 
 def owned_cursor(connection):
     """Keep unchanged native cursors inside acknowledged adapter custody."""
-    from branespace.data_layer.transactions.leased_handles import LeaseConnection
+    from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
     if type(connection) is LeaseConnection:
         connection = connection.native_for_validation()

@@ -6,6 +6,16 @@ import unittest
 from io import StringIO
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime.loading.dtos import PluginRuntimeLoadState
+from branespace.app.services.extensions.runtime.loading.runtime_loading import (
+    active_plugin_descriptor_from_activated_manifest,
+    load_runtime_contribution,
+)
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.manifest_loader import validate_plugin_manifest
 from tests.support.architecture.http_routes import (
     registered_http_mutating_route_path_methods,
     registered_http_route_path_methods,
@@ -376,9 +386,25 @@ class LocalModelCallerArchitectureTests(unittest.TestCase):
             PACKAGE_ROOT / "app/services/extensions/runtime/loading/runtime_loading.py"
         ).read_text(encoding="utf-8")
 
-        self.assertIn("active_plugin_descriptor_from_activated_manifest", source)
-        self.assertIn("activated.manifest.capabilities.requires", source)
-        self.assertIn("PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT", source)
+        manifest_path = CONFORMANCE_PLUGIN_SOURCE_ROOT / "core.local_model_caller/plugin.json"
+        manifest = validate_plugin_manifest(json.loads(manifest_path.read_text(encoding="utf-8")))
+        activated = ActivatedPluginManifest(
+            plugin_id=manifest.id,
+            name=manifest.name,
+            version=manifest.version,
+            manifest_path=str(manifest_path),
+            manifest_digest=manifest_contract_digest(manifest),
+            manifest=manifest,
+        )
+        caller = active_plugin_descriptor_from_activated_manifest(activated)
+        self.assertEqual(caller.plugin_id, manifest.id)
+        self.assertEqual(caller.required_capabilities, ("model.infer",))
+
+        result, runtime_descriptor, *contributions = load_runtime_contribution(activated)
+        self.assertEqual(result.plugin_id, manifest.id)
+        self.assertIs(result.state, PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT)
+        self.assertIsNone(runtime_descriptor)
+        self.assertTrue(all(contribution == () for contribution in contributions))
         self.assertNotIn("core.local_model_caller", source)
         self.assertNotIn("ai.branespace.core.local_model_caller", source)
 

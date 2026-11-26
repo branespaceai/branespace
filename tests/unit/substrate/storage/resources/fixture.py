@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager, nullcontext
 from threading import Lock
+from unittest.mock import Mock
 
 from branespace.data_layer.transactions.connections import ConnectionOwner
 
@@ -126,3 +127,19 @@ def assert_provider_cleanup_boundary(case, open_session, *, read_error=None):
                     case.assertFalse(session._fact_cleanup_receipt.confirmed)
                     if primary is not None:
                         case.assertIs(caught.exception, primary)
+
+
+class MySQLTestConnection:
+    def __init__(self):
+        self.server_status = 2
+        self.close_calls = Mock()
+        self.cursor_calls = Mock(side_effect=AssertionError("Unexpected driver call"))
+
+    def get_autocommit(self):
+        return True
+
+    def close(self):
+        return self.close_calls()
+
+    def cursor(self, *args, **kwargs):
+        return self.cursor_calls(*args, **kwargs)

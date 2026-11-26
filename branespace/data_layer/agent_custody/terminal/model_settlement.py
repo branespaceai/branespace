@@ -401,7 +401,7 @@ def append_single_model_start(session, intent, started, *, scope, dialect):
         original_graph_command,
         write_graph,
     )
-    from branespace.data_layer.agent_custody.graph_sets.ordered_events import original_event_store
+    from branespace.data_layer.agent_custody.graph_sets.events import original_event_store
     from branespace.data_layer.agent_custody.graph_sets.write import RelationProjectionWriter
     from branespace.data_layer.transactions.phase import poison_failed_fragment, repository_write
     from branespace.kernel.domain.agents.runs.agent_run_primitives import (

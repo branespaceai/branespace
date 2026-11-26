@@ -1,19 +1,18 @@
 """Private conversation custody for derived model context in the selected store."""
 
-from contextlib import nullcontext
 from dataclasses import dataclass, field, fields, replace
 from itertools import groupby
 from types import MethodType
 from uuid import NAMESPACE_URL, uuid5
 
 from branespace.app.runtime.storage.selection import _source_selection_key
+from branespace.app.services.agents.composition_presets.reasoning import profile_effort
 from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_BRANE_TYPE,
 )
 from branespace.app.services.agents.conversations.messages.storage import owned_message_parent
 from branespace.app.services.agents.sessions.lifecycle import personal_storage
 from branespace.app.services.models.context.readback import _require_private_owner
-from branespace.app.services.models.inference.reasoning import profile_effort
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnRecord,
     AgentSessionTurnSelection,
@@ -28,13 +27,17 @@ from branespace.kernel.domain.model_context.compaction import (
 )
 from branespace.kernel.domain.substrate.message_content import (
     MESSAGE_CONTENT_SCHEMA_ID,
-    message_content_payload_from_bytes,
 )
 from branespace.kernel.domain.substrate.objects import MAX_CONTENT_BATCH_ITEM_BYTES, ObjectId
 
 from . import journal as journal_module
 from .journal import _require_owned
-from .readback import _require_links
+from .readback import (
+    _message_graph_facts,
+    _require_context_owner_facts,
+    _require_links,
+    _slice_message_content,
+)
 
 _OWNER_READERS = (
     personal_storage.require_personal_scope,
@@ -267,26 +270,6 @@ _CONVERSATION_TURN_VALIDATOR = ConversationContextOwner._require_turn
 _CONVERSATION_PROFILE_VALIDATOR = ConversationContextOwner._require_profile
 
 
-def _require_context_owner_facts(owner, facts, selector):
-    """Pure private-conversation proof shared by the existing two context owners."""
-    from branespace.kernel.ports.models.currentness import ContextCurrentnessFacts
-
-    if type(facts) is not ContextCurrentnessFacts or (
-        facts.request.owner != selector
-        or facts.request.principal != owner.principal
-        or facts.request.conversation_id != owner.conversation_id
-        or facts.authority.request != facts.request.authority
-    ):
-        raise ContextBudgetError("context private ownership changed")
-    _require_private_owner(
-        owner,
-        facts.authority.identity,
-        facts.ownership,
-        facts.conversation,
-        facts.conversation_creation,
-    )
-
-
 def read_context_source(owner, session, source, *, scope=None):
     owner.require_in_session(session, scope=scope)
     from branespace.kernel.domain.model_context.persistence import CONTEXT_TOOL_SOURCE_BRANE
@@ -342,18 +325,6 @@ def _read_message_content(store, source, *, decoded=None):
     if content is None:
         raise ContextBudgetError("context source changed")
     return _slice_message_content(source, content, decoded)
-
-
-def _slice_message_content(source, content, decoded):
-    blocks = (
-        tuple(block["text"] for block in message_content_payload_from_bytes(content)["blocks"])
-        if decoded is None
-        else decoded.blocks(content)
-    )
-    text = "\n\n".join(blocks)
-    if source.end > len(text):
-        raise ContextBudgetError("context source coverage changed")
-    return text[source.start : source.end]
 
 
 _MESSAGE_BODY_READER = _read_message_body
@@ -510,29 +481,6 @@ def _validate_message_source_graphs(
 
 _SOURCE_READER_IMPLEMENTATION = read_context_source
 _MESSAGE_READER_IMPLEMENTATION = _read_message_source
-
-
-def _message_graph_facts(session, sources, conversation_id, *, owner=None):
-    acquire = getattr(session, "context_message_graphs", None)
-    observed = getattr(owner, "prompt_observations", None)
-    binding = (
-        nullcontext() if observed is None or observed._closed else observed.bind_session(session)
-    )
-    with binding:
-        facts = (
-            NotImplemented
-            if not callable(acquire)
-            else acquire(sources, conversation_id=conversation_id)
-        )
-    if facts is NotImplemented:
-        return session.branes.get_branes(tuple(source.source_id for source in sources)), None
-    from branespace.kernel.ports.models.currentness import ContextMessageGraphFacts
-
-    if len(facts) != len(sources) or any(
-        type(fact) is not ContextMessageGraphFacts for fact in facts
-    ):
-        raise ContextBudgetError("context source acquisition is invalid")
-    return tuple(fact.message for fact in facts), facts
 
 
 def _message_material(session, sources, owner):

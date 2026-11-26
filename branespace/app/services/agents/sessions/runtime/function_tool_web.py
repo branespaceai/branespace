@@ -11,7 +11,6 @@ from __future__ import annotations
 import hashlib
 import time
 from concurrent.futures import Future, TimeoutError
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from threading import Condition, Event, Thread, current_thread
 from uuid import uuid4
@@ -101,9 +100,20 @@ from branespace.kernel.domain.governance.computer_delegation_policy import MAX_E
 from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 
+from .function_tool_review import (
+    _UNAVAILABLE,
+    FunctionToolWebInitialDecisionReceipt,
+    FunctionToolWebInitialSnapshot,
+    FunctionToolWebTurnDecisionConflict,
+    FunctionToolWebTurnOutcomeUnknown,
+    FunctionToolWebTurnToolsChanged,
+    FunctionToolWebTurnUnavailable,
+    _FunctionToolInitialApprovalExpired,
+    _InitialDecision,
+)
+from .function_tool_review import FunctionToolWebApprovalClosure as FunctionToolWebApprovalClosure
 from .function_tool_wait import submission_receipt
 
-_UNAVAILABLE = "function_tool_web_turn_unavailable"
 _MAX_WAIT_MS = 30_000
 _MAX_WAITERS = 16
 _MAX_DECISIONS = 128
@@ -117,67 +127,6 @@ _PREDICATES = (
         "executable": "/usr/bin/env",
     },
 )
-
-
-class FunctionToolWebTurnUnavailable(RuntimeError):
-    def __init__(self):
-        super().__init__(_UNAVAILABLE)
-
-
-class FunctionToolWebTurnToolsChanged(FunctionToolWebTurnUnavailable):
-    """Definite refusal during role preparation, before turn submission begins."""
-
-
-class _FunctionToolInitialApprovalExpired(FunctionToolWebTurnUnavailable):
-    """A fixed preparation deadline elapsed while waiting without a decision."""
-
-
-class FunctionToolWebTurnOutcomeUnknown(RuntimeError):
-    def __init__(self):
-        super().__init__("function_tool_web_turn_outcome_unknown")
-
-
-class FunctionToolWebTurnDecisionConflict(RuntimeError):
-    def __init__(self):
-        super().__init__("function_tool_web_turn_decision_conflict")
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class FunctionToolWebInitialSnapshot:
-    revision: int
-    state: str
-    turn_id: str | None
-    prepare_result: object | None = field(default=None, repr=False)
-    job_id: str | None = None
-    run_id: str | None = None
-    tool_presenter_ready: bool = False
-
-    def __repr__(self):
-        return f"<function-tool Web initial state={self.state}>"
-
-
-@dataclass(frozen=True, slots=True)
-class FunctionToolWebApprovalClosure:
-    state: str
-    revision: int
-    run_id: str
-    worker_generation: str
-
-
-@dataclass(frozen=True, slots=True)
-class FunctionToolWebInitialDecisionReceipt:
-    state: str
-    challenge_id: str
-    job_id: str | None = None
-    run_id: str | None = None
-
-
-@dataclass(slots=True, repr=False)
-class _InitialDecision:
-    packet: SequentialRunChallengePacket
-    decision: SequentialRunApprovalDecisionValue
-    proof: WebShellPresenterProof
-    reply: Future
 
 
 class FunctionToolWebTurn:

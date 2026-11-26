@@ -27,7 +27,7 @@ if ORACLE_AVAILABLE:
     from branespace.data_layer.oracle.database.catalog import catalog_profile, read_catalog
     from branespace.data_layer.oracle.database.connection import open_connection
     from branespace.data_layer.oracle.database.statements import execute, row, rows
-    from branespace.data_layer.oracle.models import native_vector_query as native_query
+    from branespace.data_layer.oracle.models import message_vectors as native_query
     from branespace.data_layer.oracle.models.embedding_spaces import table_name
     from branespace.data_layer.oracle.models.native_vector_indexes import (
         create_hnsw_index_sql,

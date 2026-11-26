@@ -132,3 +132,83 @@ def identity_facts(connection, kinds, field, identity, *, first, limit=2):
             parameters | {"identity": identity, "limit": limit},
         )
     )
+
+
+_INSPECTION_FIELDS = (
+    (
+        "identity",
+        "h",
+        (
+            "singleton",
+            "store_id",
+            "history_id",
+            "initialization_id",
+            "bootstrap_digest",
+            "source_event_id",
+        ),
+    ),
+    ("brane", "b", ("id", "brane_type", "source_event_id", "created_at")),
+    (
+        "event",
+        "e",
+        (
+            "sequence",
+            "id",
+            "event_type",
+            "actor_id",
+            "source",
+            "payload_json",
+            "created_at",
+        ),
+    ),
+)
+# Only finite locators are combined. Event payloads remain their original CLOB
+# text, acquired once by the ordinary event join and decoded by the history reader.
+HISTORY_INSPECTION_QUERY = (
+    """
+WITH inspection_headers AS (
+    SELECT ROWNUM AS header_position, h.* FROM
+    (SELECT * FROM core_storage_identity FETCH FIRST 2 ROWS ONLY) h
+), inspection_keys AS (
+    SELECT 'heads' AS record_role, 0 AS record_position,
+        CAST(NULL AS VARCHAR2(512)) AS event_id FROM dual
+    UNION ALL
+    SELECT 'identity', header_position, NULL FROM inspection_headers
+    UNION ALL
+    SELECT 'initialization', ROWNUM, id FROM
+    (SELECT id FROM events WHERE event_type=:initialization_kind
+        ORDER BY sequence FETCH FIRST 2 ROWS ONLY)
+    UNION ALL
+    SELECT 'anchor', ROWNUM, id FROM
+    (SELECT id FROM events WHERE event_type=:anchor_kind
+        ORDER BY sequence DESC FETCH FIRST 2 ROWS ONLY)
+    UNION ALL
+    SELECT 'transition', ROWNUM, id FROM
+    (SELECT id FROM events WHERE event_type=:history_kind AND sequence<=:cutoff
+        ORDER BY sequence DESC FETCH FIRST 2 ROWS ONLY)
+)
+SELECT k.record_role, k.record_position,
+"""
+    + ",\n".join(
+        f"{alias}.{name} AS {prefix}_{name}"
+        for prefix, alias, names in _INSPECTION_FIELDS
+        for name in names
+    )
+    + """,
+CASE WHEN k.record_role='heads' THEN
+    (SELECT COUNT(*) FROM (SELECT 1 FROM core_storage_history_receipts WHERE kind='anchor'
+     FETCH FIRST 2 ROWS ONLY)) END AS anchor_count,
+CASE WHEN k.record_role='heads' THEN
+    CASE WHEN EXISTS (SELECT 1 FROM core_storage_history_receipts) THEN 1 ELSE 0 END END AS has_receipts,
+CASE WHEN k.record_role='heads' THEN
+    (SELECT r.source_event_id FROM core_storage_history_receipts r
+        JOIN events latest ON latest.id=r.source_event_id WHERE r.kind='history'
+        AND latest.sequence<=:cutoff ORDER BY latest.sequence DESC FETCH FIRST 1 ROW ONLY)
+    END AS latest_projection
+FROM inspection_keys k
+LEFT JOIN inspection_headers h ON k.record_role='identity' AND h.header_position=k.record_position
+LEFT JOIN branes b ON k.record_role='identity' AND b.id=h.store_id
+LEFT JOIN events e ON e.id=CASE WHEN k.record_role='identity' THEN b.source_event_id ELSE k.event_id END
+ORDER BY k.record_role, k.record_position
+"""
+)

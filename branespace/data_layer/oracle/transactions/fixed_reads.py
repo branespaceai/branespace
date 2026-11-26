@@ -17,7 +17,7 @@ from branespace.data_layer.transactions.admission import (
     current_confirmation_inputs,
     require_current_confirmation,
 )
-from branespace.data_layer.transactions.schema_maintenance import decode_head
+from branespace.data_layer.transactions.schema_current.maintenance import decode_head
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangesUnavailable,
 )
@@ -36,8 +36,8 @@ def fixed_current_reader(session, reader):
     from branespace.data_layer.transactions.canonical_commands import (
         command_implementations_current,
     )
+    from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
     from branespace.data_layer.transactions.fact_readers import fixed_fact_program
-    from branespace.data_layer.transactions.leased_handles import LeaseConnection
 
     if (
         type(session) is not OracleConversationSession
@@ -141,7 +141,7 @@ def acquire_currentness_probe(session, components):
 @contextmanager
 def _maintenance_pair(session, namespace, *, native):
     from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
-    from branespace.data_layer.transactions.leased_handles import LeaseConnection
+    from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
     transactions, connection = session.transactions, session._connection
     owner = transactions._structural_profile_owner

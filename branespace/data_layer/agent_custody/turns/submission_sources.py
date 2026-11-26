@@ -6,7 +6,7 @@ The caller owns the snapshot, scope admission, native executor and history reade
 
 from collections import defaultdict
 
-from branespace.data_layer.agent_custody.turns.event_fields import event_text
+from branespace.data_layer.agent_custody.turns.records import event_text
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_EVENT_SOURCE,
     validate_uuid,

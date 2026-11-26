@@ -364,7 +364,7 @@ class SQLiteHistoryStore:
                 (receipt_id, kind, event.id, storage_payload_digest(value.to_payload())),
             )
             if type(value) is CoreHistoryTransition and value.recovery is not None:
-                from branespace.data_layer.transactions.schema_maintenance import complete
+                from branespace.data_layer.transactions.schema_current.maintenance import complete
 
                 complete(
                     self._connection,

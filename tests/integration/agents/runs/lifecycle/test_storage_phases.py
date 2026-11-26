@@ -517,10 +517,12 @@ class LifecycleStorageContract:
 
         with self.assertRaises(ValueError), self.session.transactions.transaction() as scope:
             start(scope, replace(context, invocation_id=identifier()))
-        with self.assertRaisesRegex(RuntimeError, "abort start"):
-            with self.session.transactions.transaction() as scope:
-                start(scope, context)
-                raise RuntimeError("abort start")
+        with (
+            self.assertRaisesRegex(RuntimeError, "abort start"),
+            self.session.transactions.transaction() as scope,
+        ):
+            start(scope, context)
+            raise RuntimeError("abort start")
         self.assertEqual(self.session.events.list_events(), before)
         with self.session.transactions.transaction() as scope:
             accepted, started = start(scope, context)

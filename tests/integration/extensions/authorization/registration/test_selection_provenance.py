@@ -12,7 +12,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agents.tools.preparation.observations import PreparationObservations
-from branespace.data_layer.transactions.leased_handles import LeaseConnection
+from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
 from branespace.kernel.ports.external_authorizations.selections import (
     RegistrationSelectionUnavailable,

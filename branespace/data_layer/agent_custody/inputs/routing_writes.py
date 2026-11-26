@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass
 
 from branespace.data_layer.agent_custody.graph_sets import command
-from branespace.data_layer.agent_custody.graph_sets.ordered_events import (
+from branespace.data_layer.agent_custody.graph_sets.events import (
     _ordered_values,
     original_event_store,
 )

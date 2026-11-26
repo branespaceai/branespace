@@ -6,6 +6,8 @@ from importlib.util import find_spec
 from types import FrameType
 from typing import Any
 
+from branespace.bootstrap.storage.runtime import personal_storage_runtime
+
 
 def run_local_uvicorn(
     app: Any,
@@ -63,3 +65,34 @@ def require_server_dependency(module_name: str) -> None:
         raise ServerDependencyError(
             f"HTTP server dependencies are not installed. {SERVER_EXTRA_INSTALL_HINT}"
         )
+
+
+def run_standalone_server(
+    *, app_home, host, port, plugin_source_roots, create_app, serve, graceful_shutdown_seconds
+):
+    with personal_storage_runtime(app_home):
+        import uvicorn
+
+        request_drain_signal = asyncio.Event()
+        app = create_app(
+            app_home=app_home,
+            core_port=port,
+            plugin_source_roots=plugin_source_roots,
+            local_shell_authority_handoff_shell_url=None,
+            request_drain_signal=request_drain_signal,
+            reconcile_standard_agentic_foundation_on_start=True,
+        )
+        launch_url = getattr(app.state, "shell_authority_handoff_launch_url", None)
+        if launch_url is not None:
+            print(f"Trusted Web Shell launch URL: {launch_url}", flush=True)
+            delattr(app.state, "shell_authority_handoff_launch_url")
+            del launch_url
+        serve(
+            uvicorn=uvicorn,
+            app=app,
+            host=host,
+            port=port,
+            request_drain_signal=request_drain_signal,
+            timeout_graceful_shutdown=graceful_shutdown_seconds,
+        )
+        return 0

@@ -57,12 +57,12 @@ class AppAgentRunCompositionPresetEndpoint:
         self._runtime_snapshot = runtime_snapshot
 
     def get_reasoning_effort(self, family, profile_id, revision):
-        from branespace.app.services.models.inference.reasoning import inspect_preference
+        from branespace.app.services.agents.composition_presets.reasoning import inspect_preference
 
         return self._reasoning(inspect_preference, family, profile_id, revision)
 
     def set_reasoning_effort(self, family, profile_id, revision, expected, effort):
-        from branespace.app.services.models.inference.reasoning import save_preference
+        from branespace.app.services.agents.composition_presets.reasoning import save_preference
 
         return self._reasoning(
             save_preference,
@@ -76,7 +76,7 @@ class AppAgentRunCompositionPresetEndpoint:
         )
 
     def _reasoning(self, operation, *args, **kwargs):
-        from branespace.app.services.models.inference.reasoning import (
+        from branespace.app.services.agents.composition_presets.reasoning import (
             ReasoningPreferenceConflict,
             ReasoningProfileMissing,
         )

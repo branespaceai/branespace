@@ -30,6 +30,7 @@ from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
 from branespace.kernel.ports.memory.native_vector_layouts import MemoryNativeVectorLayoutProvisioner
 from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
+from branespace.kernel.services.capabilities.provider_contracts import ProviderContractClaim
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
 )
@@ -45,6 +46,16 @@ from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourceManifestError,
     SourcePluginDiscovery,
     SourcePluginRecord,
+)
+
+from ..loading.contribution_publication import (
+    provider_contract_sidecars_for,
+    validate_providers_against_activated_contracts,
+)
+from ..loading.dtos import (
+    ActivatedPluginManifestDigest,
+    PluginRuntimeLoadResult,
+    PluginRuntimeLoadState,
 )
 
 # id, manifest digest, artifact revision, required capabilities, Python, pinned
@@ -531,3 +542,160 @@ def capture_runtime_publication_metadata(
             for item in activation_candidates
         ),
     )
+
+
+def _prepared_publication_dependencies(runtime, selected):
+    """Observe releases only; each preparation owner seals its exact route.
+
+    Unlike a whole-generation mount check, a selected route may coexist with
+    unrelated malformed or extra runtime entries. Never read their attributes
+    or call their equality methods while constructing this publication proof.
+    """
+    publication = runtime._publication_metadata
+    candidates = {item.plugin_id: item for item in publication.materialize_activation_candidates()}
+    dependencies = {}
+    for plugin_id in dict.fromkeys(selected):
+        releases = tuple(item for item in publication.releases if item[0] == plugin_id)
+        activations = tuple(
+            item
+            for item in runtime.activated_manifest_digests
+            if type(item) is ActivatedPluginManifestDigest
+            and type(item.plugin_id) is str
+            and item.plugin_id == plugin_id
+        )
+        results = tuple(
+            item
+            for item in runtime.plugin_results
+            if type(item) is PluginRuntimeLoadResult
+            and type(item.plugin_id) is str
+            and item.plugin_id == plugin_id
+        )
+        candidate = candidates.get(plugin_id)
+        if len(releases) != 1 or candidate is None or candidate.manifest is None:
+            raise ValueError("mounted_runtime_currentness_unavailable")
+        _, digest, revision, required, _, _ = releases[0]
+        if (
+            activations != (ActivatedPluginManifestDigest(plugin_id, digest, revision),)
+            or len(results) != 1
+            or results[0].state is not PluginRuntimeLoadState.LOADED
+            or not runtime.active_capabilities.has_plugin(plugin_id)
+            or runtime.active_capabilities.required_by_plugin(plugin_id) != required
+        ):
+            raise ValueError("mounted_runtime_currentness_unavailable")
+        capabilities = candidate.manifest.capabilities
+        dependencies[plugin_id] = frozenset(
+            (
+                plugin_id,
+                *(
+                    reference.steward_plugin_id
+                    for provided in capabilities.provides
+                    for reference in provided.contract_references
+                ),
+                *(
+                    reference.steward_plugin_id
+                    for requirement in capabilities.contract_requirements
+                    for reference in requirement.accepts
+                ),
+            )
+        )
+    return dependencies
+
+
+def _published_participants(runtime, source_inputs):
+    """Validate/index published inert relationships once, without source I/O."""
+    publication = runtime._publication_metadata
+    discovery, retained_candidates = source_inputs
+    candidates = {item.plugin_id: item for item in retained_candidates}
+    releases = {item[0]: item for item in publication.releases}
+    if len(releases) != len(publication.releases) or tuple(
+        sorted(
+            (
+                ActivatedPluginManifestDigest(item[0], item[1], item[2])
+                for item in publication.releases
+            ),
+            key=lambda value: value.plugin_id,
+        )
+    ) != tuple(sorted(runtime.activated_manifest_digests, key=lambda value: value.plugin_id)):
+        raise ValueError("mounted_runtime_currentness_unavailable")
+    results = {}
+    providers = {}
+    sidecars = {}
+    for item in runtime.plugin_results:
+        results.setdefault(item.plugin_id, []).append(item)
+    for item in runtime.active_capabilities.descriptors():
+        providers.setdefault(item.provider_plugin_id, []).append(item)
+    for item in runtime.provider_contract_sidecars:
+        sidecars.setdefault(item.provider_plugin_id, []).append(item)
+    dependencies = {}
+    namespace_ready = publication.activation_namespace == tuple(
+        item[:3] for item in publication.releases
+    )
+    for plugin_id, release in releases.items():
+        _, manifest_digest, artifact_revision, required, executable, pinned = release
+        selected_results = results.get(plugin_id, ())
+        loaded = (
+            len(selected_results) == 1
+            and selected_results[0].state is PluginRuntimeLoadState.LOADED
+        )
+        if executable and (not pinned or artifact_revision is None or not loaded):
+            namespace_ready = False
+        if not loaded or not runtime.active_capabilities.has_plugin(plugin_id):
+            continue
+        candidate = candidates.get(plugin_id)
+        if (
+            candidate is None
+            or candidate.manifest is None
+            or runtime.active_capabilities.required_by_plugin(plugin_id) != required
+        ):
+            continue
+        current = ActivatedPluginManifest(
+            plugin_id,
+            candidate.manifest.name,
+            candidate.manifest.version,
+            candidate.manifest_path,
+            manifest_digest,
+            candidate.manifest,
+            artifact_revision,
+        )
+        selected_providers = tuple(providers.get(plugin_id, ()))
+        selected_sidecars = tuple(sidecars.get(plugin_id, ()))
+        if (
+            tuple(sorted(item.provider_id for item in selected_providers))
+            != tuple(sorted(selected_results[0].provider_ids))
+            or any(item.provider_id in releases for item in selected_providers)
+            or validate_providers_against_activated_contracts(current, selected_providers)
+            is not None
+        ):
+            continue
+        renewed, error = provider_contract_sidecars_for(
+            current,
+            claims=tuple(
+                ProviderContractClaim(
+                    item.provider_id,
+                    item.steward_plugin_id,
+                    item.contract_id,
+                    item.contract_digest,
+                )
+                for item in selected_sidecars
+            ),
+            providers=selected_providers,
+            source_records=discovery.records,
+        )
+        if (
+            error is not None
+            or renewed != selected_sidecars
+            or selected_sidecars != selected_results[0].provider_contract_sidecars
+        ):
+            continue
+        dependencies[plugin_id] = frozenset(
+            (
+                plugin_id,
+                *(item.steward_plugin_id for item in selected_sidecars),
+                *(
+                    reference.steward_plugin_id
+                    for requirement in candidate.manifest.capabilities.contract_requirements
+                    for reference in requirement.accepts
+                ),
+            )
+        )
+    return dependencies, namespace_ready

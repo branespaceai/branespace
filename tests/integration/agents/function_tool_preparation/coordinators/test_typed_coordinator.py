@@ -35,7 +35,7 @@ from tests.integration.agents.function_tool_preparation.profiles import (
 )
 from tests.integration.agents.function_tools.execution import test_model_moves as model_fixture
 from tests.integration.agents.function_tools.profiles import test_tool_options as options_fixture
-from tests.integration.extensions.runtime_core import (
+from tests.integration.extensions.runtime_agents import (
     test_function_tool_contributions as declarations,
 )
 from tests.integration.models.context.agent_fixture import (

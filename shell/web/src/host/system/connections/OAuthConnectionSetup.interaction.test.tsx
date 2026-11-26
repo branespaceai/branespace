@@ -1,4 +1,4 @@
-import { chooseConnectionOption } from "./connectionTestControls";
+import { chooseConnectionOption } from "../../../../test-support/connectionControls";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";

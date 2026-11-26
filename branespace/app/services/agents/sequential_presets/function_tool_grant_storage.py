@@ -4,14 +4,20 @@ import math
 import time
 import uuid
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from inspect import getattr_static
+from pathlib import Path
 
 from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
 )
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantRequest
+
+from .dtos import FunctionToolGrantRequirement
 
 
 def original_initial_authority_dispatch(authority=None):
@@ -330,3 +336,29 @@ def require_receipt(record, *, scope, key, digest):
         )
     ):
         raise ValueError("Profile grant receipt is invalid.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _Requirement:
+    view: FunctionToolGrantRequirement
+    request: ScopedPermissionGrantRequest
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _Snapshot:
+    identity: str
+    requirements: tuple[_Requirement, ...]
+    deadline: float
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _DetachedFunctionToolGrantReview:
+    """Reviewed grant data only; no preparation, pin, handler or Run custody."""
+
+    home: Path
+    preset_id: str
+    preset_revision: str
+    snapshot: _Snapshot
+    owner_thread: object
+    storage_provider: ConversationStorageProvider
+    history: CoreHistoryAdmission

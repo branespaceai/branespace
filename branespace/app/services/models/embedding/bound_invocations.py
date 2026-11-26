@@ -66,7 +66,8 @@ from .bindings import (
     _resolve_profile_scoped_model_embedding_operation_binding,
     resolve_model_embedding_operation_binding,
 )
-from .invocation_events import ModelEmbeddingInvocationEventContext
+from .bound_types import _bound_result, _replace_runtime, _require_source_roots
+from .invocation_events import ModelEmbeddingInvocationEventContext, _event_context
 
 __all__: tuple[str, ...] = ()
 
@@ -93,12 +94,9 @@ from .bound_types import (
 from .bound_types import (
     _BOUND_EMBEDDING_RESPONSE_INVALID_REASON as _BOUND_EMBEDDING_RESPONSE_INVALID_REASON,
 )
+from .bound_types import _BOUND_EMBEDDING_SUCCEEDED_REASON as _BOUND_EMBEDDING_SUCCEEDED_REASON
+from .bound_types import _BOUND_EMBEDDING_UNAVAILABLE_REASON as _BOUND_EMBEDDING_UNAVAILABLE_REASON
 from .bound_types import (
-    _BOUND_EMBEDDING_SUCCEEDED_REASON as _BOUND_EMBEDDING_SUCCEEDED_REASON,
-)
-from .bound_types import (
-    _BOUND_EMBEDDING_UNAVAILABLE_REASON,
-    _BOUND_RESULT_REASONS,
     _BoundModelEmbeddingInvocationResult,
     _CurrentEmbeddingChild,
     _CurrentEmbeddingChildState,
@@ -812,59 +810,6 @@ def _prepared_child_invocation(
     )
 
 
-def _replace_runtime(
-    prepared: PreparedCapabilityProviderInvocation,
-    *,
-    runtime: PluginRuntimeLoadingResult | None,
-) -> PreparedCapabilityProviderInvocation:
-    return PreparedCapabilityProviderInvocation(
-        preparation=prepared.preparation,
-        request_envelope=prepared.request_envelope,
-        response_envelope=None,
-        plugin_source_roots=prepared.plugin_source_roots,
-        vault=prepared.vault,
-        operation_binding_context=prepared.operation_binding_context,
-        runtime_loading_result=runtime,
-        _storage_provider=prepared._storage_provider,
-        _native_stats_repository=prepared._native_stats_repository,
-    )
-
-
-def _event_context(
-    *,
-    request_envelope: CapabilityInvocationRequestEnvelope | None,
-    child: _PresealedModelEmbeddingChild,
-) -> ModelEmbeddingInvocationEventContext:
-    if type(request_envelope) is not CapabilityInvocationRequestEnvelope:
-        raise ValueError(_BOUND_EMBEDDING_UNAVAILABLE_REASON)
-    binding = child.binding
-    scope = child.authority_scope
-    return ModelEmbeddingInvocationEventContext(
-        invocation_id=request_envelope.invocation_id,
-        command_name=request_envelope.command_name,
-        command_origin=request_envelope.command_origin,
-        caller_plugin_id=request_envelope.caller_plugin_id,
-        capability_name=MODEL_EMBED_CAPABILITY_NAME,
-        selected_provider_id=binding.provider_id,
-        selected_provider_plugin_id=binding.provider_plugin_id,
-        selected_model_id=binding.model_id,
-        provider_class=binding.provider_class,
-        data_egress_class=binding.data_egress_class,
-        connection_type_id=binding.connection_type_id,
-        contract_steward_plugin_id=binding.contract_steward_plugin_id,
-        contract_id=binding.contract_id,
-        contract_digest=binding.contract_digest,
-        activated_manifest_digest=binding.provider_activated_manifest_digest,
-        runtime_artifact_revision=binding.provider_runtime_artifact_revision,
-        binding_schema_id=binding.schema_id,
-        binding_digest=binding.digest,
-        vector_space_schema_id=binding.vector_space.payload["schema_id"],
-        vector_space_digest=binding.vector_space_digest,
-        authority_scope_schema_id=scope.schema_id,
-        authority_scope_digest=scope.digest,
-    )
-
-
 def _validated_provider_response(
     *,
     result: CapabilityProviderInvocationResult,
@@ -941,14 +886,6 @@ def _terminal_revalidation_failure(
     )
 
 
-def _require_source_roots(plugin_source_roots: tuple[Path, ...]) -> tuple[Path, ...]:
-    if type(plugin_source_roots) is not tuple or any(
-        not isinstance(root, Path) for root in plugin_source_roots
-    ):
-        raise ValueError
-    return tuple(Path(root) for root in plugin_source_roots)
-
-
 def _bound_result_with_trace(
     *,
     prepared: PreparedCapabilityProviderInvocation,
@@ -1009,17 +946,3 @@ def _attempt_generic_trace(
         if storage_session is not None:
             raise
         return
-
-
-def _bound_result(
-    state: str,
-    *,
-    response: ModelEmbeddingResponse | None = None,
-    no_entry=None,
-) -> _BoundModelEmbeddingInvocationResult:
-    return _BoundModelEmbeddingInvocationResult(
-        invocation_state=state,
-        invocation_reason=_BOUND_RESULT_REASONS[state],
-        response=response,
-        no_entry=no_entry,
-    )

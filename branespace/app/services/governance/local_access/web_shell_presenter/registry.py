@@ -8,7 +8,7 @@ import secrets
 import threading
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import NoReturn
 from uuid import uuid4
 
@@ -17,7 +17,6 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
 
 from .dtos import (
-    WEB_SHELL_PRESENTER_HANDOFF_BYTES,
     WEB_SHELL_PRESENTER_SESSION_KEY_BYTES,
     WebShellBindingPresenterSession,
     WebShellPresenterBootstrap,
@@ -41,7 +40,23 @@ from .dtos import (
 from .oauth_proof import apply_oauth_proof
 from .recipient_proof import apply_recipient_proof
 from .resolution import resolve_binding
-from .session_records import _PresenterHandoff, _PresenterSessionRecord
+from .session_records import (
+    WebShellPresenterProofRejectedError as WebShellPresenterProofRejectedError,
+)
+from .session_records import (
+    WebShellPresenterUnavailableError,
+    _binding_matches,
+    _default_utc_now,
+    _PresenterHandoff,
+    _PresenterSessionRecord,
+    _proof_rejected,
+    _revalidate_bootstrap,
+    _revalidate_proof,
+    _revalidate_target,
+    _unavailable,
+    generate_web_shell_presenter_handoff_code,
+)
+from .session_records import _wipe as _wipe
 from .tool_operation_proof import (
     MAX_TOOL_OPERATION_PRESENTER_DECISIONS,
     ToolOperationPresenterProof,
@@ -51,14 +66,6 @@ from .tool_operation_sessions import _ToolOperationPresenterSessions
 WEB_SHELL_PRESENTER_HANDOFF_TTL_SECONDS = 300
 WEB_SHELL_PRESENTER_SESSION_TTL_SECONDS = 28_800
 MAX_ACTIVE_WEB_SHELL_PRESENTER_HANDOFFS = 16
-
-
-class WebShellPresenterUnavailableError(RuntimeError):
-    """Raised without presenter material when bootstrap/session work is unavailable."""
-
-
-class WebShellPresenterProofRejectedError(RuntimeError):
-    """Raised without presenter material when an exact proof cannot be established."""
 
 
 class InMemoryWebShellPresenterRegistry:
@@ -937,74 +944,6 @@ class InMemoryWebShellPresenterRegistry:
     def __reduce_ex__(self, protocol: int) -> NoReturn:
         del protocol
         raise TypeError("Web Shell presenter registry is nonserializable.")
-
-
-def generate_web_shell_presenter_handoff_code(
-    *,
-    random_bytes: Callable[[int], bytes] = secrets.token_bytes,
-) -> str:
-    if not callable(random_bytes):
-        raise WebShellPresenterValidationError("presenter entropy must be callable.")
-    value = random_bytes(WEB_SHELL_PRESENTER_HANDOFF_BYTES)
-    return _encode_base64url_32("handoff_code", value)
-
-
-def _revalidate_bootstrap(value: object) -> WebShellPresenterBootstrap:
-    if type(value) is not WebShellPresenterBootstrap:
-        raise WebShellPresenterValidationError("presenter bootstrap is not exact.")
-    snapshot = WebShellPresenterBootstrap.from_payload(value.to_payload())
-    if snapshot != value:
-        raise WebShellPresenterValidationError("presenter bootstrap is invalid.")
-    return value
-
-
-def _revalidate_proof(value: object) -> WebShellPresenterProof:
-    if type(value) is not WebShellPresenterProof:
-        raise WebShellPresenterValidationError("presenter proof is not exact.")
-    snapshot = WebShellPresenterProof.from_payload(value.to_payload())
-    if snapshot != value:
-        raise WebShellPresenterValidationError("presenter proof is invalid.")
-    return value
-
-
-def _revalidate_target(value: object) -> WebShellPresenterProofTarget:
-    if type(value) is not WebShellPresenterProofTarget:
-        raise WebShellPresenterValidationError("presenter proof target is not exact.")
-    return value
-
-
-def _binding_matches(
-    binding: WebShellPresenterSessionBinding,
-    *,
-    shell_origin: str,
-    actor_id: str,
-    authority_scope: str,
-    host_generation_id: str,
-) -> bool:
-    return (
-        binding.shell_origin == shell_origin
-        and binding.actor_id == actor_id
-        and binding.authority_scope == authority_scope
-        and binding.host_generation_id == host_generation_id
-    )
-
-
-def _default_utc_now() -> datetime:
-    return datetime.now(UTC).replace(microsecond=0)
-
-
-def _wipe(value: bytearray) -> None:
-    for index in range(len(value)):
-        value[index] = 0
-    value.clear()
-
-
-def _unavailable() -> WebShellPresenterUnavailableError:
-    return WebShellPresenterUnavailableError("Web Shell presenter bootstrap is unavailable.")
-
-
-def _proof_rejected() -> WebShellPresenterProofRejectedError:
-    return WebShellPresenterProofRejectedError("Web Shell presenter proof is unavailable.")
 
 
 _SNAPSHOT_DISPATCH = tuple(

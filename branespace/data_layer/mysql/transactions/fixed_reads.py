@@ -15,7 +15,7 @@ from branespace.data_layer.transactions.admission import (
     current_confirmation_inputs,
     require_current_confirmation,
 )
-from branespace.data_layer.transactions.schema_maintenance import decode_head
+from branespace.data_layer.transactions.schema_current.maintenance import decode_head
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangesUnavailable,
 )

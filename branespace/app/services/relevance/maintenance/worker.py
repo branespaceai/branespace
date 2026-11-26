@@ -3,9 +3,25 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from threading import Event, Lock, Thread, current_thread
 from typing import Final
+
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+    RelevanceHostProjectionJobAuthorization,
+    RelevanceHostProjectionJobMetadata,
+    RelevanceHostProjectionOperationKind,
+)
+from branespace.kernel.domain.relevance.host_projection_maintenance_authority import (
+    RelevanceHostProjectionMaintenanceAuthorityScope,
+    relevance_host_projection_maintenance_grant,
+)
+
+from ..persistence.projections import projection_storage_snapshot
+from ..runtime.worker_context import _validated_base_generation_handoff
+from .contracts import RelevanceHostProjectionMaintenanceUnavailable
 
 MIN_RELEVANCE_MAINTENANCE_POLL_SECONDS: Final = 0.01
 MAX_RELEVANCE_MAINTENANCE_POLL_SECONDS: Final = 60.0
@@ -304,3 +320,113 @@ __all__ = (
     "RelevanceMaintenanceWorkerSnapshot",
     "RelevanceMaintenanceWorkerUnavailable",
 )
+
+
+def _base_generation_handoff(*, record, prepared, operation, phase, storage, selected=None):
+    """Reconstruct prior custody; the historical grant supplies facts, never authority."""
+    base = record.base_generation
+    if (
+        operation.operation_kind is not RelevanceHostProjectionOperationKind.SEED
+        or base is None
+        or base.maintenance_route_digest == record.maintenance_route_digest
+    ):
+        return None
+    with (
+        projection_storage_snapshot(storage=storage) if selected is None else nullcontext(selected)
+    ) as session:
+        store = session.projections
+        previous = store.get(base.job_id)
+        job = session.runtime.get_job(base.job_id)
+        if (
+            previous is None
+            or previous.as_promoted_base_generation() != base
+            or store.get_promoted_for_route(base.maintenance_route_digest) != previous
+            or job is None
+            or job.job_type != RELEVANCE_HOST_PROJECTION_JOB_TYPE
+            or RelevanceHostProjectionJobAuthorization.from_metadata(
+                job_id=job.id, metadata=RelevanceHostProjectionJobMetadata.from_payload(job.payload)
+            )
+            != previous.authorization
+        ):
+            raise RelevanceHostProjectionMaintenanceUnavailable("base-generation custody changed")
+        digest = previous.authorization.payload["maintenance_authority_scope_digest"]
+        grant = relevance_host_projection_maintenance_grant(authority_scope_digest=digest)
+        retained, _revision = session.grants.get_current_with_event_revision(
+            caller_plugin_id=grant.caller_plugin_id,
+            capability_name=grant.capability_name,
+            risk_class=grant.risk_class,
+            authority_scope_schema_id=grant.authority_scope_schema_id,
+            authority_scope_digest=digest,
+        )
+        if retained is None:
+            raise RelevanceHostProjectionMaintenanceUnavailable("base-generation scope unavailable")
+        scope = RelevanceHostProjectionMaintenanceAuthorityScope.from_payload(
+            retained.authority_scope
+        )
+        if (
+            scope.digest != digest
+            or scope.payload != retained.authority_scope
+            or scope.facet_set != previous.facet_set
+            or scope.embedding_vector_space_digest
+            != previous.ranking_descriptor.vector_space_digest
+            or any(
+                getattr(scope, name) != previous.authorization.payload[name]
+                for name in (
+                    "operation_route_digest",
+                    "source_authority_id",
+                    "source_corpus_id",
+                    "privacy_scope_digest",
+                    "tenant_scope_digest",
+                    "source_plugin_id",
+                    "provider_id",
+                    "provider_plugin_id",
+                    "provider_runtime_artifact_digest",
+                    "embedding_target_digest",
+                    "embedding_binding_digest",
+                )
+            )
+            or scope.embedding_vector_space_digest != record.ranking_descriptor.vector_space_digest
+            or any(
+                getattr(scope, name) != record.authorization.payload[name]
+                for name in (
+                    "source_authority_id",
+                    "source_corpus_id",
+                    "source_plugin_id",
+                    "provider_id",
+                    "provider_plugin_id",
+                )
+            )
+        ):
+            raise RelevanceHostProjectionMaintenanceUnavailable("base-generation scope changed")
+        if phase == "execute":
+            plan = prepared.provider_plan
+            proof = plan.promoted_source_compatibility
+            if (
+                plan.compatible_promoted_generation != base
+                or proof is None
+                or proof.previous_scope != scope
+                or not proof.matches(
+                    sealed_route=prepared.sealed_route,
+                    source_coordinate=prepared.source_coordinate,
+                    promoted_record=previous,
+                )
+            ):
+                raise RelevanceHostProjectionMaintenanceUnavailable(
+                    "base-generation source proof changed"
+                )
+        return _validated_base_generation_handoff(
+            {
+                "base_generation_digest": base.digest,
+                **{
+                    name: getattr(scope, name)
+                    for name in (
+                        "authority_binding_digest",
+                        "privacy_scope_digest",
+                        "tenant_scope_digest",
+                        "provider_runtime_artifact_digest",
+                    )
+                },
+            },
+            base_generation=base,
+            operation_kind="seed",
+        )

@@ -916,7 +916,7 @@ class SQLitePersonalTurnTests(PersonalTurnContract, unittest.TestCase):
             personal_turn_session,
         )
         from branespace.data_layer.agent_custody.turns.candidates import changed_worker_candidates
-        from branespace.data_layer.agent_custody.turns.worker_visit import admitted_worker_rows
+        from branespace.data_layer.agent_custody.turns.private_visit import admitted_worker_rows
 
         self.addCleanup(self.storage.connection_owner.close)
         self._cancel_for_history(self.create())
@@ -978,46 +978,3 @@ class PostgreSQLPersonalTurnTests(PersonalTurnContract, restore_fixture.PostgreS
             initial = session.history.current()
         self.storage = self.provider(initial)
         self.initialize()
-
-
-class PostgreSQLMigrationResourceTests(unittest.TestCase):
-    def test_baseline_resources_have_unique_contiguous_identities(self):
-        from branespace.data_layer.postgresql.database.migrations import load_migrations
-
-        migrations = load_migrations()
-        self.assertGreaterEqual(len(migrations), 7)
-        self.assertEqual(
-            [item.version for item in migrations],
-            [f"{value:04d}" for value in range(1, len(migrations) + 1)],
-        )
-
-    def test_misplaced_missing_nested_or_duplicate_resources_fail_closed(self):
-        from branespace.data_layer.postgresql.database import migrations
-
-        for fault in ("root", "unknown", "nested", "missing", "duplicate"):
-            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                (root / "baseline").mkdir()
-                (root / "baseline/0001_example.sql").write_text("SELECT 1;")
-                if fault == "missing":
-                    (root / "baseline/0001_example.sql").unlink()
-                    (root / "baseline").rmdir()
-                else:
-                    target = (
-                        root
-                        / {
-                            "root": "9999_wrong.sql",
-                            "unknown": "other/9999_wrong.sql",
-                            "nested": "baseline/nested/9999_wrong.sql",
-                            "duplicate": "baseline/0001_duplicate.sql",
-                        }[fault]
-                    )
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text("SELECT 1;")
-                with (
-                    patch.object(migrations.resources, "files", return_value=root),
-                    self.assertRaises(ConversationStorageError) as caught,
-                ):
-                    migrations.load_migrations()
-                self.assertNotIn(temporary, str(caught.exception))
-                self.assertNotIn("wrong.sql", str(caught.exception))

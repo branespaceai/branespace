@@ -296,7 +296,7 @@ original enabled state and normal viewport were restored without saving.
 Focused R&D checks:
 
 ```sh
-npm --prefix shell/web run test:interaction -- src/host/system/plugins/RegistryManager.interaction.test.tsx src/host/onboarding/OnboardingRegistry.interaction.test.tsx
+npm --prefix shell/web run test:interaction -- src/host/system/plugins/RegistryManager.interaction.test.tsx src/host/onboarding/wizard/OnboardingRegistry.interaction.test.tsx
 npm --prefix shell/web run build
 git diff --check
 ```
@@ -317,7 +317,7 @@ fetching no longer shows the linear activity panel above the step.
 Focused R&D checks:
 
 ```sh
-npm --prefix shell/web run test:interaction -- src/host/onboarding/OnboardingProviders.interaction.test.tsx
+npm --prefix shell/web run test:interaction -- src/host/onboarding/providers/OnboardingProviders.interaction.test.tsx
 npm --prefix shell/web run test:interaction -- src/host/onboarding
 npm --prefix shell/web run build
 git diff --check
@@ -420,7 +420,7 @@ available on hover and keyboard focus.
 Focused R&D checks:
 
 ```sh
-npm --prefix shell/web run test:interaction -- src/host/onboarding/OnboardingWizard.interaction.test.tsx src/host/onboarding/OnboardingInference.interaction.test.tsx
+npm --prefix shell/web run test:interaction -- src/host/onboarding/wizard/OnboardingWizard.interaction.test.tsx src/host/onboarding/wizard/OnboardingPermissions.interaction.test.tsx src/host/onboarding/providers/OnboardingInference.interaction.test.tsx
 npm --prefix shell/web run build
 git diff --check
 ```
@@ -441,7 +441,7 @@ Chrome verified hover spacing and pointer/keyboard toggling. Build/typecheck,
 `git diff --check`, and the focused review interaction test passed:
 
 ```sh
-npm --prefix shell/web run test:interaction -- src/host/onboarding/OnboardingInference.interaction.test.tsx -t 'reviews only the two defaults'
+npm --prefix shell/web run test:interaction -- src/host/onboarding/providers/OnboardingInference.interaction.test.tsx -t 'reviews only the two defaults'
 ```
 
 ### Finish setup feedback
@@ -456,7 +456,7 @@ onboarding inspection retains its existing progress indicator.
 Focused R&D checks:
 
 ```sh
-npm --prefix shell/web run test:interaction -- src/host/onboarding/OnboardingWizard.interaction.test.tsx
+npm --prefix shell/web run test:interaction -- src/host/onboarding/wizard/OnboardingWizard.interaction.test.tsx src/host/onboarding/wizard/OnboardingPermissions.interaction.test.tsx
 npm --prefix shell/web run build
 git diff --check
 ```

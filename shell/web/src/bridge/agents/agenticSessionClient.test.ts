@@ -6,9 +6,11 @@ import {
   vi,
 } from "vitest";
 
+import { ApiClientError } from "../transport/apiClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import { createAgenticHostOperations, type AgenticPresenterAuthority } from "./agenticClient";
 import {
+  AGENT_PROVIDER,
   APPROVAL_COMMITMENT,
   CHALLENGE_ID,
   CURRENT_PRESENTER_ID,
@@ -50,6 +52,37 @@ describe("Agentic Core HTTP adapter", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  test("recovers ordinary acceptance with the original view-owned key using reads only", async () => {
+    let available = false;
+    const get = vi.fn<TrustedRouteClient["get"]>(async (path) => {
+      if (path.includes("/turn-submission?")) return { turn_id: available ? TURN_ID : null };
+      if (path.endsWith(`/turns/${TURN_ID}`)) return sessionTurnResponse();
+      throw new Error("Unexpected receipt read");
+    });
+    const post = vi.fn<TrustedRouteClient["post"]>().mockRejectedValue(new ApiClientError("Lost acknowledgement", "network"));
+    const host = createAgenticHostOperations(routeClient(get, post));
+    const first = host.operations.bindAgenticView({ moduleId: "agentic", viewId: "first" });
+    const second = host.operations.bindAgenticView({ moduleId: "agentic", viewId: "second" });
+    const options = { sessionId: SESSION_ID, presetId: PRESET_ID, presetRevision: PRESET_REVISION,
+      modelId: MODEL_ID, goalTextBlocks: ["An exact message"] };
+    await expect(first.submitAgentSessionTurn!(options)).rejects.toBeInstanceOf(ApiClientError);
+    const query = { sessionId: SESSION_ID, agentProviderId: AGENT_PROVIDER };
+    expect(await second.recoverAgentSessionTurnSubmission!(query)).toBeNull();
+    expect(get).not.toHaveBeenCalled();
+    expect(await first.recoverAgentSessionTurnSubmission!(query)).toBeNull();
+    const key = post.mock.calls[0]![1].headers!["Idempotency-Key"];
+    expect(get.mock.calls[0]![1]?.headers?.["Idempotency-Key"]).toBe(key);
+    expect(get.mock.calls[0]![0]).not.toContain(key);
+    available = true;
+    const receipt = await first.recoverAgentSessionTurnSubmission!(query);
+    expect(receipt?.turn.turnId).toBe(TURN_ID);
+    expect(receipt?.duplicate).toBe(true);
+    expect(post).toHaveBeenCalledOnce();
+    await expect(second.submitAgentSessionTurn!(options)).rejects.toBeInstanceOf(ApiClientError);
+    expect(post.mock.calls[1]![1].headers!["Idempotency-Key"]).not.toBe(key);
+    host.clear();
   });
 
   test("creates, submits, and restores a durable Agentic session through Core", async () => {

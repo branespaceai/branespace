@@ -24,6 +24,7 @@ from branespace.data_layer.oracle.extensions.record_recovery import (
 from branespace.data_layer.oracle.models.native_vector_catalog import (
     inspect_definition,
     inspect_table_grants,
+    vector_dimensions,
 )
 from branespace.data_layer.oracle.models.native_vector_indexes import (
     hnsw_auxiliaries,
@@ -65,22 +66,6 @@ def sequence_states(connection):
         "SELECT i.table_name,i.column_name,s.last_number FROM user_tab_identity_cols i "
         "JOIN user_sequences s ON s.sequence_name=i.sequence_name ORDER BY i.table_name,i.column_name",
     )
-
-
-def vector_dimensions(column):
-    """Accept only the dense float32 representation used by selected storage."""
-    info = column.get("vector_info")
-    match = (
-        re.fullmatch(r"VECTOR\((\*|[1-9][0-9]*),FLOAT32,DENSE\)", info)
-        if type(info) is str and column.get("data_type") == "VECTOR"
-        else None
-    )
-    if match is None:
-        raise CoreStorageUnavailable("Oracle recovery vector representation is unsupported.")
-    dimensions = None if match[1] == "*" else int(match[1])
-    if dimensions is not None and not 1 <= dimensions <= 8192:
-        raise CoreStorageUnavailable("Oracle recovery vector dimensions exceed their bound.")
-    return dimensions
 
 
 def read_catalog(connection, *, transactions=None, captured_grants=None, fixed_tables=None):

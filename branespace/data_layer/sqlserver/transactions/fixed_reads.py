@@ -16,7 +16,7 @@ from branespace.data_layer.transactions.admission import (
     current_confirmation_inputs,
     require_current_confirmation,
 )
-from branespace.data_layer.transactions.schema_maintenance import decode_head
+from branespace.data_layer.transactions.schema_current.maintenance import decode_head
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangesUnavailable,
 )
@@ -64,7 +64,8 @@ def _maintenance_controls(connection):
         )
         release.extend(
             (
-                f"EXEC @result={prefix}sp_releaseapplock @Resource='{key}',@LockOwner='Session',@DbPrincipal='public'; ",
+                f"EXEC @result={prefix}sp_releaseapplock @Resource='{key}',"
+                "@LockOwner='Session',@DbPrincipal='public'; ",
                 "IF @result<>0 BEGIN RAISERROR('Fixed read exclusion cleanup failed.',16,1); RETURN; END; ",
             )
         )

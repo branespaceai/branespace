@@ -181,10 +181,11 @@ class SQLiteScopedPermissionGrantStore:
             raise ScopedPermissionGrantReadError(SCOPED_PERMISSION_GRANT_INVALID_REASON) from None
 
     def _read_current_grant(self, grant):
-        owns_snapshot = not self._connection.in_transaction
-        try:
-            if owns_snapshot:
-                self._connection.execute("BEGIN")
+        with (
+            nullcontext()
+            if self._connection.in_transaction
+            else sqlite_read_snapshot(self._connection, transactions=self._transactions)
+        ):
             row = self._connection.execute(
                 """
                 WITH current_fact AS (
@@ -229,11 +230,6 @@ class SQLiteScopedPermissionGrantStore:
             record = record_from_row(row)
             _require_canonical_record(record, row)
             return record, row["sequence"]
-        except ValueError, TypeError, KeyError, sqlite3.Error:
-            raise ScopedPermissionGrantReadError(SCOPED_PERMISSION_GRANT_INVALID_REASON) from None
-        finally:
-            if owns_snapshot and self._connection.in_transaction:
-                self._connection.execute("ROLLBACK")
 
     def grant(
         self,

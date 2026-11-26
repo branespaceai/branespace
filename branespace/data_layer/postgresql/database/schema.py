@@ -140,7 +140,7 @@ def _finish_initialization(connection, identity):
                 transactions=transactions,
                 scope=scope,
             )
-            from branespace.data_layer.transactions.schema_maintenance import complete
+            from branespace.data_layer.transactions.schema_current.maintenance import complete
 
             confirmation = PostgreSQLEventStore(connection, transactions).list_events_by_type(
                 event_types=(CORE_STORE_INITIALIZED_EVENT,), limit=2

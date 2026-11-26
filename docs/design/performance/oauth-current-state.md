@@ -299,9 +299,9 @@ Trigger inventory, privileges and native mutation witnesses remain independent
 checks and are not waived by this projection.
 
 The implementation is in
-[`schema_current.py`](../../../branespace/data_layer/transactions/schema_current.py)
+[schema admission](../../../branespace/data_layer/transactions/schema_current/__init__.py)
 and
-[`schema_maintenance.py`](../../../branespace/data_layer/transactions/schema_maintenance.py),
+[schema maintenance](../../../branespace/data_layer/transactions/schema_current/maintenance.py),
 with native queries and lifecycle hooks in all five adapters. Focused tests cover
 current-proof forgery and absence, constant read work as unrelated receipt volume
 grows, old corruption detected by full audit, initialized legacy forward

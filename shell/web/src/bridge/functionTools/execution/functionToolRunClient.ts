@@ -1,6 +1,6 @@
 import { createWorkspaceDocumentConnection } from "./workspaceDocument";
 import type { WorkspaceConversation, WorkspaceDocument } from "../../../contracts/plugins/workspaceDocument";
-import type { ScheduledPresentationVault } from "./scheduledPresentation";
+import type { ScheduledPresentationVault } from "../scheduling/scheduledPresentation";
 import type { AgenticViewAttribution } from "../../../contracts/agents/agentic";
 import type { RoutingConversationOperations } from "../../../contracts/routing/routingRuns";
 import { createRoutingConversationOperations } from "../../routing/routingRunClient";

@@ -22,7 +22,7 @@ from branespace.data_layer.transactions.connections import (
     ConnectionOpenCleanupError,
     ConnectionOwner,
 )
-from branespace.data_layer.transactions.leased_handles import (
+from branespace.data_layer.transactions.connections.leased_handles import (
     LeaseConnection,
     LeaseHandleCleanupError,
 )

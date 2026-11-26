@@ -44,12 +44,10 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_requirement
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
 )
-from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.kernel.services.composition_presets.sequential_agent_run import (
     SequentialAgentRunCompositionPresetService,
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
-from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.agents.sequential_presets.contracts import (
     SequentialAgentRunCompositionPresetEndpointConflict,
     SequentialAgentRunCompositionPresetEndpointOutcomeUnknown,
@@ -61,10 +59,13 @@ from tests.integration.agents.function_tool_preparation.profiles import (
     test_remote_authority as grant_fixture,
 )
 from tests.integration.agents.function_tools.profiles import test_preset_commands as command_fixture
-from tests.integration.agents.runs.composition.test_http_sequential_presets import (
-    document_body,
+from tests.support.http.agent_presets import (
+    OPAQUE,
+    _RecordingEndpoint,
+    body,
+    services,
 )
-from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
+from tests.support.http.fakes import FakeAuthorityVerifier
 from tests.support.substrate.home import sqlite_storage_provider
 from tests.system.computer.executions import lifespan_fixtures as lifespan_fixture
 
@@ -73,30 +74,7 @@ OPTIONS = "/api/v1/agent-run-sequential-function-tool-options"
 LEGACY_PATH = "/api/v1/agent-run-sequential-composition-presets"
 ID = "preset_" + "1" * 32
 REVISION = "rev_" + "2" * 32
-OPAQUE = "00000000-0000-4000-8000-000000000001"
 AUTHORIZATION = {"Authorization": "Bearer fixture-local-authority"}
-
-
-def services(endpoint, *, verifier=None, legacy=None):
-    return HttpServices(
-        status_service=StaticStatusService(
-            KernelStatus(
-                checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
-            )
-        ),
-        local_http_command_authority_verifier=verifier or FakeAuthorityVerifier(),
-        function_tool_preset_endpoint=endpoint,
-        sequential_agent_run_composition_preset_endpoint=legacy,
-    )
-
-
-def body():
-    return {
-        **document_body(),
-        "execution_profile": FUNCTION_TOOLS_PROFILE,
-        "tool_options_snapshot_id": OPAQUE,
-        "tool_binding_ids": [],
-    }
 
 
 class FunctionToolHttpLifecycleTests(unittest.TestCase):
@@ -572,19 +550,6 @@ class FunctionToolHttpGuardTests(unittest.TestCase):
         self.assertIn("tool_binding_ids", declared["required"])
         self.assertIn("execution_profile", declared["required"])
         self.assertNotIn("function_tool_bindings", declared["properties"])
-
-
-class _RecordingEndpoint:
-    def __init__(self):
-        self.calls = []
-        self.error = RuntimeError("must not reach endpoint")
-
-    def __getattr__(self, name):
-        def call(**values):
-            self.calls.append((name, values))
-            raise self.error
-
-        return call
 
 
 class FunctionToolHttpShutdownTests(unittest.IsolatedAsyncioTestCase):

@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+from branespace.app.services.agents.composition_presets.reasoning import profile_effort
 from branespace.app.services.agents.sessions.context.app_history import (
     from_model_scope,
     require_shared,
@@ -29,7 +30,6 @@ from branespace.app.services.agents.sessions.personal.storage import (
     personal_operation,
     personal_turn_session,
 )
-from branespace.app.services.models.inference.reasoning import profile_effort
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     agent_run_execution_profile_uses_conversation_history,
 )

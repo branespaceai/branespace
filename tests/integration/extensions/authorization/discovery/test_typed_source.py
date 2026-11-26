@@ -55,7 +55,7 @@ from branespace.plugin_api.runtime.agent_tool_contributions_v1 import AgentToolC
 from branespace.surfaces.http.features.agents.sequential_presets.function_tool_schemas import (
     FunctionToolOptionResponse,
 )
-from tests.integration.extensions.runtime_core.test_function_tool_contributions import (
+from tests.integration.extensions.runtime_agents.test_function_tool_contributions import (
     STEWARD,
     declaration,
     manifest_data,

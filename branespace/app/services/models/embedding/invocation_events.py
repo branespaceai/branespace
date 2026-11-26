@@ -11,7 +11,11 @@ from branespace.app.services.governance.capabilities.invocations.dtos import (
     PreparedCapabilityProviderInvocation,
 )
 from branespace.app.services.operational_failures.fallback import capture_bound_invocation
+from branespace.kernel.domain.capabilities.capability_invocations import (
+    CapabilityInvocationRequestEnvelope,
+)
 from branespace.kernel.domain.models.model_embedding import (
+    MODEL_EMBED_CAPABILITY_NAME,
     MODEL_EMBED_DOCUMENT_PURPOSE,
     MODEL_EMBED_QUERY_PURPOSE,
     MODEL_EMBED_REQUEST_SCHEMA_ID,
@@ -39,6 +43,7 @@ from branespace.kernel.ports.substrate.events import CanonicalEventAppend
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 from .bound_storage import embedding_storage_binding
+from .bound_types import _BOUND_EMBEDDING_UNAVAILABLE_REASON, _PresealedModelEmbeddingChild
 
 __all__ = (
     "MODEL_EMBEDDING_AUTHORITY_DENIED_REASON",
@@ -331,3 +336,38 @@ def _multimodal_payload(context, **terminal):
         response_data_persisted=False,
     )
     return model_multimodal_projection_fact_payload(terminal=bool(terminal), **values)
+
+
+def _event_context(
+    *,
+    request_envelope: CapabilityInvocationRequestEnvelope | None,
+    child: _PresealedModelEmbeddingChild,
+) -> ModelEmbeddingInvocationEventContext:
+    if type(request_envelope) is not CapabilityInvocationRequestEnvelope:
+        raise ValueError(_BOUND_EMBEDDING_UNAVAILABLE_REASON)
+    binding = child.binding
+    scope = child.authority_scope
+    return ModelEmbeddingInvocationEventContext(
+        invocation_id=request_envelope.invocation_id,
+        command_name=request_envelope.command_name,
+        command_origin=request_envelope.command_origin,
+        caller_plugin_id=request_envelope.caller_plugin_id,
+        capability_name=MODEL_EMBED_CAPABILITY_NAME,
+        selected_provider_id=binding.provider_id,
+        selected_provider_plugin_id=binding.provider_plugin_id,
+        selected_model_id=binding.model_id,
+        provider_class=binding.provider_class,
+        data_egress_class=binding.data_egress_class,
+        connection_type_id=binding.connection_type_id,
+        contract_steward_plugin_id=binding.contract_steward_plugin_id,
+        contract_id=binding.contract_id,
+        contract_digest=binding.contract_digest,
+        activated_manifest_digest=binding.provider_activated_manifest_digest,
+        runtime_artifact_revision=binding.provider_runtime_artifact_revision,
+        binding_schema_id=binding.schema_id,
+        binding_digest=binding.digest,
+        vector_space_schema_id=binding.vector_space.payload["schema_id"],
+        vector_space_digest=binding.vector_space_digest,
+        authority_scope_schema_id=scope.schema_id,
+        authority_scope_digest=scope.digest,
+    )

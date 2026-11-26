@@ -3,6 +3,7 @@
 from contextlib import nullcontext
 from dataclasses import replace
 
+from branespace.app.services.agents.composition_presets.reasoning import profile_effort
 from branespace.app.services.agents.routing.context import RoutingContextOwner
 from branespace.app.services.agents.routing.storage import routing_session
 from branespace.app.services.agents.routing_profiles.candidates import memory_candidate_aliases
@@ -16,7 +17,6 @@ from branespace.app.services.agents.sessions.context.history import (
     history_body_reader,
 )
 from branespace.app.services.agents.sessions.personal.projections import candidate
-from branespace.app.services.models.inference.reasoning import profile_effort
 
 
 def routing_context(

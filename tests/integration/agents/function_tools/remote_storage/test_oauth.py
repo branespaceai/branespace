@@ -546,8 +546,8 @@ class OAuthToolContract(OAuthToolFixture):
             decode_current_input_records,
         )
         from branespace.data_layer.authorization_journal.source.remote_current import _read_head
+        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
         from branespace.data_layer.transactions.fact_readers import FactComponents
-        from branespace.data_layer.transactions.leased_handles import LeaseConnection
         from branespace.data_layer.transactions.observations import read_serialized_clock
 
         with self.ready_tool():
@@ -757,7 +757,7 @@ class SQLiteOAuthToolTests(OAuthToolContract, unittest.TestCase):
 
     def test_fixed_invocation_reuses_canonical_oauth_provenance(self):
         from branespace.data_layer.transactions.canonical_commands import FixedPromptObservation
-        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
         with self.ready_tool():
             hits, graph_sql = [], []

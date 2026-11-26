@@ -14,7 +14,7 @@ from branespace.app.services.agents.runs.function_tools.execution.selected_curre
     _require_private_invocation_facts,
     uses_original_invocation_currentness,
 )
-from branespace.app.services.agents.runs.function_tools.proposal_history import (
+from branespace.app.services.agents.runs.function_tools.inspection.proposal_history import (
     app_dispatches_for_rejections,
     require_proposal_order,
 )

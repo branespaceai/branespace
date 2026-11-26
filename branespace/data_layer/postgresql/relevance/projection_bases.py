@@ -3,9 +3,17 @@
 from psycopg import Connection
 
 from branespace.data_layer.postgresql.relevance.projection_operations import _text
-from branespace.data_layer.postgresql.relevance.projection_records import COLUMNS, record_from_row
+from branespace.data_layer.postgresql.relevance.projection_records import (
+    COLUMNS,
+    JsonCodecError,
+    decode_json,
+    record_from_row,
+)
+from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RELEVANCE_HOST_PROJECTION_JOB_TYPE,
     RelevanceHostProjectionJobAuthorization,
+    RelevanceHostProjectionJobMetadata,
     RelevanceHostProjectionValidationError,
 )
 from branespace.kernel.ports.relevance.relevance_projections import (
@@ -125,4 +133,40 @@ def require_matching_base(
     ):
         raise RelevanceHostProjectionValidationError(
             "base relevance generation does not match the successor authorization."
+        )
+
+
+def require_matching_job(
+    connection,
+    authorization: RelevanceHostProjectionJobAuthorization,
+) -> None:
+    row = connection.execute(
+        """
+        SELECT job_type, state, payload_json
+        FROM jobs
+        WHERE id = %s
+        """,
+        (authorization.job_id,),
+    ).fetchone()
+    if (
+        row is None
+        or row["job_type"] != RELEVANCE_HOST_PROJECTION_JOB_TYPE
+        or row["state"] not in {JobState.QUEUED.value, JobState.RUNNING.value}
+    ):
+        raise RelevanceHostProjectionValidationError(
+            "host relevance projection authorization requires its exact nonterminal Job."
+        )
+    try:
+        metadata = RelevanceHostProjectionJobMetadata.from_payload(decode_json(row["payload_json"]))
+    except (JsonCodecError, RelevanceHostProjectionValidationError) as exc:
+        raise RelevanceHostProjectionValidationError(
+            "host relevance projection Job metadata is invalid."
+        ) from exc
+    expected = RelevanceHostProjectionJobAuthorization.from_metadata(
+        job_id=authorization.job_id,
+        metadata=metadata,
+    )
+    if expected.payload != authorization.payload:
+        raise RelevanceHostProjectionValidationError(
+            "host relevance projection Job metadata does not match authorization."
         )

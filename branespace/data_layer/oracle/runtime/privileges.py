@@ -227,7 +227,7 @@ def require_maintenance_privileges(connection, runtime):
 
 def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED_TABLES):
     from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-    from branespace.data_layer.transactions.schema_maintenance import (
+    from branespace.data_layer.transactions.schema_current.maintenance import (
         begin_profile_change,
         complete_profile_change,
     )

@@ -5,24 +5,14 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
-from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
-from branespace.app.runtime.storage.selection import initialize_selected_core
-from branespace.app.services.extensions.management.lifecycle.commands import (
-    disable_plugin,
-    enable_plugin,
-)
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadState,
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
 )
 from branespace.app.services.extensions.runtime.mounted import mounted_currentness as currentness
 from branespace.app.services.extensions.runtime.mounted.observations import (
@@ -31,12 +21,10 @@ from branespace.app.services.extensions.runtime.mounted.observations import (
 from branespace.app.services.extensions.runtime.mounted.scopes import (
     PluginRuntimeOperationScopeUnavailable,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
-from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.substrate.events import profile_preparation_changes as changes
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugin_settings import (
@@ -47,128 +35,16 @@ from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PLUGIN_EVENT_SOURCE,
 )
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from tests.support.extensions.runtime_loading import (
-    install_enabled,
     load_manifest,
-    write_manifest,
-    write_runtime_module,
 )
+from tests.support.extensions.runtime_publications import OTHER_PLUGIN as _OTHER
+from tests.support.extensions.runtime_publications import SELECTED_PLUGIN as _SELECTED
+from tests.support.extensions.runtime_publications import RuntimePublicationFixture
 
-_SELECTED = "fixture.selected"
-_OTHER = "fixture.other"
 
-
-class PublishedCurrentnessTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        # Migration coverage belongs to the database tests. Each scenario gets
-        # a separate initialized database without replaying every migration.
-        with tempfile.TemporaryDirectory() as directory:
-            home = ensure_home(Path(directory) / "template")
-            initialize_selected_core(home)
-            cls._blank_database = database_path(home).read_bytes()
-            cls._blank_bindings = {
-                path.name: path.read_bytes() for path in (home / "config").iterdir()
-            }
-
-    def setUp(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        self.home = ensure_home(root / "home")
-        self.roots = (root / "plugins",)
-        database_path(self.home).write_bytes(self._blank_database)
-        for name, content in self._blank_bindings.items():
-            target = self.home / "config" / name
-            target.write_bytes(content)
-            target.chmod(0o600)
-        self.paths = {}
-        self.stages = {}
-        for plugin_id in (_SELECTED, _OTHER):
-            directory = self.roots[0] / plugin_id
-            write_runtime_module(
-                directory,
-                "runtime",
-                "def register(context):\n"
-                f"    context.provide_capability(provider_id='{plugin_id}.provider', "
-                "capability_name='fixture.call', risk_class='low')\n",
-            )
-            path = write_manifest(
-                directory / "plugin.json",
-                plugin_id=plugin_id,
-                entrypoint="runtime:register",
-                provides=("fixture.call",),
-            )
-            value = json.loads(path.read_text())
-            value["runtime_artifacts"] = ["runtime.py"]
-            value["settings_schema"] = {"type": "object", "properties": {"mode": {"enum": ["one"]}}}
-            path.write_text(json.dumps(value))
-            stage = stage_plugin_runtime_artifacts(
-                app_home=self.home,
-                plugin_id=plugin_id,
-                source_root=directory,
-                artifact_paths=("runtime.py",),
-            )
-            with closing(connect_database(database_path(self.home))) as connection:
-                install_enabled(SQLitePluginLifecycleStore(connection), path)
-                manifest = load_manifest(path)
-                SQLiteEventStore(connection).append(
-                    event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-                    actor_id=None,
-                    source=PLUGIN_EVENT_SOURCE,
-                    payload={
-                        "plugin_id": plugin_id,
-                        "name": manifest.name,
-                        "version": manifest.version,
-                        "manifest_path": str(path),
-                        "manifest_digest": manifest_contract_digest(manifest),
-                        "runtime_artifact_revision": stage.runtime_artifact_revision,
-                    },
-                )
-            self.paths[plugin_id] = path
-            self.stages[plugin_id] = stage
-        self.loading = self.load()
-        self.assertEqual(
-            tuple(item.state for item in self.loading.plugin_results),
-            (PluginRuntimeLoadState.LOADED,) * 2,
-        )
-        self.mounted = self.mount(self.loading)
-
-    def load(self):
-        return load_plugin_runtime_providers(home=self.home, plugin_source_roots=self.roots)
-
-    def mount(self, loading):
-        mounted = mount_plugin_runtime(
-            home=self.home, loading_result=loading, source_roots=self.roots
-        )
-        self.addCleanup(lambda: asyncio.run(mounted.stop()))
-        return mounted
-
-    def inspect(self, *, mounted=None, strict=False):
-        return currentness._require_mounted_runtime_current(
-            home=self.home,
-            plugin_source_roots=self.roots,
-            mounted_runtime=mounted or self.mounted,
-            selected_plugin_ids=(_SELECTED,),
-            require_unchanged_activation_namespace=strict,
-        )
-
-    def disable(self, plugin_id):
-        return disable_plugin(
-            home=self.home,
-            plugin_id=plugin_id,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            plugin_source_roots=self.roots,
-        )
-
-    def enable(self, plugin_id):
-        return enable_plugin(
-            home=self.home,
-            plugin_id=plugin_id,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            plugin_source_roots=self.roots,
-        )
-
+class PublishedCurrentnessTests(RuntimePublicationFixture, unittest.TestCase):
     def test_repeated_and_concurrent_checks_do_no_discovery_or_artifact_reads(self):
         with (
             patch.object(
@@ -265,11 +141,7 @@ class PublishedCurrentnessTests(unittest.TestCase):
             observed.require_current()
 
     def test_observed_source_borrow_preserves_full_namespace_for_narrow_runtime(self):
-        narrowed = load_plugin_runtime_providers(
-            home=self.home,
-            plugin_source_roots=self.roots,
-            included_plugin_ids=(_SELECTED,),
-        )
+        narrowed = self.load_generation(included_plugin_ids=(_SELECTED,))
         self.assertEqual(
             tuple(item[0] for item in narrowed._publication_metadata.releases), (_SELECTED,)
         )
@@ -404,11 +276,7 @@ class PublishedCurrentnessTests(unittest.TestCase):
         self.assertEqual(state.cursor, original)
 
     def test_runtime_facts_preserve_strict_incomplete_namespace_fallback(self):
-        narrowed = load_plugin_runtime_providers(
-            home=self.home,
-            plugin_source_roots=self.roots,
-            included_plugin_ids=(_SELECTED,),
-        )
+        narrowed = self.load_generation(included_plugin_ids=(_SELECTED,))
         mounted = self.mount(narrowed)
         state = currentness._mounted_publication_state(self.home, mounted, narrowed)
         facts = state.reader.read(cursor=narrowed._publication_metadata.cursor, runtime_only=True)
@@ -420,7 +288,7 @@ class PublishedCurrentnessTests(unittest.TestCase):
             self.consume_runtime(observed, mounted_runtime=mounted)
 
     def test_observed_source_borrow_rejects_foreign_host_or_generation(self):
-        replacement = self.load()
+        replacement = self.load_generation()
         for arguments in (
             {"home": self.home.parent / "other"},
             {"plugin_source_roots": (self.home.parent / "other-plugins",)},
@@ -437,7 +305,7 @@ class PublishedCurrentnessTests(unittest.TestCase):
             self.fail("stopped publication must not be borrowed")
 
     def test_observed_source_borrow_rejects_replacement_at_confirmation_and_exit(self):
-        replacement = self.load()
+        replacement = self.load_generation()
         with (
             self.assertRaisesRegex(ValueError, "currentness_unavailable"),
             self.borrow_observed() as observed,
@@ -588,7 +456,7 @@ class PublishedCurrentnessTests(unittest.TestCase):
         for _ in range(2):
             with self.assertRaises(currentness._MountedRuntimeParticipantChanged):
                 self.inspect()
-        replacement = self.load()
+        replacement = self.load_generation()
         self.assertIs(self.inspect(mounted=self.mount(replacement)), replacement)
 
     def test_unrelated_disable_keeps_selected_route_but_invalidates_strict_namespace(self):
@@ -599,11 +467,7 @@ class PublishedCurrentnessTests(unittest.TestCase):
         self.assertIs(self.inspect(), self.loading)
 
     def test_narrowed_generation_does_not_claim_complete_activation_namespace(self):
-        narrowed = load_plugin_runtime_providers(
-            home=self.home,
-            plugin_source_roots=self.roots,
-            included_plugin_ids=(_SELECTED,),
-        )
+        narrowed = self.load_generation(included_plugin_ids=(_SELECTED,))
         mounted = self.mount(narrowed)
         self.assertIs(self.inspect(mounted=mounted), narrowed)
         with self.assertRaises(currentness._MountedRuntimeNamespaceChanged):
@@ -708,7 +572,7 @@ class PublishedCurrentnessTests(unittest.TestCase):
         stage_path.write_text("raise AssertionError('tampered code must not load')\n")
         stage_path.chmod(original_mode)
         self.assertIs(self.inspect(strict=True), self.loading)
-        replacement = self.load()
+        replacement = self.load_generation()
         selected = next(item for item in replacement.plugin_results if item.plugin_id == _SELECTED)
         self.assertIs(selected.state, PluginRuntimeLoadState.FAILED_IMPORT)
         with self.assertRaises(currentness._MountedRuntimeParticipantChanged):
@@ -770,7 +634,7 @@ class PublishedCurrentnessTests(unittest.TestCase):
     def test_prepared_release_proof_cannot_move_to_another_runtime_home_or_roots(self):
         proof = self.capture()
         for overrides in (
-            {"runtime_snapshot": self.load()},
+            {"runtime_snapshot": self.load_generation()},
             {"home": self.home.parent / "other"},
             {"plugin_source_roots": (self.roots[0].parent / "other",)},
         ):
@@ -906,7 +770,7 @@ class PublishedCurrentnessTests(unittest.TestCase):
     def test_generation_replacement_retires_prior_reader(self):
         self.inspect()
         prior = self.mounted._published_currentness
-        replacement = self.load()
+        replacement = self.load_generation()
         self.assertTrue(
             self.mounted._publish_bounded_onboarding_expansion(
                 expected_loading_result=self.loading, candidate_loading_result=replacement
@@ -1035,9 +899,26 @@ class PublishedCurrentnessTests(unittest.TestCase):
         with self.assertRaises(ValueError), observe_runtime_publications((publication,)):
             pass
 
+    def test_older_observation_checks_a_concurrent_revocation_before_release(self):
+        publication = self.publication()
+
+        def revoke():
+            self.disable(_SELECTED)
+            with self.assertRaises(ValueError):
+                self.require_publication(publication)
+
+        with (
+            ThreadPoolExecutor(1) as workers,
+            self.assertRaises(ValueError),
+            observe_runtime_publications((publication,)) as observation,
+        ):
+            self.require_publication(publication, observation)
+            workers.submit(revoke).result(timeout=3)
+            self.require_publication(publication, observation)
+
     def test_publication_phase_refuses_other_generations_and_changed_local_identity(self):
         original = self.publication()
-        runtime = self.load()
+        runtime = self.load_generation()
         foreign = self.publication(runtime=runtime, mounted=self.mount(runtime))
         with self.assertRaises(ValueError), observe_runtime_publications((original, foreign)):
             pass

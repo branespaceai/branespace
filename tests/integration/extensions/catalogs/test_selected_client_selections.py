@@ -11,7 +11,8 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from branespace.app.server.features.governance.connections.remote_tools import AppRemoteToolEndpoint
@@ -52,51 +53,15 @@ from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixtur
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 from tests.integration.substrate.status import test_selected_notifications as inbox
+from tests.support.extensions.catalog_graph import (
+    commit_graph_fixture,
+    graph_acquisitions,
+    write_graph_fixture,
+)
 from tests.support.plugins.catalog import conformance_plugin_directory
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 OWNER = "ai.branespace.integration.mcp"
-
-
-def write_graph_fixture(storage, sql, values):
-    from importlib import import_module
-
-    dialect = type(storage.transactions).__module__.split(".")[2]
-    if dialect in ("sqlite", "postgresql"):
-        storage._connection.execute(
-            sql.replace("?", "%s") if dialect == "postgresql" else sql, values
-        ).close()
-    else:
-        parts = sql.split("?")
-        sql = "".join(
-            part
-            + (
-                (f":{index + 1}" if dialect == "oracle" else f"%({index + 1})s")
-                if index < len(values)
-                else ""
-            )
-            for index, part in enumerate(parts)
-        )
-        import_module(f"branespace.data_layer.{dialect}.database.statements").execute(
-            storage._connection,
-            sql,
-            values,
-        )
-
-
-def graph_acquisitions(meter, window, source, function):
-    """Count the named SQL producer; callers must not select its memo wrapper.
-
-    Native witness queries beneath a wrapper are separate statement families.
-    They remain in meter.calls and in every full timer/acceptance SQL total.
-    """
-    return sum(
-        call["window"] == window
-        and call["method"] == "execute"
-        and not call["driver_internal"]
-        and any(source in site and site.endswith(":" + function) for site in call["sites"])
-        for call in meter.calls
-    )
 
 
 class SelectionAcquisitionContract:
@@ -462,6 +427,12 @@ class SelectedClientSelectionContract(SelectionAcquisitionContract):
         self.addCleanup(catalog.close)
         return catalog
 
+    def fault_catalog(self, provider, session):
+        # Live read admission precedes the write whose failure is under test.
+        return self.new_catalog(
+            storage_provider=SimpleNamespace(phase_session=provider.phase_session, session=session)
+        )
+
     def test_real_option_save_clear_and_reopen_preserve_intent_without_network(self):
         self.prepare()
         before = self.events()
@@ -609,23 +580,21 @@ class SelectedClientSelectionContract(SelectionAcquisitionContract):
         before = self.events()
         provider = self.reopen()
 
-        class Failure:
-            @contextmanager
-            def session(self, *, readonly=False):
-                with (
-                    provider.session(readonly=readonly) as storage,
-                    patch.object(
-                        storage.idempotency,
-                        "complete",
-                        side_effect=ValueError("synthetic receipt failure"),
-                    ),
-                ):
-                    yield storage
+        fail = Mock(side_effect=ValueError("synthetic receipt failure"))
 
-        catalog = self.new_catalog(storage_provider=Failure())
+        @contextmanager
+        def reject_receipt(*, readonly=False):
+            with (
+                provider.session(readonly=readonly) as storage,
+                patch.object(storage.idempotency, "complete", new=fail),
+            ):
+                yield storage
+
+        catalog = self.fault_catalog(provider, reject_receipt)
         body = self.review(catalog)
         with self.assertRaises(RemoteToolClientOptionsUnavailable):
             catalog.save_selection(**body)
+        fail.assert_called_once()
         self.assertEqual(self.events(), before)
         self.assertIsNone(self.catalog.read_selection(**self.query))
 
@@ -633,18 +602,20 @@ class SelectedClientSelectionContract(SelectionAcquisitionContract):
         self.prepare()
         provider = self.reopen()
 
-        class LostAcknowledgement:
-            @contextmanager
-            def session(self, *, readonly=False):
-                with provider.session(readonly=readonly) as storage:
-                    yield storage
-                if not readonly:
-                    raise ValueError("synthetic lost selection acknowledgement")
+        fail = Mock(side_effect=ValueError("synthetic lost selection acknowledgement"))
 
-        catalog = self.new_catalog(storage_provider=LostAcknowledgement())
+        @contextmanager
+        def lose_acknowledgement(*, readonly=False):
+            with provider.session(readonly=readonly) as storage:
+                yield storage
+            if not readonly:
+                fail()
+
+        catalog = self.fault_catalog(provider, lose_acknowledgement)
         body = self.review(catalog)
         with self.assertRaises(RemoteToolClientSelectionOutcomeUnknown):
             catalog.save_selection(**body)
+        fail.assert_called_once_with()
         before = self.events()
         chosen = self.catalog.read_selection(**self.query)
         duplicate = self.new_catalog().save_selection(**body)
@@ -656,27 +627,29 @@ class SelectedClientSelectionContract(SelectionAcquisitionContract):
         self.prepare()
         provider = self.reopen()
 
-        class EarlyCommit:
-            @contextmanager
-            def session(self, *, readonly=False):
-                with provider.session(readonly=readonly) as storage:
-                    events = storage.remote_client_selections._events
-                    append = events.append
+        fail = Mock(side_effect=RuntimeError("synthetic early commit"))
 
-                    def lose_acknowledgement(**values):
-                        event = append(**values)
-                        if values["event_type"] == REMOTE_CLIENT_SELECTION_EVENTS[0]:
-                            storage._connection.commit()
-                            raise RuntimeError("synthetic early commit")
-                        return event
+        @contextmanager
+        def commit_before_receipt(*, readonly=False):
+            with provider.session(readonly=readonly) as storage:
+                events = storage.remote_client_selections._events
+                append = events.append
 
-                    with patch.object(events, "append", lose_acknowledgement):
-                        yield storage
+                def lose_acknowledgement(**values):
+                    event = append(**values)
+                    if values["event_type"] == REMOTE_CLIENT_SELECTION_EVENTS[0]:
+                        commit_graph_fixture(storage)
+                        fail()
+                    return event
 
-        catalog = self.new_catalog(storage_provider=EarlyCommit())
+                with patch.object(events, "append", lose_acknowledgement):
+                    yield storage
+
+        catalog = self.fault_catalog(provider, commit_before_receipt)
         body = self.review(catalog)
         with self.assertRaises(RemoteToolClientSelectionOutcomeUnknown):
             catalog.save_selection(**body)
+        fail.assert_called_once_with()
         before = self.events()
         self.assertEqual(sum(e.event_type in REMOTE_CLIENT_SELECTION_EVENTS for e in before), 1)
         with self.assertRaises(RemoteToolClientSelectionOutcomeUnknown):
@@ -687,25 +660,28 @@ class SelectedClientSelectionContract(SelectionAcquisitionContract):
         self.prepare()
         provider = self.reopen()
 
-        class Failure:
-            @contextmanager
-            def session(self, *, readonly=False):
-                with provider.session(readonly=readonly) as storage:
-                    complete = storage.idempotency.complete
+        invalidated_keys = []
 
-                    def lose_participant(**values):
-                        result = complete(**values)
-                        storage.remote_client_selections._connection = object()
-                        return result
+        @contextmanager
+        def change_participant(*, readonly=False):
+            with provider.session(readonly=readonly) as storage:
+                complete = storage.idempotency.complete
 
-                    with patch.object(storage.idempotency, "complete", lose_participant):
-                        yield storage
+                def lose_participant(**values):
+                    result = complete(**values)
+                    storage.remote_client_selections._connection = object()
+                    invalidated_keys.append(values["idempotency_key"])
+                    return result
 
-        catalog = self.new_catalog(storage_provider=Failure())
+                with patch.object(storage.idempotency, "complete", lose_participant):
+                    yield storage
+
+        catalog = self.fault_catalog(provider, change_participant)
         body = self.review(catalog)
         before = self.events()
         with self.assertRaises(RemoteToolClientOptionsUnavailable):
             catalog.save_selection(**body)
+        self.assertEqual(invalidated_keys, [body["idempotency_key"]])
         self.assertEqual(self.events(), before)
         self.assertIsNone(self.catalog.read_selection(**self.query))
         with provider.session(readonly=True) as storage, storage.read_snapshot():
@@ -847,6 +823,12 @@ class PostgreSQLClientSelectionTests(SelectedClientSelectionContract, unittest.T
     setUp = inbox.PostgreSQLInboxTests.setUp
 
     reopen = inbox.PostgreSQLInboxTests.reopen
+
+    def fault_catalog(self, provider, session):
+        # Live read admission precedes the write whose failure is under test.
+        return self.new_catalog(
+            storage_provider=SimpleNamespace(phase_session=provider.phase_session, session=session)
+        )
 
     def test_real_option_save_clear_and_reopen_preserve_intent_without_network(self):
         with patch("sqlite3.connect", side_effect=AssertionError("unselected SQLite")) as opened:

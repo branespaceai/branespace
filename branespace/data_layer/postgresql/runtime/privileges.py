@@ -84,7 +84,7 @@ def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED
 
     from branespace.data_layer.postgresql.database.connection import open_connection
     from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
-    from branespace.data_layer.transactions.schema_maintenance import (
+    from branespace.data_layer.transactions.schema_current.maintenance import (
         begin_profile_change,
         complete_profile_change,
     )

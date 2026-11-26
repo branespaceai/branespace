@@ -33,7 +33,10 @@ from branespace.data_layer.mysql.substrate.statistics_queries import (
 )
 from branespace.data_layer.mysql.transactions.connections import runtime_session
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
-from branespace.data_layer.transactions.run_statistics import admitted_run_usage, aggregate_usage
+from branespace.data_layer.transactions.query_parts.run_statistics import (
+    admitted_run_usage,
+    aggregate_usage,
+)
 from branespace.kernel.domain.substrate.native_stats import (
     INPUT_TOKENS,
     NATIVE_METRICS,

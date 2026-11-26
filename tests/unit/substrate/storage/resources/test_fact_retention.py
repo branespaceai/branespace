@@ -35,6 +35,43 @@ from branespace.kernel.ports.substrate.transactions import (
 )
 
 
+class FixedStorageProgramTests(unittest.TestCase):
+    def test_changed_fact_or_admission_reader_disables_closed_acquisition(self):
+        from branespace.data_layer.transactions import fact_readers
+        from branespace.data_layer.transactions.admission import evidence
+        from branespace.data_layer.transactions.fact_readers import authority
+
+        components = fact_readers.installed_fact_components("sqlite")
+        self.assertTrue(fact_readers.fixed_fact_program(components))
+        for module, helper in (
+            (fact_readers, "closed_fact_session"),
+            (authority, "_runtime_authority_records"),
+            (evidence, "_receipt"),
+        ):
+            with self.subTest(helper=helper), patch.object(module, helper):
+                self.assertFalse(fact_readers.fixed_fact_program(components))
+        self.assertTrue(fact_readers.fixed_fact_program(components))
+
+    def test_changed_prompt_observation_disables_fixed_command_reuse(self):
+        from branespace.data_layer.transactions import canonical_commands
+        from branespace.data_layer.transactions.canonical_commands import prompt_observation
+
+        bindings = canonical_commands._COMMAND_IMPLEMENTATIONS
+        for module in (canonical_commands, prompt_observation):
+            with self.subTest(module=module.__name__), patch.object(module, "read_phase_authority"):
+                self.assertFalse(canonical_commands.command_implementations_current(bindings))
+        self.assertTrue(canonical_commands.command_implementations_current(bindings))
+
+    def test_changed_visit_reader_disables_oracle_admission_reuse(self):
+        from branespace.data_layer.oracle.runtime import history
+        from branespace.data_layer.transactions.admission_rows import visit
+
+        self.assertTrue(history._ADMISSION_DEPENDENCIES.current())
+        with patch.object(visit, "visit_head_parts"):
+            self.assertFalse(history._ADMISSION_DEPENDENCIES.current())
+        self.assertTrue(history._ADMISSION_DEPENDENCIES.current())
+
+
 class ContentDecodeTests(unittest.TestCase):
     def test_slow_detached_hit_does_not_hold_the_shared_cache_lock(self):
         from branespace.data_layer.transactions import fact_retention

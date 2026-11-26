@@ -12,6 +12,12 @@ from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.runs.binding_facts import AgentRunBindingFacts
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.substrate.transactions import (
+    RollbackVerifyingTransactionManager,
+    TransactionOutcomeUnknownError,
+    TransactionScope,
+    TransactionScopeError,
+)
 from branespace.kernel.services.agent_runs import (
     AgentRunLifecycleIdentity,
     CapturedAgentRunChildFacts,
@@ -236,3 +242,30 @@ def captured_child_facts_from_attempt(
         terminal_event=attempt.terminal_event,
         trace_event=attempt.trace_event,
     )
+
+
+def has_confirmed_rollback(
+    *,
+    transactions: RollbackVerifyingTransactionManager | None,
+    scope: TransactionScope | None,
+) -> bool:
+    if transactions is None or scope is None:
+        return False
+    try:
+        transactions.require_rolled_back(scope)
+    except TransactionScopeError:
+        return False
+    return True
+
+
+def require_confirmed_rollback(
+    *,
+    transactions: RollbackVerifyingTransactionManager | None,
+    scope: TransactionScope | None,
+    failure: BaseException,
+) -> None:
+    if has_confirmed_rollback(transactions=transactions, scope=scope):
+        return
+    raise TransactionOutcomeUnknownError(
+        "failure terminal rollback could not be confirmed."
+    ) from failure

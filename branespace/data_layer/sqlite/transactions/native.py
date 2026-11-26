@@ -2,7 +2,7 @@
 
 import sqlite3
 
-from branespace.data_layer.transactions.leased_handles import LeaseConnection
+from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 

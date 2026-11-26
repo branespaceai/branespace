@@ -30,7 +30,7 @@ from branespace.data_layer.authorization_journal.resource.resource_custody impor
 from branespace.data_layer.oracle.database.statements import execute, execute_returning, row, rows
 from branespace.data_layer.oracle.extensions.plugins import project_activation_event
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.data_layer.transactions.event_commands import (
+from branespace.data_layer.transactions.canonical_commands.event_commands import (
     ObservedEventCommands,
     capture_event_implementations,
     read_stored_event,

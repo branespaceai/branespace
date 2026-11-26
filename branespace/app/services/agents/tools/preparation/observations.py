@@ -13,11 +13,11 @@ from threading import get_ident
 from time import monotonic
 
 from branespace.app.runtime.storage.selection import confirm_prompt_read_cut, prompt_read_cut
-from branespace.data_layer.transactions.connections import PROMPT_DEPENDENCIES
-from branespace.data_layer.transactions.event_commands import (
+from branespace.data_layer.transactions.canonical_commands.event_commands import (
     StoredEventDecodeMemo,
     bind_stored_event_decoding,
 )
+from branespace.data_layer.transactions.connections import PROMPT_DEPENDENCIES
 from branespace.kernel.ports.substrate.transactions import (
     CorePromptReadObservation,
     TransactionScopeError,

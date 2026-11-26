@@ -19,7 +19,7 @@ from branespace.data_layer.transactions.fact_readers import (
     _snapshot_bound,
     installed_fact_components,
 )
-from branespace.data_layer.transactions.grant_reads import (
+from branespace.data_layer.transactions.fact_readers.grants import (
     decode_grant,
     grant_parts,
     selected_grant_rows,

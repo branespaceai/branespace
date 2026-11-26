@@ -6,8 +6,8 @@ from branespace.data_layer.agent_custody.context_journal.progress_reads import _
 from branespace.data_layer.agent_custody.currentness.parents import _read
 from branespace.data_layer.agent_custody.graph_sets.read import remember_target_types
 from branespace.data_layer.agent_custody.graph_sets.rowsets import event_decoder
-from branespace.data_layer.agent_custody.turns.event_fields import event_text
 from branespace.data_layer.agent_custody.turns.graph import _Native
+from branespace.data_layer.agent_custody.turns.records import event_text
 from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
 from branespace.data_layer.transactions.phase import StorageObservationPhase
 from branespace.data_layer.transactions.query_parts import statement
@@ -184,7 +184,7 @@ def read_turn_answer_inputs(
         bound += len(history[0]) + 1
     receipt = None
     if dispatch is not None:
-        from branespace.data_layer.transactions.receipt_rows import ReceiptRows
+        from branespace.data_layer.transactions.canonical_commands.receipt_rows import ReceiptRows
 
         receipt = ReceiptRows.select(session, dispatch[0], native, dispatch[1], dispatch[2])
         if receipt is None:

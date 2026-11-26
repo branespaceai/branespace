@@ -217,6 +217,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "publication.py",
             },
             Path("app/services/agents/composition_presets"): {
+                "reasoning.py",
                 "storage.py",
                 "availability.py",
             },
@@ -427,7 +428,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "publication_metadata.py",
                 "scopes.py",
             },
-            "agents/runs/function_tools": {"proposal_history.py"},
+            "agents/runs/function_tools": set(),
             "agents/runs/function_tools/construction": {
                 "execution.py",
                 "preparation.py",
@@ -436,7 +437,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "app_document.py",
                 "persistence.py",
                 "selected_currentness.py",
-                "artifact_composition.py",
                 "callbacks.py",
                 "cli_presenter.py",
                 "coordinator.py",
@@ -450,6 +450,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "typed_tools.py",
             },
             "agents/runs/function_tools/inspection": {
+                "proposal_history.py",
                 "selected.py",
                 "selected_facts.py",
                 "receipts.py",
@@ -466,6 +467,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "owner.py",
             },
             "agents/tools/authority": {
+                "package_evidence.py",
                 "pending_facts.py",
                 "admission_facts.py",
                 "binding_observation.py",
@@ -507,6 +509,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "provider_options.py",
             },
             "agents/tools/preparation": {
+                "profile_checks.py",
                 "observations.py",
                 "configuration.py",
                 "storage.py",
@@ -781,6 +784,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "runtime": {
                 "__init__.py",
                 "function_tool_closed_presentation.py",
+                "function_tool_review.py",
                 "function_tool_execution.py",
                 "function_tool_preparation.py",
                 "function_tool_run_binding.py",

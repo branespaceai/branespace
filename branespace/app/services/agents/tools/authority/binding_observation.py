@@ -126,10 +126,7 @@ def original_profile_configuration(profile, *, consumer_local=False):
 
     return (
         _original_dispatch(profile, PreparedFunctionToolProfile, profile_dispatch)
-        and all(
-            PreparedFunctionToolProfile.require_current.__globals__.get(name) is original
-            for name, original in profile_readers
-        )
+        and all(namespace.get(name) is original for namespace, name, original in profile_readers)
         and _plain_fields(
             profile,
             (

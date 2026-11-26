@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from branespace.app.services.governance.permissions.storage import (
     permission_storage_scope,
@@ -20,24 +21,11 @@ from branespace.kernel.domain.agents.runs.agent_run_outcomes import (
     classify_agent_run_success_terminal_write_failure,
 )
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
-    AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_EVENT_SOURCE,
     AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE,
-    AGENT_RUN_INVOKE_COMMAND,
     AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
-    AGENT_RUN_PLUGIN_INITIATOR_KIND,
 )
 from branespace.kernel.domain.agents.runs.binding_facts import AgentRunBindingFacts
-from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
-    CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
-    CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
-    capability_invocation_trace_payload,
-    capability_invocation_trace_payload_with_agent_run_initiator,
-)
-from branespace.kernel.domain.capabilities.provider_failures import (
-    CapabilityProviderFailureCode,
-)
-from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.agents.conversation_storage import (
     ConversationEventStore,
@@ -48,12 +36,10 @@ from branespace.kernel.ports.substrate.transactions import (
     ScopedTransactionManager,
     TransactionOutcomeUnknownError,
     TransactionScope,
-    TransactionScopeError,
     atomic_write_command,
 )
 from branespace.kernel.services.agent_runs import (
     BOUND_MODEL_PROVENANCE_INVALID_REASON,
-    AgentRunFactValidationResult,
     agent_run_terminal_readback_matches,
     canonical_captured_child_facts_match,
     captured_child_facts_contradict_durable,
@@ -63,15 +49,21 @@ from branespace.kernel.services.agent_runs.facts import MEMORY_SELECTION_PROVENA
 
 from .bindings import PreparedAgentRunBinding
 from .context import AgentRunBoundModelAttemptResult
+from .dtos import AgentRunInvocationResult
+from .invocation import invocation_result
 from .lifecycle import AgentRunLifecycle, transition_agent_run_lifecycle_in_current_transaction
 from .terminal_facts import (
+    _captured_relation,
     _failure_closure_payload_for_terminalization_profile,
+    _outer_trace_fields,
     _require_closure_eligible_running_facts_for_terminalization_profile,
     _select_failure_reason_for_terminalization_profile,
     _terminalization_profile_matches_durable_parent,
     agent_run_model_relation_participants_from_captured,
     require_relation_targets_unused,
 )
+from .terminal_facts import read_agent_run_facts as read_agent_run_facts
+from .terminal_facts import read_agent_run_facts_in_snapshot as read_agent_run_facts_in_snapshot
 from .terminal_values import (
     LIFECYCLE_INVALID_REASON,
     OUTCOME_UNKNOWN_REASON,
@@ -87,6 +79,8 @@ from .terminal_values import (
     captured_child_facts_from_attempt,
     lifecycle_identity,
 )
+from .terminal_values import has_confirmed_rollback as has_confirmed_rollback
+from .terminal_values import require_confirmed_rollback as require_confirmed_rollback
 
 
 def write_success_terminal(
@@ -540,18 +534,6 @@ def write_success_terminal_in_current_transaction(
     )
 
 
-def _captured_relation(lifecycle, attempt):
-    captured = captured_child_facts_from_attempt(attempt)
-    if captured is None:
-        raise _BoundModelProvenanceInvalid
-    try:
-        return captured, agent_run_model_relation_participants_from_captured(
-            move_id=lifecycle.move_id, captured=captured
-        )
-    except ValueError:
-        raise _BoundModelProvenanceInvalid from None
-
-
 def _write_success_terminal_for_profile_in_current_transaction(
     *,
     session: ConversationStorageSession,
@@ -805,33 +787,6 @@ def _attempt_failure_terminal_variant_for_profile_in_current_transaction(
     return trace, committed_reason
 
 
-def has_confirmed_rollback(
-    *,
-    transactions: RollbackVerifyingTransactionManager | None,
-    scope: TransactionScope | None,
-) -> bool:
-    if transactions is None or scope is None:
-        return False
-    try:
-        transactions.require_rolled_back(scope)
-    except TransactionScopeError:
-        return False
-    return True
-
-
-def require_confirmed_rollback(
-    *,
-    transactions: RollbackVerifyingTransactionManager | None,
-    scope: TransactionScope | None,
-    failure: BaseException,
-) -> None:
-    if has_confirmed_rollback(transactions=transactions, scope=scope):
-        return
-    raise TransactionOutcomeUnknownError(
-        "failure terminal rollback could not be confirmed."
-    ) from failure
-
-
 def append_outer_trace(
     *,
     events: ConversationEventStore,
@@ -906,46 +861,6 @@ def _append_outer_trace_from_terminalization_profile(
     )
 
 
-def _outer_trace_fields(*, profile, agent_run_invocation_id, invocation_state, invocation_reason):
-    trace_arguments = {
-        "invocation_id": agent_run_invocation_id,
-        "command_name": AGENT_RUN_INVOKE_COMMAND,
-        "command_origin": profile.initiator.command_origin,
-        "capability_name": AGENT_RUN_CAPABILITY_NAME,
-        "requested_provider_id": profile.agent_provider_id,
-        "selected_provider_id": profile.agent_provider_id,
-        "selected_provider_plugin_id": profile.agent_provider_plugin_id,
-        "selected_capability_name": AGENT_RUN_CAPABILITY_NAME,
-        "selected_risk_class": RiskClass.HIGH.value,
-        "invocation_state": invocation_state,
-        "invocation_reason": invocation_reason,
-        "provider_error_type": ("provider_error" if invocation_state != "succeeded" else None),
-        "provider_error_reason": (
-            CapabilityProviderFailureCode.PROVIDER_FAILED.value
-            if invocation_state != "succeeded"
-            else None
-        ),
-        "response_error": None,
-    }
-    if profile.initiator.kind == AGENT_RUN_PLUGIN_INITIATOR_KIND:
-        assert profile.caller_plugin_id is not None
-        payload = capability_invocation_trace_payload(
-            caller_plugin_id=profile.caller_plugin_id,
-            **trace_arguments,
-        )
-    else:
-        payload = capability_invocation_trace_payload_with_agent_run_initiator(
-            initiator=profile.initiator.payload,
-            **trace_arguments,
-        )
-    return dict(
-        event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
-        actor_id=profile.initiator.actor_id,
-        source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
-        payload=payload,
-    )
-
-
 _TRACE_WRITERS = (
     append_outer_trace,
     _append_outer_trace_for_terminalization_profile,
@@ -1002,39 +917,62 @@ def _validate_terminal_receipt(
     return facts
 
 
-def read_agent_run_facts_in_snapshot(
-    *,
-    session: ConversationStorageSession,
-    job_id: str,
-) -> AgentRunFactValidationResult:
-    """Read one coherent committed view; caller owns namespace/disclosure authority."""
-    with session.read_snapshot():
-        return validate_agent_run_facts(
-            runtime=session.runtime,
-            events=session.events,
-            relations=session.relations,
-            job_id=job_id,
-        )
-
-
-def read_agent_run_facts(
+def close_failed_agent_run(
     *,
     app_home: Path,
-    job_id: str,
+    decision: Any,
+    prepared: PreparedAgentRunBinding,
+    lifecycle: AgentRunLifecycle,
+    agent_run_invocation_id: str,
+    failure_reason: str,
+    attempt: AgentRunBoundModelAttemptResult | None,
+    model_input_message_ids: tuple[str, ...] = (),
     storage_provider=None,
-) -> AgentRunFactValidationResult:
-    with (
-        permission_storage_scope(app_home, storage_provider) as provider,
-        provider.phase_session(readonly=True) as owner,
-        owner.admitted_read() as (session, _),
-    ):
-        facts = validate_agent_run_facts(
-            runtime=session.runtime,
-            events=session.events,
-            relations=session.relations,
-            job_id=job_id,
-        )
-    cleanup = getattr(session, "_fact_cleanup_receipt", None)
-    if cleanup is None or cleanup.confirmed is not True:
-        raise TransactionScopeError("Run inspection cleanup is unconfirmed.")
-    return facts
+    write_terminal=write_failure_terminal,
+) -> AgentRunInvocationResult:
+    result = write_terminal(
+        app_home=app_home,
+        prepared=prepared,
+        lifecycle=lifecycle,
+        agent_run_invocation_id=agent_run_invocation_id,
+        failure_reason=failure_reason,
+        attempt=attempt,
+        storage_provider=storage_provider,
+    )
+    child_id = None if attempt is None else attempt.child_model_invocation_id
+    if result.state == "outcome_unknown":
+        state = "outcome_unknown"
+        reason = OUTCOME_UNKNOWN_REASON
+    elif result.state == "structural_invalid":
+        state = "unavailable"
+        reason = LIFECYCLE_INVALID_REASON
+    elif result.state == "failed":
+        state = "failed"
+        reason = result.reason
+    else:
+        state = "unavailable"
+        reason = TERMINALIZATION_UNAVAILABLE_REASON
+    return invocation_result(
+        app_home=app_home,
+        decision=decision,
+        caller_plugin_id=prepared.caller_plugin_id,
+        agent_provider_id=prepared.agent_provider_id,
+        model_provider_id=prepared.model_provider_id,
+        model_id=prepared.selected_model_id,
+        state=state,
+        reason=reason,
+        agent_run_invocation_id=agent_run_invocation_id,
+        lifecycle=lifecycle,
+        child_model_invocation_id=child_id,
+        model_invocation_terminal_event_id=(
+            attempt.terminal_event.id
+            if attempt is not None and isinstance(attempt.terminal_event, Event)
+            else None
+        ),
+        model_input_message_ids=(
+            model_input_message_ids
+            if attempt is not None and isinstance(attempt.terminal_event, Event)
+            else ()
+        ),
+        trace_event=result.trace_event,
+    )

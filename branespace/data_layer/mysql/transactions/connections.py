@@ -16,7 +16,7 @@ from branespace.data_layer.mysql.database.connection import (
 from branespace.data_layer.mysql.database.statements import execute
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork, in_transaction
 from branespace.data_layer.transactions.connections import ConnectionOwner
-from branespace.data_layer.transactions.leased_handles import LeaseConnection
+from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
@@ -69,7 +69,7 @@ class MySQLRuntimeConnections:
     def _open(self, _profile, binding):
         """Audit structure once for this exact selected physical connection."""
         from branespace.data_layer.mysql.database.locks import session_lock
-        from branespace.data_layer.transactions.schema_maintenance import _head
+        from branespace.data_layer.transactions.schema_current.maintenance import _head
 
         with open_connection(
             self.destination, runtime_binding=binding, strict_cleanup=True

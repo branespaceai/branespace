@@ -263,7 +263,7 @@ class SchemaJournal(SchemaCatalog):
 def prepare_under_custody(connection, runtime, request, require_current, *, transactions=None):
     """Keep native exclusion through record and structural-profile publication."""
     from branespace.data_layer.sqlserver.runtime.privileges import require_runtime_privileges
-    from branespace.data_layer.transactions.schema_maintenance import (
+    from branespace.data_layer.transactions.schema_current.maintenance import (
         begin_profile_change,
         complete_profile_change,
     )

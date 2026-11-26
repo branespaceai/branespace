@@ -708,11 +708,13 @@ def verify_native_session_title_page(test, provider, home):
     source_globals = source_reader.__globals__
     ownership_globals = ownership_type._require_ownership_facts.__globals__
     original_observe = ownership_globals["read_observed_record"]
-    ownership_reads = []
+    ownership_batches = []
 
     def observe(reader, *, read, **values):
         def acquire():
-            ownership_reads.append(values["key"])
+            key = values["key"]
+            if key[0] == "ownership_graph":
+                ownership_batches.append(tuple(fact.resource_id for fact in key[1]))
             return read()
 
         return original_observe(reader, read=acquire, **values)
@@ -729,21 +731,37 @@ def verify_native_session_title_page(test, provider, home):
     ):
         page = service.list_sessions(limit=100)
     test.assertEqual(acquired.call_count, 1)
-    test.assertEqual(len(ownership_reads), 1)
+    # The unpinned catalog's ordinary snapshot checks each complete page once for
+    # metadata and once for title content. Neither path should read per record.
+    test.assertEqual(len(ownership_batches), 2)
+    for batch in ownership_batches:
+        test.assertCountEqual(batch, expected)
     test.assertEqual(validate.call_count, 2 * len(expected))
     test.assertEqual({item.session_id: item.title for item in page}, expected)
     test.assertEqual(
         page, tuple(sorted(page, key=lambda item: (item.updated_at, item.session_id), reverse=True))
     )
-    with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+    # In a pinned phase both consumers share the same ownership graph acquisition.
+    ownership_batches.clear()
+    with (
+        patch.dict(ownership_globals, {"read_observed_record": observe}),
+        provider.phase_session(readonly=True) as owner,
+        owner.admitted_read() as (session, _),
+    ):
+        principal = require_personal_scope(session)
+        records = session.conversations.list_private_sessions(
+            principal, limit=100, include_archived=False
+        )
         test.assertEqual(
             session.conversations.read_first_submission_content(
-                require_personal_scope(session),
-                conversation_ids=tuple(expected),
+                principal,
+                conversation_ids=tuple(record.conversation_id for record in records),
                 max_bytes=1,
             ),
             (None,) * len(expected),
         )
+    test.assertEqual(len(ownership_batches), 1)
+    test.assertCountEqual(ownership_batches[0], expected)
     # Index candidates must not make a longer or non-string selector equal to
     # the requested UUID. A second exact acceptance must still invalidate it.
     first = submissions[0]

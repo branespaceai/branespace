@@ -84,7 +84,7 @@ from tests.contract.tools.agent.test_worker_session_v2 import function_session_b
 from tests.integration.agents.function_tools.admission import (
     test_operation_approval_store as store_fixture,
 )
-from tests.integration.extensions.runtime_core import (
+from tests.integration.extensions.runtime_agents import (
     test_function_tool_contributions as contributions,
 )
 from tests.support.extensions.contract_sidecars import base_manifest_data

@@ -51,16 +51,9 @@ from branespace.kernel.services.agent_runs import (
     validate_agent_run_facts,
 )
 
+from . import context as run_context
+from . import terminal_values as terminal_values
 from .bindings import PreparedAgentRunBinding
-from .context import (
-    AgentRunBoundModelAttemptResult,
-    AgentRunConversationHistoryAuthorityDenied,
-    AgentRunConversationHistoryAuthorityRevalidator,
-    AgentRunConversationHistorySourceReader,
-    AgentRunOperationBindingContext,
-    AgentRunProviderInvocationContext,
-    BoundModelAttemptController,
-)
 from .dtos import AgentRunInvocationResult
 from .invocation import (
     INITIALIZATION_UNAVAILABLE_REASON,
@@ -82,13 +75,7 @@ from .model_authority import (
     require_prepared_agent_run_conversation_history_authority_in_transaction,
 )
 from .model_child import execute_strict_model_child, incomplete_attempt
-from .terminal_values import (
-    LIFECYCLE_INVALID_REASON,
-    OUTCOME_UNKNOWN_REASON,
-    TERMINALIZATION_UNAVAILABLE_REASON,
-    lifecycle_identity,
-)
-from .terminalization import write_failure_terminal, write_success_terminal
+from .terminalization import close_failed_agent_run, write_failure_terminal, write_success_terminal
 
 _RUN_ADMISSION_READERS = (
     permission_read_session,
@@ -110,7 +97,7 @@ def invoke_agent_run(
     vault: SecretVault | None = None,
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
     activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
-    conversation_history_source: AgentRunConversationHistorySourceReader | None = None,
+    conversation_history_source: run_context.AgentRunConversationHistorySourceReader | None = None,
     storage_provider=None,
     native_stats_repository=None,
 ) -> AgentRunInvocationResult:
@@ -146,7 +133,7 @@ def invoke_agent_run_from_local_operator(
     vault: SecretVault | None = None,
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
     activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
-    conversation_history_source: AgentRunConversationHistorySourceReader | None = None,
+    conversation_history_source: run_context.AgentRunConversationHistorySourceReader | None = None,
     storage_provider=None,
     native_stats_repository=None,
 ) -> AgentRunInvocationResult:
@@ -183,7 +170,7 @@ def _invoke_agent_run_from_local_http_with_id(
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
     activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
     execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
-    conversation_history_source: AgentRunConversationHistorySourceReader | None = None,
+    conversation_history_source: run_context.AgentRunConversationHistorySourceReader | None = None,
     storage_provider=None,
     _preparation=None,
 ) -> AgentRunInvocationResult:
@@ -281,7 +268,7 @@ def _invoke_agent_run(
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
     activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
     execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
-    conversation_history_source: AgentRunConversationHistorySourceReader | None = None,
+    conversation_history_source: run_context.AgentRunConversationHistorySourceReader | None = None,
     storage_provider=None,
     native_stats_repository=None,
 ) -> AgentRunInvocationResult:
@@ -324,7 +311,7 @@ def _invoke_prepared_agent_run(
     *,
     agent_run_invocation_id: str | None = None,
     activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
-    conversation_history_source: AgentRunConversationHistorySourceReader | None = None,
+    conversation_history_source: run_context.AgentRunConversationHistorySourceReader | None = None,
     reserved=False,
 ) -> AgentRunInvocationResult:
     app_home = preparation.app_home
@@ -394,7 +381,7 @@ def _invoke_prepared_agent_run(
             model_provider_id=model_provider_id,
             model_id=model_id,
             state="outcome_unknown",
-            reason=OUTCOME_UNKNOWN_REASON,
+            reason=terminal_values.OUTCOME_UNKNOWN_REASON,
             agent_run_invocation_id=agent_run_invocation_id,
             lifecycle=initialized.lifecycle,
         )
@@ -413,7 +400,7 @@ def _invoke_prepared_agent_run(
 
     current = None
     try:
-        locator = lifecycle_identity(
+        locator = terminal_values.lifecycle_identity(
             lifecycle=lifecycle, agent_run_invocation_id=agent_run_invocation_id
         )
         result = NotImplemented
@@ -448,6 +435,7 @@ def _invoke_prepared_agent_run(
         # closure writer must independently prove the exact running prefix;
         # unavailable authority is not evidence of a revoked grant or an effect.
         return close_failed_agent_run(
+            write_terminal=write_failure_terminal,
             app_home=app_home,
             decision=decision,
             prepared=prepared,
@@ -474,7 +462,7 @@ def _invoke_prepared_agent_run(
         )
     if not agent_run_initialized_prefix_matches(
         initialized_facts,
-        identity=lifecycle_identity(
+        identity=terminal_values.lifecycle_identity(
             lifecycle=lifecycle,
             agent_run_invocation_id=agent_run_invocation_id,
         ),
@@ -487,13 +475,14 @@ def _invoke_prepared_agent_run(
             model_provider_id=model_provider_id,
             model_id=model_id,
             state="unavailable",
-            reason=LIFECYCLE_INVALID_REASON,
+            reason=terminal_values.LIFECYCLE_INVALID_REASON,
             agent_run_invocation_id=agent_run_invocation_id,
             lifecycle=lifecycle,
         )
 
     if current is None:
         return close_failed_agent_run(
+            write_terminal=write_failure_terminal,
             app_home=app_home,
             decision=decision,
             prepared=prepared,
@@ -506,7 +495,7 @@ def _invoke_prepared_agent_run(
 
     def host_attempt(
         payload: Any, *, context_layout=None, reasoning_effort=None
-    ) -> AgentRunBoundModelAttemptResult:
+    ) -> run_context.AgentRunBoundModelAttemptResult:
         return invoke_bound_model_for_agent(
             app_home=app_home,
             source_roots=source_roots,
@@ -523,7 +512,7 @@ def _invoke_prepared_agent_run(
         )
 
     history_materialization_authority_revalidator: (
-        AgentRunConversationHistoryAuthorityRevalidator | None
+        run_context.AgentRunConversationHistoryAuthorityRevalidator | None
     ) = None
     history_authority_revalidator: Callable[[], None] | None = None
     if agent_run_execution_profile_uses_conversation_history(preparation.execution_profile):
@@ -545,7 +534,7 @@ def _invoke_prepared_agent_run(
                     prepared=prepared,
                 )
             except AgentRunModelAuthorityRejected:
-                raise AgentRunConversationHistoryAuthorityDenied from None
+                raise run_context.AgentRunConversationHistoryAuthorityDenied from None
 
         def revalidate_history_before_model_custody() -> None:
             try:
@@ -556,19 +545,19 @@ def _invoke_prepared_agent_run(
                     storage_provider=storage_provider,
                 )
             except AgentRunModelAuthorityRejected:
-                raise AgentRunConversationHistoryAuthorityDenied from None
+                raise run_context.AgentRunConversationHistoryAuthorityDenied from None
 
         revalidate_history_materialization.model_scope = prepared.model_authority_scope
         history_materialization_authority_revalidator = revalidate_history_materialization
         history_authority_revalidator = revalidate_history_before_model_custody
 
-    context = AgentRunProviderInvocationContext(
-        operation_binding_context=AgentRunOperationBindingContext(
+    context = run_context.AgentRunProviderInvocationContext(
+        operation_binding_context=run_context.AgentRunOperationBindingContext(
             schema_version=1,
             execution_profile=preparation.execution_profile,
             binding_digest=prepared.binding.digest,
         ),
-        controller=BoundModelAttemptController(
+        controller=run_context.BoundModelAttemptController(
             host_attempt,
             execution_profile=preparation.execution_profile,
             conversation_history_source=conversation_history_source,
@@ -654,7 +643,7 @@ def _invoke_prepared_agent_run(
             model_provider_id=model_provider_id,
             model_id=model_id,
             state="outcome_unknown",
-            reason=OUTCOME_UNKNOWN_REASON,
+            reason=terminal_values.OUTCOME_UNKNOWN_REASON,
             agent_run_invocation_id=agent_run_invocation_id,
             lifecycle=lifecycle,
             child_model_invocation_id=snapshot.attempt.child_model_invocation_id,
@@ -667,6 +656,7 @@ def _invoke_prepared_agent_run(
     failure_reason = handler_outcome.failure_reason
     if failure_reason is not None:
         return close_failed_agent_run(
+            write_terminal=write_failure_terminal,
             app_home=app_home,
             decision=decision,
             prepared=prepared,
@@ -697,7 +687,7 @@ def _invoke_prepared_agent_run(
             model_provider_id=model_provider_id,
             model_id=model_id,
             state="outcome_unknown",
-            reason=OUTCOME_UNKNOWN_REASON,
+            reason=terminal_values.OUTCOME_UNKNOWN_REASON,
             agent_run_invocation_id=agent_run_invocation_id,
             lifecycle=lifecycle,
             child_model_invocation_id=snapshot.attempt.child_model_invocation_id,
@@ -715,7 +705,7 @@ def _invoke_prepared_agent_run(
             model_provider_id=model_provider_id,
             model_id=model_id,
             state="unavailable",
-            reason=LIFECYCLE_INVALID_REASON,
+            reason=terminal_values.LIFECYCLE_INVALID_REASON,
             agent_run_invocation_id=agent_run_invocation_id,
             lifecycle=lifecycle,
             child_model_invocation_id=snapshot.attempt.child_model_invocation_id,
@@ -733,7 +723,7 @@ def _invoke_prepared_agent_run(
             model_provider_id=model_provider_id,
             model_id=model_id,
             state="unavailable",
-            reason=TERMINALIZATION_UNAVAILABLE_REASON,
+            reason=terminal_values.TERMINALIZATION_UNAVAILABLE_REASON,
             agent_run_invocation_id=agent_run_invocation_id,
             lifecycle=lifecycle,
             child_model_invocation_id=snapshot.attempt.child_model_invocation_id,
@@ -744,6 +734,7 @@ def _invoke_prepared_agent_run(
         )
     if terminal.state != "succeeded":
         return close_failed_agent_run(
+            write_terminal=write_failure_terminal,
             app_home=app_home,
             decision=decision,
             prepared=prepared,
@@ -805,7 +796,7 @@ def invoke_bound_model_for_agent(
     storage_provider=None,
     context_layout=None,
     reasoning_effort=None,
-) -> AgentRunBoundModelAttemptResult:
+) -> run_context.AgentRunBoundModelAttemptResult:
     try:
         request = (
             build_agent_run_bound_contextual_model_inference_request(
@@ -1004,64 +995,4 @@ def invoke_bound_model_for_agent(
         connection_record_validator=validate_connection,
         context_journal=journal,
         prepared_context=native,
-    )
-
-
-def close_failed_agent_run(
-    *,
-    app_home: Path,
-    decision: Any,
-    prepared: PreparedAgentRunBinding,
-    lifecycle: AgentRunLifecycle,
-    agent_run_invocation_id: str,
-    failure_reason: str,
-    attempt: AgentRunBoundModelAttemptResult | None,
-    model_input_message_ids: tuple[str, ...] = (),
-    storage_provider=None,
-) -> AgentRunInvocationResult:
-    result = write_failure_terminal(
-        app_home=app_home,
-        prepared=prepared,
-        lifecycle=lifecycle,
-        agent_run_invocation_id=agent_run_invocation_id,
-        failure_reason=failure_reason,
-        attempt=attempt,
-        storage_provider=storage_provider,
-    )
-    child_id = None if attempt is None else attempt.child_model_invocation_id
-    if result.state == "outcome_unknown":
-        state = "outcome_unknown"
-        reason = OUTCOME_UNKNOWN_REASON
-    elif result.state == "structural_invalid":
-        state = "unavailable"
-        reason = LIFECYCLE_INVALID_REASON
-    elif result.state == "failed":
-        state = "failed"
-        reason = result.reason
-    else:
-        state = "unavailable"
-        reason = TERMINALIZATION_UNAVAILABLE_REASON
-    return invocation_result(
-        app_home=app_home,
-        decision=decision,
-        caller_plugin_id=prepared.caller_plugin_id,
-        agent_provider_id=prepared.agent_provider_id,
-        model_provider_id=prepared.model_provider_id,
-        model_id=prepared.selected_model_id,
-        state=state,
-        reason=reason,
-        agent_run_invocation_id=agent_run_invocation_id,
-        lifecycle=lifecycle,
-        child_model_invocation_id=child_id,
-        model_invocation_terminal_event_id=(
-            attempt.terminal_event.id
-            if attempt is not None and isinstance(attempt.terminal_event, Event)
-            else None
-        ),
-        model_input_message_ids=(
-            model_input_message_ids
-            if attempt is not None and isinstance(attempt.terminal_event, Event)
-            else ()
-        ),
-        trace_event=result.trace_event,
     )

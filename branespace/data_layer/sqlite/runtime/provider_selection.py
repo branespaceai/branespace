@@ -311,7 +311,7 @@ def maintain_personal_selection(
                         "migration_digest": migration_digest,
                     },
                 )
-                from branespace.data_layer.transactions.schema_maintenance import complete
+                from branespace.data_layer.transactions.schema_current.maintenance import complete
 
                 complete(
                     connection,

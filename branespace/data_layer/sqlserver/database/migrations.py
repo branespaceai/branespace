@@ -159,7 +159,7 @@ def run_forward_migrations(connection, *, require_custody, migrations=None):
     migrations = load_migrations() if migrations is None else tuple(migrations)
     pending = require_migration_history(connection, complete=False, migrations=migrations)
     if pending:
-        from branespace.data_layer.transactions.schema_maintenance import invalidate
+        from branespace.data_layer.transactions.schema_current.maintenance import invalidate
 
         invalidate(connection, "sqlserver")
     for item in pending:

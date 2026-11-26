@@ -20,6 +20,8 @@ from branespace.data_layer.sqlite.relevance.projections.message_source import (
 from branespace.data_layer.sqlite.runtime.schema import runtime_authorizer
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
+from .meter import measure_vm_steps
+
 
 def append_message(connection, number, *, conversation="conversation"):
     connection.execute(
@@ -305,19 +307,8 @@ class SQLiteMessageCardinalityTests(unittest.TestCase):
         source = SQLiteMessageRelevanceSource(self.db)
 
         def steps():
-            work = 0
-
-            def tick():
-                nonlocal work
-                work += 1
-                return 0
-
-            self.db.set_progress_handler(tick, 1)
-            try:
-                source.count()
-            finally:
-                self.db.set_progress_handler(None, 0)
-            return work
+            _, count = measure_vm_steps(self.db, source.count)
+            return count
 
         append_message(self.db, 0)
         initial = steps()

@@ -242,7 +242,7 @@ class _PreparationJoin:
 
 def _preparation_join(connection, namespace, purpose, *, shared):
     from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
-    from branespace.data_layer.transactions.leased_handles import LeaseConnection
+    from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
     if (
         type(connection) is not LeaseConnection

@@ -1,8 +1,11 @@
 """Reconcile exact native definitions, not just object names or old receipts."""
 
+import re
+
 from branespace.data_layer.oracle.database.statements import row, rows
 from branespace.data_layer.oracle.models.native_vector_indexes import index_name, inspect_index
 from branespace.data_layer.oracle.models.native_vector_layout import layout_name
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutUnavailable
 
 
@@ -256,3 +259,19 @@ def inspect_table_grants(
         )
     )
     return grants == expected
+
+
+def vector_dimensions(column):
+    """Accept only the dense float32 representation used by selected storage."""
+    info = column.get("vector_info")
+    match = (
+        re.fullmatch(r"VECTOR\((\*|[1-9][0-9]*),FLOAT32,DENSE\)", info)
+        if type(info) is str and column.get("data_type") == "VECTOR"
+        else None
+    )
+    if match is None:
+        raise CoreStorageUnavailable("Oracle recovery vector representation is unsupported.")
+    dimensions = None if match[1] == "*" else int(match[1])
+    if dimensions is not None and not 1 <= dimensions <= 8192:
+        raise CoreStorageUnavailable("Oracle recovery vector dimensions exceed their bound.")
+    return dimensions

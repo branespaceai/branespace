@@ -397,7 +397,8 @@ class SelectedCompositeDelegationContract:
         from tests.support.models import inference_provider as fixture
 
         if not hasattr(self, "provider"):
-            self.provider = select_core_storage(self.home).conversation_storage()
+            selected = self.enterContext(select_core_storage(self.home))
+            self.provider = selected.conversation_storage()
         self.plugins = self.root / "composite-plugins"
         self.primary_calls = self.root / "primary-calls"
         self.child_calls = self.root / "child-calls"

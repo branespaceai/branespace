@@ -24,7 +24,7 @@ from tests.integration.agents.function_tool_preparation.profiles import (
     test_remote_preparation as remote,
 )
 from tests.integration.agents.function_tools.profiles import test_tool_options as options
-from tests.integration.extensions.runtime_core import (
+from tests.integration.extensions.runtime_agents import (
     test_function_tool_contributions as declarations,
 )
 from tests.support.substrate.home import sqlite_storage_provider

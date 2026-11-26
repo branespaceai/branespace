@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import json
+import sys
+from collections import Counter
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     ModelEmbeddingProviderAuthorityDescriptor,
@@ -15,12 +20,19 @@ from branespace.app.services.extensions.runtime import (
     ProviderHandlerReference,
     load_plugin_runtime_providers,
 )
+from branespace.app.services.extensions.runtime.mounted.publication_metadata import (
+    RuntimePublicationMetadata,
+)
+from branespace.app.services.models.embedding import binding_evidence, bindings
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
     ActiveCapabilityRegistry,
     ActivePluginDescriptor,
+)
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
+    DeclaredCapabilityContractCatalog,
 )
 from tests.support.models.embedding_provider import (
     FIXTURE_CALLER_PLUGIN_ID,
@@ -216,3 +228,33 @@ def _with_unrelated_route_noise(runtime: Any):
             hostile,
         ),
     )
+
+
+@contextmanager
+def measure_route_work():
+    subjects = {
+        DeclaredCapabilityContractCatalog.from_source_records.__func__.__code__: "catalog_compilation",
+        binding_evidence.declared_contract_catalog.__code__: "catalog_lookup",
+        discover_source_plugins.__code__: "discovery",
+        verify_plugin_runtime_artifact_stage.__code__: "stage",
+        RuntimePublicationMetadata.source_discovery.__code__: "source_materializer",
+        RuntimePublicationMetadata.materialize_activation_candidates.__code__: "activation_materializer",
+        bindings._resolve_model_provider_option_with_captured_resolver.__code__: "options",
+        bindings._resolve_model_embedding_static_evidence.__code__: "static",
+        binding_evidence._contract_package_integrity_matches.__code__: "package_integrity",
+        binding_evidence.manifest_contract_digest.__code__: "manifest_digest",
+    }
+    counts = Counter()
+    previous = sys.getprofile()
+
+    def profile(frame, event, argument):
+        if event == "call" and frame.f_code in subjects:
+            counts[subjects[frame.f_code]] += 1
+        if previous is not None:
+            previous(frame, event, argument)
+
+    sys.setprofile(profile)
+    try:
+        yield counts
+    finally:
+        sys.setprofile(previous)

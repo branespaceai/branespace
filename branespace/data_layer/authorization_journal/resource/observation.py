@@ -20,6 +20,10 @@ from branespace.data_layer.authorization_journal.phase.acquisition import (
     _pins,
 )
 from branespace.data_layer.authorization_journal.phase.components import require_components
+from branespace.data_layer.authorization_journal.resource.observation_queries import (
+    require_roots,
+    roots_parts,
+)
 from branespace.data_layer.authorization_journal.source.input_query import (
     binding_input_query_parts,
     current_input_query_parts,
@@ -42,7 +46,6 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
 )
 
 from .decoding import CeremonyDecodeMemo
-from .initial_query import require_roots, roots_parts
 from .observation_queries import (
     binding_resource_parts,
     decode_default,

@@ -1,4 +1,4 @@
-import { chooseConnectionOption, openConnectionDisclosure } from "./connectionTestControls";
+import { chooseConnectionOption, openConnectionDisclosure } from "../../../../test-support/connectionControls";
 import { createRemoteCatalogLoading } from "../../../bridge/connections/remoteCatalogLoading";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";

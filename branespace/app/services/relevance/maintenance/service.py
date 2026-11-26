@@ -101,10 +101,12 @@ from .worker_protocol import (
 
 if TYPE_CHECKING:
     from .operator import RelevanceIndexInspection
-    from .runtime import RelevanceExactRecoveryTarget
 
 
-class RelevanceHostProjectionMaintenanceService:
+from .custody import _RelevanceProjectionRecoveryCustody
+
+
+class RelevanceHostProjectionMaintenanceService(_RelevanceProjectionRecoveryCustody):
     """Production Core-local Job reconciler and one-attempt executor."""
 
     def __init__(
@@ -319,61 +321,6 @@ class RelevanceHostProjectionMaintenanceService:
     def app_home(self) -> Path:
         """The resolved home bound to this maintenance owner."""
         return self._app_home
-
-    @contextmanager
-    def recovery_snapshot(self):
-        """Expose retained recovery evidence under this owner's current read custody."""
-        with self._read_storage() as storage:
-            yield storage
-
-    @contextmanager
-    def recovery_transaction(self):
-        """Resolve an operational episode with its evidence in one owner-held writer."""
-        with (
-            self._storage.open() as storage,
-            storage.operational_failure_transaction() as (service, scope),
-        ):
-            yield storage, service, scope
-
-    def read_recovery_record(self, job_id: str) -> RelevanceHostProjectionCoordinationRecord:
-        """Read one exact retained Job without acquiring maintenance work."""
-        with self._read_storage() as storage:
-            record = storage.projections.get(job_id)
-        if record is None:
-            raise ValueError("indexing recovery evidence unavailable")
-        return record
-
-    def list_unresolved_recovery_records(
-        self, *, after_job_id: str = ""
-    ) -> tuple[RelevanceHostProjectionCoordinationRecord, ...]:
-        """Read the next bounded page for startup observation, without dispatch."""
-        with self._read_storage() as storage:
-            return storage.projections.list_unresolved_operational_records(
-                after_job_id=after_job_id
-            )
-
-    def read_exact_recovery_target(
-        self, target: RelevanceExactRecoveryTarget
-    ) -> RelevanceHostProjectionCoordinationRecord:
-        """Read only the target's exact authorization and acquisition generation."""
-        with self._read_storage() as storage:
-            return target.require_record(storage.projections)
-
-    def require_current_recovery_target(
-        self, record: RelevanceHostProjectionCoordinationRecord
-    ) -> None:
-        """Require current route and authority for this retained recovery record."""
-        from .runtime import require_current_recovery_target
-
-        require_current_recovery_target(self, record)
-
-    def current_promotion_is_complete(
-        self, record: RelevanceHostProjectionCoordinationRecord
-    ) -> bool:
-        """Check live promotion proof before final transaction-affine validation."""
-        from .runtime import current_promotion_is_complete
-
-        return current_promotion_is_complete(self, record)
 
     def _drive_acquired(
         self,

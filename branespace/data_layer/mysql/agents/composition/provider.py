@@ -247,7 +247,9 @@ class MySQLConversationProofProvider:
         )
 
     def append_canonical_event(self, command, *, wait_for_locks=True):
-        from branespace.data_layer.transactions.event_commands import append_canonical_event
+        from branespace.data_layer.transactions.canonical_commands.event_commands import (
+            append_canonical_event,
+        )
 
         return append_canonical_event(self, command, dialect="mysql", wait_for_locks=wait_for_locks)
 

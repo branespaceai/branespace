@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 from urllib.parse import urlsplit
+from uuid import RFC_4122, UUID
 
 from branespace.app.services.governance.local_access.shell_authority_handoff import (
     ShellAuthorityHandoffValidationError,
@@ -131,3 +132,23 @@ def _has_explicit_empty_port(netloc: str) -> bool:
 
 def _contains_c0_or_del_control_character(value: str) -> bool:
     return any(ord(character) < 0x20 or ord(character) == 0x7F for character in value)
+
+
+def validate_shell_launch_identity(
+    issue_initial_trusted_shell_launch, installed_runtime_installation_id, supervisor_lifetime_id
+):
+    if type(issue_initial_trusted_shell_launch) is not bool:
+        raise ValueError("initial trusted Shell launch policy is invalid.")
+    if (installed_runtime_installation_id is None) != (supervisor_lifetime_id is None):
+        raise ValueError("installed runtime supervisor identity is invalid.")
+    if supervisor_lifetime_id is not None:
+        try:
+            parsed_supervisor_lifetime_id = UUID(supervisor_lifetime_id)
+        except AttributeError, TypeError, ValueError:
+            raise ValueError("installed runtime supervisor identity is invalid.") from None
+        if (
+            str(parsed_supervisor_lifetime_id) != supervisor_lifetime_id
+            or parsed_supervisor_lifetime_id.variant != RFC_4122
+            or parsed_supervisor_lifetime_id.version != 4
+        ):
+            raise ValueError("installed runtime supervisor identity is invalid.")

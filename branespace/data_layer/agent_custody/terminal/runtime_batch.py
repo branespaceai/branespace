@@ -3,7 +3,7 @@
 import json
 from uuid import uuid4
 
-from branespace.data_layer.agent_custody.graph_sets.ordered_events import ordered_server_statements
+from branespace.data_layer.agent_custody.graph_sets.events import ordered_server_statements
 from branespace.data_layer.agent_custody.graph_sets.selections import job_type_key
 from branespace.data_layer.agent_custody.graph_sets.write import _graph_rows, _value_rows
 from branespace.data_layer.agent_custody.turns.graph import _Native

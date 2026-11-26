@@ -3,7 +3,7 @@ import { render } from "solid-js/web";
 import { afterEach, expect, test, vi } from "vitest";
 import { ConnectionCheckbox, ConnectionDisclosure, ConnectionSelect, ConnectionTextField } from "./ConnectionControls";
 import { SchemaFields, schemaValuesIssue } from "../../ui/SchemaFields";
-import { chooseConnectionOption, openConnectionDisclosure } from "./connectionTestControls";
+import { chooseConnectionOption, openConnectionDisclosure } from "../../../../test-support/connectionControls";
 import type { JsonValue } from "../../../contracts/plugins/pluginSettings";
 
 const disposers: (() => void)[] = [];

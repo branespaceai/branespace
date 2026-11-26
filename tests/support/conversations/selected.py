@@ -61,7 +61,8 @@ class SelectedProvenanceFixture:
             )
 
     def seed(self):
-        self.provider = select_core_storage(self.home).conversation_storage()
+        selected = self.enterContext(select_core_storage(self.home))
+        self.provider = selected.conversation_storage()
         self.created = self.command(
             "create-text-message",
             "--plugin-source-root",

@@ -21,12 +21,12 @@ from branespace.surfaces.http.features.agents.agent_runs.model_profiles.contract
 from branespace.surfaces.http.features.agents.agent_runs.sequential.contracts import (
     SequentialAgentRunsHttpEndpoint,
 )
-from branespace.surfaces.http.features.agents.agent_sessions.contracts import AgentSessionEndpoint
+from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
+    AgentSessionEndpoint,
+    PendingInputEndpoint,
+)
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpoint,
-)
-from branespace.surfaces.http.features.agents.agent_sessions.input_contracts import (
-    PendingInputEndpoint,
 )
 from branespace.surfaces.http.features.agents.agent_sessions.routing_contracts import (
     RoutingSubmissionEndpoint,

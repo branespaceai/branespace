@@ -38,7 +38,9 @@ from branespace.kernel.ports.substrate.transactions import (
 )
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.relevance.custody.test_selected_sources import SelectedSourcesContract, clock
-from tests.integration.relevance.runtime.planner_inputs import WorkerCurrentInputsContract
+from tests.integration.relevance.planning_currentness.worker_inputs import (
+    WorkerCurrentInputsContract,
+)
 from tests.integration.relevance.runtime.test_selected_planner import (
     VECTOR,
     SelectedPlannerContract,

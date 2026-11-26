@@ -47,7 +47,6 @@ from .profile_scoped_plan_admission_support import (
     active_generation_binding_resolution,
     active_generation_participant_materialization,
     active_generation_plan_admission,
-    active_generation_profile_participant_admission,
     asyncio,
     install_enable_activate_plugin,
     load_plugin_runtime_providers,
@@ -59,6 +58,9 @@ from .profile_scoped_plan_admission_support import (
     profile_fixtures,
     replace,
     tempfile,
+)
+from .profile_scoped_plan_admission_support import (
+    active_generation_profile_participant_admission as participant_admission,
 )
 
 
@@ -85,8 +87,10 @@ class MemoryProfileScopedPlanAdmissionRouteCases:
         self.addCleanup(harness.tearDown)
         publication = harness.fixture.runtime._publication_metadata
         observed_lanes = []
-        original_recall = active_generation_profile_participant_admission._certify_unpinned_memory_recall_profile_participant
-        original_observe = active_generation_profile_participant_admission._certify_unpinned_memory_observe_profile_participant
+        original_recall = participant_admission._certify_unpinned_memory_recall_profile_participant
+        original_observe = (
+            participant_admission._certify_unpinned_memory_observe_profile_participant
+        )
 
         def certify(original, **kwargs):
             with patch.object(
@@ -107,12 +111,12 @@ class MemoryProfileScopedPlanAdmissionRouteCases:
                 require_local=lambda: None,
             ) as owner,
             patch.object(
-                active_generation_profile_participant_admission,
+                participant_admission,
                 "_certify_unpinned_memory_recall_profile_participant",
                 new=lambda **kwargs: certify(original_recall, **kwargs),
             ),
             patch.object(
-                active_generation_profile_participant_admission,
+                participant_admission,
                 "_certify_unpinned_memory_observe_profile_participant",
                 new=lambda **kwargs: certify(original_observe, **kwargs),
             ),
@@ -217,7 +221,7 @@ class MemoryProfileScopedPlanAdmissionRouteCases:
             forbidden = AssertionError("no-persistence Observe crossed a forbidden facet")
             with (
                 patch.object(
-                    active_generation_profile_participant_admission,
+                    participant_admission,
                     "_exact_memory_profile_pin_resolver_or_none",
                     side_effect=forbidden,
                 ),

@@ -2,15 +2,16 @@
 
 from contextlib import ExitStack, closing
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from tests.integration.substrate.restore.observations.statistics import HistoryStatisticsContract
 from tests.support.agents.inputs.recovery import RecoveredIntakeContract
 
 
-class HistorySessionContract(RecoveredIntakeContract):
+class HistorySessionContract(HistoryStatisticsContract, RecoveredIntakeContract):
     """The same session, cursor and reporting behavior on independently native stores."""
 
     def test_composed_read_owners_withhold_unconfirmed_cleanup_and_preserve_body_errors(self):
@@ -474,12 +475,14 @@ class HistorySessionContract(RecoveredIntakeContract):
             startup.assert_not_called()
             self.assertFalse(acquired)
             self.assertFalse(hasattr(owner, "events"))
-            self.assertFalse(hasattr(owner, "transaction"))
+            self.assertFalse(hasattr(owner, "transactions"))
             with owner.observation_phase(acquire, confirm) as (session, scope, facts):
                 self.assertIs(session, acquired[0])
                 self.assertIsNone(scope)
                 self.assertEqual(facts, "current facts")
                 session.require_coherent_read()
+                with self.assertRaises(TransactionScopeError), owner.transaction():
+                    self.fail("A writer entered an active observation.")
                 with (
                     self.assertRaises(TransactionScopeError),
                     owner.observation_phase(acquire, confirm),
@@ -488,6 +491,8 @@ class HistorySessionContract(RecoveredIntakeContract):
             startup.assert_not_called()
         with self.assertRaises(TransactionScopeError), owner.observation_phase(acquire, confirm):
             self.fail("A closed transport owner released participants.")
+        with self.assertRaises(TransactionScopeError), owner.transaction():
+            self.fail("A closed transport owner released a writer.")
         self.assertEqual(len(acquired), 1)
 
     def test_history_reader_reuses_only_its_live_admitted_owner(self):
@@ -844,100 +849,6 @@ class HistorySessionContract(RecoveredIntakeContract):
             self.assertIsNone(inspected.database_error)
             self.assertEqual(inspected.relation_count, 1)
             self.assertEqual(inspected.relations[0].message_id, result.message_id)
-
-    def _statistics_observation(self):
-        from branespace.kernel.domain.substrate.native_stats import (
-            INPUT_TOKENS,
-            NativeStatsObservation,
-        )
-
-        return NativeStatsObservation(
-            str(uuid4()),
-            "test.agent",
-            "model.infer",
-            "test.model",
-            "test.provider",
-            {INPUT_TOKENS: 7},
-        )
-
-    def _statistics_summary(self, repository):
-        from branespace.kernel.services.substrate.events.token_usage import token_usage_summary
-
-        return token_usage_summary(repository, days=30, today=datetime.now(UTC).date())
-
-    def _history_head(self, history):
-        with self.provider(history).session(readonly=True) as session, session.read_snapshot():
-            return session.events.head_sequence()
-
-    def _assert_statistics_unavailable(self, repository, current):
-        from branespace.kernel.domain.substrate.native_stats import AgentRunStatsScope
-
-        head = self._history_head(current)
-        for operation in (
-            lambda: repository.record(self._statistics_observation()),
-            lambda: self._statistics_summary(repository),
-            lambda: repository.read_agent_runs((AgentRunStatsScope("invocation", "job", "run"),)),
-            repository.rebuild,
-        ):
-            with self.assertRaises(CoreStorageUnavailable):
-                operation()
-        self.assertEqual(self._history_head(current), head)
-
-    def test_statistics_round_trip_retains_current_history_after_transition(self):
-        history = self.publish_next(self.enroll())
-        repository = self.statistics_repository(history)
-        observation = self._statistics_observation()
-        repository.record(observation)
-        repository.record(observation)
-        expected = self._statistics_summary(repository)
-        self.assertEqual(expected.input_tokens, 7)
-        self.assertEqual(expected.reported_calls, 1)
-        reopened = self.statistics_repository(history)
-        reopened.rebuild()
-        self.assertEqual(self._statistics_summary(reopened), expected)
-
-    def test_statistics_captured_before_enrollment_reject_late_optional_reporting(self):
-        from branespace.kernel.services.substrate.events.native_stats import InvocationNativeStats
-
-        repository = self.statistics_repository()
-        observation = self._statistics_observation()
-        recorder = InvocationNativeStats(
-            repository,
-            **{
-                key: value
-                for key, value in observation.payload.items()
-                if key not in {"metrics", "schema_version"}
-            },
-        )
-        recorder.record(observation.metrics)
-        current = self.enroll()
-        head = self._history_head(current)
-        recorder.finish()
-        recorder.finish()
-        self.assertEqual(self._history_head(current), head)
-        self._assert_statistics_unavailable(repository, current)
-        self.assertEqual(
-            self._statistics_summary(self.statistics_repository(current)).reported_calls, 0
-        )
-
-    def test_statistics_pinned_before_transition_cannot_read_or_change_new_history(self):
-        history = self.enroll()
-        repository = self.statistics_repository(history)
-        repository.record(self._statistics_observation())
-        current = self.publish_next(history)
-        self._assert_statistics_unavailable(repository, current)
-        self.assertEqual(
-            self._statistics_summary(self.statistics_repository(current)).reported_calls, 1
-        )
-
-    def test_statistics_reject_foreign_history_without_disclosure_or_mutation(self):
-        current = self.publish_next(self.enroll())
-        for foreign in (
-            replace(current, history_id=str(uuid4())),
-            replace(current, identity=replace(current.identity, store_id=str(uuid4()))),
-            replace(current, transition_digest="0" * 64),
-        ):
-            self._assert_statistics_unavailable(self.statistics_repository(foreign), current)
 
     def test_configuration_round_trip_retains_current_history_after_transition(self):
         history = self.publish_next(self.enroll())

@@ -170,7 +170,7 @@ def writer_profile_dependencies(connection):
     protected snapshot, with native context, before selecting an audited profile.
     This is not admission or a replacement for the original native witnesses.
     """
-    from branespace.data_layer.transactions.schema_maintenance import decode_head
+    from branespace.data_layer.transactions.schema_current.maintenance import decode_head
     from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
     records = rows(
@@ -222,7 +222,7 @@ def capture_mutation_profile(connection):
         runtime_routine_grant,
     )
     from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
-    from branespace.data_layer.transactions.leased_handles import LeaseConnection
+    from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
     from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
     if type(connection) is LeaseConnection:

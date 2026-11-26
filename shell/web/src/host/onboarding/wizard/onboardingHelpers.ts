@@ -4,7 +4,7 @@ import type { OnboardingProviderStatus } from "../../../contracts/onboarding/onb
 import { OnboardingCommandRejectedError } from "../../../bridge/onboarding/onboardingClient";
 import { profileSupportsSequentialRun, selectableSequentialProfiles } from "../../../modules/agentic/profiles/catalog";
 import { authorityIsActiveForExecutionProfile, authoritySelection, reviewedAuthoritySelection } from "../../../modules/agentic/profiles/presentation";
-import type { DiscoveryRole, OnboardingActivity, OnboardingStepIndex } from "../OnboardingWizardView";
+import type { DiscoveryRole, OnboardingActivity, OnboardingStepIndex } from "./OnboardingWizardView";
 
 export function discoveryRoleForStep(
   step: OnboardingStepIndex,

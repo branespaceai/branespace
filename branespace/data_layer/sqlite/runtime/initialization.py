@@ -179,7 +179,9 @@ class SQLiteCoreStorageBootstrap:
                         transactions=transactions,
                         scope=scope,
                     )
-                    from branespace.data_layer.transactions.schema_maintenance import complete
+                    from branespace.data_layer.transactions.schema_current.maintenance import (
+                        complete,
+                    )
 
                     confirmation = SQLiteEventStore(connection).list_events_by_type(
                         event_types=(CORE_STORE_INITIALIZED_EVENT,), limit=2

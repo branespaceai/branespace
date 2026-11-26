@@ -301,14 +301,16 @@ class DesktopServiceBoundaryTests(unittest.TestCase):
         ):
             self.assertIn(clause, runtime)
         for clause in (
-            "Owner-approved 2026-10-16: ADR-162 updates delegate exact compatible-storage admission only.",
-            "for the already selected provider, destination, namespace and store identity",
-            "backup/recovery prerequisites before replacing files",
-            "Existing maintenance exclusion and canonical admission receipts",
-            "routine compatible success needs no separate browser confirmation or Resume",
-            "destructive/incompatible or unknown migration",
-            "No schema downgrade, restoration or uncertain maintenance replay is delegated",
-            "ADR-174's explicit drain and transaction barrier",
+            "ADR-162 normal updates may delegate exact compatible admission",
+            "for the same provider/destination/namespace/store",
+            "Before file replacement, bind old/verified candidate artifacts, "
+            "forward scope, compatibility and recovery prerequisites",
+            "Maintenance exclusion and canonical receipts remain",
+            "success needs no extra confirmation or Resume",
+            "destructive/incompatible/unknown migration, missing maintenance authority "
+            "or unavailable storage require guided recovery",
+            "No downgrade, restoration or uncertain replay is delegated",
+            "Managed maintenance retains ADR-174's independent operator, drain and transaction barrier",
         ):
             self.assertIn(clause, storage)
         self.assertIn(

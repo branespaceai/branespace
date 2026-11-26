@@ -225,7 +225,7 @@ class LocalHttpAgentRunTests(unittest.TestCase):
 
     def test_admitted_run_completes_once_and_duplicate_does_not_replay_output(self) -> None:
         from branespace.data_layer.agent_custody.terminal.validation import read_model_run_admission
-        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
         from tests.support.agents.performance.budgets import statement_executions
         from tests.support.agents.performance.timer import StageTimer
 

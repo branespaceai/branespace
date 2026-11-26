@@ -39,9 +39,6 @@ from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
-    PluginRuntimeLoadResult,
-    PluginRuntimeLoadState,
-    ProviderContractSidecarResult,
     runtime_admission_unavailable_reason,
 )
 from branespace.app.services.extensions.runtime.facets.requirement_normalization import (
@@ -76,7 +73,6 @@ from branespace.data_layer.memory_corpus.coordination import (
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
     AgentRunSequentialRuntimeRequirementDescriptor,
-    agent_run_sequential_contract_digest,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
@@ -87,7 +83,6 @@ from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
 )
 from branespace.kernel.services.capabilities.registry import (
-    ActiveCapabilityProviderDescriptor,
     ActiveCapabilityRegistry,
 )
 
@@ -100,22 +95,22 @@ from .outer_prebinding_cleanup import (
     _SequentialResponseConstructionPairSourceMixin,
 )
 from .outer_values import (
+    _UNAVAILABLE_REASON,
+    _AgentRunSequentialMemoryOuterPrebindingUnavailable,
+    _exact_sequential_load_result,
+    _exact_sequential_sidecar,
     _require_same_evidence,
     _require_sequential_outer_execution_values,
     _sequential_outer_model_scope,
     _sequential_outer_model_scope_for_binding,
     _SequentialAgentRoleEvidence,
+    _unavailable,
 )
 
 __all__: tuple[str, ...] = ()
 
 _PREBINDING_GUARD = object()
 _PAIR_CUSTODY_GUARD = object()
-_UNAVAILABLE_REASON = "sequential agent Memory outer prebinding unavailable."
-
-
-class _AgentRunSequentialMemoryOuterPrebindingUnavailable(RuntimeError):
-    """Raised when exact sequential outer-role evidence is unavailable."""
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -936,80 +931,3 @@ def _resolve_sequential_agent_role(
         ),
         plugin_version=source_record.manifest.version,
     )
-
-
-def _exact_sequential_load_result(
-    *,
-    runtime: PluginRuntimeLoadingResult,
-    provider: ActiveCapabilityProviderDescriptor,
-    worker_facet: AgentRunSequentialWorkerRuntimeFacet,
-) -> PluginRuntimeLoadResult:
-    matches = tuple(
-        result
-        for result in runtime.plugin_results
-        if result.plugin_id == provider.provider_plugin_id
-    )
-    if len(matches) != 1 or type(matches[0]) is not PluginRuntimeLoadResult:
-        raise _unavailable()
-    result = matches[0]
-    if (
-        result.state is not PluginRuntimeLoadState.LOADED
-        or result.provider_ids.count(provider.provider_id) != 1
-        or result.provider_handler_ids.count(provider.provider_id) != 1
-        or type(result.agent_run_sequential_worker_facets) is not tuple
-        or worker_facet not in result.agent_run_sequential_worker_facets
-        or sum(
-            facet.runtime_requirement.execution_profile
-            == worker_facet.runtime_requirement.execution_profile
-            for facet in result.agent_run_sequential_worker_facets
-        )
-        != 1
-        or worker_facet.handler_registration.provider_id != provider.provider_id
-        or worker_facet.handler_registration.provider_plugin_id != provider.provider_plugin_id
-    ):
-        raise _unavailable()
-    _snapshot_load_result(result)
-    return result
-
-
-def _exact_sequential_sidecar(
-    *,
-    runtime: PluginRuntimeLoadingResult,
-    provider: object,
-    activation: ActivatedPluginManifestDigest,
-    execution_profile: str,
-) -> ProviderContractSidecarResult:
-    contract_digest = agent_run_sequential_contract_digest(execution_profile)
-    matches = tuple(
-        sidecar
-        for sidecar in runtime.provider_contract_sidecars
-        if (
-            sidecar.provider_id,
-            sidecar.provider_plugin_id,
-            sidecar.capability_name,
-            sidecar.steward_plugin_id,
-            sidecar.contract_id,
-            sidecar.contract_digest,
-        )
-        == (
-            provider.provider_id,
-            provider.provider_plugin_id,
-            "agent.run",
-            AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
-            execution_profile,
-            contract_digest,
-        )
-    )
-    if len(matches) != 1 or type(matches[0]) is not ProviderContractSidecarResult:
-        raise _unavailable()
-    sidecar = matches[0]
-    if (
-        sidecar.activated_manifest_digest != activation.manifest_digest
-        or sidecar.runtime_artifact_revision != activation.runtime_artifact_revision
-    ):
-        raise _unavailable()
-    return sidecar
-
-
-def _unavailable() -> _AgentRunSequentialMemoryOuterPrebindingUnavailable:
-    return _AgentRunSequentialMemoryOuterPrebindingUnavailable(_UNAVAILABLE_REASON)

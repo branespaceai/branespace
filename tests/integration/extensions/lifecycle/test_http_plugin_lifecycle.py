@@ -32,9 +32,6 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.kernel.domain.governance.http_command_authority import (
-    LocalHttpCommandAuthorityDecision,
-)
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.runtime_reconciliation import (
@@ -43,8 +40,6 @@ from branespace.surfaces.http.application.runtime_reconciliation import (
 )
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.extensions.plugin_management.contracts import (
-    PluginLifecycleChangeProjection,
-    PluginLifecycleCommandRejected,
     PluginListEntryProjection,
 )
 from branespace.surfaces.http.features.extensions.plugin_management.lifecycle_schemas import (
@@ -53,6 +48,12 @@ from branespace.surfaces.http.features.extensions.plugin_management.lifecycle_sc
 from branespace.surfaces.http.features.extensions.plugin_management.routes import (
     PLUGIN_AGENT_ACTIVITY_CODE,
     post_plugin_enable,
+)
+from tests.support.extensions.lifecycle_commands import (
+    BlockingRejectedEnableCommand,
+    FakeAuthorityVerifier,
+    PostcommitBlockingEnableCommand,
+    RecordingLifecycleCommand,
 )
 from tests.support.http.fakes import StaticStatusService
 
@@ -935,77 +936,6 @@ async def cancel_enable_request_after_worker_signal(
     except asyncio.CancelledError as error:
         return error
     raise AssertionError("cancelled lifecycle route did not preserve cancellation")
-
-
-class FakeAuthorityVerifier:
-    def __init__(self, allowed: bool) -> None:
-        self._allowed = allowed
-
-    def verify(
-        self,
-        *,
-        authorization_header: str | None,
-    ) -> LocalHttpCommandAuthorityDecision:
-        return LocalHttpCommandAuthorityDecision(
-            allowed=self._allowed,
-            reason="allowed" if self._allowed else "authority rejected",
-            authority_scope="local-node:test" if self._allowed else None,
-        )
-
-
-class RecordingLifecycleCommand:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, dict[str, Any]]] = []
-
-    def install(self, **kwargs: Any) -> object:
-        self.calls.append(("install", kwargs))
-        raise AssertionError("command must not be reached")
-
-    def enable(self, **kwargs: Any) -> object:
-        self.calls.append(("enable", kwargs))
-        raise AssertionError("command must not be reached")
-
-    def disable(self, **kwargs: Any) -> object:
-        self.calls.append(("disable", kwargs))
-        raise AssertionError("command must not be reached")
-
-    def activate(self, **kwargs: Any) -> object:
-        self.calls.append(("activate", kwargs))
-        raise AssertionError("command must not be reached")
-
-
-class PostcommitBlockingEnableCommand:
-    def __init__(self, delegate: AppPluginLifecycleCommand) -> None:
-        self._delegate = delegate
-        self.committed = threading.Event()
-        self.release = threading.Event()
-        self.completed = threading.Event()
-
-    def enable(self, **kwargs: Any) -> PluginLifecycleChangeProjection:
-        projection = self._delegate.enable(**kwargs)
-        self.committed.set()
-        try:
-            if not self.release.wait(timeout=2.0):
-                raise AssertionError("test did not release postcommit lifecycle worker")
-            return projection
-        finally:
-            self.completed.set()
-
-
-class BlockingRejectedEnableCommand:
-    def __init__(self) -> None:
-        self.started = threading.Event()
-        self.release = threading.Event()
-        self.completed = threading.Event()
-
-    def enable(self, **_kwargs: Any) -> object:
-        self.started.set()
-        try:
-            if not self.release.wait(timeout=2.0):
-                raise AssertionError("test did not release rejected lifecycle worker")
-            raise PluginLifecycleCommandRejected
-        finally:
-            self.completed.set()
 
 
 if __name__ == "__main__":

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
-from dataclasses import replace
 from pathlib import Path
 from threading import RLock, get_ident
 from typing import Any, NoReturn
@@ -49,8 +48,6 @@ from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
     SequentialRunDelegation,
-    SequentialRunDelegationState,
-    expire_sequential_run_delegation_at_access,
 )
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE,
@@ -93,7 +90,10 @@ from .contracts import (
     SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
     SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
     SequentialExecutionCurrentnessResult,
+    _delegation_matches_run_policy,
+    _exact_cancellation_t1_delegation,
 )
+from .contracts import _delegation_lifetime_seconds as _delegation_lifetime_seconds
 
 _COMMON_BINDING_FIELDS = (
     "capability_name",
@@ -460,7 +460,10 @@ class SequentialFixtureComputerCurrentnessProof:
                             ),
                         )
                         if enforce_shared_quarantine and owned_active_operation_id is None:
-                            preparation_quarantine_ids = runtime_session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
+                            quarantine = runtime_session.computer_quarantine
+                            preparation_quarantine_ids = (
+                                quarantine.list_quarantining_physical_resource_lock_ids()
+                            )
                     # No storage phase may span the resource resolver below.
                 except _MountedRuntimeNamespaceChanged:
                     if storage_session is not None:
@@ -870,50 +873,6 @@ def _one_current_facet(
     return matches[0]
 
 
-def _exact_cancellation_t1_delegation(
-    *,
-    current: SequentialRunDelegation,
-    intent: SequentialRunComputerExecutionIntent,
-    admission_revision: int,
-) -> SequentialRunDelegation:
-    """Recover only the exact post-T1 state hidden by one lawful expiry."""
-
-    if (
-        type(current) is not SequentialRunDelegation
-        or type(intent) is not SequentialRunComputerExecutionIntent
-        or type(admission_revision) is not int
-        or current.active_operation_id is None
-    ):
-        raise ValueError("active computer T1 delegation lineage is unavailable.")
-    if current.state in {
-        SequentialRunDelegationState.ACTIVE,
-        SequentialRunDelegationState.EXHAUSTED,
-    }:
-        if admission_revision != current.revision:
-            raise ValueError("active computer T1 delegation revision drifted.")
-        return current
-    if (
-        current.state is not SequentialRunDelegationState.EXPIRED
-        or admission_revision != current.revision - 1
-    ):
-        raise ValueError("active computer T1 delegation revision drifted.")
-
-    prior = replace(
-        current,
-        state=SequentialRunDelegationState.ACTIVE,
-        revision=admission_revision,
-        state_changed_at=intent.recorded_at,
-    )
-    reproduced = expire_sequential_run_delegation_at_access(
-        prior,
-        expected_revision=admission_revision,
-        observed_at=current.state_changed_at,
-    )
-    if reproduced != current:
-        raise ValueError("expired computer T1 delegation lineage is inconsistent.")
-    return prior
-
-
 def _facet_identity(facet: ComputerProviderRuntimeFacet) -> tuple[object, ...]:
     if type(facet) is not ComputerProviderRuntimeFacet:
         raise TypeError
@@ -986,31 +945,6 @@ def _prepared_resource_matches_sealed_run_profile(
     except Exception:
         return False
     return fresh_limits == run_limits
-
-
-def _delegation_matches_run_policy(
-    *,
-    delegation: SequentialRunDelegation,
-    policy: Any,
-) -> bool:
-    try:
-        scope = delegation.scope.payload
-        return (
-            scope["predicate_count"] == policy["predicate_count"]
-            and scope["allowance_total"] == policy["computer_allowance"]
-            and scope["command_origin"] in tuple(policy["allowed_origins"])
-            and _delegation_lifetime_seconds(scope) == policy["delegation_lifetime_seconds"]
-        )
-    except Exception:
-        return False
-
-
-def _delegation_lifetime_seconds(scope: Any) -> int:
-    from datetime import datetime
-
-    consumed_at = datetime.fromisoformat(scope["consumed_at"].replace("Z", "+00:00"))
-    expires_at = datetime.fromisoformat(scope["expires_at"].replace("Z", "+00:00"))
-    return int((expires_at - consumed_at).total_seconds())
 
 
 def _canonical_source_roots(value: Any) -> tuple[Path, ...]:

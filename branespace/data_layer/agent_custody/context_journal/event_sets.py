@@ -2,11 +2,9 @@
 
 from itertools import batched
 
-from branespace.data_layer.agent_custody.graph_sets import (
-    ordered_events,
-    write,
-)
-from branespace.data_layer.agent_custody.graph_sets.ordered_events import (
+from branespace.data_layer.agent_custody.graph_sets import events as ordered_events
+from branespace.data_layer.agent_custody.graph_sets import write
+from branespace.data_layer.agent_custody.graph_sets.events import (
     _append_ordered,
     original_event_store,
 )

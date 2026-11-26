@@ -75,8 +75,8 @@ class MySQLUnitOfWork(AtomicCommands):
         """Use physical eligibility; retain conservative unowned-read auditing."""
         from branespace.data_layer.mysql.database.change_tracking import change_tracking_eligible
         from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
-        from branespace.data_layer.transactions.leased_handles import LeaseConnection
-        from branespace.data_layer.transactions.schema_maintenance import _head
+        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
+        from branespace.data_layer.transactions.schema_current.maintenance import _head
 
         owner = self._structural_profile_owner
         if (
@@ -245,7 +245,7 @@ class MySQLUnitOfWork(AtomicCommands):
 
     def _writer_mutation_profile(self, current):
         from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
-        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
         scope = self._scope
         self.require_active(scope)
@@ -273,7 +273,7 @@ class MySQLUnitOfWork(AtomicCommands):
 
     def _acquire_writer_profile(self, context):
         from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
-        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
         owner = self._structural_profile_owner
         connection = self._connection

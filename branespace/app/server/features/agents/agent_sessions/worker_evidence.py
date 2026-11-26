@@ -1,6 +1,6 @@
 """Validate worker result identities and bounded Core-owned failure evidence."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from typing import Any
 from uuid import UUID
@@ -13,9 +13,12 @@ from branespace.app.services.agents.runs.core.invocation import (
 from branespace.app.services.agents.runs.core.model_authority import (
     AUTHORITY_SERVICE_UNAVAILABLE_REASON,
 )
-from branespace.app.services.agents.sessions import AgentSessionActivityHub
+from branespace.app.services.agents.sessions import AgentSessionActivityHub, AgentSessionConflict
 from branespace.app.services.governance.local_access.http_agent_runs.commands import (
     IDEMPOTENCY_UNAVAILABLE_REASON,
+)
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    agent_run_execution_profile_is_contextual,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnRecord
 from branespace.surfaces.http.features.agents.agent_runs.model_profiles.contracts import (
@@ -229,3 +232,38 @@ def _best_effort_activity_sink(
             sink(kind, payload)
 
     return emit
+
+
+def _agent_run_request_payload(
+    *,
+    execution_profile: str,
+    request_blocks: Sequence[Mapping[str, Any]],
+) -> Mapping[str, Any]:
+    goal: list[Mapping[str, Any]] = []
+    attachments: list[Mapping[str, Any]] = []
+    for block in request_blocks:
+        block_type = block.get("type")
+        if block_type == "text":
+            goal.append(block)
+        elif block_type == "artifact":
+            attachments.append(block)
+        else:
+            raise AgentSessionConflict("submitted request block type is invalid.")
+
+    contextual = agent_run_execution_profile_is_contextual(execution_profile)
+    if contextual != bool(attachments):
+        raise AgentSessionConflict(
+            "submitted request blocks do not match the accepted execution profile."
+        )
+    payload: dict[str, Any] = {
+        "schema_version": 1,
+        "goal": goal,
+        "metadata": {},
+    }
+    if contextual:
+        payload["attachments"] = attachments
+    return payload
+
+
+def _agent_run_idempotency_key(turn_id: str) -> str:
+    return f"agent-session-turn-{turn_id}"

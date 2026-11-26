@@ -24,9 +24,6 @@ from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerUnavailableError,
     launch_agent_run_sequential_worker,
 )
-from branespace.app.services.agents.runs.function_tools.execution.artifact_composition import (
-    compose_computer_artifact_acquisition,
-)
 from branespace.app.services.agents.runs.function_tools.execution.callbacks import (
     FunctionToolWorkerCallbacks,
     model_callback_identity,
@@ -45,6 +42,7 @@ from branespace.app.services.agents.runs.function_tools.execution.host_session i
 )
 from branespace.app.services.agents.runs.function_tools.execution.native_roles import (
     FunctionToolNativeRoles,
+    compose_computer_artifact_acquisition,
 )
 from branespace.app.services.agents.runs.function_tools.execution.persistence import (
     open_function_tool_execution_storage,
@@ -62,9 +60,6 @@ from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.
 from branespace.app.services.agents.runs.sequential.execution.coordinator.results import (
     SequentialAgentRunExecutionResult,
 )
-from branespace.app.services.agents.runs.sequential.execution.coordinator.terminal_results import (
-    _known_terminal_result,
-)
 from branespace.app.services.agents.runs.sequential.execution.currentness.computer import (
     _mint_sequential_computer_currentness_from_prepared_resource,
 )
@@ -73,10 +68,6 @@ from branespace.app.services.agents.runs.sequential.execution.foreground.activit
 )
 from branespace.app.services.agents.runs.sequential.execution.host.session_contracts import (
     SequentialAgentWorkerHostSessionUnavailable,
-)
-from branespace.app.services.agents.runs.sequential.execution.lifecycle.cancellation import (
-    SEQUENTIAL_CANCELLATION_OUTCOME_UNKNOWN_REASON,
-    SequentialCancellationResult,
 )
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.live_cancellation import (
     _compose_sequential_agent_run_cancellation,
@@ -134,8 +125,15 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.declarations.definitions import tool_definition_set_digest
 from branespace.kernel.domain.tools.agent.execution.operations import RunToolLimits
 
+from .lifecycle import (
+    _UNAVAILABLE,
+    _begin_requested_cancellation,
+    _claim_cancellation_continuation,
+    _finish_requested_cancellation,
+    _terminal_result,
+)
+
 __all__: tuple[str, ...] = ()
-_UNAVAILABLE = "function_tool_coordinator_unavailable"
 
 
 def execute_function_tool_cli_launch(
@@ -918,94 +916,6 @@ def _execute(
         claim,
         native=host._native,
         reported_tool_error_invocation_id=callbacks._executor.reported_tool_error_invocation_id,
-    )
-
-
-def _begin_requested_cancellation(host, claim, live, terminalizer, *, after_worker_return=False):
-    # The reaped worker has no remaining callbacks. External attempts close at
-    # return; only its original owner can finish the observed durable request.
-    reservation = (
-        host._reserve_terminal_cancellation_attempt()
-        if after_worker_return
-        else host.reserve_cancellation_attempt()
-    )
-    if reservation is None:
-        if host.cancellation_requested():
-            return _compose_sequential_agent_run_cancellation(
-                storage=live._selected.storage, currentness=live, terminalizer=terminalizer
-            )
-        raise RuntimeError(_UNAVAILABLE)
-    cancellation = None
-    try:
-        cancellation = _compose_sequential_agent_run_cancellation(
-            storage=live._selected.storage, currentness=live, terminalizer=terminalizer
-        )
-        with live._storage.read("run.cancellation.delegation") as phase:
-            delegation = phase.session.sequential_delegations.get(claim.delegation.delegation_id)
-        timestamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        result = cancellation.begin_cancellation(
-            job_id=claim.job.id,
-            run_id=claim.run.id,
-            delegation_id=claim.delegation.delegation_id,
-            expected_delegation_revision=delegation.revision,
-            owner=host,
-            reason_code=None,
-            revoked_at=timestamp,
-            closed_at=timestamp,
-        )
-    except Exception:
-        result = SequentialCancellationResult(
-            state="outcome_unknown", reason_code=SEQUENTIAL_CANCELLATION_OUTCOME_UNKNOWN_REASON
-        )
-    host.publish_cancellation_result(reservation, result)
-    return cancellation
-
-
-def _claim_cancellation_continuation(host, claim):
-    remaining = (
-        datetime.fromisoformat(claim.delegation.scope.expires_at) - datetime.now(UTC)
-    ).total_seconds()
-    return host.claim_cancellation_continuation(
-        timeout_seconds=max(0.0, min(host._cancellation_handoff_max_seconds, remaining))
-    )
-
-
-def _finish_requested_cancellation(host, claim, cancellation):
-    continuation = _claim_cancellation_continuation(host, claim)
-    if continuation is None:
-        return None  # The settled attempt proved no effect and released its reservation.
-    result = continuation.result
-    if continuation.custody is not None:
-        result = cancellation.finish_cancellation(continuation.custody)
-    terminal = None if result is None else result.terminalization
-    if result is not None and result.state == "cancelled" and terminal is not None:
-        return _terminal_result(terminal, claim, native=host._native)
-    return SequentialAgentRunExecutionResult(
-        state="outcome_unknown",
-        reason_code="function_tool_cancellation_unknown",
-        job_id=claim.job.id,
-        run_id=claim.run.id,
-        terminalization=terminal,
-    )
-
-
-def _terminal_result(terminal, claim, *, native=None, reported_tool_error_invocation_id=None):
-    if terminal.state in {"succeeded", "failed", "cancelled"}:
-        return _known_terminal_result(
-            claim=claim,
-            terminal=terminal,
-            observation=None if native is None else native.observation,
-            image_drafts=None if native is None else native.image_drafts,
-        )
-    return SequentialAgentRunExecutionResult(
-        state=terminal.state,
-        reason_code=terminal.reason_code,
-        job_id=claim.job.id,
-        run_id=claim.run.id,
-        terminalization=terminal,
-        reported_tool_error_invocation_id=(
-            reported_tool_error_invocation_id if terminal.state == "outcome_unknown" else None
-        ),
     )
 
 

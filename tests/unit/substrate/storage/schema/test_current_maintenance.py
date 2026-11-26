@@ -19,7 +19,7 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.data_layer.transactions.schema_current import compiled_manifest
-from branespace.data_layer.transactions.schema_maintenance import (
+from branespace.data_layer.transactions.schema_current.maintenance import (
     begin_profile_change,
     complete,
     complete_profile_change,
@@ -148,7 +148,7 @@ class CurrentSchemaMaintenanceTests(unittest.TestCase):
             )
 
     def test_mysql_recovery_selector_pins_json_type_collation(self):
-        from branespace.data_layer.transactions import schema_maintenance as maintenance
+        from branespace.data_layer.transactions.schema_current import maintenance
 
         initialization = self.connection.execute(
             "SELECT * FROM events WHERE id=?", (self.head()["initialization_event_id"],)
@@ -217,7 +217,8 @@ class CurrentSchemaMaintenanceTests(unittest.TestCase):
         with self.assertRaises(CoreStorageUnavailable), self.transactions.transaction() as scope:
             event = self.admission()
             with patch(
-                "branespace.data_layer.transactions.schema_maintenance._write", return_value=0
+                "branespace.data_layer.transactions.schema_current.maintenance._write",
+                return_value=0,
             ):
                 self.finish(scope, event.id)
         self.assertIsNone(self.events.get_event(event.id))
@@ -520,9 +521,16 @@ class CurrentSchemaMaintenanceTests(unittest.TestCase):
                 "8" * 64,
                 "synthetic-forward-transform-v1",
             )
+            # The source backup already contained its anchor. Today's fixture
+            # writer uses a command view that didn't exist in that schema.
+            # Use it only to populate the historical rows, then restore the
+            # exact source schema before applying its recorded migration path.
+            command = next(item for item in current if item.name == "relation_projection_batch")
+            connection.executescript(command.sql)
             store, history, transition = self.transition(
                 connection, self.identity, owner, recovery=recovery
             )
+            connection.execute("DROP VIEW relation_projection_batches")
             run_migrations(connection, current)
             self.assertEqual(
                 connection.execute("SELECT complete FROM core_schema_current").fetchone()[0], 0

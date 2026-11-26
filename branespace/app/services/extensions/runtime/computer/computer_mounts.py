@@ -356,7 +356,6 @@ class ComputerResourceOperationHandoff:
         raise TypeError("computer resource operation handoffs are process-local.")
 
     def __deepcopy__(self, memo: dict[int, Any]) -> NoReturn:
-        del memo
         raise TypeError("computer resource operation handoffs are process-local.")
 
     def __reduce__(self) -> NoReturn:
@@ -686,7 +685,6 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
         raise TypeError("mounted computer resource catalogs are process-local.")
 
     def __deepcopy__(self, memo: dict[int, Any]) -> NoReturn:
-        del memo
         raise TypeError("mounted computer resource catalogs are process-local.")
 
     def _prepare_resource(

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack, suppress
 from typing import Any
 
@@ -31,7 +31,6 @@ from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
     AgentSessionSequentialRunResult,
 )
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
-    agent_run_execution_profile_is_contextual,
     agent_run_execution_profile_is_live_sequential,
     agent_run_execution_profile_is_sequential,
 )
@@ -49,6 +48,8 @@ from branespace.surfaces.http.features.agents.agent_runs.model_profiles.contract
 )
 
 from .worker_evidence import (
+    _agent_run_idempotency_key,
+    _agent_run_request_payload,
     _projection_has_complete_identity,
     _projection_identities,
     _projection_matches_claim,
@@ -988,38 +989,3 @@ class AgentSessionWorker:
             )
         except AgentSessionConflict, AgentSessionUnavailable:
             return
-
-
-def _agent_run_request_payload(
-    *,
-    execution_profile: str,
-    request_blocks: Sequence[Mapping[str, Any]],
-) -> Mapping[str, Any]:
-    goal: list[Mapping[str, Any]] = []
-    attachments: list[Mapping[str, Any]] = []
-    for block in request_blocks:
-        block_type = block.get("type")
-        if block_type == "text":
-            goal.append(block)
-        elif block_type == "artifact":
-            attachments.append(block)
-        else:
-            raise AgentSessionConflict("submitted request block type is invalid.")
-
-    contextual = agent_run_execution_profile_is_contextual(execution_profile)
-    if contextual != bool(attachments):
-        raise AgentSessionConflict(
-            "submitted request blocks do not match the accepted execution profile."
-        )
-    payload: dict[str, Any] = {
-        "schema_version": 1,
-        "goal": goal,
-        "metadata": {},
-    }
-    if contextual:
-        payload["attachments"] = attachments
-    return payload
-
-
-def _agent_run_idempotency_key(turn_id: str) -> str:
-    return f"agent-session-turn-{turn_id}"

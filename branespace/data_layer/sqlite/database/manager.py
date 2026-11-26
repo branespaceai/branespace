@@ -456,7 +456,7 @@ def run_migrations(connection: sqlite3.Connection, migrations: Iterable[Migratio
 
     applied_count = 0
     if any(item.version not in applied_by_version for item in ordered_migrations):
-        from branespace.data_layer.transactions.schema_maintenance import invalidate
+        from branespace.data_layer.transactions.schema_current.maintenance import invalidate
 
         invalidate(connection, "sqlite")
     for migration in ordered_migrations:

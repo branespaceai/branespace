@@ -35,7 +35,7 @@ from tests.integration.agents.function_tool_preparation.profiles import (
 from tests.integration.agents.function_tools.profiles import test_tool_options
 from tests.integration.agents.function_tools.profiles.test_tool_options import QUERY
 from tests.integration.extensions.authorization.discovery import test_typed_source as oauth
-from tests.integration.extensions.runtime_core import (
+from tests.integration.extensions.runtime_agents import (
     test_function_tool_contributions as contributions,
 )
 from tests.integration.models.context.agent_fixture import (

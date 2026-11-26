@@ -12,10 +12,9 @@ import time
 import uuid
 from collections.abc import Callable
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from inspect import getattr_static
-from pathlib import Path
 from threading import Event, current_thread
 
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
@@ -51,14 +50,12 @@ from branespace.kernel.domain.governance.commands import CommandDescriptor, Comm
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrant,
-    ScopedPermissionGrantRecord,
 )
 from branespace.kernel.domain.models.model_embedding_authority import ModelEmbeddingAuthorityScope
 from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.domain.tools.agent.authority.scopes import ToolUseAuthorityScope
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
-from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.permissions.scoped_grants import (
@@ -66,11 +63,24 @@ from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantService,
 )
 
+from .dtos import FunctionToolAuthorityCatalogExpired as FunctionToolAuthorityCatalogExpired
+from .dtos import (
+    FunctionToolAuthorityConflict,
+    FunctionToolAuthorityMutationResult,
+    FunctionToolAuthorityOutcomeUnknown,
+    FunctionToolAuthorityToolsChanged,
+    FunctionToolAuthorityUnavailable,
+    FunctionToolGrantInspection,
+    FunctionToolGrantRequirement,
+)
 from .function_tool_dependencies import (
     FunctionToolLeafDependents,
     read_function_tool_leaf_dependents,
 )
 from .function_tool_grant_storage import (
+    _DetachedFunctionToolGrantReview,
+    _Requirement,
+    _Snapshot,
     grant_read,
     grant_validation,
     grant_writer,
@@ -88,92 +98,6 @@ _POLICY = CommandPolicy(
 )
 _LIFETIME_SECONDS = 60
 _MAX_SNAPSHOTS = 16
-
-
-class FunctionToolAuthorityUnavailable(RuntimeError):
-    """Content-free failed preparation or command, never a tool settlement."""
-
-
-class FunctionToolAuthorityToolsChanged(FunctionToolAuthorityUnavailable):
-    """The saved catalog lineage requires Profile review, not another grant."""
-
-
-class FunctionToolAuthorityCatalogExpired(FunctionToolAuthorityUnavailable):
-    """The saved tool catalog needs an explicit refresh before grant review."""
-
-
-class FunctionToolAuthorityConflict(FunctionToolAuthorityUnavailable):
-    """An exact requirement, revision, or idempotency coordinate changed."""
-
-
-class FunctionToolAuthorityOutcomeUnknown(FunctionToolAuthorityUnavailable):
-    """The local grant transaction could not be acknowledged; inspect before retrying."""
-
-
-@dataclass(frozen=True, slots=True)
-class FunctionToolGrantRequirement:
-    requirement_id: str
-    role: str
-    grant: ScopedPermissionGrant
-    grant_status: str
-    grant_revision: int | None
-    tool_binding_id: str | None
-    destination: str
-    effect_class: str
-    data_egress_class: str
-    operation_approval_class: str | None
-    # Exact grants are shared authority, including with other saved Profiles.
-    # This is deliberately not a claim that revocation affects only this row.
-    revocation_scope: str = "all_exact_grant_dependents"
-    authentication_class: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class FunctionToolGrantInspection:
-    grant_requirements_snapshot_id: str
-    preset_id: str
-    preset_revision: str
-    binding_digest: str
-    requirements: tuple[FunctionToolGrantRequirement, ...]
-    expires_in_seconds: int
-    compaction_configuration_revision: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class FunctionToolAuthorityMutationResult:
-    preset_id: str
-    preset_revision: str
-    operation: str
-    duplicate: bool
-    grant_states: tuple[
-        tuple[ScopedPermissionGrant, ScopedPermissionGrantRecord | None, int | None], ...
-    ] = ()
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class _Requirement:
-    view: FunctionToolGrantRequirement
-    request: ScopedPermissionGrantRequest
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class _Snapshot:
-    identity: str
-    requirements: tuple[_Requirement, ...]
-    deadline: float
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class _DetachedFunctionToolGrantReview:
-    """Reviewed grant data only; no preparation, pin, handler or Run custody."""
-
-    home: Path
-    preset_id: str
-    preset_revision: str
-    snapshot: _Snapshot
-    owner_thread: object
-    storage_provider: ConversationStorageProvider
-    history: CoreHistoryAdmission
 
 
 class FunctionToolProfileAuthority:

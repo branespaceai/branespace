@@ -1,6 +1,6 @@
 """Build bounded SQLite selectors for current remote-catalog evidence."""
 
-from branespace.data_layer.agent_custody.graph_sets.catalog_selection import (
+from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
     selected_currentness_query,
 )
 from branespace.kernel.domain.tools.remote.selection import catalog_selection_matches

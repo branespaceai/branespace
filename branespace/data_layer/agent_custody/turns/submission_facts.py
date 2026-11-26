@@ -40,11 +40,12 @@ class SubmissionAdapter:
         object.__setattr__(self, "readers", graph_reader_implementations(*participants.values()))
         object.__setattr__(self, "session_readers", graph_reader_implementations(session_type))
         from branespace.data_layer.agent_custody.graph_sets import write as graph_writes
+        from branespace.data_layer.agent_custody.turns import submission
+        from branespace.data_layer.agent_custody.turns import submission as submission_fragments
         from branespace.data_layer.transactions import canonical_commands
         from branespace.kernel.services.branes import service as brane_service
 
         from . import personal_reads as personal_read_module
-        from . import submission, submission_fragments
 
         object.__setattr__(self, "personal_reads", personal_reads)
         object.__setattr__(self, "personal_read_state", tuple(vars(personal_reads).items()))
@@ -92,7 +93,7 @@ class SubmissionAdapter:
             import_module(path)
             for path in (
                 "branespace.data_layer.agent_custody.turns.submission",
-                "branespace.data_layer.agent_custody.turns.submission_fragments",
+                "branespace.data_layer.agent_custody.turns.submission",
                 "branespace.data_layer.transactions.canonical_commands",
                 "branespace.data_layer.agent_custody.turns.personal_reads",
             )

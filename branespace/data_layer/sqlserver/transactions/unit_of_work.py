@@ -14,7 +14,7 @@ from branespace.data_layer.sqlserver.database.locks import admit_core_write, ses
 from branespace.data_layer.sqlserver.database.statements import execute, native_error_number, row
 from branespace.data_layer.transactions import AtomicCommands
 from branespace.data_layer.transactions.connections import publishes_storage_changes
-from branespace.data_layer.transactions.leased_handles import LeaseConnection
+from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 from branespace.data_layer.transactions.observations import TransactionObservations
 from branespace.data_layer.transactions.phase import require_read_observation
 from branespace.kernel.ports.substrate.transactions import (
@@ -257,7 +257,7 @@ class SQLServerUnitOfWork(AtomicCommands):
         generation binds every supported Core and declared-record mutation.
         Nothing here retains a permission decision or online vector slot proof.
         """
-        from branespace.data_layer.transactions.schema_maintenance import _head
+        from branespace.data_layer.transactions.schema_current.maintenance import _head
 
         physical = self._physical_clock_profile(self._read_token[1][4:8])
         if physical is not None:

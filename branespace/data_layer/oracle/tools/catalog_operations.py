@@ -13,13 +13,11 @@ from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
     binding_guard_ready,
     current_catalog_authority,
     saved_binding_guard,
+    selected_currentness_query,
 )
 from branespace.data_layer.agent_custody.graph_sets.catalog_reservations import (
     publish_reservation,
     reservation_participants,
-)
-from branespace.data_layer.agent_custody.graph_sets.catalog_selection import (
-    selected_currentness_query,
 )
 from branespace.data_layer.agent_custody.graph_sets.catalogs import (
     catalog_projection_write,

@@ -553,7 +553,7 @@ def capture_direct_append_implementations(namespace, journal_type, event_type, *
     from sys import modules
 
     from branespace.data_layer.authorization_journal.ceremony.projection import access
-    from branespace.data_layer.transactions import event_commands
+    from branespace.data_layer.transactions.canonical_commands import event_commands
 
     from . import current_facts, current_projection
 

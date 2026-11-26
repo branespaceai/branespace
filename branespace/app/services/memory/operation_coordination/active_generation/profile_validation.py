@@ -53,6 +53,7 @@ from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
 )
 
 from .admission import (
+    _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
     _MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD,
     _MemoryProfileLaneAdmission,
     _MemoryProfileLaneAdmissionCustody,
@@ -840,6 +841,33 @@ class _MemoryProfileValidationMixin(
         # plan's cardinality and identity checks inspect their fields.
         if plan_snapshot is None:
             final_plan.__post_init__()
+
+    def _profile_lane_fanout_identity(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        lane_custody: object,
+        participant_seal: _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+        ordinal: int,
+    ) -> tuple[
+        PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant,
+        str,
+    ]:
+        if _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD:
+            raise _pin_unavailable()
+        custody = self._profile_lane_admission_custody(
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            participant_seal=participant_seal,
+            ordinal=ordinal,
+        )
+        participant = _require_memory_profile_lane_admission_custody_current(
+            admission=custody.admission,
+            custody=custody,
+            plan_snapshot=self._profile_plan_metadata_snapshot(),
+        )
+        return participant, custody.operation_nonce
 
 
 __all__: tuple[str, ...] = ()

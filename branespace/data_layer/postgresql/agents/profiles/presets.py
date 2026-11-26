@@ -8,7 +8,7 @@ from branespace.data_layer.postgresql.governance.composition.reads import (
     decode,
 )
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
-from branespace.data_layer.transactions.event_commands import read_stored_event
+from branespace.data_layer.transactions.canonical_commands.event_commands import read_stored_event
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
     AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE,

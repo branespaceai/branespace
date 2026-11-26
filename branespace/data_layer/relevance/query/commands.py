@@ -3,7 +3,7 @@
 from dataclasses import fields
 
 from branespace.data_layer.transactions.admission import read_history_pin
-from branespace.data_layer.transactions.event_commands import _enter
+from branespace.data_layer.transactions.canonical_commands.event_commands import _enter
 from branespace.data_layer.transactions.fact_readers import (
     installed_fact_components,
 )

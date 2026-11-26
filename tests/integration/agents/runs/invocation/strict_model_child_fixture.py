@@ -280,4 +280,17 @@ def strict_stage_failure(stage: str, error: BaseException, *, persist_target: bo
         return original(**kwargs)
 
     with patch.object(model_child, "_append_event_in_current_transaction", fail_selected):
-        yield
+        if stage not in {"intent", "started"}:
+            yield
+            return
+        append_pair = model_child.append_model_start_in_current_transaction
+
+        def fail_start(**kwargs):
+            if stage == "started":
+                # The individual-event writer hits fail_selected on its second append.
+                # A native batch stages both events here before its transaction commits.
+                append_pair(**kwargs)
+            raise error
+
+        with patch.object(model_child, "append_model_start_in_current_transaction", fail_start):
+            yield
