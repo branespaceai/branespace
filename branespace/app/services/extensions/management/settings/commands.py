@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +54,7 @@ from branespace.kernel.ports.extensions.configuration import (
 from branespace.kernel.ports.extensions.plugin_settings import (
     PluginSettingsSchemaActivationResolver,
 )
+from branespace.kernel.ports.substrate.events import EventReadError
 from branespace.kernel.ports.substrate.transactions import (
     TransactionError,
     TransactionOutcomeUnknownError,
@@ -83,6 +84,7 @@ from .domain_record_authority_transition import (
 )
 from .dtos import PluginSettingsSnapshotResult
 from .queries import plugin_settings_snapshot_result
+from .release_review import settings_release_matches
 
 PLUGIN_SETTINGS_REPLACE_COMMAND = PLUGIN_SETTINGS_REPLACE_COMMAND_NAME
 PLUGIN_SETTINGS_COMMAND_ALLOWED_ORIGINS = (
@@ -118,6 +120,10 @@ class PluginSettingsRevisionConflictError(PluginSettingsCommandError):
 
 class PluginSettingsUnavailableError(PluginSettingsCommandError):
     """Raised when required trusted settings authority cannot be established."""
+
+
+class PluginSettingsReleaseReviewError(PluginSettingsUnavailableError):
+    """The saved settings cannot be renewed for the reviewed release."""
 
 
 class PluginSettingsContractResolutionError(RuntimeError):
@@ -393,12 +399,17 @@ def prepare_plugin_settings_replacement(
             current_snapshot.plugin_version != schema_artifact.plugin_version
             or current_snapshot.manifest_digest != schema_artifact.manifest_digest
         ):
-            # A reviewed save may rebind an unchanged contract to a new release.
-            # Prove the entire old contract, rather than treating equal mode names
-            # as equal authority. Normal CAS and mode-switch admission still apply.
-            prior_contract = replace(manifest, version=current_snapshot.plugin_version)
-            if manifest_contract_digest(prior_contract) != current_snapshot.manifest_digest:
-                raise PluginSettingsUnavailableError(PLUGIN_SETTINGS_COMMAND_UNAVAILABLE_REASON)
+            try:
+                compatible = settings_release_matches(
+                    manifest, current_snapshot, document, reviewed_digest=expected_manifest_digest,
+                    home=app_home, storage_provider=storage_provider,
+                )
+            except (ConversationStorageError, EventReadError, PluginConfigurationStorageError, TransactionError) as exc:
+                raise PluginSettingsUnavailableError(PLUGIN_SETTINGS_COMMAND_UNAVAILABLE_REASON) from exc
+            if not compatible:
+                raise PluginSettingsReleaseReviewError(
+                    "The saved settings could not be verified against this release."
+                )
         authority_digest = domain_record_authority_declaration_digest(
             manifest.id,
             declaration,

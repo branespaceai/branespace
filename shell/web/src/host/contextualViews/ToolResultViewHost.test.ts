@@ -42,7 +42,11 @@ test("opens eligible results automatically and preserves the frame on refresh", 
   expect(captured.controllers).toHaveLength(1);
   await captured.controllers[0]!.options.toolResult!.read(new AbortController().signal);
   expect(operations.readPluginViewToolResult).toHaveBeenCalledWith({ offer, signal: expect.any(AbortSignal) });
-  const frame = document.querySelector("iframe"); await host.refresh(); expect(document.querySelector("iframe")).toBe(frame);
+  const frame = document.querySelector("iframe");
+  for (let i = 0; i < 10; i++) await host.refresh();
+  expect(document.querySelector("iframe")).toBe(frame);
+  expect(captured.mount).toHaveBeenCalledOnce();
+  expect(operations.readPluginViewToolResult).toHaveBeenCalledOnce();
   operations.listPluginViewToolResults.mockResolvedValue([offer, { ...offer, resultId: "result-2" }]);
   await host.refresh(); await settle(); expect(captured.controllers).toHaveLength(2);
 });
@@ -52,6 +56,27 @@ test("a changed source destroys the old gateway before automatically mounting th
   operations.listPluginViewToolResults.mockResolvedValue([{ ...offer, sourceBindingDigest: digest("f") }]);
   await host.refresh(); expect(old.dispose).toHaveBeenCalled(); expect(captured.controllers).toHaveLength(2);
   await expect(old.options.toolResult!.read(new AbortController().signal)).rejects.toThrow();
+});
+test("a compatible plugin update opens the same saved result once with the new chart", async () => {
+  const { host, operations, owner } = setup();
+  await settle();
+  const old = captured.controllers[0]!;
+  const updated = { ...offer, view: { ...offer.view, pluginVersion: "1.1.0",
+    manifestDigest: digest("e"), runtimeArtifactRevision: digest("f"), activationLifecycleRevision: 3 } };
+  operations.listPluginViewToolResults.mockResolvedValue([updated]);
+  await host.refresh();
+  await settle();
+  const currentFrame = owner.querySelector("iframe");
+  expect(currentFrame).not.toBeNull();
+  await host.refresh();
+  expect(owner.querySelector("iframe")).toBe(currentFrame);
+  expect(old.dispose).toHaveBeenCalledOnce();
+  expect(captured.controllers).toHaveLength(2);
+  await expect(old.options.toolResult!.read(new AbortController().signal)).rejects.toThrow();
+  await captured.controllers[1]!.options.toolResult!.read(new AbortController().signal);
+  expect(operations.readPluginViewToolResult).toHaveBeenCalledExactlyOnceWith({
+    offer: updated, signal: expect.any(AbortSignal),
+  });
 });
 test("invalidation recreates automatic views with fresh controllers", async () => {
   const { host } = setup(); await settle();
@@ -214,6 +239,23 @@ test("blocked browser storage falls back to manual opening and reports an unsave
   expect(host.size).toBe(0); expect(owner.textContent).toContain("Browser could not save");
   await host.refresh(); expect(host.size).toBe(0);
   expect(owner.textContent).toContain("Allow and open interactive view");
+});
+test("unchanged offers keep their feedback controls idle until an assessment changes", async () => {
+  const refresh = vi.fn();
+  const feedback: ToolResultFeedback = {
+    controls: () => {
+      const controls = document.createElement("span");
+      controls.addEventListener("feedbackrefresh", refresh);
+      return controls;
+    },
+    subjectsChanged: vi.fn(), suppresses: () => false, allowsAutomaticOpen: () => true,
+  };
+  const { host } = setup({ feedback });
+  await settle();
+  for (let i = 0; i < 10; i++) await host.refresh();
+  expect(refresh).not.toHaveBeenCalled();
+  host.refreshAssessments();
+  expect(refresh).toHaveBeenCalledOnce();
 });
 test("automatic opening waits for known feedback and does not mount strongly rejected results", async () => {
   let known = false, suppressed = false;

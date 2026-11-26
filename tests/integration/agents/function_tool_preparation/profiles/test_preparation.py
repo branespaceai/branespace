@@ -303,6 +303,23 @@ def register(context):
         ).record
         return harness.preset
 
+    def test_native_web_and_image_profile_reports_changed_selected_plugin_before_any_call(self):
+        harness = self.harness(native=True)
+        saved = harness.preset.document.function_tool_bindings
+        tool, = saved.bindings
+        old_release = replace(tool, payload=dict(tool.payload, runtime_artifact_revision="sha256:" + "f" * 64))
+        self.replace_profile(harness, function_tool_bindings=replace(saved, bindings=(old_release,)))
+        before = harness.events.list_events()
+        with self.assertRaises(profile_module.FunctionToolProfileToolsChanged):
+            prepare_function_tool_profile(**self.arguments(harness))
+        self.assertEqual(harness.events.list_events(), before)
+        self.assertEqual(harness.requests(), [])
+
+        self.replace_profile(harness, function_tool_bindings=saved)
+        prepared = prepare_function_tool_profile(**self.arguments(harness))
+        self.assertIsNotNone(prepared.web_search)
+        self.assertIsNotNone(prepared.image_generation)
+
     def test_saved_revision_current_worker_and_selected_computer_build_exact_v2_without_effects(
         self,
     ):

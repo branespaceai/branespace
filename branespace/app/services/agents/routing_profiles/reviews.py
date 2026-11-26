@@ -8,7 +8,11 @@ from typing import NamedTuple
 from uuid import uuid4
 
 from branespace.app.services.agents.routing.inspection import RouterBindingUnavailable
+from branespace.app.services.agents.tools.preparation.tools import selected_typed_release_issue
 from branespace.kernel.domain.agents.presets.routing_presets import RoutingProfileRecord
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
+    SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
+)
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyReservationState,
 )
@@ -57,33 +61,37 @@ class _RoutingAccess(NamedTuple):
 def _read_current_access(profiles, record, renewal_revision=None):
     binding = profiles.binding(record.document.router_provider_id)
     with profiles.read() as session:
-        binding.require_runtime_current(profiles.home, profiles.roots, storage_session=session)
         if profiles.get(record.profile_id, session=session) != record:
             raise RoutingProfileConflict("routing_profile_revision_changed")
-        binding.require_session_current(session)
-        if renewal_revision is not None:
-            doc = record.document
-            if (
-                binding.plugin_id != doc.router_plugin_id
-                or binding.provider_id != doc.router_provider_id
-            ):
-                raise RoutingProfileConflict("routing_profile_router_changed")
-            updated = replace(
-                doc,
-                candidates=current_candidate_versions(doc.candidates, session=session),
-                router_manifest_digest=binding.manifest_digest,
-                router_runtime_artifact_revision=binding.runtime_artifact_revision,
-                router_settings_revision=binding.settings_revision,
-            )
-            if updated == doc:
-                raise RoutingProfileConflict("routing_profile_renewal_unavailable")
-            record = replace(record, revision=renewal_revision, document=updated)
-        requests, configurations, destinations, request_profiles = routing_review_requirements(
-            record, binding, session
+        return _access_in_snapshot(profiles, record, binding, session, renewal_revision=renewal_revision)
+
+
+def _access_in_snapshot(profiles, record, binding, session, *, renewal_revision=None, destinations=None):
+    binding.require_runtime_current(profiles.home, profiles.roots, storage_session=session)
+    binding.require_session_current(session)
+    if renewal_revision is not None:
+        doc = record.document
+        if (
+            binding.plugin_id != doc.router_plugin_id
+            or binding.provider_id != doc.router_provider_id
+        ):
+            raise RoutingProfileConflict("routing_profile_router_changed")
+        updated = replace(
+            doc,
+            candidates=current_candidate_versions(doc.candidates, session=session),
+            router_manifest_digest=binding.manifest_digest,
+            router_runtime_artifact_revision=binding.runtime_artifact_revision,
+            router_settings_revision=binding.settings_revision,
         )
-        if renewal_revision is not None and any(item.resolved is None for item in destinations):
-            raise RoutingProfileConflict("routing_destination_unavailable")
-        states = routing_grant_states(session.scoped_permissions, requests)
+        if updated == doc:
+            raise RoutingProfileConflict("routing_profile_renewal_unavailable")
+        record = replace(record, revision=renewal_revision, document=updated)
+    requests, configurations, destinations, request_profiles = routing_review_requirements(
+        record, binding, session, destinations=destinations
+    )
+    if renewal_revision is not None and any(item.resolved is None for item in destinations):
+        raise RoutingProfileConflict("routing_destination_unavailable")
+    states = routing_grant_states(session.scoped_permissions, requests)
     return record, _RoutingAccess(requests, states, destinations, configurations, request_profiles)
 
 
@@ -286,34 +294,50 @@ class RoutingProfileReviews:
 
 
 def routing_profile_availability(profiles, record):
+    return routing_profile_readiness(profiles, record)[0]
+
+
+def routing_profile_readiness(profiles, record):
     """Inspect the saved routing configuration and its grants without preparing consent."""
-    with profiles.read() as session:
-        if profiles.get(record.profile_id, session=session) != record:
-            raise RoutingProfileConflict("routing_profile_revision_changed")
-        # A changed destination can be repaired even when the router cannot be loaded.
-        try:
-            resolve_routing_candidates(record.document.candidates, session=session)
-        except RoutingProfileConflict:
-            return "configuration_changed"
+    access = None
     try:
-        _, access = _read_current_access(profiles, record)
+        with profiles.read() as session:
+            if profiles.get(record.profile_id, session=session) != record:
+                raise RoutingProfileConflict("routing_profile_revision_changed")
+            destinations = tuple(review_routing_candidate(candidate, session=session)
+                                 for candidate in record.document.candidates)
+            if any(target.resolved is None for target in destinations):
+                return "configuration_changed", ()
+            if profiles.mounted is not None:
+                binding = profiles.binding(record.document.router_provider_id, storage_session=session)
+                _, access = _access_in_snapshot(profiles, record, binding, session, destinations=destinations)
+        if access is None:
+            # Loading a detached runtime can open storage. Release the first
+            # snapshot before loading it, then check all facts together again.
+            _, access = _read_current_access(profiles, record)
     except RouterBindingUnavailable:
-        return "unavailable"
+        return "unavailable", ()
     except RoutingProfileConflict as exc:
         if exc.args == ("routing_profile_router_changed",):
-            return "configuration_changed"
+            return "configuration_changed", ()
         raise
     if any(target.resolved is None for target in access.destinations):
-        return "configuration_changed"
+        return "configuration_changed", ()
+    changed = tuple(
+        target for target in access.destinations
+        if target.reason == "routing_destination_tools_changed"
+    )
+    if changed:
+        return "destination_tools_changed", changed
     if any(grant is None or grant.status.value != "active" for grant, _ in access.states):
-        return "needs_permission"
-    return "available"
+        return "needs_permission", ()
+    return "available", ()
 
 
-def routing_review_requirements(record, binding, session):
+def routing_review_requirements(record, binding, session, *, destinations=None):
     """Derive all current review scopes without retaining consent or calling providers."""
     requests = list(routing_profile_grant_requests(record=record, binding=binding))
-    configurations, destinations = [], []
+    configurations, reviewed = [], []
     profile = (record.profile_id, record.document.display_name)
     request_profiles = [profile] * len(requests)
     router_context = compaction_record(record, binding)
@@ -322,10 +346,21 @@ def routing_review_requirements(record, binding, session):
         requests.extend(grants)
         request_profiles.extend([profile] * len(grants))
         configurations.append((record.profile_id, configuration))
-    for candidate in record.document.candidates:
-        destination = review_routing_candidate(candidate, session=session)
-        destinations.append(destination)
+    if destinations is None:
+        destinations = (review_routing_candidate(candidate, session=session)
+                        for candidate in record.document.candidates)
+    for destination in destinations:
         resolved = destination.resolved
+        if resolved is not None and resolved.family == SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY:
+            issue = selected_typed_release_issue(
+                resolved.record.document.function_tool_bindings.bindings,
+                binding.runtime.activated_manifest_digests,
+            )
+            if issue:
+                destination = replace(
+                    destination, reason="routing_destination_tools_changed", repair_plugin_id=issue[1]
+                )
+        reviewed.append(destination)
         if resolved is not None and resolved.record.document.compaction_provider_id is not None:
             grants, configuration = compaction_grants(resolved.record, binding.runtime, session)
             requests.extend(grants)
@@ -334,4 +369,4 @@ def routing_review_requirements(record, binding, session):
             )
             configurations.append((resolved.record.preset_id, configuration))
     canonical_grants(requests)
-    return tuple(requests), tuple(configurations), tuple(destinations), tuple(request_profiles)
+    return tuple(requests), tuple(configurations), tuple(reviewed), tuple(request_profiles)

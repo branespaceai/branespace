@@ -17,11 +17,11 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authoriz
     ReserveDirectResource,
 )
 
-from .test_direct_environment import DirectEnvironmentTests
+from . import test_direct_environment
 
 
 class ClosedDirectCommandTests(unittest.TestCase):
-    setUp = DirectEnvironmentTests.setUp
+    setUp = test_direct_environment.DirectEnvironmentTests.setUp
 
     def command(self):
         return ReserveDirectResource(self.base, {
@@ -73,7 +73,9 @@ class ClosedDirectCommandTests(unittest.TestCase):
     def test_resource_event_updates_three_projections_in_one_guarded_statement(self):
         from pathlib import Path
 
-        from tests.integration.extensions.authorization.costs.portable_driver_calls import PortableDriverCalls
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
 
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
         with meter.enabled(), meter.measure("reserve"):
@@ -85,7 +87,9 @@ class ClosedDirectCommandTests(unittest.TestCase):
 
     def test_changed_resource_frontier_rolls_back_all_three_projections_and_event(self):
         from branespace.data_layer.authorization_journal.resource import projection_batch
-        from branespace.data_layer.authorization_journal.resource.resource_custody import OAuthResourceUseUnavailable
+        from branespace.data_layer.authorization_journal.resource.resource_custody import (
+            OAuthResourceUseUnavailable,
+        )
 
         write = projection_batch.persist_resource_event
 
@@ -100,7 +104,8 @@ class ClosedDirectCommandTests(unittest.TestCase):
         with self.fixture.reopen().session(readonly=True) as session, session.read_snapshot():
             self.assertIsNone(session.direct_resource_invocations.get(self.read_request.invocation_id))
             db = session._connection
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM oauth_resource_use_global WHERE singleton=1").fetchone()[0], 1)
+            count = db.execute("SELECT COUNT(*) FROM oauth_resource_use_global WHERE singleton=1").fetchone()
+            self.assertEqual(count[0], 1)
             self.assertIsNone(db.execute("SELECT 1 FROM oauth_resource_use_current WHERE resource_id=?",
                                          (self.read_request.invocation_id,)).fetchone())
             self.assertIsNone(db.execute("SELECT 1 FROM oauth_resource_use_bindings WHERE last_resource_id=?",

@@ -24,7 +24,7 @@ test("production proxy supplies its validated Host, rejects spoofing and serves 
     received += 1;
     res.setHeader("Content-Type", "application/json");
     res.end(JSON.stringify({ host: req.headers["branespace-shell-host"], origin: req.headers.origin,
-      presenter: req.headers["branespace-presenter-session-id"], other: req.headers["branespace-untrusted"] }));
+      presenter: req.headers["branespace-presenter-session-id"], other: req.headers["branespace-untrusted"], preference: req.headers.prefer }));
   });
   backend.listen(0, "127.0.0.1");
   await once(backend, "listening");
@@ -55,6 +55,10 @@ test("production proxy supplies its validated Host, rejects spoofing and serves 
     expect(JSON.parse(accepted.body)).toEqual({ host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` });
     expect((await send("forged.invalid:1")).status).toBe(421);
     expect(received).toBe(1);
+    const reviewPath = "/api/v1/update-setup/permissions/review";
+    const preference = { Prefer: "include-setup-readiness" };
+    expect(JSON.parse((await send(`127.0.0.1:${port}`, reviewPath, "POST", preference)).body).preference).toBe(preference.Prefer);
+    expect(JSON.parse((await send(`127.0.0.1:${port}`, "/api/v1/status", "GET", preference)).body).preference).toBeUndefined();
     const profile = "/api/v1/agent-run-sequential-function-tool-composition-presets/example";
     for (const [suffix, method] of [["access-status", "GET"], ["grant-requirements/authorize-all", "POST"]] as const) {
       const reply = await send(`127.0.0.1:${port}`, `${profile}/${suffix}`, method,

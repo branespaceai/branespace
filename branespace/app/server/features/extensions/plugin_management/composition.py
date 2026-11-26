@@ -53,6 +53,7 @@ from branespace.app.services.extensions.management.settings import (
     PluginSettingsCommandValidationError,
     PluginSettingsNotFoundError,
     PluginSettingsQueryError,
+    PluginSettingsReleaseReviewError,
     PluginSettingsRevisionConflictError,
     PluginSettingsSnapshotResult,
     PluginSettingsUnavailableError,
@@ -110,6 +111,7 @@ from branespace.surfaces.http.features.extensions.plugin_management.contracts im
     PluginSettingsNotFound,
     PluginSettingsOutcomeUnknown,
     PluginSettingsProjection,
+    PluginSettingsReleaseReviewRequired,
     PluginSettingsRevisionConflict,
     PluginSettingsUnavailable,
     PluginSettingsValidationRejected,
@@ -940,6 +942,8 @@ class AppPluginSettingsService:
             raise PluginSettingsRevisionConflict from None
         except PluginSettingsCommandValidationError:
             raise PluginSettingsValidationRejected from None
+        except PluginSettingsReleaseReviewError:
+            raise PluginSettingsReleaseReviewRequired from None
         except PluginSettingsUnavailableError:
             raise PluginSettingsUnavailable from None
         return plugin_settings_projection(result)

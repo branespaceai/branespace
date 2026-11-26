@@ -31,7 +31,10 @@ class AcceptedSandboxedPluginViewAdrTests(unittest.TestCase):
         self.assertIn("branespace.sandbox_view.bridge.v6", view)
         self.assertIn("same-manifest `describe` and `propose` contracts", view)
         self.assertIn("Replacing the open document retires its callbacks", view)
-        self.assertIn("approved recipients, Profile, exact app release and live document", agent)
+        self.assertIn("Core issues the conversation identity", view)
+        self.assertIn("request presentation from its own menu during user activation", view)
+        self.assertIn("dedicated conversation that Core created for its presenter, window and document", agent)
+        self.assertIn("approved recipients, Profile and exact app release", agent)
         self.assertIn("Only a human action can commit it to the document", agent)
         self.assertIn("Unattached Runs perform no app discovery or polling", agent)
 
@@ -55,16 +58,11 @@ class AcceptedSandboxedPluginViewAdrTests(unittest.TestCase):
                     markdown_section(records[target], "Status"),
                 )
 
-    def test_register_and_numbering_are_current(self) -> None:
+    def test_register_links_sandboxed_views_to_adr_152(self) -> None:
         register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
-        legacy_map = (ADR_DIRECTORY / "LEGACY-MAP.md").read_text(encoding="utf-8")
         spine = markdown_section(register, "Current Decision Spine")
 
         self.assertRegex(spine, r"ADR-152\s*->\s*ADR-153")
-        next_number = max(int(number) for number, _, _ in adr_records()) + 1
-        expected = f"The next eligible number is `{next_number}`"
-        self.assertIn(expected, " ".join(register.split()))
-        self.assertIn(expected, " ".join(legacy_map.split()))
 
     def test_manifest_bridge_and_disposable_instance_are_exact(self) -> None:
         decision = _decision()
@@ -158,13 +156,17 @@ class AcceptedSandboxedPluginViewAdrTests(unittest.TestCase):
             "content-free offers",
             "original saved binding and successful invocation/conversation provenance",
             "Live services are validated at capture, not prepared again",
-            "Renderer deactivation, release drift or invalid capture provenance",
+            "the capture's original activation and a recorded in-place update",
+            "An uninstall, downgrade, same-version replacement,",
+            "stale mount coordinates prevent disclosure on every read",
             "Existing v1/v2/v3 and CRUD remain unchanged",
         ):
             self.assertIn(clause, decision)
 
     def test_v4_automatic_presentation_preserves_exact_read_and_revocation(self):
         decision = _decision()
+        self.assertIn("original local tool must have had read access", decision)
+        self.assertIn("frame cannot supply a record, revision or field", decision)
         for clause in (
             "Eligible v4 result particles open automatically",
             "automatic presentation grants no live read or effect authority",

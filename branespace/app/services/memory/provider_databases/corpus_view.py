@@ -29,6 +29,11 @@ class SelectedMemoryCorpusView:
     def retain(self, *, generation, items):
         return self.__dispatch("retain", generation=generation, items=items)
 
+    def retain_new(self, *, generation, items, equivalent_wordings):
+        return self.__dispatch(
+            "retain_new", generation=generation, items=items, equivalent_wordings=equivalent_wordings,
+        )
+
     def read_page(self, *, after=None, limit=8):
         return self.__dispatch("read_page", after=after, limit=limit)
 
@@ -98,7 +103,11 @@ def dispatch_corpus(controller, session, scope, action, **kwargs):
         if result is not None and result.identity != controller.observation:
             raise unavailable()
         return result
-    if action not in {"reserve", "decline", "retain"}:
+    if action == "retain_new" and not callable(getattr(store, "retain_new", None)):
+        # A previously admitted storage implementation still owns ordinary retention.
+        action = "retain"
+        del kwargs["equivalent_wordings"]
+    if action not in {"reserve", "decline", "retain", "retain_new"}:
         raise unavailable()
     return getattr(store, action)(
         owner=owner,

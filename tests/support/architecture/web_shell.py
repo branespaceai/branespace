@@ -154,7 +154,7 @@ def shell_web_files_containing_header_key(
     # Retained literal keys remain conservative candidates for dynamic headers.
     quoted_name = rf"[\"']{re.escape(header_name)}[\"']"
     header_pattern = re.compile(
-        rf"(?:"
+        rf"(?P<conditional_value>\?\s*{quoted_name}\s*:)|(?:"
         rf"{quoted_name}\s*:"
         rf"|\b{re.escape(header_name)}\s*:"
         rf"|\[\s*{quoted_name}\s*\]"
@@ -168,7 +168,7 @@ def shell_web_files_containing_header_key(
     return tuple(
         relative_path
         for relative_path, source in sorted(sources.items())
-        if header_pattern.search(source)
+        if any(not match.group("conditional_value") for match in header_pattern.finditer(source))
     )
 
 

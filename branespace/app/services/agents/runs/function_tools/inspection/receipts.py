@@ -152,16 +152,21 @@ def _receipt_page_from_rows(rows, *, after_sequence=0, page_limit=256):
         receipts
     ):
         raise ValueError
-    selected = tuple(item for item in receipts if item["sequence"] > after_sequence)
-    page = selected[:page_limit]
+    page, next_after = receipt_window(receipts, after_sequence, page_limit)
     return FunctionToolReceiptPage(
         job_id=rows.job.id,
         run_id=rows.run.id,
         known_attempt_count=len(receipts),
         known_unsuccessful_count=sum(item["settlement"] == "failed" for item in receipts),
         items=page,
-        next_after_sequence=page[-1]["sequence"] if len(selected) > page_limit else None,
+        next_after_sequence=next_after,
     )
+
+
+def receipt_window(receipts, after_sequence, page_limit):
+    selected = tuple(item for item in receipts if item["sequence"] > after_sequence)
+    page = selected[:page_limit]
+    return page, page[-1]["sequence"] if len(selected) > page_limit else None
 
 
 def _require_context(rows):
@@ -292,7 +297,12 @@ def _rejection_recovery(code, binding):
         "arguments_limit_exceeded",
     }:
         return "repair_arguments"
-    if code in {"authorization_required", "authorization_reconciliation_required"}:
+    if code in {
+        "approval_denied",
+        "approval_expired",
+        "authorization_required",
+        "authorization_reconciliation_required",
+    }:
         return "user_action_required"
     return "tool_disabled_for_run"
 

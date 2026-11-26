@@ -69,6 +69,7 @@ export function ModuleSettingsForm(props: ModuleActionTargets & {
     try {
       const result = await props.operations.replacePluginSettings({
         pluginId: props.pluginId, expectedRevision: snapshot()?.revision ?? null,
+        ...(props.activeManifestDigest ? { expectedManifestDigest: props.activeManifestDigest } : {}),
         settings, signal: execution.signal,
       });
       if (props.signal.aborted) return;
@@ -79,6 +80,10 @@ export function ModuleSettingsForm(props: ModuleActionTargets & {
     } catch (error) {
       if (props.signal.aborted) return;
       await refresh(true);
+      if (error instanceof ApiClientError && error.status === 412) {
+        setMessage("Core could not verify the saved settings for this release. Your draft was preserved. Check the module’s upgrade instructions.");
+        return;
+      }
       setMessage(error instanceof ApiClientError && error.status === 409
         ? "Core has a newer revision. Your draft was preserved. Review it before saving again."
         : "The save could not be confirmed. Your draft was preserved; nothing was retried automatically.");

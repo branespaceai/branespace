@@ -212,8 +212,23 @@ class _ClosedCommandPhase:
         return self, None, self.witness()
 
     def require_read_unchanged(self, scope, checkpoint):
-        if self.read_checkpoint(scope) != checkpoint:
-            raise TransactionScopeError("The native command changed during its read.")
+        current = self.read_checkpoint(scope)
+        if current == checkpoint:
+            return
+        # Starting another writer retires prompt reuse process-wide. Its signal
+        # can arrive during this SELECT while our native transaction stays fixed.
+        # Keep the checkpoints distinct for caching, but accept the fresh native
+        # witness for this read when only the prompt generation changed.
+        from .canonical_commands import FixedPromptObservation
+
+        loan = getattr(self, "_prompt_observation_loan", None)
+        if (type(loan) is FixedPromptObservation and current[1] is None
+                and checkpoint == (self, loan, current[2]) and loan.active
+                and not loan.writing and loan.interval.depth == 1):
+            proof = loan.proofs.get("authorization")
+            if proof is not None and proof.local_owner.prompt_generation != loan.generation:
+                return
+        raise TransactionScopeError("The native command changed during its read.")
 
     def close(self):
         self._closed = True

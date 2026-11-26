@@ -285,7 +285,7 @@ describe("Agentic workspace interaction boundary", () => {
       querySpatialSemanticNeighborhood: vi.fn(async () => projection),
       getAgentSessionTurn: getTurn,
       getAgentSessionArtifactContent: getContent,
-      subscribeSpatialCandidateCorpusInvalidation: listener => corpus.subscribe(listener),
+      subscribeSpatialCandidateCorpusInvalidation: listener => corpus.subscribe(reason => listener(reason === "index_changed" ? "changed" : reason)),
     });
     const surface = getSpatialSurface();
     await waitFor(

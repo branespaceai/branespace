@@ -37,6 +37,7 @@ export class PromptQueueController {
 
   constructor(private readonly options: {
     operations: PendingInputOperations; sessionId: string; elements: WorkspaceElements;
+    appDocument?: AbortSignal;
     active?: boolean; monitorAvailable?: boolean;
     capture: (text: string, signal: AbortSignal) => Promise<PendingInputCommand>;
     prepareTextOnlyDraft: () => boolean;
@@ -66,7 +67,10 @@ export class PromptQueueController {
     window.addEventListener("focus", returned, { signal: this.#abort.signal });
     void this.refresh();
   }
-  get available(): boolean { return this.#snapshot !== undefined; }
+  get available(): boolean {
+    // Queued dispatch cannot carry the open document's live tool grant.
+    return this.#snapshot !== undefined && this.options.appDocument?.aborted !== false;
+  }
   get paused(): boolean { return this.#snapshot?.paused === true; }
   get busy(): boolean { return this.#mutation !== undefined; }
   get hasWork(): boolean { return !!this.#snapshot?.items.length || this.#snapshot?.paused === true; }
@@ -90,7 +94,7 @@ export class PromptQueueController {
   private get observing(): boolean {
     // Queued work can acquire a turn (and an approval) after this tab loses focus.
     // Idle, held and paused pending queues need no background observations.
-    return !document.hidden && (this.#active || this.hasLiveWork);
+    return this.options.appDocument?.aborted !== false && !document.hidden && (this.#active || this.hasLiveWork);
   }
 
   setActive(active: boolean): void {
@@ -149,7 +153,7 @@ export class PromptQueueController {
     this.#detailsFeedback.textContent = this.#feedback ?? "";
   }
   async enqueue(steering = false): Promise<void> {
-    if (this.busy || this.#disposed || !this.#snapshot) return;
+    if (this.busy || this.#disposed || !this.#snapshot || !this.available) return;
     const draft = this.options.elements.goal.value;
     if (!draft.trim() && !this.#pending) return;
     this.beginMutation("enqueue");

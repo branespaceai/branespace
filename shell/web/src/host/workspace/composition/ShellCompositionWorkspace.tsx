@@ -3,15 +3,7 @@ import { Button } from "@brane-uikit";
 import { createWorkspaceAlerts } from "../../notifications/workspaceAlerts";
 import type { ShellCompositionWorkspaceProps, WorkspaceAuthorityState } from "./workspaceContracts";
 import { createConversationDock } from "../appAgent/conversationDock";
-import {
-  For,
-  Show,
-  createEffect,
-  createMemo,
-  createSignal,
-  onCleanup,
-  onMount,
-} from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { createStore } from "solid-js/store";
 import { Portal } from "solid-js/web";
 
@@ -31,9 +23,7 @@ import { LocalUiCommandRegistry } from "../../../composition/localUiCommandRegis
 import { FrontendModuleRuntimeManager } from "../../../composition/moduleRuntime";
 import { PresentationRegistry } from "../../../composition/presentationRegistry";
 import { FrontendViewManager } from "../../../composition/viewManager";
-import type {
-  PluginViewTypeDescriptor,
-} from "../../../contracts/plugins/pluginViews";
+import type { PluginViewTypeDescriptor } from "../../../contracts/plugins/pluginViews";
 import {
   AGENTIC_FRONTEND_MODULE_ID,
   AGENTIC_WORKSPACE_CONTRIBUTION_ID,
@@ -46,9 +36,7 @@ import {
 import { AgentSessionSummaryBroker } from "../sessions/agentSessionSummaryBroker";
 import { SemanticNavigationTargetBroker } from "../navigation/semanticNavigationTargetBroker";
 import { SpatialCandidateCorpusMonitor } from "../runtime/spatialCandidateCorpus";
-import {
-  PluginWorkspaceViewPane,
-} from "../../pluginViews/PluginWorkspaceView";
+import { PluginWorkspaceViewPane } from "../../pluginViews/PluginWorkspaceView";
 import { createInstalledViewLifecycle } from "../../pluginViews/installedViewLifecycle";
 import { UiLoadingIndicator } from "../../ui/UiPrimitives";
 
@@ -81,7 +69,7 @@ export function ShellCompositionWorkspace(
   const coreConfigurationListeners = new Set<
     (preferredPresetId?: string) => void
   >();
-  const relevanceAuthorizationListeners = new Set<() => void>();
+  const relevanceAuthorizationListeners = new Set<(reason: "index" | "authorization") => void>();
   const [promptActivity, setPromptActivity] = createStore<Record<string, string | undefined>>({});
   const agentSessionSummaries = new AgentSessionSummaryBroker();
   const semanticNavigationTargets = new SemanticNavigationTargetBroker();
@@ -121,7 +109,7 @@ export function ShellCompositionWorkspace(
             };
           },
           subscribeSpatialCandidateCorpusInvalidation: (listener) =>
-            spatialCandidateCorpus.subscribe(listener),
+            spatialCandidateCorpus.subscribe(reason => listener(reason === "index_changed" ? "changed" : reason)),
           subscribeSemanticNavigationTargets: (viewId, listener) =>
             semanticNavigationTargets.subscribe(viewId, listener),
           onSessionSnapshot: (id, summary) => {
@@ -156,7 +144,7 @@ export function ShellCompositionWorkspace(
           semanticRecords: () => props.spatialSemanticRecords,
           feedback: () => props.feedback,
           subscribeSessionChanges: listener => spatialCandidateCorpus.subscribe(observation => {
-            if (observation !== "feedback_changed") listener();
+            if (observation !== "feedback_changed" && observation !== "index_changed") listener();
           }),
           subscribeFeedbackInvalidation: listener => spatialCandidateCorpus.subscribe(observation => {
             if (observation === "feedback_changed") listener();
@@ -206,6 +194,7 @@ export function ShellCompositionWorkspace(
     pluginName: id => props.sourceName?.(id),
     safeMode,
     onRecordsChanged: () => spatialCandidateCorpus.invalidate(),
+    onAgentConversation: (id, doc) => { if (props.agenticHost?.openWorkspaceConversation) void appChat.open(id, doc); },
   });
   const pluginViewCatalog = () => installedViews.catalog().filter((view) => (view.placement ?? "workspace") === "workspace");
   const pluginViewCatalogLoading = installedViews.catalogLoading;
@@ -279,21 +268,15 @@ export function ShellCompositionWorkspace(
   } = navigation;
   const appChat = createConversationDock({
     activeApp: activePluginViewId,
-    appAvailable: id => pluginViewInstances().get(id)?.state === "mounted" && currentAuthorityState() === "active" && !safeMode(),
-    conversationView: () => {
-      const id = views.activeViewId;
-      return id && sessionIdForView(viewSnapshots().get(id)) ? id : undefined;
+    document: id => {
+      const instance = pluginViewInstances().get(id);
+      if (instance?.state === "mounted" && currentAuthorityState() === "active" && !safeMode()) return instance.document;
     },
-    openConversation: () => openAgenticView(false),
-    showApp: id => activateWorkspaceView(id, false),
+    openConversation: doc => props.agenticHost!.openWorkspaceConversation!(doc),
+    viewFor: session => [...viewSnapshots().values()].find(v => sessionIdForView(v) === session)?.instance.id,
+    createView: chat => createBoundAgenticView(chat.sessionId, chat.title, false),
+    error: () => showToast("Could not open this document’s conversation. Try Open conversation again."),
   });
-  createEffect(() => {
-    const chat = appChat.visible();
-    const app = activePluginViewId();
-    props.agenticHost?.setWorkspaceDocument?.(chat ? sessionIdForView(viewSnapshots().get(chat)) : undefined,
-      chat && app ? pluginViewInstances().get(app)?.document : undefined);
-  });
-  onCleanup(() => props.agenticHost?.setWorkspaceDocument?.());
   const archiveDialog = createArchivedSessionDialog({
     archivedSessionSummaries,
     sessionChanging,
@@ -358,6 +341,7 @@ export function ShellCompositionWorkspace(
   let previousCoreConfigurationRevision = props.coreConfigurationRevision ?? 0;
   let previousRelevanceAuthorizationRevision =
     props.relevanceAuthorizationRevision ?? 0;
+  let previousRelevanceIndexRevision = props.relevanceIndexRevision ?? 0;
   let observedSessionWorkspace = props.agenticHost?.sessionWorkspace;
 
   function currentAuthorityState(): WorkspaceAuthorityState {
@@ -631,11 +615,14 @@ export function ShellCompositionWorkspace(
 
   createEffect(() => {
     const revision = props.relevanceAuthorizationRevision ?? 0;
-    if (revision !== previousRelevanceAuthorizationRevision) {
-      spatialCandidateCorpus.invalidate();
-      for (const listener of [...relevanceAuthorizationListeners]) listener();
+    const indexRevision = props.relevanceIndexRevision ?? 0;
+    const authorizationChanged = revision !== previousRelevanceAuthorizationRevision;
+    if (authorizationChanged || indexRevision !== previousRelevanceIndexRevision) {
+      spatialCandidateCorpus.invalidate(authorizationChanged ? "changed" : "index_changed");
+      for (const listener of [...relevanceAuthorizationListeners]) listener(authorizationChanged ? "authorization" : "index");
     }
     previousRelevanceAuthorizationRevision = revision;
+    previousRelevanceIndexRevision = indexRevision;
   });
 
   createEffect(() => {
@@ -915,10 +902,11 @@ export function ShellCompositionWorkspace(
           </div>
         }
       >
-        <div class="workspace-deck" classList={{ "workspace-deck--app-conversation": !!appChat.visible() }}>
+        <div class="workspace-deck">
           <For each={workspaceViewIds()}>
             {(viewId) => {
               const pluginInstance = () => pluginViewInstances().get(viewId);
+              const placement = () => { const chat = appChat.visible(); return chat?.viewId === viewId ? chat.placementKey : undefined; };
               return (
                 <Show
                   when={pluginInstance()}
@@ -927,10 +915,9 @@ export function ShellCompositionWorkspace(
                       viewId={viewId}
                       interactive={currentAuthorityState() === "active"}
                       snapshot={viewSnapshots().get(viewId)}
-                      active={
-                        appChat.visible() === viewId || (activePluginViewId() === undefined &&
-                        viewSnapshots().get(viewId)?.active === true)
-                      }
+                      active={!!placement() || (activePluginViewId() === undefined && viewSnapshots().get(viewId)?.active === true)}
+                      placementKey={placement()}
+                      closeWindow={appChat.hide}
                       views={views}
                     />
                   }
@@ -938,16 +925,12 @@ export function ShellCompositionWorkspace(
                   {(instance) => (
                     <PluginWorkspaceViewPane
                       instance={instance()}
-                      onToggleConversation={props.agenticHost?.sessionWorkspace ? () => void appChat.toggle(viewId) : undefined}
-                      conversationOpen={activePluginViewId() === viewId && !!appChat.visible()}
                       active={activePluginViewId() === viewId}
                       onAuthorize={() => void installedViews.authorize(viewId)}
                       pending={installedViews.pending(instance().view)}
                       onRetry={(key) => void installedViews.retry(viewId, key)}
                       onClose={() => closePluginView(viewId)}
-                      onMountTarget={(target) => {
-                        installedViews.setMountTarget(viewId, target);
-                      }}
+                      onMountTarget={target => installedViews.setMountTarget(viewId, target)}
                     />
                   )}
                 </Show>

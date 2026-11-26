@@ -368,16 +368,16 @@ class PostgreSQLMemoryRebuildTests(
     pass
 
 
-@unittest.skipUnless(ORACLE_AVAILABLE or ORACLE_REQUIRED, "Oracle fixture not configured")
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
 class OracleMemoryRebuildTests(MemoryRebuildContract, OracleVectorFixture, unittest.TestCase):
     pass
 
 
-@unittest.skipUnless(MYSQL_AVAILABLE or MYSQL_REQUIRED, "MySQL fixture not configured")
+@unittest.skipUnless(MYSQL_AVAILABLE, MYSQL_REQUIRED)
 class MySQLMemoryRebuildTests(MemoryRebuildContract, MySQLVectorFixture, unittest.TestCase):
     pass
 
 
-@unittest.skipUnless(SQLSERVER_AVAILABLE or SQLSERVER_REQUIRED, "SQL Server fixture not configured")
+@unittest.skipUnless(SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED)
 class SQLServerMemoryRebuildTests(MemoryRebuildContract, SQLServerVectorFixture, unittest.TestCase):
     pass

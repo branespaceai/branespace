@@ -119,18 +119,14 @@ class AcceptedSemanticSnapshotAdrTests(unittest.TestCase):
         self.assertNotIn("infinite scrolling", decision)
         self.assertNotIn("durable semantic index is admitted", decision)
 
-    def test_register_spine_and_numbering_are_current(self) -> None:
+    def test_register_links_semantic_snapshots_to_their_governing_decisions(self) -> None:
         register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
-        legacy_map = (ADR_DIRECTORY / "LEGACY-MAP.md").read_text(encoding="utf-8")
         spine = markdown_section(register, "Current Decision Spine")
 
         self.assertRegex(spine, re.compile(r"ADR-151\s*->\s*ADR-155"))
         self.assertRegex(spine, re.compile(r"ADR-143\s*->\s*ADR-155"))
         self.assertRegex(spine, re.compile(r"ADR-154\s*->\s*ADR-155"))
         self.assertRegex(spine, re.compile(r"ADR-148\s*->\s*ADR-155"))
-        next_number = max(int(number) for number, _, _ in adr_records()) + 1
-        self.assertIn(f"The next eligible number is `{next_number}`", " ".join(register.split()))
-        self.assertIn(f"The next eligible number is `{next_number}`", " ".join(legacy_map.split()))
 
 
 class AcceptedRelevanceAdrTests(unittest.TestCase):
@@ -420,12 +416,11 @@ class AcceptedRelevanceAdrTests(unittest.TestCase):
         )
         self.assertIn("current grants and a fresh route Job remain mandatory", spine)
 
-    def test_facade_register_and_numbering_are_current(self) -> None:
+    def test_facade_and_register_describe_the_relevance_boundary(self) -> None:
         facade = (
             ADR_DIRECTORY / "decisions/substrate/ADR-004-plugin-communication-is-kernel-mediated.md"
         ).read_text(encoding="utf-8")
         register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
-        legacy = (ADR_DIRECTORY / "LEGACY-MAP.md").read_text(encoding="utf-8")
         spine = markdown_section(register, "Current Decision Spine")
 
         for leaf in (
@@ -441,9 +436,6 @@ class AcceptedRelevanceAdrTests(unittest.TestCase):
             RELEVANCE_ADR_FILES["161"].read_text(encoding="utf-8"),
         )
         self.assertIn("host-private pure planner", " ".join(register.split()))
-        next_number = max(int(number) for number, _, _ in adr_records()) + 1
-        self.assertIn(f"The next eligible number is `{next_number}`", " ".join(register.split()))
-        self.assertIn(f"The next eligible number is `{next_number}`", " ".join(legacy.split()))
 
     def test_unstarted_operation_closure_requires_complete_history_and_late_entry_fence(
         self,

@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from branespace.app.server.features.agents.agent_sessions.composition import AppAgentSessionEndpoint
 from branespace.app.server.features.agents.agent_sessions.routing import AppRoutingSessionEndpoint
 from branespace.app.services.agents.routing.invocation import RoutingInvocationResult
+from branespace.app.services.agents.routing.storage import routing_session
 from branespace.kernel.domain.agents.presets.routing_presets import RoutingProfileCandidate
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
@@ -64,19 +65,65 @@ class RoutingHttpTests(unittest.TestCase):
         self.assertEqual(response.json()["state"], "reserved")
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertTrue(self.f.started.wait(5))
+        owner = self.f.owner
+        with patch(routing_fixture._OWNER + ".routing_session", wraps=routing_session) as visits:
+            pending = self.client.get(self.path + "/submission", headers=self.headers)
+            self.assertEqual(pending.status_code, 200, pending.text)
+            visits.assert_called_once_with(owner._execution, readonly=True)
+        self.assertEqual(pending.json()["state"], "classifying")
+        self.assertIsNone(pending.json()["submission"])
+        foreign = self.path.replace(self.f.session, self.f.surface["presenter_session_id"])
+        with patch("branespace.app.services.models.context.progress.routing_context_progress") as progress:
+            self.assertEqual(self.client.get(foreign + "/submission", headers=self.headers).status_code, 404)
+            progress.assert_not_called()
         final = self.f.wait()
         polled = self.client.get(self.path + "/submission", headers=self.headers)
         self.assertEqual(polled.status_code, 200, polled.text)
         self.assertEqual(polled.json()["state"], "submitted")
         turn = final["submission"].turn
-        provenance = self.client.get(
-            f"/api/v1/agent-sessions/{self.f.session}/turns/{turn.turn_id}/routing",
-            headers=self.headers,
-        )
+        with patch(routing_fixture._OWNER + ".routing_session", wraps=routing_session) as visits:
+            provenance = self.client.get(
+                f"/api/v1/agent-sessions/{self.f.session}/turns/{turn.turn_id}/routing",
+                headers=self.headers,
+            )
+            visits.assert_called_once_with(owner._execution, readonly=True)
         self.assertEqual(provenance.status_code, 200, provenance.text)
         self.assertEqual(
             provenance.json()["selected_target"]["preset_id"], self.f.candidate.preset_id
         )
+
+    def test_deadline_uses_writer_state_if_classifier_started_after_status_read(self):
+        release_worker = Event()
+        self.addCleanup(release_worker.set)
+        serve = self.f.owner._serve_admitted
+        read_progress = self.f.owner._read_progress
+
+        def wait_to_start(*args):
+            if release_worker.wait(5):
+                serve(*args)
+
+        def start_after_snapshot(*args):
+            observed = read_progress(*args)
+            if not release_worker.is_set():
+                self.assertEqual(observed[0].state, "reserved")
+                release_worker.set()
+                self.assertTrue(self.f.started.wait(5))
+                with self.f.owner._lock:
+                    attempt = observed[0].attempt_id
+                    cancellation, thread, _ = self.f.owner._owners[attempt]
+                    self.f.owner._owners[attempt] = cancellation, thread, 0
+            return observed
+
+        with (patch.object(self.f.owner, "_serve_admitted", side_effect=wait_to_start),
+              patch.object(self.f.owner, "_read_progress", side_effect=start_after_snapshot)):
+            accepted = self.client.post(self.path, headers=self.headers, json=self.body)
+            self.assertEqual(accepted.status_code, 202, accepted.text)
+            polled = self.client.get(self.path + "/submission", headers=self.headers)
+            self.assertEqual(polled.status_code, 200, polled.text)
+            expired = polled.json()
+        self.assertEqual((expired["state"], expired["reason_code"]), ("outcome_unknown", "routing_deadline_exceeded"))
+        self.assertEqual(self.f.wait()["state"], "outcome_unknown")
+        self.assertEqual(self.f.service.get_session(session_id=self.f.session).turns, ())
 
     def test_closed_input_and_trusted_presenter_headers_precede_classification(self):
         for body in (
@@ -354,6 +401,7 @@ class RoutingCatalogPreflightTests(unittest.TestCase):
 
         self.readiness = readiness
         self.catalog = object.__new__(RemoteCatalogDiscovery)
+        self.catalog._mounted = SimpleNamespace(loading_result=SimpleNamespace(activated_manifest_digests=()))
         self.fresh, self.calls, self.checked = set(), [], []
         self.latest = dict(status="observed", dispatch_status="completed", diagnostic_code=None,
                            operation_deadline_epoch_ms=time.time_ns() // 1_000_000 + 60_000)

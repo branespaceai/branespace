@@ -43,6 +43,8 @@ export interface AppAgentDocument<Query, Description, Change> {
 export interface BraneView {
   /** Available in a v6 workspace declaring both app-owned capability contracts. */
   readonly agent?: {
+    /** Show or focus this document's private chat from a user action in the app. */
+    openConversation?(): void;
     openDocument<Query, Description, Change>(document: AppAgentDocument<Query, Description, Change>): {
       /** Call after the person applies or discards the named preview. */
       finishPreview(previewId: string): void;

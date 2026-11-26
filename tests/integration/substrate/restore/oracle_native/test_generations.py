@@ -1,15 +1,16 @@
-"""Message and rebuilt Memory IVF generations use the same closed recovery path."""
+"""Configured conversation embedding spaces and rebuilt Memory generations survive recovery."""
 
+import os
 import unittest
 
 from branespace.data_layer.oracle.agents.composition.provider import OracleConversationProofProvider
 from branespace.data_layer.oracle.agents.memory.native_layout import layout_name as memory_table
 from branespace.data_layer.oracle.database.connection import open_connection
 from branespace.data_layer.oracle.database.statements import execute, rows
+from branespace.data_layer.oracle.models.embedding_spaces import table_name
 from branespace.data_layer.oracle.models.native_vector_layout import (
     INDEX_DIGEST,
     INDEX_KIND,
-    layout_name,
 )
 from branespace.data_layer.oracle.models.native_vector_provisioning import (
     OracleNativeVectorLayoutProvisioner,
@@ -20,10 +21,13 @@ from tests.integration.memory.revectorization_storage import (
 )
 from tests.integration.relevance.native_vectors.fixture import NativeMessageVectorFixture
 from tests.integration.substrate.restore.oracle_native.fixture import NativeOracleRecoveryFixture
-from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
+from tests.support.substrate.oracle import ORACLE_AVAILABLE
 
 
-@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
+@unittest.skipUnless(
+    ORACLE_AVAILABLE and os.environ.get("BRANESPACE_TEST_ORACLE_PUMP_DIRECTORY"),
+    "requires disposable Oracle with a Data Pump directory",
+)
 class OracleRebuildRecoveryTests(NativeOracleRecoveryFixture, unittest.TestCase):
     prepared_request = rebuilt.OracleMemoryNativeProvisioningTests.prepared_request
     publish = rebuilt.OracleMemoryNativeProvisioningTests.publish
@@ -75,7 +79,10 @@ class OracleRebuildRecoveryTests(NativeOracleRecoveryFixture, unittest.TestCase)
             self.assertEqual({v.item.memory_id for v in found}, {v["memory_id"] for v in before})
 
 
-@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
+@unittest.skipUnless(
+    ORACLE_AVAILABLE and os.environ.get("BRANESPACE_TEST_ORACLE_PUMP_DIRECTORY"),
+    "requires disposable Oracle with a Data Pump directory",
+)
 class OracleMessageRecoveryTests(
     NativeOracleRecoveryFixture, NativeMessageVectorFixture, unittest.TestCase
 ):
@@ -83,7 +90,7 @@ class OracleMessageRecoveryTests(
         if not hasattr(self, "history"):
             NativeMessageVectorFixture.retire_fixture_job(self, job_id)
 
-    def test_message_ivf_generation_survives_replacement(self):
+    def test_indexed_message_space_and_vector_bytes_survive_replacement(self):
         self.index_kind = (INDEX_KIND, INDEX_DIGEST)
         self.provisioner = OracleNativeVectorLayoutProvisioner(
             self.operator, self.runtime, self.revision
@@ -92,8 +99,10 @@ class OracleMessageRecoveryTests(
         self.promote_native_fixture(request)
         self.begin_recovery()
         artifact = self.capture()
-        self.assertEqual(self.manifest()[0]["family"], "message")
-        table = layout_name(request.job_id)
+        (saved,) = self.manifest()
+        table = table_name(request.vector_space)
+        self.assertEqual((saved["family"], saved["table"], saved["identity"], saved["indexed"]),
+                         ("message-space", table, request.vector_space.digest, True))
         with open_connection(self.operator) as connection:
             execute(connection, f'DELETE FROM "{table}"')
             connection.commit()

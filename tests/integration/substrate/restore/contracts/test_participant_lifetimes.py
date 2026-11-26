@@ -24,8 +24,8 @@ from tests.integration.extensions.authorization.costs.portable_driver_calls impo
     PortableDriverCalls,
 )
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
+from tests.integration.substrate.restore.native import test_history
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
-from tests.integration.substrate.restore.native.test_history import SQLiteStorageHistoryTests
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 
@@ -620,8 +620,8 @@ class ParticipantLifetimeContract:
 
 class SQLiteParticipantLifetimeTests(ParticipantLifetimeContract, TestCase):
     dialect = "sqlite"
-    setUp = SQLiteStorageHistoryTests.setUp
-    provider = SQLiteStorageHistoryTests.provider
+    setUp = test_history.SQLiteStorageHistoryTests.setUp
+    provider = test_history.SQLiteStorageHistoryTests.provider
 
 
 class PostgreSQLParticipantLifetimeTests(ParticipantLifetimeContract, PostgreSQLRestoreFixture):

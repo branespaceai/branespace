@@ -102,6 +102,60 @@ describe("Agentic workspace interaction boundary", () => {
     expect(host.querySelector(".agentic-session-message--assistant")).not.toBe(message);
   });
 
+  test("defers a hidden tab's initial read when its catalog already reports an idle conversation", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const getAgentSession = vi.fn(async () => emptySession());
+    try {
+      await renderAgentic({ getAgentSession, subscribeAgentSessionSummary: (_id, notify) => {
+        notify(emptySession().summary);
+        return { dispose() {} };
+      } });
+      expect(getAgentSession).not.toHaveBeenCalled();
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await waitFor(() => getAgentSession.mock.calls.length === 1);
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
+  test("discovers a new active turn while the browser tab remains hidden", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const idle = emptySession();
+    const running = sessionWithTurn(idle, {
+      ...completedSessionTurn(["Check for an approval"], completedSubmission()),
+      state: "running", outputMessageId: null, outputTextBlocks: [], terminalAt: null,
+    });
+    let notify!: (summary: AgentSessionSummary) => void;
+    const getAgentSession = vi.fn(async () => running);
+    try {
+      await renderAgentic({ getAgentSession, subscribeAgentSessionSummary: (_id, listener) => {
+        notify = listener;
+        notify(idle.summary);
+        return { dispose() {} };
+      } });
+      expect(getAgentSession).not.toHaveBeenCalled();
+      vi.useFakeTimers();
+      notify({ ...running.summary, revision: idle.summary.revision + 1 });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(getAgentSession).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+      visibility.mockRestore();
+    }
+  });
+
+  test("reads a hidden conversation once when there is no catalog evidence", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const getAgentSession = vi.fn(async () => emptySession());
+    try {
+      await renderAgentic({ getAgentSession });
+      await waitFor(() => getAgentSession.mock.calls.length === 1);
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
   test("releases the transcript stream in a hidden browser tab and resumes only after visible readback", async () => {
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     const running: AgentSessionTurn = {

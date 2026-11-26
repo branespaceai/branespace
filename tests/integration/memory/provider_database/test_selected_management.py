@@ -267,17 +267,17 @@ class PostgreSQLMemoryManagementTests(
     engine = "postgresql"
 
 
-@unittest.skipUnless(ORACLE_AVAILABLE or ORACLE_REQUIRED, "Oracle fixture not configured")
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
 class OracleMemoryManagementTests(MemoryManagementContract, OracleVectorFixture, unittest.TestCase):
     engine = "oracle"
 
 
-@unittest.skipUnless(MYSQL_AVAILABLE or MYSQL_REQUIRED, "MySQL fixture not configured")
+@unittest.skipUnless(MYSQL_AVAILABLE, MYSQL_REQUIRED)
 class MySQLMemoryManagementTests(MemoryManagementContract, MySQLVectorFixture, unittest.TestCase):
     engine = "mysql"
 
 
-@unittest.skipUnless(SQLSERVER_AVAILABLE or SQLSERVER_REQUIRED, "SQL Server fixture not configured")
+@unittest.skipUnless(SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED)
 class SQLServerMemoryManagementTests(
     MemoryManagementContract, SQLServerVectorFixture, unittest.TestCase
 ):

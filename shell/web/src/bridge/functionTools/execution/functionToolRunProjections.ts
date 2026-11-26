@@ -34,7 +34,7 @@ export interface InitialConsentMaterial {
 }
 export interface OperationConsentMaterial {
   readonly approvalRevision: number;
-  readonly rememberScopes: readonly ("request" | "conversation" | "profile")[];
+  readonly rememberScopes: readonly ("request" | "request_connection" | "conversation" | "profile")[];
   readonly runId: string;
   readonly workerGeneration: string;
   readonly unsigned: Omit<UnsignedToolOperationProof, "decision">;
@@ -268,12 +268,12 @@ export async function parseFunctionToolOperation(
   const typedConversation = approval.source_class === "typed_capability" &&
     approval.authentication_class === "none" &&
     approval.leaf_scope_schema_id === "agent.tool.execution.authority_scope.v1";
-  if (!Array.isArray(rememberScopes) || rememberScopes.length > 3 ||
+  if (!Array.isArray(rememberScopes) || rememberScopes.length > 4 ||
       new Set(rememberScopes).size !== rememberScopes.length ||
-      rememberScopes.some((scope) => !["request", "conversation", "profile"].includes(scope)) ||
+      rememberScopes.some((scope) => !["request", "request_connection", "conversation", "profile"].includes(scope)) ||
       (rememberScopes.length > 0 && approval.source_class !== "remote_mcp" &&
-        (!typedConversation || rememberScopes.includes("profile")))) throw invalid();
-  const admittedScopes = Object.freeze(rememberScopes) as readonly ("request" | "conversation" | "profile")[];
+        (!typedConversation || rememberScopes.includes("profile") || rememberScopes.includes("request_connection")))) throw invalid();
+  const admittedScopes = Object.freeze(rememberScopes) as readonly ("request" | "request_connection" | "conversation" | "profile")[];
   const approvalId = uuid(approval.approval_id);
   const rendering = trustedRendering(root.rendering, 393_216);
   const renderingDigest = await sha256(new TextEncoder().encode(rendering));

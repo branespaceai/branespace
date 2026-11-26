@@ -65,7 +65,7 @@ describe("Shell contribution workspace", () => {
       return <>
         <ShellCompositionWorkspace agenticHost={agenticHost()} spatialEnabledByDefault
           indexingNotice={indexing.notice}
-          relevanceAuthorizationRevision={indexing.relevanceRevision()} onOpenIndexing={indexing.openRelevance}
+          relevanceIndexRevision={indexing.relevanceRevision()} onOpenIndexing={indexing.openRelevance}
           onOpenRelevancePermissions={permissions} />
         <IndexingDialog controller={indexing} name={value => value} onPermissions={permissions} onOperationalStatus={() => {}} />
       </>;

@@ -34,6 +34,7 @@ class RoutingContextOwner:
     progress_sink: object = None
     reasoning_effort: str | None = field(default=None, kw_only=True)
     prompt_observations: object | None = field(default=None, repr=False, compare=False, kw_only=True)
+    memory_candidate_aliases: tuple[str, ...] = field(default=(), kw_only=True)
 
     @property
     def model_id(self):

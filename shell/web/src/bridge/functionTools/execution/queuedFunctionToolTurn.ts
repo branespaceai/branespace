@@ -1,3 +1,4 @@
+import { ApiClientError } from "../../transport/apiClient";
 import type { FunctionToolRunSelection } from "../../../contracts/functionTools/functionToolRuns";
 import { FUNCTION_TOOL_FAMILY } from "../../../contracts/functionTools/functionTools";
 import { canonicalJsonV1Bytes, type CanonicalJsonValue } from "../../../presenter/canonicalJson";
@@ -68,3 +69,21 @@ export function capturedFunctionToolLimits(command: Record<string, unknown>): Om
 }
 
 function unavailable() { return new Error("Queued function-tool approval handoff is unavailable."); }
+
+// A transport may ignore cancellation. Retire this wait without using its late
+// response; the original nonce remains available for a separate receipt read.
+export function waitForSubmissionResponse<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal === undefined) return pending;
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => {
+      signal.removeEventListener("abort", abort);
+      reject(new ApiClientError("Function-tool submission check was cancelled.", "aborted"));
+    };
+    pending.then(
+      value => { signal.removeEventListener("abort", abort); resolve(value); },
+      error => { signal.removeEventListener("abort", abort); reject(error); },
+    );
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+  });
+}

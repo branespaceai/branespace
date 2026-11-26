@@ -294,17 +294,17 @@ class PostgreSQLSelectedPluginTests(
     pass
 
 
-@unittest.skipUnless(ORACLE_AVAILABLE or ORACLE_REQUIRED, "Oracle fixture not configured")
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
 class OracleSelectedPluginTests(SelectedPluginContract, OracleVectorFixture, unittest.TestCase):
     pass
 
 
-@unittest.skipUnless(MYSQL_AVAILABLE or MYSQL_REQUIRED, "MySQL fixture not configured")
+@unittest.skipUnless(MYSQL_AVAILABLE, MYSQL_REQUIRED)
 class MySQLSelectedPluginTests(SelectedPluginContract, MySQLVectorFixture, unittest.TestCase):
     pass
 
 
-@unittest.skipUnless(SQLSERVER_AVAILABLE or SQLSERVER_REQUIRED, "SQL Server fixture not configured")
+@unittest.skipUnless(SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED)
 class SQLServerSelectedPluginTests(
     SelectedPluginContract, SQLServerVectorFixture, unittest.TestCase
 ):

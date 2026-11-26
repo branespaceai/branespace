@@ -46,7 +46,7 @@ from ..runtime.context import (
 )
 from ..runtime.query_invocation import relevance_query_context_scope
 from ..sources.connection_authority import bind_relevance_connection
-from ..sources.query_access import RelevanceQuerySourceAccess
+from ..sources.query_access import RelevanceQuerySourceAccess, _ArchivedFocusRead
 from ..sources.routes import (
     RelevanceRouteNoLongerCurrent,
     SealedRelevanceRoute,
@@ -94,6 +94,7 @@ class RelevanceQueryInvocationReason(StrEnum):
     ROUTE_NO_LONGER_CURRENT = "route_no_longer_current"
     GRANT_NO_LONGER_CURRENT = "grant_no_longer_current"
     FOCUS_ARCHIVED = "focus_archived"
+    LOCAL_COMPLETION_UNCONFIRMED = "local_completion_unconfirmed"
     SOURCE_NO_LONGER_CURRENT = "source_no_longer_current"
     OPERATION_NONCE_UNAVAILABLE = "operation_nonce_unavailable"
     PROVIDER_INVOCATION_IN_FLIGHT = "provider_invocation_in_flight"
@@ -138,7 +139,7 @@ class RelevanceQueryInvocationResult:
                 RelevanceQueryInvocationState.DEADLINE_EXCEEDED,
             )
         ):
-            raise ValueError("completion evidence requires a returned relevance response.")
+            raise ValueError("completion evidence requires settled relevance work.")
         accepted = self.state is RelevanceQueryInvocationState.RESPONSE_ACCEPTED
         if accepted != (type(self.response) is RelevanceQueryResponse):
             raise ValueError("only an accepted relevance invocation can expose a response.")
@@ -499,6 +500,15 @@ def _invoke_while_mounted(
             require_authority=operation_authority_guard,
         )
         source_access = None
+        local_completion = (
+            completion
+            if local_execution_binding is not None
+            and sealed_route.provider.route_kind is RelevanceRouteKind.HOST_LOCAL_PROJECTION
+            and sealed_route.provider.connection_type_id is None
+            and operation_binding_context.connection_type_id is None
+            else None
+        )
+        archive_stop = object() if local_completion is not None else None
         if request.payload["query"].get("material_class") == "conversation.message_references":
             source_access = RelevanceQuerySourceAccess(
                 storage_provider=storage_provider,
@@ -508,6 +518,7 @@ def _invoke_while_mounted(
                 query=request.payload["query"],
                 require_authority=operation_authority_guard,
                 target_authority_id=request.payload["route"]["authority_id"],
+                archive_stop=archive_stop,
             )
         context_scope = relevance_query_context_scope(
             operation_binding_context=operation_binding_context,
@@ -515,13 +526,7 @@ def _invoke_while_mounted(
             query_text_inputs=_authority_query_text_inputs(request),
             source_access=source_access,
             operation_authority_guard=operation_authority_guard,
-            completion=(
-                completion
-                if sealed_route.provider.route_kind is RelevanceRouteKind.HOST_LOCAL_PROJECTION
-                and sealed_route.provider.connection_type_id is None
-                and operation_binding_context.connection_type_id is None
-                else None
-            ),
+            completion=local_completion,
             timings=timings,
         )
     except Exception:
@@ -578,21 +583,36 @@ def _invoke_while_mounted(
         timings.set_phase("provider_handler")
         return None
 
-    invocation = _invoke_provider_handler_membrane(
-        preparation=preparation,
-        request_envelope=envelope,
-        handler_ref=handler,
-        _provider_context_scope=context_scope,
-        pre_handler_check=pre_handler_check,
-        plugin_source_roots=plugin_source_roots,
-        storage_provider=storage_provider,
-        connection_record_validator=validate_connection,
-        vault=vault,
-        operation_binding_context=operation_binding_context,
-        enforce_bound_connection_type=True,
-        bound_connection_type_id=sealed_route.provider.connection_type_id,
-        operation_authority_guard=operation_authority_guard,
-    )
+    try:
+        invocation = _invoke_provider_handler_membrane(
+            preparation=preparation,
+            request_envelope=envelope,
+            handler_ref=handler,
+            _provider_context_scope=context_scope,
+            pre_handler_check=pre_handler_check,
+            plugin_source_roots=plugin_source_roots,
+            storage_provider=storage_provider,
+            connection_record_validator=validate_connection,
+            vault=vault,
+            operation_binding_context=operation_binding_context,
+            enforce_bound_connection_type=True,
+            bound_connection_type_id=sealed_route.provider.connection_type_id,
+            operation_authority_guard=operation_authority_guard,
+        )
+    except _ArchivedFocusRead as stop:
+        if (
+            archive_stop is not None and stop.key is archive_stop
+            and nonce_consumed and completion._local_work_settled
+            and not _deadline_expired(request, clock=clock)
+        ):
+            return _result(
+                RelevanceQueryInvocationState.UNAVAILABLE,
+                RelevanceQueryInvocationReason.FOCUS_ARCHIVED, completion_proven=True,
+            )
+        return _result(
+            RelevanceQueryInvocationState.PROVIDER_FAILED,
+            RelevanceQueryInvocationReason.LOCAL_COMPLETION_UNCONFIRMED,
+        )
     timings.set_phase("response_validation")
     if pre_dispatch_failure:
         reason = pre_dispatch_failure[0]
@@ -648,6 +668,16 @@ def _invoke_while_mounted(
         validation=validation,
     )
     if reason is not None:
+        if (
+            reason in ("response_lane_unavailable", "source_no_longer_current")
+            and completion_proven and source_access is not None
+            and _callback_succeeds(source_access.focus_is_archived)
+            and not _deadline_expired(request, clock=clock)
+        ):
+            return _result(
+                RelevanceQueryInvocationState.UNAVAILABLE,
+                RelevanceQueryInvocationReason.FOCUS_ARCHIVED, completion_proven=True,
+            )
         return _result(
             (RelevanceQueryInvocationState.DEADLINE_EXCEEDED if reason == "deadline_exceeded"
              else RelevanceQueryInvocationState.UNAVAILABLE),

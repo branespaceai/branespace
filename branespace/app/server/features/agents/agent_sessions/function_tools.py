@@ -12,6 +12,9 @@ from threading import Event, RLock
 from branespace.app.services.agents.runs.sequential.preparation.initial.presenter import (
     render_sequential_run_initial_challenge,
 )
+from branespace.app.services.agents.sessions.context.app_conversation import (
+    WorkspaceConversationMismatch,
+)
 from branespace.app.services.agents.sessions.runtime.function_tool_web import (
     FunctionToolWebTurn,
     FunctionToolWebTurnDecisionConflict,
@@ -59,6 +62,7 @@ from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contr
     FunctionToolWebEndpointOutcomeUnknown,
     FunctionToolWebEndpointToolsChanged,
     FunctionToolWebEndpointUnavailable,
+    WorkspaceConversationUnavailable,
 )
 
 from .composition import _submission_projection
@@ -146,6 +150,10 @@ class AppFunctionToolWebEndpoint:
                 shell_origin=origin,
                 presenter_session_id=presenter_session_id,
             )
+
+    def open_workspace_conversation(self, **inputs):
+        with _errors():
+            return self._documents.open_conversation(**inputs)
 
     def workspace_document(self, **inputs):
         with _errors():
@@ -662,6 +670,8 @@ def _errors():
         ComputerArtifactApprovalOutcomeUnknown,
     ):
         raise FunctionToolWebEndpointOutcomeUnknown() from None
+    except WorkspaceConversationMismatch:
+        raise WorkspaceConversationUnavailable() from None
     except FunctionToolWebTurnToolsChanged:
         raise FunctionToolWebEndpointToolsChanged() from None
     except FunctionToolWebTurnDecisionConflict:

@@ -3,7 +3,7 @@ import type {
   RelevanceMaintenanceAuthorizationRoute,
 } from "../../../contracts/relevance/relevanceAuthorizations";
 
-export type PermissionDecision = { kind: "profile"; key: "profile"; allowed: boolean }
+export type OnboardingAccessRow = { kind: "profile"; key: "profile"; allowed: boolean }
   | { kind: "query"; key: string; allowed: boolean; route: RelevanceAuthorizationRoute }
   | { kind: "embedding"; key: string; allowed: boolean; route: RelevanceMaintenanceAuthorizationRoute; sources: readonly string[] }
   | { kind: "index"; key: string; allowed: boolean; route: RelevanceMaintenanceAuthorizationRoute; prerequisite?: string };
@@ -20,10 +20,10 @@ function embeddingKey(route: RelevanceMaintenanceAuthorizationRoute) {
   }
 }
 
-export function permissionDecisions(
+export function onboardingAccessRows(
   profileReady: boolean, queries: readonly RelevanceAuthorizationRoute[], indexing: readonly RelevanceMaintenanceAuthorizationRoute[],
-): PermissionDecision[] {
-  const decisions: PermissionDecision[] = [{ kind: "profile", key: "profile", allowed: profileReady }];
+): OnboardingAccessRow[] {
+  const decisions: OnboardingAccessRow[] = [{ kind: "profile", key: "profile", allowed: profileReady }];
   for (const route of queries) {
     if (route.state === "not_declared" || route.state === "not_participating") continue;
     decisions.push({ kind: "query", key: `query/${route.sourcePluginId}`, allowed: route.state === "authorized", route });

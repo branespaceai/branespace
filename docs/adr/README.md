@@ -145,14 +145,23 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+The 2026-11-26 clarification to ADR-171 permits a candidate label to advertise
+Memory observation or recall configured on the exact saved destination. ADR-121
+permits an observing plugin to suppress equivalent active propositions in its
+own corpus during the same atomic retention. Destination grants and independent
+Memory disclosure authority still govern execution.
+
 ADR-071 and ADR-159 were amended on 2026-11-22. Provider connections supply
 reasoning defaults, saved profiles may override them, and providers own the
 model-specific translation and stateless representation of settled tool results.
 
 On 2026-11-23 the owner approved a general installed-app Agent SDK under
 ADR-153 and ADR-159. A workspace view declares two exact same-release contracts
-for inspection and preview. One trusted conversation may bind one live document
-and reviewed recipients. ADR-153 owns the app port and document lifetime.
+for inspection and preview. The owner’s 2026-11-25 amendment requires Core to create a dedicated
+conversation for each verified app window and document. Core checks that ownership before
+review and acceptance. Under the 2026-11-26 amendment to ADR-153, a person's
+action in the app may show or focus the current document's conversation window.
+Showing or hiding it preserves the conversation and consent. ADR-153 owns the app port and document lifetime.
 ADR-159 owns Run capability admission, tool results and settlement. Existing
 Profile grants and model disclosure stay in force. Under ADR-040/116, before
 any later disclosure of this conversation's history the presenter names newly
@@ -1025,12 +1034,24 @@ disclosure from live-tool preparation. Existing local bindings require exact
 owner-proved equivalence; actual source, release, scope and live permission
 checks remain. External authority contracts and retained capture bytes are unchanged.
 
+ADR-153's owner-directed 2026-11-26 amendment lets a verified newer release of
+the same installed plugin present its existing v4 result snapshots automatically
+when the complete card declaration and read-only result contract match. Capture
+provenance belongs to the original invocation. Asset and content reads remain
+bound to the exact current renderer, and per-result opt-outs survive updates.
+The owner-approved historical-name amendment on the same date lets a v4
+renderer request only the same-plugin display labels for the exact local
+record revisions in its bound result, under the originating read scope.
+
 The 2026-11-25 in-place amendments to ADR-123 and ADR-159 admit explicit
 Web Shell consent for repeated work in one request. The original live Run,
 worker, presenter and exact authority bound each reuse. Computer consent covers
 a reviewed command and working directory. Tool consent covers one reviewed
 tool and recipient with the effects disclosed for that tool.
-Every new prompt starts a separate Run.
+The same amendments also admit an explicit connection-wide choice for the finite
+MCP tools named in the review and a read-only local folder choice. Folder access
+requires a provider-enforced directory boundary. File edits and model disclosure
+require independent decisions. Every new prompt starts a separate Run.
 
 ADR-159's owner-approved 2026-09-28 amendment extends explicit remembered consent
 to SDK execution-context typed tools, scoped to the exact conversation, Profile
@@ -1206,6 +1227,9 @@ distinguishes ADR-156's proved completed response rejection from uncertain
 execution. Exact-scope successful work and owner startup reconciliation can
 publish conditional resolution; plugin identities and repair algorithms never
 enter the shared kernel lifecycle. Historical unknown effects remain unchanged.
+The 2026-11-26 clarification treats an owned conversation archive as an expected
+end to a connectionless host-local lookup once its execution and child work close.
+The owner may retire the archived availability scope from exact durable evidence.
 Its 2026-09-27 clarification permits recovery of reporting completeness through
 the existing operation owner's exact custody and atomic startup reconciliation.
 It admits no effect replay or automatic removal of anonymous lost-report evidence.
@@ -1979,6 +2003,11 @@ ADR-154's 2026-09-23 clarification permits an explicit settings re-save across
 a version-only manifest contract update, proved against the saved digest.
 Current-schema validation, revision checks, dataset-switch admission and exact
 new-release permissions remain required; changed contracts are not migrated.
+The 2026-11-26 amendment also permits an explicit save of identical settings
+for a reviewed release when its only other changes are runtime artifact
+inventories, proved against the saved manifest digest using the old activation
+and verified stage. Changed authority, schema and permissions retain their
+existing review requirements.
 
 ADR-117 and ADR-118 govern inert source contract packages, verified activated
 runtime artifacts, and provider-contract sidecars. Those identities do not by

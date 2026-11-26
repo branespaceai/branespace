@@ -60,8 +60,6 @@ class AcceptedOperationalFailureAdrTests(unittest.TestCase):
             instructions,
         )
         self.assertNotIn("ADR-167", markdown_section(register, "Proposed Decisions"))
-        next_number = max(int(number) for number in records) + 1
-        self.assertIn(f"The next eligible number is `{next_number}`", register)
 
     def test_recovery_preserves_owner_authority_and_uncertain_effects(self):
         records = {number: contents for number, _, contents in adr_records()}
@@ -78,6 +76,8 @@ class AcceptedOperationalFailureAdrTests(unittest.TestCase):
             "ordinary exceptions and invalid output also feed this service",
             "competing requests cannot dispatch twice",
             "a late result cannot clear a newer observation",
+            "Closed execution and settled children allow a quiet rejection",
+            "canonical archive evidence inside the dispatch interval and completed child receipts",
             "Generic MCP may have no available settlement proof and remain unresolved",
             "call the private worker facet directly",
             "Core observes bounded failure and readiness without creating a Job",

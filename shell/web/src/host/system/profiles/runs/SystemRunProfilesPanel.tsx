@@ -74,12 +74,14 @@ export interface SetupProfileRequest {
   readonly expectedRevision: string;
   readonly family: RoutingTargetFamily | "profile.routing.preset.v1";
   readonly mode: "edit" | "permissions";
+  readonly initialStep?: "tools";
   readonly toolConnection?: RemoteTarget;
 }
 
 export interface RunProfileDetailsRequest {
   readonly id: number;
   readonly candidate: RoutingCandidate;
+  readonly initialStep?: "tools";
   readonly onAccessReview: (review: ProfileAccessReview) => void;
 }
 
@@ -172,7 +174,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
             (profile.family === "sequential" && (profile.preset.family !== request.family || profile.preset.availability !== "available"))) {
           setSetupError("This profile changed. Return to setup to inspect its current saved revision."); return;
         }
-        if (request.mode === "edit") openEdit(profile, undefined, request.toolConnection ? "tools" : undefined);
+        if (request.mode === "edit") openEdit(profile, undefined, request.toolConnection ? "tools" : request.initialStep);
         else setDetailsProfile(profile);
       }).catch(() => {
         if (generation === setupGeneration) setSetupError("The saved profile could not be read. Reconnect or return to setup to try again.");
@@ -204,7 +206,8 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
       destinationProfileChanged = false;
       setReviewAfterSave(false);
       setDetailsNavigation(request);
-      if (selected) setDetailsProfile(selected);
+      if (selected && request.initialStep === "tools" && selected.family === "function-tools") openEdit(selected, undefined, "tools");
+      else if (selected) setDetailsProfile(selected);
       else {
         request.onAccessReview({ presetId: request.candidate.presetId, presetRevision: request.candidate.presetRevision, state: "unavailable", scope: request.candidate.family === "agent.run.composition_preset.model_only.v1" ? "text" : "profile" });
         closeDetails();
@@ -415,7 +418,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
     if (functionEditorBusy()) return;
     clearErrors();
     const state = editor();
-    if (state?.mode === "edit" && state.initialStep === "tools" && !setupNavigation()?.toolConnection) {
+    if (state?.mode === "edit" && state.initialStep === "tools" && !setupNavigation()) {
       setEditor(undefined); setDetailsProfile(state.profile);
     } else closeEditor();
   }

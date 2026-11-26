@@ -165,6 +165,7 @@ export class SpatialNeighborhoodController {
       this.options.onChange();
       return;
     }
+    if (document.visibilityState === "hidden") return;
     if (this.options.candidateGeneration.isAvailable() &&
       this.#queryKey !== undefined && this.#queryKey === spatialQueryKey(view)) return;
     if (

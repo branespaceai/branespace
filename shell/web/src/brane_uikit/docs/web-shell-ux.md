@@ -87,9 +87,12 @@ should use the shared adapters and clean up their bindings on disposal.
 
 Conversation approvals use the shared compact `UiApprovalPanel`: the current
 request, one-time approval, and Deny actions lead. **Allow for this request**
-appears beside them for eligible operations. It covers one reviewed tool and
-source with later arguments, or the exact computer command and working directory,
-until this prompt finishes. Computer commands and working directories stay
+covers one reviewed tool and source or an exact command and working directory.
+**Allow all for this request** lists the selected MCP tools on one connection
+and identifies tools that may make changes. On a reviewed folder it covers directory
+listings and local file reads. Edits and sending file contents to a model each
+require independent approval. Both request choices expire with the prompt.
+Computer commands and working directories stay
 visible. A bounded scroll area shows tool arguments and the destination.
 The Kobalte **Approval details** disclosure holds fingerprints, expiry, and
 longer-lived conversation and Profile choices with their scope explanation. Opening it grants nothing. Status-read failures identify the affected
@@ -97,9 +100,14 @@ check and offer read-only recovery; they are not additional approval requests.
 Retire setup observation after verified handoff to operation observers, and keep
 independent pending reviews and uncertain decisions truthful.
 
-All Shell dialogs share the Kobalte dialog frame, spacing, modal behavior,
+Shell modal dialogs share the Kobalte dialog frame, spacing,
 keyboard handling, and circular close control. About and All Settings differ
 in size and content, not in their basic interaction language.
+
+An installed app opens its document’s conversation from its own menu. Show it
+in a modeless window over the app, with a compact title and the shared circular
+close control. Keep the editor interactive. Support dragging and resizing within
+the workspace and remember placement per app view type. Closing hides the chat.
 
 Place header utilities immediately before the close button. All Settings has
 its refresh icon there, with a tooltip. Do not create another toolbar row for
@@ -398,6 +406,11 @@ open the connection editor.
 For a tool profile, show the saved tool and model selections, any catalog read
 through existing connection access, and the fixed request and cost of any
 compatibility check. Opening or refreshing the dialog only reads local state.
+Match each saved tool to its current definition on the same provider and account.
+Show the updated tool by name. Keep removed tools and changes to declared access
+unchecked, and offer a way to choose a replacement. If a catalog read reveals
+a different definition, show it before saving. A composer that detects changed
+destination tools opens this review for the affected plugin, including after a reload.
 Give each affected routing profile its own checkbox. Show its saved destinations
 by name and model, including the fallback. The same approval can save a router
 with the versions selected in this review and allow its listed routing and
@@ -405,6 +418,8 @@ context permissions. Apply selected destination updates first. Preserve the
 router's destination order, descriptions and fallback. A missing destination
 needs a choice in the routing editor. Destination permissions have their own
 review items.
+When a tool's scope changes, save the approved selection first and show the
+agent and router permissions for the new revision together in the same dialog.
 Keep actual configuration choices and provider sign-in actionable from their rows.
 A repair that reveals new access opens a fresh review in the same dialog.
 Show its exact scope for approval and preserve the user’s deselections.
@@ -429,6 +444,8 @@ Keep **Resume update setup** separate from the explicit **Check all setup**
 action. Remember verified updated plugin IDs in browser-local storage scoped to
 the Shell origin and Core home, including when the user chooses **Later** or
 reloads. This is a disposable navigation hint, never cached readiness or approval.
+If a reviewed removal drops a plugin's last tool from a profile, keep that
+profile's ID with the update hint until Core verifies its current permissions.
 An absent hint must not silently turn an update review into a full setup scan.
 An activated plugin's **Review update setup** action also permits checking an
 earlier update whose browser hint is unavailable. Show required reviews first
@@ -946,7 +963,9 @@ Use the existing contextual feedback controls and
 shared Hidden by feedback reveal/undo mechanism for these immutable results. A
 confirmed Strong negative hides the result and closes its read-only renderer;
 revealing it restores the card without automatically reopening the frame.
-The original captured binding and renderer release scope every mount. Ordinary
+The original captured binding and the exact current renderer scope every mount.
+A compatible update automatically displays the same captured rows in the
+updated chart while respecting the particle's existing opt-out. Ordinary
 settings saves preserve the snapshot; changing today's selected source cannot
 retarget its captured rows. A renderer release change destroys the old frame;
 the per-particle opt-out survives it. Unreadable browser preferences require

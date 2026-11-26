@@ -30,6 +30,9 @@ from branespace.app.services.agents.runs.function_tools.preparation.owner import
 from branespace.app.services.agents.runs.sequential.execution.currentness.computer import (
     _mint_sequential_computer_currentness_from_prepared_resource,
 )
+from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
+    prepare_function_tool_cli_roles,
+)
 from branespace.app.services.agents.tools.authority.admission import (
     FunctionToolAdmissionError,
     FunctionToolLeafScope,
@@ -68,6 +71,30 @@ from tests.support.extensions.mcp_gateway import fault_server, reply, tool
 
 
 class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
+    def test_another_turn_can_claim_the_worker_while_this_prompt_is_preparing(self):
+        from tests.support.computer.resources.mounts import _freeze_resource, _identity
+
+        remote = remote_fixture.RemoteFunctionToolPreparationTests()
+        self.addCleanup(remote.doCleanups)
+        remote.setUp(remote_only=True)
+        catalog = remote.harness.mounted.computer_resources
+        reference = remote.harness.computer_reference
+        with prepare_function_tool_cli_roles(
+            **remote.arguments(), predicate_count=1, computer_allowance=1,
+            delegation_lifetime_seconds=600,
+        ) as roles:
+            operation = catalog.prepare_resource(
+                resource_reference=reference,
+                identity=_identity(catalog, reference),
+                durable_quarantined_physical_resource_lock_ids=(),
+            )
+            handoff = _freeze_resource(catalog, preparation=operation, operation_id=str(uuid4()))
+            try:
+                roles.require_current()
+            finally:
+                handoff.close_proven_pre_t1()
+        self.assertFalse(remote.harness.computer_calls.exists())
+
     def test_profile_checkpoint_shares_snapshot_and_rechecks_readiness_after_cleanup(self):
         from branespace.app.services.governance.connections.catalog import saved_observations
 

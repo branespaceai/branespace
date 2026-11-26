@@ -66,6 +66,7 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpointConflict,
     FunctionToolWebEndpointOutcomeUnknown,
+    FunctionToolWebEndpointToolsChanged,
 )
 from branespace.surfaces.http.features.agents.agent_sessions.routing_contracts import (
     RoutingSubmissionNotFound,
@@ -129,10 +130,6 @@ class AppRoutingSessionEndpoint:
     def _read(self, attempt_id):
         with routing_session(self._execution, readonly=True) as (store, _):
             return store.get(attempt_id)
-
-    def _by_key(self, key):
-        with routing_session(self._execution, readonly=True) as (store, _):
-            return store.by_request(_digest(validate_idempotency_key(key)))
 
     def _profile(self, profile_id, revision, *, storage_session=None):
         from branespace.app.services.agents.routing_profiles.service import RoutingProfiles
@@ -285,22 +282,19 @@ class AppRoutingSessionEndpoint:
     def read_submission(self, *, session_id, idempotency_key, **surface):
         surface = self.require_surface(**surface)
         try:
-            record = self._by_key(idempotency_key)
-            if record is None or record.session_id != require_correlation_id(session_id):
-                raise RoutingSubmissionNotFound()
+            digest = _digest(validate_idempotency_key(idempotency_key))
+            record, progress = self._read_progress(session_id, lambda store: store.by_request(digest))
+            expired = False
             with self._lock:
                 owner = self._owners.get(record.attempt_id)
                 if owner is not None and time.monotonic_ns() >= owner[2]:
                     owner[0].set()
                     if record.state in ROUTING_ACTIVE_STATES:
-                        record = self._finish(
-                            record.attempt_id,
-                            "outcome_unknown"
-                            if record.state in {"classifying", "dispatching"}
-                            else "failed",
-                            "routing_deadline_exceeded",
-                        )
-            return self._projection(record, surface)
+                        expired = True
+                        record = self._finish(record.attempt_id, state=None, reason="routing_deadline_exceeded")
+            if expired:
+                return self._projection(record, surface)
+            return self._observed_projection(record, progress, surface)
         except RoutingSubmissionNotFound:
             raise
         except Exception as error:
@@ -309,11 +303,8 @@ class AppRoutingSessionEndpoint:
     def for_turn(self, *, session_id, turn_id, **surface):
         surface = self.require_surface(**surface)
         try:
-            with routing_session(self._execution, readonly=True) as (store, _):
-                record = store.for_turn(turn_id)
-            if record is None or record.session_id != require_correlation_id(session_id):
-                raise RoutingSubmissionNotFound()
-            return self._projection(record, surface)
+            record, progress = self._read_progress(session_id, lambda store: store.for_turn(turn_id))
+            return self._observed_projection(record, progress, surface)
         except RoutingSubmissionNotFound:
             raise
         except Exception as error:
@@ -380,11 +371,15 @@ class AppRoutingSessionEndpoint:
         return store.advance(current, **changes)
 
     def _finish(self, attempt_id, state, reason):
+        """For an interruption without a known outcome, classify the current writer state."""
         def change(store, _):
             current = store.get(attempt_id)
             if current is None or current.state not in ROUTING_ACTIVE_STATES:
                 return current
-            return store.advance(current, state=state, reason_code=reason)
+            outcome = state
+            if outcome is None:
+                outcome = "outcome_unknown" if current.state in {"classifying", "dispatching"} else "failed"
+            return store.advance(current, state=outcome, reason_code=reason)
 
         return self._transaction(change)
 
@@ -594,14 +589,18 @@ class AppRoutingSessionEndpoint:
                     dispatch(record, selected, command, surface)
             except FunctionToolWebEndpointOutcomeUnknown:
                 self._observe_target_receipt(record, surface, cancellation, deadline)
+            except FunctionToolWebEndpointToolsChanged:
+                raise  # The same proven refusal can also arrive during receipt readback.
             except AgentSessionEndpointRejected, FunctionToolWebEndpointConflict:
-                # A canonical submitted receipt, if present, still wins over
-                # response classification; unknown endpoint failures stay unknown.
                 self._finish(record.attempt_id, "failed", "routing_target_rejected")
                 return
             # Ordinary acceptance commits its route linkage in the same transaction.
             if not acknowledged_route(submitted, record) and self._read(record.attempt_id).state != "submitted":
                 raise RuntimeError("Routing target acceptance was not proven.")
+        except FunctionToolWebEndpointToolsChanged:
+            # The target proves this key was never accepted. This can arrive
+            # in the first response or when observing that same owner's receipt.
+            self._finish(record.attempt_id, "failed", "routing_catalog_tools_changed")
         except Exception as error:
             with suppress(BaseException):
                 sites, database_errors = capture_host_failure(error)
@@ -618,17 +617,8 @@ class AppRoutingSessionEndpoint:
                         exception_families=capture_host_exception_families(error),
                     ),
                 )
-            current = self._read(record.attempt_id)
-            if current is not None and current.state in ROUTING_ACTIVE_STATES:
-                with suppress(Exception):
-                    self._finish(
-                        record.attempt_id,
-                        "outcome_unknown"
-                        if current.state in {"classifying", "dispatching"}
-                        else "failed",
-                        "routing_execution_unavailable",
-                    )
-                # Failed settlement retains canonical pending custody for readback.
+            with suppress(Exception):
+                self._finish(record.attempt_id, state=None, reason="routing_execution_unavailable")
         finally:
             lifetime.close()
             command.clear()
@@ -823,21 +813,25 @@ class AppRoutingSessionEndpoint:
     def _projection(self, record, surface):
         if record is None:
             raise RoutingSubmissionNotFound()
+        current, progress = self._read_progress(record.session_id, lambda store: store.get(record.attempt_id))
+        return self._observed_projection(current, progress, surface)
+
+    def _read_progress(self, session_id, lookup):
+        from branespace.app.services.models.context.progress import routing_context_progress
+
+        with routing_session(self._execution, readonly=True) as (attempts, context):
+            record = lookup(attempts)
+            if record is None or record.session_id != require_correlation_id(session_id):
+                raise RoutingSubmissionNotFound()
+            progress = routing_context_progress(context.session, context.principal_scope, record)
+        return record, progress
+
+    def _observed_projection(self, record, progress, surface):
         submission = None
         if record.turn_id is not None:
             turn = self._sessions.get_turn(session_id=record.session_id, turn_id=record.turn_id)
             submission = AgentSessionTurnSubmissionProjection(turn=turn, duplicate=True)
         self.require_surface(**surface)
-        from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
-            require_personal_scope,
-        )
-        from branespace.app.services.models.context.progress import routing_context_progress
-
-        with routing_session(self._execution, readonly=True) as (attempts, context):
-            current = attempts.get(record.attempt_id)
-            progress = routing_context_progress(
-                context.session, require_personal_scope(context.session), current
-            )
         return self._project_record(record, submission=submission, progress=progress)
 
     @staticmethod

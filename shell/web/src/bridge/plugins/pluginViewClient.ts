@@ -79,19 +79,26 @@ export function createPluginViewOperations(
       if (view.bridgeVersion !== 4) throw new TypeError("Invalid tool-result renderer.");
       const response = requireRecord(await client.post("/api/v1/plugin-view-results/read", {
         body: { conversation_id: options.offer.conversationId, result_id: options.offer.resultId,
+          ...(options.includeRecordLabels ? { include_record_labels: true } : {}),
           source_binding_digest: options.offer.sourceBindingDigest,
           view: { declaring_plugin_id: view.declaringPluginId, plugin_version: view.pluginVersion,
             view_type_id: view.viewTypeId, declaration_digest: view.declarationDigest, manifest_digest: view.manifestDigest,
             activation_lifecycle_revision: view.activationLifecycleRevision, runtime_artifact_revision: view.runtimeArtifactRevision } },
-        signal: options.signal, maxResponseBytes: 40 * 1024,
+        signal: options.signal, maxResponseBytes: options.includeRecordLabels ? 52 * 1024 : 40 * 1024,
       }), "Tool-result context");
-      requireKeys(response, ["schema_version", "subject", "data"]);
+      const hasLabels = options.includeRecordLabels && "record_labels" in response;
+      requireKeys(response, ["schema_version", "subject", "data", ...(hasLabels ? ["record_labels"] : [])]);
       const subject = requireRecord(response.subject, "Tool-result subject");
       requireKeys(subject, ["kind", "result_id", "conversation_id", "turn_id", "captured_at"]);
       if (response.schema_version !== 1 || subject.kind !== "tool_result" || subject.result_id !== options.offer.resultId ||
           subject.conversation_id !== options.offer.conversationId || subject.turn_id !== options.offer.turnId ||
           subject.captured_at !== options.offer.capturedAt) throw new TypeError("Tool-result subject changed.");
-      requireRecord(response.data, "Tool-result data");
+      const data = requireRecord(response.data, "Tool-result data");
+      if (hasLabels && (!Array.isArray(response.record_labels) || !Array.isArray(data.rows) ||
+          response.record_labels.length !== data.rows.length || response.record_labels.length > 50 ||
+          response.record_labels.some(label => label !== null && (typeof label !== "string" || !label.length || [...label].length > 256)))) {
+        throw new TypeError("Invalid historical record labels.");
+      }
       return response as Readonly<Record<string, JsonValue>>;
     },
     async invokePluginViewOperation(options): Promise<PluginViewOperationResult> {

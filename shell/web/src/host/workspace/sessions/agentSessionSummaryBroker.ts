@@ -20,6 +20,8 @@ export class AgentSessionSummaryBroker {
     const listeners = this.#listeners.get(sessionId) ?? new Set();
     listeners.add(listener);
     this.#listeners.set(sessionId, listeners);
+    const current = this.#summaries.get(sessionId);
+    if (current !== undefined) listener(current);
     return {
       dispose: () => {
         listeners.delete(listener);

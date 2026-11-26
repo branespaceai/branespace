@@ -74,6 +74,7 @@ from branespace.app.services.agents.tools.preparation.storage import (
 )
 from branespace.app.services.agents.tools.preparation.tools import (
     ResolvedTypedToolProjection,
+    TypedToolBindingChanged,
     resolve_typed_tool_projection,
 )
 from branespace.app.services.computer_executions.direct.queries import (
@@ -419,6 +420,7 @@ def prepare_function_tool_profile(
         FunctionToolModelToolsChanged,
         NativeToolCompatibilityReviewRequired,
         ToolHostServiceBindingChanged,
+        TypedToolBindingChanged,
     ):
         raise FunctionToolProfileToolsChanged("profile_tools_changed") from None
     except RemoteFunctionToolPreparationExpired:

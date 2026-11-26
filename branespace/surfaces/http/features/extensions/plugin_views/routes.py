@@ -70,7 +70,7 @@ async def post_plugin_view_result_read(
         raise_http_error(422, "Interactive query result request is invalid.")
     try:
         value = await run_in_threadpool(
-            require_endpoint(services).read_tool_result, **body.model_dump()
+            require_endpoint(services).read_tool_result, **body.model_dump(exclude_unset=True)
         )
     except PluginViewEndpointUnavailable:
         raise_http_error(503, "This interactive query result is no longer available.")

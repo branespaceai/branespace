@@ -11,7 +11,10 @@ reviewed computer command within the current request. The same live Run,
 worker generation, presenter, delegation, predicate, resource, executable,
 arguments and working directory are required. Each invocation consumes its
 own exact approval and allowance. Closing the presenter or Run discards the
-choice. Other computer operations retain their existing approval rules.
+choice. The owner also admits a separate read-only folder choice for the same
+request. Only native directory enumeration and file acquisition with enforced
+path containment qualify. A file edit or transmission of file contents to a model
+requires its own decision. General-purpose commands retain their exact review.
 
 Amended in place 2026-11-05: cancellation of an exactly bound durable turn no
 longer assumes its execution authority remains ready after worker return. The

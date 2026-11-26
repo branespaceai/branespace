@@ -4,6 +4,7 @@ import type { UpdateSetupItem } from "../../../contracts/plugins/updateSetup";
 import { UiAlert } from "../../ui/UiPrimitives";
 import { canReview, type UpdateSetupController } from "./controller";
 import { PermissionReview, PermissionReviewActions } from "./PermissionReview";
+import { needsToolSelectionReview } from "./profileRenewal";
 import "./update-setup.css";
 
 export function FinishUpdateSetup(props: { controller: UpdateSetupController }) {
@@ -12,7 +13,7 @@ export function FinishUpdateSetup(props: { controller: UpdateSetupController }) 
   const complete = () => state.snapshot()?.complete === true && !state.pendingIndexes().length && !state.indexCheckIncomplete();
   const choosing = () => state.scope() === "choose";
   const permissionItems = createMemo(() => state.permissions.available()
-    ? state.needsReview().filter(item => item.state === "permissions" ||
+    ? state.needsReview().filter(item => item.state === "permissions" || needsToolSelectionReview(item) ||
       item.ownerKind === "routing_profile" && item.state === "profile_review") : []);
   const steps = createMemo(() => state.needsReview().filter(item => !permissionItems().includes(item)));
   const summary = () => {
@@ -76,8 +77,8 @@ export function FinishUpdateSetup(props: { controller: UpdateSetupController }) 
               : "These checks are still pending. You can check again now or come back later."}</p>
             <ul class="update-setup__steps" aria-label="Unavailable checks list">
               <For each={state.unavailable()}>{item => <li class="update-setup__row">
-                <div><strong>{item.displayName}</strong><p>{ownerLabel(item)}</p></div>
-                <Show when={canReview(item)}><Button variant="secondary" onClick={() => void state.review(item)}>Open details</Button></Show>
+                <div><strong>{item.displayName}</strong><p>{ownerLabel(item)}{item.reasonCodes.includes("settings_review_required") && " · Waiting for module settings"}</p></div>
+                <Show when={canReview(item) && !item.reasonCodes.includes("settings_review_required")}><Button variant="secondary" onClick={() => void state.review(item)}>Open details</Button></Show>
               </li>}</For>
             </ul>
           </SetupDisclosure>
@@ -103,7 +104,8 @@ function ReviewRow(props: { item: UpdateSetupItem; primary?: boolean; onReview: 
     switch (props.item.state) {
       case "connection_review": return "Review connection";
       case "settings_review": return "Review module settings";
-      case "profile_review": return "Review saved profile";
+      case "profile_review": return needsToolSelectionReview(props.item)
+        ? "Review tools" : "Review saved profile";
       default: return "Review permissions";
     }
   };
@@ -125,6 +127,8 @@ function instruction(item: UpdateSetupItem): string {
     ? "The plugin changed its connection settings. Review your saved choices."
     : "Check the settings and credentials this connection needs.";
   if (item.state === "settings_review") return "Check the settings this module will use.";
+  if (item.state === "profile_review" && needsToolSelectionReview(item))
+    return "Review the selected tools, save the profile, then check its permissions before sending another prompt.";
   if (item.state === "profile_review") return item.ownerKind === "routing_profile"
     ? "Check which profiles this router can send tasks to."
     : "Check the providers and tools this profile will use.";

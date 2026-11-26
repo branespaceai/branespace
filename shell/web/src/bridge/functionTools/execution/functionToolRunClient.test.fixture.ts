@@ -324,8 +324,7 @@ export function initialResponse(): any {
   };
 }
 
-export function operationResponse() {
-  const rendering = "Core exact tool request\nmessage: hello\n";
+export function operationResponse(rendering = "Core exact tool request\nmessage: hello\n") {
   return {
     job_id: JOB,
     presenter_session_id: CHILD,

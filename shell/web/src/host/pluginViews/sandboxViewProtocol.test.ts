@@ -4,6 +4,15 @@ import {
   SANDBOX_VIEW_PROTOCOL_V4 as protocol, SANDBOX_VIEW_PROTOCOL_V5,
 } from "./sandboxViewProtocol";
 const request = { protocol, kind: "request", mount_nonce: "nonce", request_id: "one", method: "context.read" };
+test("only v4 can request names for the mounted result's own rows", () => {
+  const named = { ...request, include_record_labels: true };
+  expect(parseRequest(named, "nonce", protocol)).toEqual({ method: "context.read", requestId: "one", includeRecordLabels: true });
+  for (const extra of [{ record_id: "another" }, { revision: 3 }, { field: "notes" }, { include_record_labels: "true" }, { include_record_labels: false }]) {
+    expect(() => parseRequest({ ...named, ...extra }, "nonce", protocol)).toThrow();
+  }
+  const v3 = "branespace.sandbox_view.bridge.v3";
+  expect(() => parseRequest({ ...named, protocol: v3 }, "nonce", v3)).toThrow();
+});
 test("v4 admits selector-free context and appearance only", () => {
   expect(parseRequest(request, "nonce", protocol)).toEqual({ method: "context.read", requestId: "one" });
   expect(parseRequest({ ...request, method: "host.appearance.subscribe" }, "nonce", protocol).method).toBe("host.appearance.subscribe");

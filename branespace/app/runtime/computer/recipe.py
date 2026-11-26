@@ -67,6 +67,7 @@ class ComputerSupervisorLaunchRecipe:
         "_runtime_entrypoint",
         "_steward_plugin_id",
         "_artifact_acquisition_provider_id",
+        "_confined_posix_folder_reads",
     )
 
     def __init__(
@@ -83,10 +84,20 @@ class ComputerSupervisorLaunchRecipe:
         contract_id: str,
         contract_digest: str,
         artifact_acquisition_provider_id: str | None = None,
+        confined_posix_folder_reads: bool = False,
     ) -> None:
         exact_provider_id = _require_identifier("provider_id", provider_id)
         exact_plugin_id = _require_identifier("provider_plugin_id", provider_plugin_id)
         acquisition_id = artifact_acquisition_provider_id
+        if (
+            type(confined_posix_folder_reads) is not bool
+            or confined_posix_folder_reads
+            and (
+                acquisition_id is None
+                or contract_id != COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID
+            )
+        ):
+            raise ValueError("Folder reads require a POSIX computer and an acquisition provider.")
         if acquisition_id is not None:
             acquisition_id = _require_identifier("artifact_acquisition_provider_id", acquisition_id)
             if acquisition_id in {exact_provider_id, exact_plugin_id}:
@@ -125,6 +136,11 @@ class ComputerSupervisorLaunchRecipe:
         object.__setattr__(self, "_contract_id", exact_contract_id)
         object.__setattr__(self, "_contract_digest", exact_contract_digest)
         object.__setattr__(self, "_artifact_acquisition_provider_id", acquisition_id)
+        object.__setattr__(self, "_confined_posix_folder_reads", confined_posix_folder_reads)
+
+    @property
+    def confined_posix_folder_reads(self) -> bool:
+        return self._confined_posix_folder_reads
 
     @property
     def artifact_acquisition_provider_id(self) -> str | None:
@@ -227,6 +243,7 @@ def rematerialize_computer_supervisor_launch_recipe(
         artifact_acquisition_provider_id=object.__getattribute__(
             recipe, "artifact_acquisition_provider_id"
         ),
+        confined_posix_folder_reads=recipe.confined_posix_folder_reads,
     )
 
 

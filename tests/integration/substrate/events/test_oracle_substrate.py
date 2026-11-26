@@ -281,6 +281,31 @@ class OracleExecutionLookupTests(OracleFixture, unittest.TestCase):
             self.assertTrue(any(" ".join(expression.split()) in " ".join(item.source.split())
                                 for item in self.migrations))
 
+    def test_model_steering_run_lookup_keeps_conflicting_and_malformed_turn_evidence(self):
+        from branespace.data_layer.agent_custody.turns.run_binding import input_run_turn_query
+        from branespace.data_layer.oracle.database.event_queries import execution_identity_match
+
+        run, projected, historical, ambiguous, foreign = (str(uuid4()) for _ in range(5))
+        turn_event = "kernel.conversation.turn.agent_run_bound"
+        payload = json.dumps({"run_id": run, "turn_id": ambiguous})
+        events = [
+            (turn_event, json.dumps({"run_id": run, "turn_id": historical})),
+            (turn_event, payload[:-1] + ',"nested":{"k":1,"k":2}}'),
+            (turn_event, json.dumps({"run_id": run, "turn_id": "invalid"})),
+            (turn_event, json.dumps({"run_id": [run], "turn_id": foreign})),
+            ("unrelated.event", json.dumps({"run_id": run, "turn_id": foreign})),
+        ]
+        self.cursor.executemany("INSERT INTO events VALUES (:1,:2,:3)", [
+            (index, kind, value) for index, (kind, value) in enumerate(events, 1)
+        ])
+        query = input_run_turn_query("oracle")
+        self.assertIn(execution_identity_match("run_id", "input_run"), query)
+        self.cursor.execute(
+            "WITH conversation_agent_turns AS (SELECT :projected AS turn_id, :input_run AS run_id FROM dual) "
+            + query, dict(input_run=run, projected=projected, input_turn_pattern="kernel.conversation.turn.%"),
+        )
+        self.assertEqual({row[0] for row in self.cursor}, {projected, historical, ambiguous, None})
+
     def test_job_or_run_query_uses_sparse_indexes(self):
         from time import perf_counter
 
@@ -475,10 +500,31 @@ class OracleSubstrateTests(OracleFixture, unittest.TestCase):
         with self.session() as reader, reader.transactions.read_snapshot():
             self.assertEqual(reader.branes.get_brane(brane.id), brane)
 
+    def test_first_command_receipt_preserves_a_concurrent_read_snapshot(self):
+        from branespace.kernel.domain.governance.command_idempotency import CommandIdempotencyScope
+
+        key = {
+            "scope": CommandIdempotencyScope("fixture.command", "local.cli", "fixture.scope"),
+            "idempotency_key": str(uuid4()),
+        }
+        with self.session() as reader, self.session() as writer:
+            with reader.transactions.read_snapshot():
+                self.assertIsNone(reader.commands.get(**key))
+                with writer.transactions.transaction():
+                    receipt = writer.commands.reserve(
+                        **key, request_digest="sha256:" + "1" * 64,
+                        selected_provider_id=None, invocation_id=None,
+                        now="2026-10-01T00:00:00Z", expires_at="2026-10-02T00:00:00Z",
+                    )
+                self.assertIsNone(reader.commands.get(**key))
+            with reader.transactions.read_snapshot():
+                self.assertEqual(reader.commands.get(**key), receipt.record)
+
     def test_segment_maintenance_preserves_existing_extents_and_unrelated_tables(self):
+        from branespace.data_layer.oracle.database.connection import _SUBSTRATE_TABLES
         from branespace.data_layer.oracle.database.locks import session_lock
         from branespace.data_layer.oracle.database.migrations import (
-            _materialize_ledger_segments,
+            _materialize_core_segments,
         )
 
         with (
@@ -488,15 +534,20 @@ class OracleSubstrateTests(OracleFixture, unittest.TestCase):
         ):
             cursor.execute("CREATE TABLE fixture_deferred_other (id NUMBER) SEGMENT CREATION DEFERRED")
             try:
+                allocated = dict(cursor.execute("SELECT table_name,segment_created FROM user_tables"))
+                self.assertEqual({name for name in _SUBSTRATE_TABLES if allocated.get(name) != "YES"}, set())
                 inspect_extents = (
                     "SELECT segment_name,extents FROM user_segments "
-                    "WHERE segment_name IN ('EVENTS','BRANES','RELATIONS','RELATION_PARTICIPANTS') "
+                    "WHERE segment_name IN ('EVENTS','BRANES','RELATIONS','RELATION_PARTICIPANTS',"
+                    "'CONVERSATION_PENDING_INPUTS','CONVERSATION_ROUTING_ATTEMPTS') "
                     "ORDER BY segment_name"
                 )
                 existing = cursor.execute(inspect_extents).fetchall()
-                self.assertEqual([name for name, _ in existing],
-                                 ["BRANES", "EVENTS", "RELATIONS", "RELATION_PARTICIPANTS"])
-                _materialize_ledger_segments(owner.connection, require_custody=custody.require_held)
+                self.assertEqual([name for name, _ in existing], [
+                    "BRANES", "CONVERSATION_PENDING_INPUTS", "CONVERSATION_ROUTING_ATTEMPTS",
+                    "EVENTS", "RELATIONS", "RELATION_PARTICIPANTS",
+                ])
+                _materialize_core_segments(owner.connection, require_custody=custody.require_held)
                 self.assertEqual(cursor.execute(inspect_extents).fetchall(), existing)
                 self.assertEqual(cursor.execute(
                     "SELECT segment_created FROM user_tables WHERE table_name='FIXTURE_DEFERRED_OTHER'"

@@ -144,7 +144,7 @@ describe("module settings draft integrity", () => {
     await waitFor(() => host.textContent!.includes("Settings saved."));
     expect(host.textContent).not.toContain("Review settings after the plugin update");
     expect(operations.replacePluginSettings).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      pluginId, expectedRevision: "revision-1", settings,
+      pluginId, expectedRevision: "revision-1", expectedManifestDigest: activeManifestDigest, settings,
     }));
   });
 

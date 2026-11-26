@@ -53,6 +53,11 @@ class MemoryCorpusTransaction(Protocol):
         self, *, generation: MemoryCorpusGeneration, items: tuple[MemoryRetainedItem, ...]
     ) -> MemoryObservationReceipt: ...
 
+    def retain_new(
+        self, *, generation: MemoryCorpusGeneration, items: tuple[MemoryRetainedItem, ...],
+        equivalent_wordings: tuple[tuple[str, ...], ...],
+    ) -> MemoryObservationReceipt: ...
+
     def read_page(
         self, *, after: tuple[int, str] | None = None, limit: int = 8
     ) -> tuple[MemoryRecallCandidate, ...]: ...

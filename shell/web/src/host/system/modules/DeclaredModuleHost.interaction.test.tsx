@@ -277,24 +277,53 @@ describe("declared module settings", () => {
     expect(credentials.inspectDefaultConnectionCredential).not.toHaveBeenCalled();
   });
 
-  test("an independently declared custom module opens without settings or credential authority", async () => {
+  test.each([false, true])("a module view owns its approval footer and returns to its launcher (settings present: %s)", async hasSettings => {
     const digest = `sha256:${"a".repeat(64)}`;
     const view: PluginViewTypeDescriptor = {declaringPluginId: ids[1]!, pluginName: "Calendar service", pluginVersion: "1.0.0",
       viewTypeId: "example.calendar.v2", title: "Calendar manager", description: "Own plugin view", declarationDigest: digest,
       manifestDigest: digest, activationLifecycleRevision: 1, runtimeArtifactRevision: digest, recordAccess: [],
       bridgeVersion: 2, placement: "system.module", operationAccess: [],
       assets: [{role: "script", path: "calendar.js", sizeBytes: 1, contentDigest: digest}]};
-    const pluginViews: PluginViewOperations = {listPluginViewTypes: vi.fn().mockResolvedValue({schemaVersion: 1, viewTypes: [view]}), readPluginViewAsset: vi.fn()};
-    mount({pluginViews, catalog: {...catalog(), schemas: [], connectionTypes: []}});
+    const pluginViews: PluginViewOperations = { listPluginViewTypes: vi.fn().mockResolvedValue({schemaVersion: 1, viewTypes: [view]}),
+      readPluginViewAsset: vi.fn().mockRejectedValue(new Error("The view asset is unavailable.")) };
+    const settings: PluginSettingsOperations = {
+      listPluginSettings: vi.fn().mockResolvedValue({ snapshots: [{ pluginId: ids[1], revision: "current", settings: { count: 2 } }] }),
+      replacePluginSettings: vi.fn(),
+    };
+    const schemas = hasSettings ? [{ ...catalog().schemas[0]!, pluginId: ids[1]! }] : [];
+    mount({pluginViews, settings: hasSettings ? settings : undefined, catalog: {...catalog(), schemas, connectionTypes: []}});
     await waitFor(() => !!findMenuItem("Calendar service"));
     expect(menuItem("Calendar service").getAttribute("aria-disabled")).not.toBe("true");
     expect(findMenuItem("Search service")).toBeUndefined();
     activateMenuItem(menuItem("Calendar service"));
-    button("Open Calendar manager").click();
-    await waitFor(() => document.body.textContent!.includes("Open Calendar manager?"));
+    const launcher = button("Open Calendar manager");
+    if (hasSettings) {
+      await waitFor(() => findButton("Save settings")?.disabled === false);
+      const field = document.querySelector<HTMLInputElement>('input[aria-label="Count"]')!;
+      field.value = "7";
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    launcher.focus(); launcher.click();
+    const review = button("Authorize and open").closest('[role="dialog"]')!;
+    const footer = review.querySelector("footer")!;
+    expect(review.querySelector("h2")?.textContent).toBe("Open Calendar manager?");
+    expect(footer.contains(button("Authorize and open"))).toBe(true);
+    expect(footer.contains(button("Cancel"))).toBe(true);
+    expect(footer.textContent).not.toContain("Save settings");
+    button("Installed release details").click();
+    await waitFor(() => review.textContent!.includes("calendar.js"));
     expect(pluginViews.readPluginViewAsset).not.toHaveBeenCalled();
     button("Cancel").click();
+    await waitFor(() => document.activeElement === launcher);
     expect(pluginViews.readPluginViewAsset).not.toHaveBeenCalled();
+    if (hasSettings) expect(document.querySelector<HTMLInputElement>('input[aria-label="Count"]')?.value).toBe("7");
+    launcher.click();
+    button("Authorize and open").click();
+    await waitFor(() => document.body.textContent!.includes("The view asset is unavailable."));
+    expect(pluginViews.readPluginViewAsset).toHaveBeenCalledOnce();
+    expect(findButton("Authorize and open")).toBeUndefined();
+    button("Close view").click();
+    expect(settings.replacePluginSettings).not.toHaveBeenCalled();
   });
 
   test("a verified channel contract exposes a generic manager without settings or a plugin-specific registration", async () => {

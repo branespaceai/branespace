@@ -5,7 +5,6 @@ from tests.support.architecture.adr_corpus import (
     adr_declared_amendment_targets,
     adr_records,
     adr_status,
-    legacy_records,
     markdown_section,
 )
 
@@ -21,6 +20,3 @@ class AcceptedSkillsAdrTests(unittest.TestCase):
         register = (ADR_DIRECTORY / "README.md").read_text()
         self.assertIn("ADR-165", markdown_section(register, "Current Decision Spine"))
         self.assertNotIn("ADR-165", markdown_section(register, "Proposed Decisions"))
-        reserved = {int(number) for number in records}
-        reserved.update(int(number) for number, _, _, _ in legacy_records())
-        self.assertIn(f"The next eligible number is `{max(reserved) + 1}`", register)

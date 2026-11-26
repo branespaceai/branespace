@@ -22,6 +22,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionT
 from branespace.kernel.domain.tools.agent.authority.scopes import UNIFIED_FUNCTION_TOOLS_PROFILE
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpointUnavailable,
+    WorkspaceConversationUnavailable,
 )
 from tests.contract.extensions.catalogs.manifests.test_plugin_view_types_manifest import (
     BOARD_FIXTURE,
@@ -88,7 +89,6 @@ def reviewed_window(case, fixture, roles, app, registry):
         )
     }
     surface = dict(
-        session_id=fixture.session_id,
         presenter_session_id=fixture.web_session.presenter_session_id,
         shell_origin=fixture.web_session.shell_origin,
         authority_scope=f"app_home:{h.home}",
@@ -104,23 +104,74 @@ def reviewed_window(case, fixture, roles, app, registry):
     }
     document = dict(label=spec["name"], mount=str(uuid4()), epoch=1, coordinate=coordinate)
 
-    def action(name, **data):
-        return endpoint.workspace_document(action=name, data=data, **surface)
+    ordinary = fixture.session_id
+    opened = endpoint.open_workspace_conversation(document=document, **surface)
+    case.assertEqual(opened, endpoint.open_workspace_conversation(document=document, **surface))
+    fixture.session_id = opened["session_id"]
+    case.assertNotEqual(ordinary, fixture.session_id)
+    case.assertEqual(opened["title"], view["title"] + " · " + spec["name"])
+
+    def action(name, *, session_id=fixture.session_id, **data):
+        return endpoint.workspace_document(session_id=session_id, action=name, data=data, **surface)
+
+    second = dict(document, mount=str(uuid4()))
+    other = endpoint.open_workspace_conversation(document=second, **surface)["session_id"]
+    case.assertNotIn(other, (ordinary, fixture.session_id))
+    for session_id in (ordinary, other):
+        with case.assertRaises(WorkspaceConversationUnavailable):
+            action("review", session_id=session_id, document=document, **choice)
+    with case.assertRaises(WorkspaceConversationUnavailable):
+        action("review", document=second, **choice)
+    with case.assertRaises(WorkspaceConversationUnavailable):
+        action("retire", session_id=ordinary, document=second)
+    next_document = dict(second, epoch=2, label="Next document")
+    replacement = endpoint.open_workspace_conversation(document=next_document, **surface)[
+        "session_id"
+    ]
+    case.assertNotEqual(other, replacement)
+    # A delayed close from the old iframe must not retire its replacement.
+    action("retire", session_id=other, document=second)
+    action("retire", session_id=other, document=second)
+    case.assertEqual(
+        endpoint.open_workspace_conversation(document=next_document, **surface)["session_id"],
+        replacement,
+    )
+    with case.assertRaises(WorkspaceConversationUnavailable):
+        action("review", session_id=other, document=second, **choice)
+    retired_review = action("review", session_id=replacement, document=next_document, **choice)
+    action("retire", session_id=replacement, document=next_document)
+    with case.assertRaises(WorkspaceConversationUnavailable):
+        endpoint.open_workspace_conversation(document=next_document, **surface)
 
     packet = action("review", document=document, **choice)
     case.assertEqual(packet["review"]["recipients"], packet["review"]["new_recipients"])
     key = base64.urlsafe_b64decode(fixture.web_session.presenter_session_key + "=")
-    signed = dict(
-        review_id=packet["review"]["review_id"],
-        signature=hmac.digest(
-            key,
-            b"core.workspace.app_recipient_review.v1\0" + packet["fingerprint"].encode(),
-            "sha256",
-        ).hex(),
-    )
+
+    def approval(review):
+        return dict(
+            review_id=review["review"]["review_id"],
+            signature=hmac.digest(
+                key,
+                b"core.workspace.app_recipient_review.v1\0" + review["fingerprint"].encode(),
+                "sha256",
+            ).hex(),
+        )
+
+    signed = approval(packet)
+    with case.assertRaises(FunctionToolWebEndpointUnavailable):
+        action("accept", session_id=replacement, **approval(retired_review))
     with case.assertRaises(FunctionToolWebEndpointUnavailable):
         action("accept", review_id=signed["review_id"], signature="0" * 64)
+    with case.assertRaises(WorkspaceConversationUnavailable):
+        action("accept", session_id=ordinary, **signed)
     grant_id = action("accept", **signed)["grant"]
+    from branespace.app.services.agents.sessions.context.app_history import is_protected
+
+    with provider.session(readonly=True) as db, db.read_snapshot():
+        case.assertFalse(is_protected(db, ordinary))
+        case.assertFalse(is_protected(db, other))
+        case.assertFalse(is_protected(db, replacement))
+        case.assertTrue(is_protected(db, fixture.session_id))
     with case.assertRaises(FunctionToolWebEndpointUnavailable):
         action("accept", **signed)
     case.assertEqual(action("review", document=None, **choice), {"review": None})
@@ -157,6 +208,11 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
         install = case.install_native
 
         def install_before_mount(owner, harness):
+            from tools.repository.repository_paths import REPOSITORY_ROOT
+
+            for name in ("core.conversations", "core.artifacts"):
+                if not (harness.root / name).exists():
+                    shutil.copytree(REPOSITORY_ROOT / "plugins" / name, harness.root / name)
             spec = json.loads((app / "plugin.json").read_text())
             shutil.copytree(
                 app,

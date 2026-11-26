@@ -669,6 +669,38 @@ class SQLiteFixedPromptLoanTests(unittest.TestCase):
                     session.transactions._storage_phase = admitted
         return owned()
 
+    def test_another_writer_start_retires_reuse_during_an_unchanged_native_read(self):
+        self.read()
+        with self.fixed() as (session, scope, loan):
+            phase = loan.phase
+            cut = phase.read_checkpoint(scope)
+            self.assertIs(cut[1], loan)
+            changes = loan.proofs["authorization"].local_owner
+            writer = changes.begin()
+            try:
+                row = session._connection.execute("SELECT display_name FROM connections").fetchone()
+                self.assertEqual(row[0], "1")
+                self.assertIsNone(loan.proof("authorization"))
+                self.assertNotEqual(phase.read_checkpoint(scope), cut)
+                phase.require_read_unchanged(scope, cut)
+                self.assertEqual(self.fresh_read(session), {"catalog": 1, "authorization": 1})
+                self.assertEqual(self.sql_reads, {"catalog": 2, "authorization": 2})
+            finally:
+                changes.settle(writer, outcome="committed", changed=False)
+
+    def test_retiring_prompt_reuse_cannot_mask_a_native_mutation(self):
+        self.read()
+        with self.assertRaises(TransactionScopeError), self.fixed() as (session, scope, loan):
+            cut = loan.phase.read_checkpoint(scope)
+            changes = loan.proofs["authorization"].local_owner
+            writer = changes.begin()
+            try:
+                session._connection.execute("UPDATE connections SET display_name='0'")
+                loan.phase.require_read_unchanged(scope, cut)
+            finally:
+                changes.settle(writer, outcome="committed", changed=False)
+        self.assertEqual(self.read(), {"catalog": 1, "authorization": 1})
+
     def test_loan_survives_exact_owned_bookkeeping_without_repeating_fact_sql(self):
         self.read()
         with self.fixed() as (session, scope, loan):

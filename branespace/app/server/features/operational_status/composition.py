@@ -132,6 +132,14 @@ def _binding_unavailable(action, owner, runtime):
     return "The original recovery binding is unavailable or has changed. Review plugin settings."
 
 
+def _observation_detail(operation, diagnostic_code, outcome):
+    if diagnostic_code == "operation_failed" and outcome == "outcome_unknown":
+        if operation == "model.embed":
+            return "Core could not confirm whether the model produced an embedding for this request."
+        return "Core could not confirm whether the provider completed this request."
+    return _DETAILS[diagnostic_code]
+
+
 def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
     runtime = None if mounted_runtime is None else mounted_runtime.loading_result
     mounted = runtime is not None and runtime.active_capabilities.has_plugin(failure.plugin_id)
@@ -173,7 +181,7 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
         if query and unknown
         else "A related-item query could not complete. You can continue chatting."
         if query
-        else _DETAILS[failure.diagnostic_code]
+        else _observation_detail(failure.operation, failure.diagnostic_code, failure.outcome)
     )
     check = check_status_context(owner.session, failure)
     choose_model = check is not None and failure.diagnostic_code == "resource_unavailable" and not unknown
@@ -256,6 +264,8 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
         if query
         else "Related items unavailable"
         if indexing
+        else "Embedding request unconfirmed"
+        if failure.operation == "model.embed" and unknown
         else ("Request outcome unconfirmed" if unknown else "Operation unavailable"),
         "detail": detail,
         "first_observed_at": failure.first_observed_at,
@@ -270,7 +280,10 @@ def _history_item(event, session):
     kind = event.event_type.rsplit(".", 1)[-1]
     request = payload.get("request")
     if kind == "observed":
-        detail = _DETAILS[payload["observation"]["diagnostic_code"]]
+        observation = payload["observation"]
+        detail = _observation_detail(
+            observation["operation"], observation["diagnostic_code"], observation.get("outcome", "failed"),
+        )
     elif kind == "resolved" and is_cleared_check_warning(session, event):
         detail = "The editor check finished with a rejection. Its warning was cleared using the saved result."
     elif kind == "resolved" or (request is not None and request["resolution_applied"]):

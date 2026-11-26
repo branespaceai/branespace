@@ -6,11 +6,12 @@ import type { FilesRequest } from "./sandboxViewProtocol";
 
 const digest = `sha256:${"a".repeat(64)}`;
 const hosts: PluginFileHost[] = [];
-function fixture(access: readonly ("open" | "save" | "export")[] = ["open", "save", "export"]) {
+function fixture(access: readonly ("open" | "save" | "export")[] = ["open", "save", "export"],
+  bridgeVersion: PluginViewTypeDescriptor["bridgeVersion"] = 5) {
   const view: PluginViewTypeDescriptor = {
     declaringPluginId: "fixture.editor", pluginName: "Example editor", pluginVersion: "1.0.0", viewTypeId: "editor.v5",
     title: "Editor", description: "File editor", declarationDigest: digest, manifestDigest: digest,
-    activationLifecycleRevision: 1, runtimeArtifactRevision: digest, assets: [], recordAccess: [], bridgeVersion: 5,
+    activationLifecycleRevision: 1, runtimeArtifactRevision: digest, assets: [], recordAccess: [], bridgeVersion,
     placement: "workspace", fileAccess: access,
   };
   const lifetime = new AbortController();
@@ -73,6 +74,22 @@ afterEach(async () => {
 });
 
 describe("installed view browser-local files", () => {
+  test("v6 supports Open, Save, Save As, Export and release for declared files", async () => {
+    expect(await fixture(undefined, 4).invoke(open)).toEqual({ outcome: "refused" });
+    expect(await fixture(["open"], 6).invoke(save())).toEqual({ outcome: "refused" });
+    const h = fixture(undefined, 6);
+    const { source, result } = await opened(h);
+    const overwrite = h.invoke(save(result.target)); await click("Save file");
+    expect(await overwrite).toMatchObject({ outcome: "saved", target: result.target });
+    vi.stubGlobal("showSaveFilePicker", vi.fn().mockResolvedValue(source.handle));
+    const copy = h.invoke(save()); await click("Choose destination");
+    expect(await copy).toMatchObject({ outcome: "saved", target: expect.any(String) });
+    const exported = h.invoke({ ...save(), method: "files.export" } as FilesRequest); await click("Export file");
+    expect(await exported).toEqual({ outcome: "saved", name: source.file.name });
+    expect(source.writable.close).toHaveBeenCalledTimes(3);
+    expect(await h.invoke({ requestId: "release", method: "files.release", target: result.target! })).toEqual({ outcome: "released" });
+  });
+
   test("requires declared access, live authority and a trusted host click", async () => {
     const picker = vi.fn(); vi.stubGlobal("showOpenFilePicker", picker);
     expect(await fixture([]).invoke(open)).toEqual({ outcome: "refused" });

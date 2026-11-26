@@ -93,17 +93,17 @@ class FunctionToolTerminalizationTests(unittest.TestCase):
         )
 
     def require_facts(self, terminalizer, snapshot):
-        with terminalizer._transaction("test_terminal_facts") as (bound, scope):
-            self.require_facts_in_transaction(bound, snapshot, scope)
+        with terminalizer._terminal_writer() as (phase, fence):
+            self.require_facts_in_transaction(phase, fence, snapshot)
 
-    def require_facts_in_transaction(self, terminalizer, snapshot, scope):
+    def require_facts_in_transaction(self, phase, fence, snapshot):
         h = self.f.h
-        terminalizer._fence.require_terminalizable_in_current_transaction(
-            scope=scope,
-            job=terminalizer._runtime_store.get_job(h.job.id),
-            run=terminalizer._runtime_store.get_run(h.run.id),
-            delegation=terminalizer._delegations.get(h.claim.delegation.delegation_id),
-            moves=terminalizer._runtime_store.list_moves_for_run(h.run.id),
+        fence.require_terminalizable_in_current_transaction(
+            scope=phase.scope,
+            job=phase.session.runtime.get_job(h.job.id),
+            run=phase.session.runtime.get_run(h.run.id),
+            delegation=phase.session.sequential_delegations.get(h.claim.delegation.delegation_id),
+            moves=phase.session.runtime.list_moves_for_run(h.run.id),
             lifecycle=snapshot,
             terminal_kind="completed",
             reason_code="provider handler returned a JSON object.",
@@ -162,14 +162,13 @@ class FunctionToolTerminalizationTests(unittest.TestCase):
                 SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
             )
         authority = h.admission.context_egress_scope
-        with h.run_storage.write("test_terminal_currentness") as phase:
+        with h.run_storage.provider.session() as session:
             service = ScopedPermissionGrantService(
-                grants=phase.session.scoped_permissions,
-                events=phase.session.events,
-                transactions=phase.session.transactions,
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session.transactions,
             )
-            service.revoke_in_current_transaction(
-                scope=phase.scope,
+            service.revoke(
                 caller_plugin_id=h.identity.agent_provider_plugin_id,
                 capability_name="model.infer",
                 risk_class=RiskClass.HIGH,
@@ -246,8 +245,8 @@ class FunctionToolTerminalizationTests(unittest.TestCase):
         self.assertEqual(len(seen), 1)
         values = self.terminal_values()
         terminalizer, snapshot = self.terminalizer(), self.host.freeze()
-        with terminalizer._transaction("test_terminal_rejection") as (bound, scope):
-            store = bound._fence._function_tools._rejections
+        with terminalizer._terminal_writer() as (phase, fence):
+            store = fence._function_tools._rejections
             receipts = store.list_for_run(self.f.h.run.id)
             self.assertEqual(len(receipts), 1)
             self.assertEqual(receipts[0].payload["proposal_ordinal"], 2)
@@ -263,12 +262,12 @@ class FunctionToolTerminalizationTests(unittest.TestCase):
                 ),
                 self.assertRaises(SequentialTerminalIntegrityError),
             ):
-                self.require_facts_in_transaction(bound, snapshot, scope)
+                self.require_facts_in_transaction(phase, fence, snapshot)
         result = terminalizer.terminalize_success(**values, provider_result=provider_result)
         self.assertEqual(result.state, "succeeded")
         self.assertEqual(result.response["move_count"], 4)
 
-    def test_lost_terminal_readback_withholds_answer_without_repeating_closure(self):
+    def test_failed_provisional_readback_rolls_back_and_withholds_the_answer(self):
         self.f.responses = [worker_fixture.FINAL]
         provider_result = self.run_worker()
         values = self.terminal_values()
@@ -276,16 +275,14 @@ class FunctionToolTerminalizationTests(unittest.TestCase):
         with patch.object(
             SequentialAgentRunTerminalIntegrityFence,
             "require_terminal_readback",
-            side_effect=RuntimeError("synthetic lost acknowledgement"),
+            side_effect=RuntimeError("synthetic provisional read failure"),
         ):
             result = terminalizer.terminalize_success(**values, provider_result=provider_result)
-        self.assertEqual(result.state, "outcome_unknown")
+        self.assertEqual(result.state, "unavailable")
         self.assertIsNone(result.response)
         self.assertIsNone(result.terminal_event_id)
-        self.assertIs(self.f.h.store.get_run(self.f.h.run.id).state, RunState.COMPLETED)
-        repeated = terminalizer.terminalize_success(**values, provider_result=provider_result)
-        self.assertEqual(repeated.state, "unavailable")
-        self.assertIsNone(repeated.response)
+        self.assertIs(self.f.h.store.get_run(self.f.h.run.id).state, RunState.RUNNING)
+        self.assertEqual(len(self.f.h.requests()), 1)
 
     def test_denied_proposal_and_later_disabled_proposal_complete_without_tool_move(self):
         self.f.responses = [self.f.proposal(), self.f.proposal(), worker_fixture.FINAL]
@@ -347,20 +344,20 @@ class FunctionToolTerminalizationTests(unittest.TestCase):
                     != invocation.reservation.payload["invocation_id"],
                 ),
                 self.assertRaises(SequentialTerminalIntegrityError),
-                terminalizer._transaction("test_terminal_orphan") as (bound, scope),
+                terminalizer._terminal_writer() as (phase, fence),
             ):
                 # Inject historical corruption past the current append guard;
                 # the terminal fence must independently reject canonical facts.
                 with patch(
                     "branespace.data_layer.sqlite.substrate.events.store.project_resource_event"
                 ):
-                    bound._events.append(
+                    phase.session.events.append(
                         event_type=event.event_type,
                         source=source,
                         actor_id=event.actor_id,
                         payload=payload,
                     )
-                self.require_facts_in_transaction(bound, snapshot, scope)
+                self.require_facts_in_transaction(phase, fence, snapshot)
         original = invocation.reservation.approval.payload
         pending = ToolOperationApproval(
             dict(original)
@@ -376,10 +373,10 @@ class FunctionToolTerminalizationTests(unittest.TestCase):
         )
         with (
             self.assertRaises(SequentialTerminalIntegrityError),
-            terminalizer._transaction("test_terminal_pending") as (bound, scope),
+            terminalizer._terminal_writer() as (phase, fence),
         ):
-            bound._fence._function_tools._approvals.create_prepared(scope=scope, approval=pending)
-            self.require_facts_in_transaction(bound, snapshot, scope)
+            fence._function_tools._approvals.create_prepared(scope=phase.scope, approval=pending)
+            self.require_facts_in_transaction(phase, fence, snapshot)
         # A substituted live lifecycle receipt cannot identify the real Tool fact.
         tool = snapshot.records[1]
         substituted = replace(

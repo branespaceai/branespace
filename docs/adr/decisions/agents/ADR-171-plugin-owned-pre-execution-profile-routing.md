@@ -172,7 +172,7 @@ Every request has exactly these fields; every object is closed:
 | `task_text` | Current submitted text, at most 262,144 UTF-8 bytes. |
 | `history_handle` | Opaque invocation-scoped handle for canonical conversation history. |
 | `task_handle` | Distinct opaque handle for the protected current task, candidates and attachment metadata. |
-| `candidates` | One through 32 objects: `alias`, `label`, `description`. |
+| `candidates` | One through 32 objects: `alias`, `label`, `description`. As clarified with ADR-121 on 2026-11-26, a host label may identify Memory on the exact destination. Ordinary destination grants govern every submission. |
 | `attachments` | Zero through eight objects: `media_type`, `size_bytes`. |
 | `previous_alias` | Matching previous exact candidate alias, or the empty string. |
 

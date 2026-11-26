@@ -12,6 +12,10 @@ export interface SettingsRenewal {
   release: Release;
 }
 
+export class SettingsReleaseReviewError extends UpdatePermissionAuthorizationError {
+  constructor() { super("rejected"); }
+}
+
 export async function inspectSettingsRenewal(entry: UpdatePermissionEntry, services: SettingsRenewalServices, signal: AbortSignal) {
   const id = entry.target.pluginId;
   if (entry.ownerKind !== "plugin_settings" || entry.reasonCode !== "settings_release_changed" || !id || !services.settings.getPluginSettings) return;
@@ -32,6 +36,7 @@ export async function applySettingsRenewal(plan: SettingsRenewal, services: Sett
       throw new UpdatePermissionAuthorizationError("unknown");
     }
   } catch (error) {
+    if (error instanceof ApiClientError && error.status === 412) throw new SettingsReleaseReviewError();
     const refused = error instanceof ApiClientError && [400, 401, 403, 404, 409, 422].includes(error.status ?? 0);
     throw new UpdatePermissionAuthorizationError(refused ? "rejected" : "unknown");
   }

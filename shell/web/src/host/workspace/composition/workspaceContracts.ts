@@ -42,6 +42,7 @@ export interface ShellCompositionWorkspaceProps {
   compactControls?: boolean;
   coreConfigurationRevision?: number;
   relevanceAuthorizationRevision?: number;
+  relevanceIndexRevision?: number;
   preferredInferencePresetId?: string;
   onActivate?: () => void;
   onArchiveDialogClose?: () => void;

@@ -937,12 +937,12 @@ class HistorySessionContract(RecoveredIntakeContract):
         with closing(provider.preparation_reader()) as reader:
             self.assertEqual(reader.read().cursor.history_id, history.history_id)
 
+    def history_observers(self, history=None):
+        return self.provider(history), self.configuration_provider(history)
+
     def test_already_open_selected_sessions_reject_enrollment_before_new_work(self):
         with ExitStack() as stack:
-            sessions = [
-                stack.enter_context(provider.session())
-                for provider in (self.provider(), self.configuration_provider())
-            ]
+            sessions = [stack.enter_context(provider.session()) for provider in self.history_observers()]
             self.enroll()
             for session in sessions:
                 with self.subTest(session=type(session).__name__):
@@ -954,10 +954,7 @@ class HistorySessionContract(RecoveredIntakeContract):
     def test_already_open_pinned_sessions_reject_later_history_before_reads_and_writes(self):
         history = self.enroll()
         with ExitStack() as stack:
-            sessions = [
-                stack.enter_context(provider.session())
-                for provider in (self.provider(history), self.configuration_provider(history))
-            ]
+            sessions = [stack.enter_context(provider.session()) for provider in self.history_observers(history)]
             current = self.publish_next(history)
             for session in sessions:
                 with self.subTest(session=type(session).__name__):

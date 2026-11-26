@@ -392,7 +392,7 @@ describe("Agentic workspace interaction boundary", () => {
     const moduleRuntime = await createAgenticModule({
       runtime: { listProviders: vi.fn() },
       commands,
-      subscribeSpatialCandidateCorpusInvalidation: listener => corpus.subscribe(listener),
+      subscribeSpatialCandidateCorpusInvalidation: listener => corpus.subscribe(reason => listener(reason === "index_changed" ? "changed" : reason)),
     }).activate(moduleContext());
     disposers.push(moduleRuntime);
 
@@ -671,7 +671,7 @@ describe("Agentic workspace interaction boundary", () => {
     const rendered = await renderAgentic({
       durableSession: durable,
       querySpatialSemanticNeighborhood: query,
-      subscribeSpatialCandidateCorpusInvalidation: listener => corpus.subscribe(listener),
+      subscribeSpatialCandidateCorpusInvalidation: listener => corpus.subscribe(reason => listener(reason === "index_changed" ? "changed" : reason)),
     });
     await waitFor(
       () =>

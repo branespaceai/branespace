@@ -179,8 +179,10 @@ def require_shared(session, conversation, resolve):
         )
 
 
-def record_review(session, scope, conversation, recipients, *, attach):
+def record_review(session, scope, conversation, recipients, *, owner=None):
     """Caller verified the presenter's review. Commit all choices in the same personal writer."""
+    if owner is not None:
+        owner.require(session, conversation)
     principal = require_personal_scope(session)
     record = session.conversations.get_private_session(conversation, principal)
     if record is None or record.archived or record.active_turn_id is not None:
@@ -201,7 +203,7 @@ def record_review(session, scope, conversation, recipients, *, attach):
         )
 
     if not is_protected(session, conversation):
-        if not attach:
+        if owner is None:
             raise AppHistoryReviewRequired("Conversation sharing review expired.")
         append(_PROTECTED, conversation, {})
     for recipient in missing_recipients(session, conversation, recipients):

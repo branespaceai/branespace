@@ -510,7 +510,7 @@ describe("routing profile configuration and exact access review", () => {
     expect(document.body.querySelectorAll('.profile-access-footer [data-variant="primary"]')).toHaveLength(1);
     expect(document.activeElement?.textContent).toBe("Router access is allowed");
     expect(destination).not.toHaveBeenCalled();
-    button("Review permissions for Writing").click(); expect(destination).toHaveBeenCalledWith(PROFILE.candidates[0], expect.any(Function));
+    button("Review permissions for Writing").click(); expect(destination).toHaveBeenCalledWith(PROFILE.candidates[0], expect.any(Function), undefined);
   });
 
   test.each(["unknown grant", "failed confirmation"])("%s keeps recovery primary and does not show allowed or retry", async scenario => {

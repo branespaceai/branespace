@@ -21,6 +21,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from branespace.app.server.features.agents.agent_sessions import AppAgentSessionEndpoint
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.artifact_source import (
     PreparedComputerArtifactSource,
 )
@@ -29,7 +30,6 @@ from branespace.app.services.agents.sessions.runtime.function_tool_execution imp
 )
 from branespace.app.services.agents.tools.execution.artifact_custody import (
     ARTIFACT_ACQUIRED_EVENT,
-    RunArtifactCustody,
     RunArtifactCustodyUnavailable,
 )
 from branespace.app.services.agents.tools.execution.model import _BoundFunctionToolModel
@@ -384,29 +384,20 @@ def handle(request, context):
 
     def test_lost_acquisition_commit_keeps_owned_snapshot_without_model_disclosure_or_retry(self):
         self.only_read = True
-        admit = RunArtifactCustody.admit_acquired
+        write = RunStorage.write
         lost = []
 
-        def acquire(custody, **values):
-            transaction = custody._transactions.transaction
+        @contextmanager
+        def lose_acknowledgement(storage, operation, **options):
+            with write(storage, operation, **options) as phase:
+                yield phase
+            if operation == "artifact_acquisition":
+                lost.append(operation)
+                raise TransactionCommitOutcomeUnknownError("synthetic lost acquisition receipt")
 
-            @contextmanager
-            def lose_acknowledgement():
-                with transaction() as scope:
-                    yield scope
-                acquired = custody._events.list_events_for_run_by_type(
-                    run_id=custody.identity.run_id, event_type=ARTIFACT_ACQUIRED_EVENT, limit=2
-                )
-                if acquired and not lost:
-                    lost.append(acquired)
-                    raise TransactionCommitOutcomeUnknownError("synthetic lost acquisition receipt")
-
-            with patch.object(custody._transactions, "transaction", lose_acknowledgement):
-                return admit(custody, **values)
-
-        with patch.object(RunArtifactCustody, "admit_acquired", acquire):
+        with patch.object(RunStorage, "write", lose_acknowledgement):
             turn = self.launch()
-        self.assertEqual(len(lost), 1)
+        self.assertEqual(lost, ["artifact_acquisition"])
         self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
         self.assertEqual(len(self.source.requests()), 1)
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():

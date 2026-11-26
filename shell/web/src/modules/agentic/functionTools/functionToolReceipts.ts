@@ -268,7 +268,9 @@ export class FunctionToolReceiptControls {
     const unresolved = native.reduce((sum, item) => sum + item.unresolved, 0);
     const soleNativeKind = page.knownAttemptCount === 0 && native.length === 1 ? native[0]?.kind : undefined;
     const label = soleNativeKind ? NATIVE_LABELS[soleNativeKind] : "Tools";
-    const counts = activityCounts({ succeeded, unsuccessful, unresolved }, soleNativeKind, uncertain);
+    const approvalsExpired = unsuccessful > 0 && !uncertain &&
+      page.items.filter(item => localApprovalRefusal(item) === "approval_expired").length === unsuccessful;
+    const counts = activityCounts({ succeeded, unsuccessful, unresolved }, soleNativeKind, uncertain, approvalsExpired);
     const onlyReceipt = uncertain && page.knownAttemptCount === 1 && native.length === 0
       ? page.items[0] : undefined;
     entry.root.hidden =
@@ -319,10 +321,13 @@ const NATIVE_LABELS = {
 } as const;
 
 function activityCounts(counts: Omit<NativeToolActivity, "kind">, kind: NativeToolActivity["kind"] | undefined,
-  uncertain: boolean): string {
+  uncertain: boolean, approvalsExpired = false): string {
+  const failureLabel = approvalsExpired
+    ? (counts.unsuccessful === 1 ? "approval expired" : "approvals expired")
+    : "unsuccessful";
   return [
     counts.succeeded ? `${counts.succeeded} ${kind === "computer_execution" ? "completed" : "succeeded"}` : "",
-    counts.unsuccessful ? `${counts.unsuccessful} unsuccessful` : "",
+    counts.unsuccessful ? `${counts.unsuccessful} ${failureLabel}` : "",
     counts.unresolved ? `${counts.unresolved} ${uncertain ? "unconfirmed" : "awaiting confirmation"}` : "",
   ].filter(Boolean).join(" · ");
 }
@@ -339,22 +344,32 @@ function receiptLabel(receipt: FunctionToolReceipt): string {
   return `${receipt.displayName} · ${receipt.settlement === "succeeded" ? "succeeded" : "unsuccessful"}`;
 }
 
+function localApprovalRefusal(receipt: FunctionToolReceipt) {
+  if (receipt.settlement === "failed" && receipt.effectCertainty === "no_effect" &&
+      (receipt.stage === "proposal" || receipt.stage === "authorization") &&
+      (receipt.reasonCode === "approval_expired" || receipt.reasonCode === "approval_denied")) {
+    return receipt.reasonCode;
+  }
+}
+
 function receiptRow(receipt: FunctionToolReceipt): HTMLLIElement {
   const row = document.createElement("li");
   row.dataset.settlement = receipt.settlement;
   const heading = document.createElement("strong");
   heading.textContent = receiptLabel(receipt);
   const details = document.createElement("p");
-  if (receipt.settlement === "failed" && receipt.effectCertainty === "no_effect" && receipt.stage === "authorization" &&
-      (receipt.reasonCode === "approval_expired" || receipt.reasonCode === "approval_denied")) {
-    details.textContent = receipt.reasonCode === "approval_expired"
-      ? "The approval expired before this tool ran." : "You declined this tool request. The tool did not run.";
+  const next = document.createElement("p");
+  const refusal = localApprovalRefusal(receipt);
+  if (refusal === "approval_expired") {
+    details.textContent = "The approval expired before this tool ran.";
+    next.textContent = "To try again, send a new prompt and approve the tool in this conversation.";
+  } else if (refusal === "approval_denied") {
+    details.textContent = "You declined this tool request. The tool did not run.";
   } else {
     details.textContent = `${receipt.effectCertainty === "no_effect" ? "No effect" : "Effect confirmed"} · ${receipt.stage}${receipt.reasonCode ? ` · ${receipt.reasonCode}` : ""}`;
+    next.textContent = NEXT_ACTION[receipt.nextAction];
   }
-  const next = document.createElement("p");
-  next.textContent = NEXT_ACTION[receipt.nextAction];
-  next.hidden = receipt.nextAction === "none";
+  next.hidden = !next.textContent;
   const time = document.createElement("time");
   time.dateTime = receipt.settledAt ?? receipt.rejectedAt!;
   time.textContent = new Date(time.dateTime).toLocaleString();

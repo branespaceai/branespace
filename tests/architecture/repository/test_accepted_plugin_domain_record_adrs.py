@@ -68,11 +68,11 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
             )
             self.assertIn(number, adr_declared_amendment_targets(records["175"]))
         for clause in (
-            "ordinary record sessions perform DML only",
-            "maintenance apply, not the online vector exception",
-            "Active work postpones preparation",
-            "Partial DDL requires exact native catalog reconciliation before retry",
-            "a broad name prefix is not admission proof",
+            "ordinary record sessions use DML only",
+            "Separate operator authority and exclusive maintenance apply",
+            "active work postpones preparation",
+            "Partial DDL requires exact catalog reconciliation before retry",
+            "prefixes are not admission proof",
             "Historical declarations/tables survive uninstall",
         ):
             self.assertIn(clause, storage)
@@ -89,6 +89,7 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
             self.assertIn(clause, local)
         register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
         self.assertIn("owner-approved 2026-10-17 record-storage amendment", register)
+        self.assertIn("No feature SQL, runtime DDL, JSON/EAV fallback or new online exception", register)
         for number in ("013", "150", "154", "175"):
             self.assertNotIn("Normative companion:", markdown_section(records[number], "Status"))
 
@@ -98,7 +99,10 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
             with self.subTest(number=number):
                 self.assertEqual(adr_status(records[number]), "Accepted")
                 status = markdown_section(records[number], "Status")
-                self.assertIn("2026-10-25", status)
+                if number == "175":
+                    self.assertIn("Consolidated 2026-11-04", status)
+                else:
+                    self.assertIn("2026-10-25", status)
                 self.assertNotIn("Normative companion:", status)
         for target in ("013", "164"):
             self.assertIn(target, adr_declared_amendment_targets(records["175"]))
@@ -109,12 +113,12 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
         storage = " ".join(markdown_section(records["175"], "Decision").split())
         rollover = " ".join(markdown_section(records["164"], "Decision").split())
         for clause in (
-            "separate pending native preparation handoff, not activation success",
-            "only the initiating HTTP response is exempt from settlement",
-            "proven shutdown release shared runtime custody",
+            "pending native preparation handoff, not activation success",
+            "only the initiating response is exempt from settlement",
+            "After response handling and proven shutdown, the exclusive native owner revalidates",
             "preserved HTTP actor/Origin authority",
-            "CLI authority is never substituted",
-            "ambiguous outcomes never authorize automatic retry",
+            "never substitute CLI authority",
+            "ambiguity grants no retry",
         ):
             self.assertIn(clause, storage)
         for clause in (
@@ -127,6 +131,7 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
             self.assertIn(clause, rollover)
         register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
         self.assertIn("owner-approved 2026-10-25 record-preparation handoff amendment", register)
+        self.assertIn("Post-response proven shutdown releases shared runtime custody", register)
         self.assertIn("consumer-specific custody orchestration", register)
 
     def test_selected_database_does_not_forbid_optional_external_plugin_databases(self):
@@ -134,10 +139,10 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
         storage = " ".join(markdown_section(records["175"], "Decision").split())
         external = _normalized_decision("154")
         for clause in (
-            "Plugins may optionally use an external database of their choice",
-            "The single-database rule governs Branespace-managed state",
-            "Core selection neither dictates that external engine nor grants access",
-            "Calling managed state external cannot evade selected custody",
+            "External plugin DBs need explicit owner/connection/location",
+            "One selected database, including SQLite, holds all instance-owned relational data",
+            "Core selection grants no external engine, access",
+            "Calling managed state external evades no custody",
         ):
             self.assertIn(clause, storage)
         self.assertIn("using it remains optional and explicitly selected", external)
@@ -253,18 +258,13 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
                         target_status,
                     )
 
-    def test_register_names_each_boundary_and_reserves_163(self) -> None:
+    def test_register_names_each_domain_record_boundary(self) -> None:
         register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
-        legacy_map = (ADR_DIRECTORY / "LEGACY-MAP.md").read_text(encoding="utf-8")
         spine_numbers = set(
             re.findall(r"\bADR-(\d{3})\b", markdown_section(register, "Current Decision Spine"))
         )
 
         self.assertTrue({"150", "151", "152", "154", "158"} <= spine_numbers)
-        next_number = max(int(number) for number, _, _ in adr_records()) + 1
-        expected = f"The next eligible number is `{next_number}`"
-        self.assertIn(expected, " ".join(register.split()))
-        self.assertIn(expected, " ".join(legacy_map.split()))
 
     def test_manifest_families_are_exact_inert_and_domain_neutral(self) -> None:
         decisions = {number: _normalized_decision(number) for number in ADR_FILES}
@@ -347,6 +347,8 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
             ),
             "154": (
                 "version-only contract update",
+                "retain the identical settings document",
+                "verified runtime artifact inventory",
                 "an old external grant never authorizes the new release.",
                 "It does not persist a remote record document",
                 "no local/remote sync",

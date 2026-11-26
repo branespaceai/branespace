@@ -17,6 +17,7 @@ from branespace.app.services.agents.sequential_presets.function_tool_authority i
     FunctionToolAuthorityCatalogExpired,
     FunctionToolAuthorityToolsChanged,
 )
+from branespace.app.services.agents.tools.preparation.tools import selected_typed_release_issue
 from branespace.app.services.extensions.management.lifecycle.queries import list_plugins
 from branespace.app.services.extensions.management.settings.commands import (
     resolve_activated_plugin_settings_schema,
@@ -71,6 +72,7 @@ class UpdateSetupInspection:
         self,
         *,
         updated_plugin_ids=(),
+        affected_profile_ids=(),
         computer_allowance=None,
         delegation_lifetime_seconds=None,
         focus_session_id=None,
@@ -81,6 +83,7 @@ class UpdateSetupInspection:
     ):
         return self._inspect(
             updated_plugin_ids=frozenset(updated_plugin_ids),
+            affected_profile_ids=frozenset(affected_profile_ids),
             computer_allowance=computer_allowance,
             delegation_lifetime_seconds=delegation_lifetime_seconds,
             focus_session_id=focus_session_id,
@@ -94,6 +97,7 @@ class UpdateSetupInspection:
         self,
         *,
         updated_plugin_ids,
+        affected_profile_ids,
         computer_allowance,
         delegation_lifetime_seconds,
         focus_session_id,
@@ -173,7 +177,8 @@ class UpdateSetupInspection:
                 (candidate.family, candidate.preset_id) in unknown_computer
                 for candidate in record.document.candidates
             )
-            if not selected(deps) and not stale_destination and not unknown_destination:
+            affected_destination = any(identity in affected_profile_ids for _, identity, _ in destinations)
+            if not selected(deps) and not stale_destination and not unknown_destination and not affected_destination:
                 continue
             selected_routers.append((record, deps))
             # The router may explicitly adopt a new revision. Show that same saved
@@ -200,6 +205,7 @@ class UpdateSetupInspection:
                 not selected(deps)
                 and not unknown_affected
                 and identity not in router_destinations
+                and not (kind == "agent_profile" and record.preset_id in affected_profile_ids)
             ):
                 continue
             stale_rows = tuple(
@@ -260,7 +266,8 @@ class UpdateSetupInspection:
         try:
             results.extend(
                 inspect_relevance_setup(
-                    self, updated_plugin_ids, edges, plugins, focus_session_id, focus_turn_id
+                    self, updated_plugin_ids, edges, plugins, focus_session_id, focus_turn_id,
+                    settings_items=settings_items,
                 )
             )
         except Exception:
@@ -416,6 +423,11 @@ class UpdateSetupInspection:
             != SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY
         ):
             return self._model_profile(record, native=True)
+        runtime = self.mounted.loading_result if self.mounted is not None else None
+        if runtime is not None and selected_typed_release_issue(
+            record.document.function_tool_bindings.bindings, runtime.activated_manifest_digests
+        ):
+            return "profile_review", "profile_binding_changed"
         if self.reviews is None or allowance is None or lifetime is None:
             return "unavailable", "review_required"
         try:
@@ -450,6 +462,7 @@ class UpdateSetupInspection:
                 "available": ("ready", None),
                 "needs_permission": ("permissions", "permissions_required"),
                 "configuration_changed": ("profile_review", "profile_binding_changed"),
+                "destination_tools_changed": ("profile_review", "routing_destination_tools_changed"),
                 "unavailable": ("unavailable", "review_required"),
             }[routing_profile_availability(profiles, record)]
         except RoutingProfileConflict:

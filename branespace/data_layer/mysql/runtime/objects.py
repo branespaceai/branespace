@@ -3,6 +3,9 @@
 import json
 from contextlib import closing
 
+from branespace.data_layer.agent_custody.context_currentness.backup import (
+    capture_context_content_relations,
+)
 from branespace.data_layer.mysql.agents.scheduling.backup import capture_schedule_object_relations
 from branespace.data_layer.mysql.database.statements import iter_rows
 from branespace.data_layer.mysql.database.statements import row as native_row
@@ -335,7 +338,7 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
         ownership=ownership,
         limit=MAX_OBJECT_REFERENCES,
     )
-    tool_results = capture_tool_result_relations(
+    retained_content = capture_tool_result_relations(
         snapshot,
         result_ids=tuple(
             row["id"]
@@ -355,6 +358,17 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
         ),
         limit=MAX_OBJECT_REFERENCES,
     )
+    retained_content.update(
+        capture_context_content_relations(
+            snapshot,
+            dialect="mysql",
+            ownership=ownership,
+            relations=relations,
+            events=events,
+            content_store=content_store,
+            limit=MAX_OBJECT_REFERENCES,
+        )
+    )
     rows = native_rows(
         connection,
         (
@@ -368,11 +382,10 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
     roster, owners, messages, input_receipts = (set(), {}, set(), set())
     admitted_content, input_schemas = set(), {}
     seen_record_relations, seen_artifact_relations, seen_schedule_relations = set(), set(), set()
-    seen_tool_results = set()
     for row in rows:
         snapshot.require_active()
-        if row["relation_id"] in tool_results:
-            seen_tool_results.add(row["relation_id"])
+        if row["relation_id"] in retained_content:
+            retained_content.remove(row["relation_id"])
             continue
         if row["relation_id"] in artifact_objects:
             seen_artifact_relations.add(row["relation_id"])
@@ -586,8 +599,8 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
                     "Backup input database content is unavailable."
                 ) from None
         admitted_content.add((conversation_id, object_id))
-    if seen_tool_results != tool_results:
-        raise CoreStorageUnavailable("Backup tool-result content graph is incomplete.")
+    if retained_content:
+        raise CoreStorageUnavailable("Backup retained content graph is incomplete.")
     if seen_artifact_relations != set(artifact_objects):
         raise CoreStorageUnavailable("Backup artifact content relation is unavailable.")
     if seen_schedule_relations != schedule_objects:

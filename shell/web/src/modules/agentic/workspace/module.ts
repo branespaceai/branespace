@@ -144,6 +144,7 @@ class AgenticWorkspaceController implements FrontendViewController {
   readonly #requests: RequestScope;
   readonly #operations: AgenticViewOperations | undefined;
   readonly #sessionId: string;
+  readonly #appDocument?: AbortSignal;
   readonly #initialDraftText: string;
   #resizeComposer: (() => void) | undefined;
   readonly #profiles: ProfileSelectionController;
@@ -192,6 +193,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#initialDraftText = viewState.draftText;
     this.#requests = new RequestScope(context.abortSignal);
     this.#operations = bindings.commands?.bindAgenticView({ moduleId: AGENTIC_FRONTEND_MODULE_ID, viewId: context.view.id });
+    this.#appDocument = bindings.commands?.workspaceDocumentLifetime?.(this.#sessionId);
     const getElements = () => this.#elements;
     const getSession = () => this.#session?.selected;
     const isDisposed = () => this.#disposed;
@@ -199,6 +201,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     const request = (deadlineMs: number) => this.#requests.request(deadlineMs);
     const onChange = () => this.updateCommandAvailability();
     this.#profiles = new ProfileSelectionController({
+      appDocument: this.#appDocument,
       operations: this.#operations, request, isActive,
       isRunning: () => this.#turns?.running === true || this.#routingTurn?.running === true,
       isUncertain: () => this.#turns?.uncertain === true || this.#routingTurn?.pending === true,
@@ -306,6 +309,10 @@ class AgenticWorkspaceController implements FrontendViewController {
       (value) => void this.#profiles.chooseProfile(value), () => this.#profiles.retryProfiles(),
       this.bindings.onOpenProfiles);
     this.#elements = elements;
+    this.#appDocument?.addEventListener("abort", () => {
+      this.#profiles.requestRefresh();
+      this.#queue?.invalidate();
+    }, { once: true, signal: this.#lifecycle.signal });
     this.#artifactPresentation = new ArtifactPresentationController({
       elements,
       sessionId: this.#sessionId,
@@ -376,6 +383,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     });
     if (this.#operations?.pendingInputs) this.#queue = new PromptQueueController({
       operations: this.#operations.pendingInputs, sessionId: this.#sessionId, elements,
+      appDocument: this.#appDocument,
       active: this.#active,
       monitorAvailable: this.bindings.subscribeSpatialCandidateCorpusInvalidation !== undefined,
       capture: (text, signal) => captureQueuedPrompt({ profiles: this.#profiles, artifacts: this.#artifacts,

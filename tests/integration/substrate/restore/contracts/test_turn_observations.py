@@ -139,7 +139,7 @@ class TurnObservationContract:
             self.assertEqual(session.events.read_event_windows((window,)), ((first, second),))
 
     def test_agent_event_window_correlations_are_exact_strings(self):
-        fields = ("agent_run_invocation_id", "child_model_invocation_id", "relation_type")
+        fields = ("agent_run_invocation_id", "child_model_invocation_id", "relation_type", "plugin_id")
         values = (7, True, ["chosen"], {"nested": "chosen"}, "chosen ", "CHOSEN", "chosen")
         provider = self.event_provider()
         expected = []

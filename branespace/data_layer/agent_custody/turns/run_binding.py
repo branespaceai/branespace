@@ -24,7 +24,11 @@ def input_run_turn_query(dialect):
     else:
         events = import_module(f"branespace.data_layer.{dialect}.database.event_queries")
         identity = events.identity_key("turn_id")
-        match = events.identity_match("run_id", "input_run")
+        # The Oracle run ID is a validated UUID. Its indexed candidate filter
+        # retains ambiguous rows and still applies the exact JSON predicate.
+        match = (events.execution_identity_match if dialect == "oracle" else events.identity_match)(
+            "run_id", "input_run"
+        )
     return (
         f"SELECT turn_id FROM {native.table('conversation_agent_turns')} WHERE run_id={run} UNION "
         f"SELECT {identity} FROM {native.table('events')} WHERE event_type LIKE {pattern} AND {match}"

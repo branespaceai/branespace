@@ -1,10 +1,13 @@
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { UpdateSetupItem, UpdateSetupSnapshot } from "../../contracts/plugins/updateSetup";
+import type { UpdatePermissionOperations, UpdateSetupItem, UpdateSetupSnapshot } from "../../contracts/plugins/updateSetup";
+import type { OpenRoutingProfileDetails } from "../../contracts/routing/profileNavigation";
 import { ProductSurfaceHost } from "./SurfaceHost";
 
-const captured = vi.hoisted(() => ({ settings: undefined as Record<string, unknown> | undefined, modules: undefined as Record<string, unknown> | undefined }));
-vi.mock("../workspace/composition/ShellCompositionWorkspace", () => ({ ShellCompositionWorkspace: () => {
+const captured = vi.hoisted(() => ({ settings: undefined as Record<string, unknown> | undefined, modules: undefined as Record<string, unknown> | undefined,
+  workspace: undefined as { onOpenRoutingProfileDetails: OpenRoutingProfileDetails } | undefined }));
+vi.mock("../workspace/composition/ShellCompositionWorkspace", () => ({ ShellCompositionWorkspace: (props: { onOpenRoutingProfileDetails: OpenRoutingProfileDetails }) => {
+  captured.workspace = props;
   const node = document.createElement("textarea"); node.value = "Preserved draft"; node.dataset.workspace = ""; return node;
 } }));
 vi.mock("../system/composition/SystemSurface", () => ({ SystemSurface: (props: Record<string, unknown>) => {
@@ -14,7 +17,7 @@ vi.mock("../system/modules/DeclaredModuleHost", () => ({ DeclaredModuleHost: (pr
   captured.modules = props; return <p>Existing modules</p>;
 } }));
 const disposers: (() => void)[] = [];
-afterEach(() => { disposers.splice(0).forEach(dispose => dispose()); document.body.replaceChildren(); captured.settings = undefined; captured.modules = undefined; });
+afterEach(() => { disposers.splice(0).forEach(dispose => dispose()); document.body.replaceChildren(); captured.settings = undefined; captured.modules = undefined; captured.workspace = undefined; });
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const profile: UpdateSetupItem = {
   ownerKind: "basic_profile", ownerId: "basic", displayName: "Quick answers", state: "permissions",
@@ -23,10 +26,10 @@ const profile: UpdateSetupItem = {
     family: "agent.run.composition_preset.model_only.v1", sourcePluginId: null, focusSessionId: null, focusTurnId: null, connectionId: null, connectionTypeId: null },
 };
 const value = (item: UpdateSetupItem): UpdateSetupSnapshot => ({ complete: item.state === "ready", checkedOwnerCount: 1, items: [item] });
-function mount(item: UpdateSetupItem, autoOpen = true) {
+function mount(item: UpdateSetupItem, autoOpen = true, permissions?: UpdatePermissionOperations) {
   const inspectUpdateSetup = vi.fn(async () => value(item));
   const host = document.createElement("div"); document.body.append(host);
-  disposers.push(render(() => <ProductSurfaceHost updateSetup={{ inspectUpdateSetup }}
+  disposers.push(render(() => <ProductSurfaceHost updateSetup={{ inspectUpdateSetup, permissions }}
     pluginSettings={undefined} pluginLifecycle={undefined} pluginRegistries={undefined}
     onboarding={undefined} agenticHost={undefined} />, host));
   if (autoOpen) (captured.settings!.onPluginChangesSettled as (ids: readonly string[]) => void)(["updated.provider"]);
@@ -38,6 +41,30 @@ function click(label: string) {
 }
 
 describe("update setup navigation", () => {
+  test("a router can recover from the composer after reload without a remembered update or sending the draft", async () => {
+    const review = vi.fn<UpdatePermissionOperations["review"]>(async () => ({ reviewId: "fresh", entries: [], expiresInSeconds: 300 }));
+    const authorize = vi.fn<UpdatePermissionOperations["authorize"]>();
+    const { host, inspectUpdateSetup } = mount({ ...profile, state: "ready" }, false, { review, authorize });
+    expect(captured.settings!.pendingUpdateSetup).toBe(false);
+    const draft = host.querySelector<HTMLTextAreaElement>("[data-workspace]")!;
+    await expect(captured.workspace!.onOpenRoutingProfileDetails({
+      profileId: "router", expectedRevision: "router-revision", repairPluginIds: ["updated.provider"],
+    })).resolves.toBe("closed");
+    expect(review).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ updatedPluginIds: ["updated.provider"] }));
+    expect(inspectUpdateSetup).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ updatedPluginIds: ["updated.provider"] }));
+    expect(authorize).not.toHaveBeenCalled();
+    expect(host.querySelector("[data-workspace]")).toBe(draft);
+    expect(draft.value).toBe("Preserved draft");
+  });
+  test("a changed agent tool opens the exact saved profile at tool selection", async () => {
+    const changed: UpdateSetupItem = { ...profile, ownerKind: "agent_profile", state: "profile_review",
+      reasonCodes: ["profile_binding_changed"], target: { ...profile.target, kind: "agent_profile",
+        profileId: "weather-agent", family: "agent.run.composition_preset.sequential_function_tools_trusted_host.v1" } };
+    mount(changed); await tick(); click("Review tools"); await tick();
+    expect(captured.settings!.sectionRequest).toMatchObject({ section: "profiles", setupProfileRequest: {
+      profileId: "weather-agent", expectedRevision: "revision-1", mode: "edit", initialStep: "tools",
+    } });
+  });
   test("native Agent review reaches the existing profile permission screen", async () => {
     const native: UpdateSetupItem = { ...profile, ownerKind: "agent_profile", ownerId: "native", displayName: "Agent",
       target: { ...profile.target, kind: "agent_profile", profileId: "native", family: "agent.run.composition_preset.sequential_trusted_host.v5" } };

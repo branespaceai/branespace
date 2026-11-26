@@ -39,7 +39,10 @@ def _relation(
     )
 
 
-def _resolve(session, request, target, record_id, revision):
+def resolve_historical_version(
+    session, request, target, record_id, revision, *, before_sequence=None
+):
+    """Prove the exact private version, optionally as of a later capture event."""
     version = session.record_fields.resolve_version(
         request=request,
         record_type_id=target.record_type_id,
@@ -78,6 +81,7 @@ def _resolve(session, request, target, record_id, revision):
             version.content_object_id,
         )
         or event is None
+        or (before_sequence is not None and event.sequence >= before_sequence)
         or event.source != DOMAIN_RECORD_EVENT_SOURCE
         or event.event_type
         != (target.created_event_type if revision == 1 else target.replaced_event_type)
@@ -133,7 +137,9 @@ def historical_references(session, request, declaration, document):
             key = (target.record_type_id, record_id, revision)
             if key not in cache:
                 try:
-                    cache[key] = _resolve(session, request, target, record_id, revision)
+                    cache[key] = resolve_historical_version(
+                        session, request, target, record_id, revision
+                    )
                 except RecordFieldsIntegrityError as exc:
                     raise HistoricalReferenceUnavailable(
                         "The exact private target is unavailable."

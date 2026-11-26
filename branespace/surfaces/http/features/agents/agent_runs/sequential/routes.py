@@ -333,7 +333,12 @@ async def get_sequential_computer_operation_approval(
         response = SequentialComputerOperationApprovalQueryResponse.from_projection(
             projection,
             request_scope=request.headers.get("accept")
-            == "application/json; profile=request-approval",
+            in (
+                "application/json; profile=request-approval",
+                "application/json; profile=request-domain-approval",
+            ),
+            folder_scope=request.headers.get("accept")
+            == "application/json; profile=request-domain-approval",
         )
         status_code = operation_query_status_code(projection.state)
     except HTTPException:

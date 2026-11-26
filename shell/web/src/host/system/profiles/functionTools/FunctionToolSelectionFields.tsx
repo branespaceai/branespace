@@ -69,6 +69,11 @@ export function FunctionToolSelectionFields(props: {
       ? `${option.publicName} · ${sourceLabel(option)} · ${toolDefinitionLabel(option)}`
       : option.publicName;
   }
+  function updatedSelection(item: SelectedFunctionTool) {
+    if (item.current || !props.fresh) return;
+    const matches = props.options?.options.filter(option => sameTool(item.option, option));
+    return matches?.length === 1 ? matches[0] : undefined;
+  }
   function selectedLabel(option: FunctionToolOption): string {
     return props.selected.filter(
       (item) => item.option.publicName === option.publicName,
@@ -182,6 +187,10 @@ export function FunctionToolSelectionFields(props: {
               <strong>{item.option.publicName}</strong><small>{sourceLabel(item.option)}{!item.current ? hasCurrentToolList(item.option) ? " · Needs review" : " · Not checked yet" : ""}</small>
             </span>
             <div class="profile-inventory__row-actions">
+              <Show when={updatedSelection(item)}>{current =>
+                <Button variant="secondary" size="small" type="button" aria-label={`Use updated ${selectedLabel(item.option)}`}
+                  disabled={props.disabled || props.loading} onClick={() => choose([current()], true)}>Use updated tool</Button>
+              }</Show>
               <ProfileIconAction icon="up" label={`Move ${selectedLabel(item.option)} up`}
                 disabled={props.disabled || index() === 0 || props.loading} onClick={() => move(index(), -1)} />
               <ProfileIconAction icon="chevron" label={`Move ${selectedLabel(item.option)} down`}

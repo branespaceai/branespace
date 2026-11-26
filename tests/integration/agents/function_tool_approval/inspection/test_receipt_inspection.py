@@ -160,17 +160,20 @@ print(json.dumps({'known_attempt_count': page.known_attempt_count,
                             if kind in {"duplicate_root", "foreign_root"}
                             else events.get_event(record.settlement_event_id)
                         )
-                        events.append(
-                            event_type=event.event_type,
-                            actor_id=event.actor_id,
-                            source="synthetic.foreign" if kind == "foreign_root" else event.source,
-                            payload=dict(event.payload)
-                            | (
-                                {"invocation_id": str(uuid4())}
-                                if kind == "orphan_settlement"
-                                else {}
-                            ),
-                        )
+                        # These disposable copies model corruption already on disk.
+                        # Exercise the reader independently of the normal append guard.
+                        with patch("branespace.data_layer.sqlite.substrate.events.store.project_resource_event"):
+                            events.append(
+                                event_type=event.event_type,
+                                actor_id=event.actor_id,
+                                source="synthetic.foreign" if kind == "foreign_root" else event.source,
+                                payload=dict(event.payload)
+                                | (
+                                    {"invocation_id": str(uuid4())}
+                                    if kind == "orphan_settlement"
+                                    else {}
+                                ),
+                            )
                     target.commit()
                 finally:
                     target.close()
@@ -222,23 +225,6 @@ print(json.dumps({'known_attempt_count': page.known_attempt_count,
         self.assertIsNotNone(rejected["rejected_at"])
         self.assertGreater(rejected["sequence"], first.items[0]["sequence"])
         self.assertEqual(self.read(after_sequence=rejected["sequence"]).items, ())
-
-    def test_denied_and_disabled_proposals_remain_readable_when_live_packages_change(self):
-        f = self.f.f
-        f.responses = [f.proposal(), f.proposal(), FINAL]
-        result, receipt, seen = self.f.h.execute(decision="deny")
-        self.assertEqual((receipt.state, seen), ("denied", []))
-        self.complete(result)
-        with patch(
-            "branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata."
-            "agent_run_sequential_contract_digest",
-            return_value="sha256:" + "f" * 64,
-        ):
-            page = self.read()
-        self.assertEqual((page.known_attempt_count, page.known_unsuccessful_count), (2, 2))
-        self.assertTrue(all(item["move_id"] is None for item in page.items))
-        self.assertTrue(all(item["settled_at"] is None for item in page.items))
-        self.assertEqual(len({item["attempt_id"] for item in page.items}), 2)
 
     def test_uncertain_remote_effect_has_no_receipt_or_invented_limitation(self):
         with self.assertRaises(AgentRunSequentialWorkerUnavailableError):

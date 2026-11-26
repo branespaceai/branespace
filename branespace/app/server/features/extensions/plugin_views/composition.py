@@ -59,13 +59,14 @@ class AppPluginViewEndpoint:
         except Exception:
             raise PluginViewEndpointUnavailable("Tool-result views are unavailable.") from None
 
-    def read_tool_result(self, *, conversation_id, result_id, source_binding_digest, view):
+    def read_tool_result(self, *, conversation_id, result_id, source_binding_digest, view, include_record_labels=False):
         try:
             return self._tool_results.read(
                 conversation_id=conversation_id,
                 result_id=result_id,
                 source_binding_digest=source_binding_digest,
                 view=view,
+                include_record_labels=include_record_labels,
             )
         except Exception:
             raise PluginViewEndpointUnavailable(

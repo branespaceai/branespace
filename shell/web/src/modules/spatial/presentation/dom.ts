@@ -48,16 +48,19 @@ export function renderSpatialMediaStrip(
   media: readonly SpatialMediaPreview[],
   imageClassName: string,
 ): void {
-  container.replaceChildren();
-  for (const item of media) {
-    const image = document.createElement("img");
-    image.className = imageClassName;
-    image.src = item.url;
-    image.alt = "";
-    image.draggable = false;
-    image.setAttribute("aria-hidden", "true");
-    container.append(image);
-  }
+  while (container.children.length > media.length) container.lastElementChild!.remove();
+  media.forEach((item, index) => {
+    let image = container.children[index] as HTMLImageElement | undefined;
+    if (!image) {
+      image = document.createElement("img");
+      image.className = imageClassName;
+      image.alt = "";
+      image.draggable = false;
+      image.setAttribute("aria-hidden", "true");
+      container.append(image);
+    }
+    if (image.getAttribute("src") !== item.url) image.src = item.url;
+  });
 }
 
 export {

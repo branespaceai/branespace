@@ -70,6 +70,7 @@ class PreparedComputerArtifactSource:
                 "contract_digest": COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_DIGEST,
             }
         )
+        self.confined_posix_folder_reads = facet.supervisor_launch_recipe.confined_posix_folder_reads
         self.binding_digest = tool_value_digest(
             "agent.run.computer_artifact_source.v1", self.projection
         )

@@ -90,7 +90,13 @@ class ProfileMutation(Closed):
 class ProfileAvailability(Closed):
     profile_id: PresetId
     revision: Revision
-    state: Literal["available", "needs_permission", "configuration_changed", "unavailable"]
+    state: Literal["available", "needs_permission", "configuration_changed", "destination_tools_changed", "unavailable"]
+
+
+class DestinationToolAvailability(ProfileAvailability):
+    state: Literal["destination_tools_changed"]
+    affected_destinations: Annotated[list[Text], Field(min_length=1, max_length=32)]
+    repair_plugin_ids: Annotated[list[Text], Field(min_length=1, max_length=32)]
 
 
 class Classifier(Closed):

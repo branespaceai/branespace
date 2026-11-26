@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
@@ -17,6 +17,7 @@ from branespace.app.services.models.embedding.bound_invocations import (
     _invoke_presealed_model_embedding,
     _PresealedModelEmbeddingChild,
 )
+from branespace.app.services.models.embedding.bound_storage import _EmbeddingParentRead
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.extensions.relevance_declarations import (
     RelevanceQueryMode,
@@ -267,9 +268,9 @@ def prepare_relevance_host_local_query_execution_binding(
     selected_storage_history,
     selected_storage_snapshot,
     revalidate_selected_storage_authority,
+    open_authority_snapshot,
     revalidate_release_currentness: Callable[[], None],
     revalidate_selected_currentness=None,
-    revalidate_combined_authority=None,
     semantic_facets: tuple = (),
     revalidate_recovery_currentness: Callable[[], None] | None = None,
     invocation_read_scope: Callable[[], AbstractContextManager] = nullcontext,
@@ -296,6 +297,14 @@ def prepare_relevance_host_local_query_execution_binding(
             raise ValueError
         vector_space = embedding_child.binding.vector_space
 
+        @contextmanager
+        def current_authority_read(guard):
+            _require_operation_authority(guard.local)
+            with open_authority_snapshot() as storage:
+                require_selected_authority(storage, guard)
+                yield storage.source.session, None
+            _require_operation_authority(guard.local)
+
         def require_current(
             operation: RelevanceQueryOperationBindingContext,
             operation_authority_guard: Callable[[], bool],
@@ -306,13 +315,11 @@ def prepare_relevance_host_local_query_execution_binding(
                 source_coordinate=source_coordinate,
                 promoted_projection=promoted_projection,
             )
-            # This host-owned metadata read invokes no provider or data
-            # callback. Check query authority after its possible wait, directly
-            # before use, rather than acquiring it twice around the same read.
-            if (type(operation_authority_guard) is RelevanceQueryOperationAuthority
-                    and revalidate_combined_authority is not None):
-                revalidate_combined_authority(operation_authority_guard.in_snapshot)
-                _require_operation_authority(operation_authority_guard.local)
+            # The host guard can check the query and maintenance grants in the
+            # same snapshot. Custom guards perform their own validation.
+            if type(operation_authority_guard) is RelevanceQueryOperationAuthority:
+                with current_authority_read(operation_authority_guard):
+                    pass
             else:
                 revalidate_operation_authority()
                 _require_operation_authority(operation_authority_guard)
@@ -362,6 +369,20 @@ def prepare_relevance_host_local_query_execution_binding(
             operation_authority_guard: Callable[[], bool],
         ):
             require_current(operation, operation_authority_guard)
+            if type(operation_authority_guard) is RelevanceQueryOperationAuthority:
+                # Check the query, maintenance and model grants in one fresh
+                # snapshot at each boundary. Close it before provider code runs.
+                parent = _EmbeddingParentRead(
+                    lambda: current_authority_read(operation_authority_guard)
+                )
+            else:
+                def parent():
+                    try:
+                        require_current(operation, operation_authority_guard)
+                    except Exception:
+                        return "unavailable"
+                    return None
+
             result = _invoke_presealed_model_embedding(
                 app_home=home,
                 plugin_source_roots=roots,
@@ -370,11 +391,7 @@ def prepare_relevance_host_local_query_execution_binding(
                 command_origin=INTERNAL_RELEVANCE_QUERY_COMMAND_ORIGIN,
                 vault=vault,
                 _mounted_runtime=_mounted_runtime,
-                pre_provider_revalidation=lambda: _embedding_revalidation(
-                    operation,
-                    operation_authority_guard=operation_authority_guard,
-                    require_current=require_current,
-                ),
+                pre_provider_revalidation=parent,
             )
             if result.invocation_state != "succeeded" or result.response is None:
                 raise RelevanceHostLocalExecutionUnavailable(
@@ -499,22 +516,6 @@ def _require_query_operation(
         raise RelevanceHostLocalExecutionUnavailable(
             "host-local relevance query operation is no longer current."
         )
-
-
-def _embedding_revalidation(
-    operation: RelevanceQueryOperationBindingContext,
-    *,
-    operation_authority_guard: Callable[[], bool],
-    require_current: Callable[
-        [RelevanceQueryOperationBindingContext, Callable[[], bool]],
-        None,
-    ],
-) -> str | None:
-    try:
-        require_current(operation, operation_authority_guard)
-    except Exception:
-        return "unavailable"
-    return None
 
 
 def _require_operation_authority(callback: Callable[[], bool]) -> None:

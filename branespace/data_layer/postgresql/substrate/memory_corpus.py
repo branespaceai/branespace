@@ -7,6 +7,8 @@ from branespace.data_layer.relevance.vectors.records import SPACE_COLUMNS
 
 
 class PostgreSQLMemoryCorpusStore(SelectedMemoryCorpusStore):
+    _wording_bind = '%s'
+    _wording_equals = 'r.proposition_text COLLATE "C" = {}'
     _snapshot_binds = ("%s", "%s")
     _observation_binds = ("%s", "%s")
     _encode = staticmethod(bytes)

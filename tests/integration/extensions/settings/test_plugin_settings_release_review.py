@@ -15,6 +15,7 @@ from branespace.app.services.extensions.domain_records.authority_ceremony import
 )
 from branespace.app.services.extensions.management.lifecycle.commands import activate_plugin
 from branespace.app.services.extensions.management.settings import (
+    PluginSettingsReleaseReviewError,
     PluginSettingsRevisionConflictError,
     PluginSettingsUnavailableError,
     get_plugin_settings,
@@ -26,10 +27,12 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugin_settings import PLUGIN_SETTINGS_REPLACED_EVENT_TYPE
+from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
 )
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from tests.contract.extensions.catalogs.manifests.test_plugin_domain_record_authority_manifest import (
     _manifest_data,
 )
@@ -41,7 +44,7 @@ class PluginSettingsReleaseReviewTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        root = Path(directory.name)
+        root = Path(directory.name).resolve()
         self.home = root / "home"
         initialize_selected_core(self.home)
         self.sources = root / "plugins"
@@ -49,8 +52,15 @@ class PluginSettingsReleaseReviewTests(unittest.TestCase):
         self.plugin.mkdir(parents=True)
         (self.plugin / "records_provider.py").write_text("def register(context):\n    pass\n")
         self.manifest = _manifest_data()
-        self.manifest.update(connection_types=[], capabilities={"provides": [], "requires": []})
+        self.manifest.update(connection_types=[], capabilities={
+            "provides": [{"name": "model.embed", "risk_class": "high"}], "requires": []
+        })
+        self.manifest["provider_runtime_artifacts"] = [{
+            "provider_id": "fixture.embeddings", "capability_name": "model.embed",
+            "artifact_paths": ["records_provider.py"],
+        }]
         self.manifest["settings_schema"]["properties"]["storage_mode"]["enum"] = ["local"]
+        self.manifest["settings_schema"]["properties"]["caption"] = {"type": "string"}
         self.manifest["domain_record_authority"]["modes"] = [{"id": "local", "kind": "core_local"}]
         self._activate()
         self.saved = self._save({"storage_mode": "local"}, None)
@@ -66,7 +76,7 @@ class PluginSettingsReleaseReviewTests(unittest.TestCase):
         )
         self.assertTrue(result.activated, result)
 
-    def _save(self, values, revision):
+    def _save(self, values, revision, *, reviewed=False):
         return replace_plugin_settings(
             storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
@@ -74,6 +84,10 @@ class PluginSettingsReleaseReviewTests(unittest.TestCase):
             plugin_id=self.manifest["id"],
             settings=values,
             expected_revision=revision,
+            expected_manifest_digest=(
+                manifest_contract_digest(PluginManifest.from_mapping(self.manifest))
+                if reviewed else None
+            ),
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
 
@@ -132,8 +146,8 @@ class PluginSettingsReleaseReviewTests(unittest.TestCase):
         schema["required"] = ["new_storage_mode"]
         self._activate()
         before = self._events()
-        with self.assertRaises(PluginSettingsUnavailableError):
-            self._save({"new_storage_mode": "local"}, self.saved.revision)
+        with self.assertRaises(PluginSettingsReleaseReviewError):
+            self._save({"new_storage_mode": "local"}, self.saved.revision, reviewed=True)
         self.assertEqual(self._snapshot().revision, self.saved.revision)
         self.assertEqual(self._events(), before)
 
@@ -144,3 +158,38 @@ class PluginSettingsReleaseReviewTests(unittest.TestCase):
         with self.assertRaises(PluginSettingsUnavailableError):
             self._save({"storage_mode": "local", "label": "reviewed"}, self.saved.revision)
         self.assertEqual(self._snapshot().revision, self.saved.revision)
+        with self.assertRaises(PluginSettingsReleaseReviewError):
+            self._save(self.saved.settings, self.saved.revision, reviewed=True)
+
+    def test_reviewed_packaging_update_keeps_exact_values_and_requires_fresh_revision(self):
+        self.manifest["version"] = "1.0.1"
+        (self.plugin / "renderer.js").write_text("export {}")
+        self.manifest["runtime_artifacts"].append("renderer.js")
+        self.manifest["provider_runtime_artifacts"][0]["artifact_paths"].append("renderer.js")
+        self._activate()
+        before = self._events()
+        with self.assertRaises(PluginSettingsReleaseReviewError):
+            self._save(self.saved.settings, self.saved.revision)
+        with self.assertRaises(PluginSettingsReleaseReviewError):
+            self._save({**self.saved.settings, "caption": "changed"}, self.saved.revision,
+                       reviewed=True)
+        self.assertEqual(self._events(), before)
+        result = self._save(self.saved.settings, self.saved.revision, reviewed=True)
+        self.assertEqual(result.settings, self.saved.settings)
+        self.assertEqual(result.plugin_version, "1.0.1")
+        self.assertEqual([e.event_type for e in self._events()[len(before):]],
+                         [PLUGIN_SETTINGS_REPLACED_EVENT_TYPE])
+        with self.assertRaises(PluginSettingsRevisionConflictError):
+            self._save(self.saved.settings, self.saved.revision, reviewed=True)
+
+    def test_missing_previous_stage_cannot_authorize_a_packaging_renewal(self):
+        prior_stage, = (self.home / "runtime_artifacts").iterdir()
+        self.manifest["version"] = "1.0.1"
+        (self.plugin / "renderer.js").write_text("export {}")
+        self.manifest["runtime_artifacts"].append("renderer.js")
+        self._activate()
+        prior_stage.rename(prior_stage.with_name("unavailable-stage"))
+        before = self._events()
+        with self.assertRaises(PluginSettingsReleaseReviewError):
+            self._save(self.saved.settings, self.saved.revision, reviewed=True)
+        self.assertEqual(self._events(), before)

@@ -232,8 +232,8 @@ class FunctionToolApprovalQuery(FunctionToolInitialQuery):
 
 
 class FunctionToolApprovalResponse(StrictSchema):
-    remember_scopes: list[Literal["request", "conversation", "profile"]] = Field(
-        default_factory=list, max_length=3
+    remember_scopes: list[Literal["request", "request_connection", "conversation", "profile"]] = (
+        Field(default_factory=list, max_length=4)
     )
     job_id: CanonicalUuid
     presenter_session_id: CanonicalUuid
@@ -251,7 +251,9 @@ class FunctionToolApprovalResponse(StrictSchema):
     approval_revision: NonnegativeSigned64
     approval_id: CanonicalUuid | None
     approval: dict[str, Any] | None
-    rendering: str | None = Field(max_length=393_216)
+    rendering: str | None = Field(
+        min_length=1, max_length=393_216, pattern=r"^[\t\n\r\x20-\x7e]+$"
+    )
 
     @model_validator(mode="after")
     def exact_operation_review(self):
@@ -295,7 +297,7 @@ class FunctionToolOperationProof(StrictSchema):
 class FunctionToolRememberedOperationProof(FunctionToolOperationProof):
     schema_id: Literal["agent.run.web_shell_tool_operation_presenter_proof.v2"]
     decision: Literal["approve"]
-    remember_scope: Literal["request", "conversation", "profile"]
+    remember_scope: Literal["request", "request_connection", "conversation", "profile"]
 
 
 class FunctionToolOperationDecisionRequest(StrictSchema):

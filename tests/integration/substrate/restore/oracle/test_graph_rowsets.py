@@ -1,4 +1,4 @@
-"""Large inert selectors and CLOB writes preserve values and selected transports."""
+"""Native graph rowsets preserve storage history, large selectors and CLOB values."""
 
 import json
 from unittest.mock import patch
@@ -8,10 +8,44 @@ from branespace.kernel.domain.substrate.branes import (
     BRANE_CREATED_EVENT_TYPE,
     BRANE_EVENT_SOURCE,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.integration.relevance.storage.fixture import select_initialized_native_provider
+from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.oracle.test_relevance_contracts import (
     SelectedOracleFixture,
 )
+
+
+class OracleHistoryRowsetTests(OracleRestoreFixture):
+    def test_receipt_lookups_follow_the_pin_and_reject_a_new_storage_history(self):
+        from branespace.data_layer.oracle.runtime import history
+
+        def observe(pin):
+            with (self.native.session() as session, session.transactions.read_snapshot(),
+                  patch.object(history, "rows", wraps=history.rows) as read):
+                actual = history.read_current_admission(
+                    session.connection, session.transactions, expected_identity=self.identity,
+                    expected_history=pin,
+                ).history
+            read.assert_called_once()
+            _, sql, binds = read.call_args.args
+            for kind, required in (
+                ("anchor", pin is not None and pin.anchor_id is not None),
+                ("history", pin is not None and pin.transition_event_id is not None),
+            ):
+                self.assertEqual(f"storage_{kind}_id" in binds, required)
+                self.assertEqual(f"storage_{kind}_touching" in sql, required)
+            return actual
+
+        original = observe(None)
+        enrolled = self.enroll()
+        with self.assertRaises(CoreStorageUnavailable):
+            observe(original)
+        self.assertEqual(observe(enrolled), enrolled)
+        restored = self.publish_next(enrolled)
+        with self.assertRaises(CoreStorageUnavailable):
+            observe(enrolled)
+        self.assertEqual(observe(restored), restored)
 
 
 class OracleGraphRowsetTests(SelectedOracleFixture):

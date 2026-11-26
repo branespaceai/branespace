@@ -40,6 +40,7 @@ import type { PluginSettingsOperations } from "../../contracts/plugins/pluginSet
 import type { UpdateSetupItem, UpdateSetupOperations } from "../../contracts/plugins/updateSetup";
 import { createUpdateSetupController } from "../system/updateSetup/controller";
 import { FinishUpdateSetup } from "../system/updateSetup/FinishUpdateSetup";
+import { needsToolSelectionReview } from "../system/updateSetup/profileRenewal";
 import type {
   ManagedRuntimeReconciler,
   PluginLifecycleOperations,
@@ -253,6 +254,14 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
   let menuDialogRequested: "about" | "operational" | "notifications" | "restart" | undefined;
   let profileDetailsOrigin: HTMLElement | undefined;
   let completeProfileDetails: ((outcome: "closed" | "cancelled") => void) | undefined;
+  let completeRoutingRepair: ((outcome: "closed" | "cancelled") => void) | undefined;
+  createEffect(() => {
+    if (!updateSetup.opened() && completeRoutingRepair) {
+      completeRoutingRepair("closed");
+      completeRoutingRepair = undefined;
+    }
+  });
+  onCleanup(() => completeRoutingRepair?.("cancelled"));
   let disposed = false;
   let moduleSettingsOrigin: HTMLElement | undefined;
   let declaredModuleSettingsOrigin: HTMLElement | undefined;
@@ -352,6 +361,15 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     const authority = props.workspaceCommands ?? props.agenticHost;
     const operations = props.routingProfiles;
     const authorityState = props.workspaceAuthorityState;
+    if (target.repairPluginIds?.length && props.updateSetup?.permissions) {
+      completeRoutingRepair?.("cancelled");
+      openUpdateSetup(target.repairPluginIds);
+      if (!updateSetup.opened()) return Promise.resolve("cancelled");
+      return new Promise(resolve => {
+        completeRoutingRepair = outcome => resolve(!disposed && authority === (props.workspaceCommands ?? props.agenticHost) &&
+          operations === props.routingProfiles && authorityState === props.workspaceAuthorityState ? outcome : "cancelled");
+      });
+    }
     const completion = new Promise<"closed" | "cancelled">(resolve => {
       completeProfileDetails = outcome => resolve(!disposed && authority === (props.workspaceCommands ?? props.agenticHost) && operations === props.routingProfiles && authorityState === props.workspaceAuthorityState ? outcome : "cancelled");
     });
@@ -448,6 +466,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
         setSystemSectionRequest({ id: ++systemSectionRequestId, section: "profiles", setupProfileRequest: {
           id: String(systemSectionRequestId), profileId: target.profileId, expectedRevision: target.profileRevision,
           family: target.family, mode: item.state === "profile_review" ? "edit" : "permissions",
+          initialStep: item.state === "profile_review" && needsToolSelectionReview(item) ? "tools" : undefined,
         } });
         setSystemOpen(true);
       } else if (target.sourcePluginId) {
@@ -709,7 +728,8 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
             tabMount={workspaceTabsMount()}
             utilityRequest={workspaceRequest()}
             coreConfigurationRevision={coreConfigurationRevision()}
-            relevanceAuthorizationRevision={relevanceAuthorizationRevision() + indexing.relevanceRevision()}
+            relevanceAuthorizationRevision={relevanceAuthorizationRevision()}
+            relevanceIndexRevision={indexing.relevanceRevision()}
             preferredInferencePresetId={preferredInferencePresetId()}
           />} />
         </section>

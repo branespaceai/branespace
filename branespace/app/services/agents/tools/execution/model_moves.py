@@ -486,8 +486,7 @@ class FunctionToolModelMoves:
             raise ValueError("function_tool_model_prefix_changed")
         identities = tuple(move.payload["invocation_id"] for move in moves
                            if move.move_type == TOOL_INVOCATION_MOVE_TYPE)
-        store = phase.session.tool_invocations
-        get_many = getattr(store, "get_many", None)
+        get_many = getattr(phase.session.tool_invocations, "get_many", None) if identities else None
         records = None
         if callable(get_many):
             acquired = get_many(identities)
@@ -499,7 +498,7 @@ class FunctionToolModelMoves:
                 raise ValueError("function_tool_model_prefix_incomplete")
             if move.move_type == TOOL_INVOCATION_MOVE_TYPE:
                 record = (next(records) if records is not None
-                          else store.get(move.payload["invocation_id"]))
+                          else phase.session.tool_invocations.get(move.payload["invocation_id"]))
                 if (
                     record is None
                     or record.settlement is None

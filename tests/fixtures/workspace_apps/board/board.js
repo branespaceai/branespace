@@ -11,6 +11,12 @@ accept.textContent = "Apply";
 discard.textContent = "Discard";
 undo.textContent = "Undo";
 document.getElementById("branespace-plugin-root").append(list, suggestion, accept, discard, undo);
+if (window.braneView.agent.openConversation) {
+  const chat = document.createElement("button");
+  chat.textContent = "Open conversation";
+  chat.onclick = () => window.braneView.agent.openConversation();
+  undo.after(chat);
+}
 
 function render() {
   list.replaceChildren(...cards.map(title => {

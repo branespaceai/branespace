@@ -37,6 +37,10 @@ class RelevanceCompletedFocusUnavailable(RuntimeError):
     """Raised when exact completed focus material cannot be proven."""
 
 
+class RelevanceCompletedFocusEmpty(RelevanceCompletedFocusUnavailable):
+    """The selected history confirms that no messages are eligible."""
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class RelevanceCompletedFocus:
     context_focus: Mapping[str, Any] = field(repr=False)
@@ -82,7 +86,7 @@ def read_completed_relevance_focus(
                 storage_provider, expected_history, focus_session_id,
             )
         if count == 0:
-            raise ValueError("conversation has no eligible messages")
+            raise RelevanceCompletedFocusEmpty("conversation has no eligible messages")
         content_digest = _canonical_digest(
             {
                 "protocol": "branespace.relevance_query.retained_message_focus.v1",

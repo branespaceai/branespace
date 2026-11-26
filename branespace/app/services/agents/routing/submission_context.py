@@ -5,6 +5,7 @@ from dataclasses import replace
 
 from branespace.app.services.agents.routing.context import RoutingContextOwner
 from branespace.app.services.agents.routing.storage import routing_session
+from branespace.app.services.agents.routing_profiles.candidates import memory_candidate_aliases
 from branespace.app.services.agents.sessions.context.app_history import (
     from_model_scope,
     require_shared,
@@ -45,6 +46,7 @@ def routing_context(*, home, execution, record, profile, binding, generation_id,
                 profile,
                 binding,
                 generation_id, prompt_observations=prompt_observations,
+                memory_candidate_aliases=memory_candidate_aliases(profile.document.candidates, session=session),
                 reasoning_effort=profile_effort(session.settings_registry, "routing", profile.profile_id),
             )
             # The model-backed owner checks the routing binding and both sets of

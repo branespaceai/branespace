@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
 import type { RoutingSubmission } from "../../../contracts/routing/routingRuns";
-import { profile, review, receipt, routing } from "../interactionFixtures/routing.test.fixture";
+import { profile, receipt, routing } from "../interactionFixtures/routing.test.fixture";
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
 import { queryArtifactContextButton, queryButton, selectComposerProfile, waitFor, deferred, mockObjectUrls } from "../interactionFixtures/browser.test.fixture";
 import { completedArtifactImport, completedSessionTurn, completedSubmission, emptySession, functionToolSessionTurn, sessionWithTurn, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
@@ -130,7 +130,7 @@ describe("routing in the existing Composer", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  test("restores the chosen router in new conversations and remounted Shells with a fresh permission review", async () => {
+  test("restores the chosen router in new conversations and checks readiness without replacing an open review", async () => {
     const first = await renderAgentic({ routing: routing() });
     await selectRouter(first.host);
     const value = routingSelectionValue(profile.profileId);
@@ -139,15 +139,14 @@ describe("routing in the existing Composer", () => {
     const nextRouting = routing();
     const next = await renderAgentic({ routing: nextRouting });
     expect(next.host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.value).toBe(value);
-    expect(nextRouting.profiles.review).toHaveBeenCalledOnce();
+    expect(nextRouting.profiles.inspectReadiness).toHaveBeenCalledOnce();
+    expect(nextRouting.profiles.review).not.toHaveBeenCalled();
     expect(nextRouting.profiles.authorize).not.toHaveBeenCalled();
     expect(nextRouting.submit).not.toHaveBeenCalled();
     await disposeRenderedAgenticViews();
 
     const restartedRouting = routing();
-    restartedRouting.profiles.review.mockResolvedValue({ ...review,
-      requirements: review.requirements.map(item => ({ ...item, grantStatus: "missing" })),
-    });
+    restartedRouting.profiles.inspectReadiness.mockResolvedValue({ state: "needs_permission", affectedDestinations: [] });
     const restarted = await renderAgentic({ routing: restartedRouting });
     expect(restarted.host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.value).toBe(value);
     writeGoal(restarted.host);
@@ -408,14 +407,15 @@ describe("routing in the existing Composer", () => {
   });
 
   test("requires routing access review and never authorizes from the picker", async () => {
-    const operations = routing(); operations.profiles.review.mockResolvedValue({ ...review, requirements: review.requirements.map(item => ({ ...item, grantStatus: "missing" })) });
+    const operations = routing();
+    operations.profiles.inspectReadiness.mockResolvedValue({ state: "needs_permission", affectedDestinations: [] });
     const open = vi.fn(async () => "closed" as const);
     const { host } = await renderAgentic({ routing: operations, onOpenRoutingProfileDetails: open });
     await selectRouter(host); writeGoal(host);
     expect(queryButton(host, "Send")?.disabled).toBe(true);
     expect(host.querySelector<HTMLElement>(".agentic-provider-message")?.hidden).toBe(false);
     expect(host.textContent).toContain("Review routing access and destination Profiles before sending.");
-    operations.profiles.review.mockResolvedValue(review);
+    operations.profiles.inspectReadiness.mockResolvedValue({ state: "available", affectedDestinations: [] });
     queryButton(host, "Review routing Profile")!.click();
     await waitFor(() => open.mock.calls.length === 1 && queryButton(host, "Send")?.disabled === false);
     expect(host.querySelector<HTMLElement>(".agentic-provider-message")?.hidden).toBe(true);
@@ -425,9 +425,7 @@ describe("routing in the existing Composer", () => {
 
   test("points to the destination selection when routing access is allowed but a saved destination changed", async () => {
     const operations = routing();
-    operations.profiles.review.mockResolvedValue({ ...review, destinations: review.destinations.map(item => ({
-      ...item, state: "unavailable", reason: "routing_destination_revision_changed",
-    })) });
+    operations.profiles.inspectReadiness.mockResolvedValue({ state: "configuration_changed", affectedDestinations: [] });
     const open = vi.fn(async () => "closed" as const);
     const { host } = await renderAgentic({ routing: operations, onOpenRoutingProfileDetails: open });
     await selectRouter(host); const goal = writeGoal(host);
@@ -437,6 +435,24 @@ describe("routing in the existing Composer", () => {
     await waitFor(() => open.mock.calls.length === 1);
     expect(goal.value).toBe("Please help");
     expect(operations.profiles.authorize).not.toHaveBeenCalled(); expect(operations.submit).not.toHaveBeenCalled();
+  });
+
+  test("a changed tool names its destination and keeps the prompt until the repaired router is current", async () => {
+    const operations = routing();
+    operations.profiles.inspectReadiness.mockResolvedValue({ state: "destination_tools_changed", affectedDestinations: ["Research agent"], repairPluginIds: ["example.crm"] });
+    const open = vi.fn(async () => "closed" as const);
+    const { host } = await renderAgentic({ routing: operations, onOpenRoutingProfileDetails: open });
+    await selectRouter(host); const draft = writeGoal(host);
+    await waitFor(() => host.textContent?.includes("Review the tools used by Research agent before sending."));
+    expect(queryButton(host, "Send")?.disabled).toBe(true);
+    operations.profiles.inspectReadiness.mockResolvedValue({ state: "available", affectedDestinations: [] });
+    queryButton(host, "Review update changes")!.click();
+    await waitFor(() => open.mock.calls.length === 1 && queryButton(host, "Send")?.disabled === false);
+    expect(draft.value).toBe("Please help");
+    expect(open).toHaveBeenCalledWith({ profileId: profile.profileId, expectedRevision: profile.revision, repairPluginIds: ["example.crm"] });
+    expect(operations.profiles.inspectReadiness).toHaveBeenCalledWith(expect.objectContaining({ profileId: profile.profileId, expectedRevision: profile.revision }));
+    expect(operations.profiles.review).not.toHaveBeenCalled();
+    expect(operations.submit).not.toHaveBeenCalled();
   });
 
   test("a failed catalog refresh retains the router as unavailable instead of choosing an executable", async () => {

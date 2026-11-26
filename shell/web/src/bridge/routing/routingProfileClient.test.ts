@@ -64,6 +64,23 @@ describe("routing profile bridge", () => {
     await expect(f.operations.inspectAvailability!(query)).resolves.toBe("not_checked");
     expect(f.client.post).not.toHaveBeenCalled();
   });
+  test("parallel composer checks name affected destinations and preserve the open permission review", async () => {
+    const f = fixture(), query = { profileId: ID, expectedRevision: REV };
+    f.client.get.mockResolvedValueOnce(review());
+    const consent = await f.operations.review(query);
+    const blocked = { profile_id: ID, revision: REV, state: "destination_tools_changed", affected_destinations: ["Research agent"], repair_plugin_ids: ["example.crm"] };
+    f.client.get.mockResolvedValue(blocked);
+    const reads = await Promise.all(Array.from({ length: 3 }, () => f.operations.inspectReadiness!(query)));
+    expect(reads).toEqual(Array(3).fill({ state: "destination_tools_changed", affectedDestinations: ["Research agent"], repairPluginIds: ["example.crm"] }));
+    for (const invalid of [{ ...blocked, affected_destinations: [] }, { ...blocked, state: "available" }]) {
+      f.client.get.mockResolvedValueOnce(invalid);
+      await expect(f.operations.inspectReadiness!(query)).rejects.toThrow();
+    }
+    expect(f.client.get.mock.calls.slice(1).every(([path]) => path.includes("/availability?"))).toBe(true);
+    f.client.post.mockResolvedValue({ profile_id: ID, revision: REV, authorized: true, duplicate: false });
+    await expect(f.operations.authorize({ ...query, reviewId: consent.reviewId })).resolves.toMatchObject({ authorized: true });
+    expect(f.client.post).toHaveBeenCalledOnce();
+  });
   test("preserves workspace Agent identities in saved choices and reviews", () => {
     const family = "agent.run.composition_preset.sequential_trusted_host.v5";
     const saved = { ...profile(), candidates: [{ ...candidate(), family }], fallback_alias: candidate().alias };

@@ -204,6 +204,10 @@ class PluginSettingsRevisionConflict(PluginSettingsServiceRejected):
     """Raised when a replacement names a revision that is no longer current."""
 
 
+class PluginSettingsReleaseReviewRequired(PluginSettingsServiceRejected):
+    """The saved settings failed the release compatibility check before the write."""
+
+
 class PluginSettingsValidationRejected(PluginSettingsServiceRejected):
     """Raised when a replacement fails typed settings admission."""
 

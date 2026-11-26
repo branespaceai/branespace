@@ -36,3 +36,50 @@ export function writeUpdateScope(key: string | undefined, ids: readonly string[]
     else window.localStorage.removeItem(key);
   } catch { /* Storage denial does not prevent this window's fresh scoped check. */ }
 }
+
+/** A reviewed removal can sever the very dependency used to find its profile. */
+export function affectedProfileScope(namespace: () => string | undefined) {
+  const memory = new Map<string, Set<string>>();
+  const profileId = /^preset_[0-9a-f]{32}$/;
+  let storageAvailable = true;
+  const prefix = () => `${namespace()}:affected-profile:`;
+  function retain(plugin: string, id: string) {
+    if (!memory.has(plugin)) memory.set(plugin, new Set());
+    memory.get(plugin)!.add(id);
+  }
+  return {
+    ids(plugins: readonly string[]) {
+      if (namespace() && storageAvailable) {
+        const scope = prefix(), selected = new Set(plugins);
+        try {
+          const storage = window.localStorage;
+          for (let i = 0; i < storage.length; i++) {
+            const key = storage.key(i);
+            if (!key?.startsWith(scope)) continue;
+            const [plugin, id, extra] = key.slice(scope.length).split("/");
+            if (extra === undefined && plugin && selected.has(plugin) && id && profileId.test(id)) retain(plugin, id);
+          }
+        } catch { storageAvailable = false; }
+      }
+      return [...new Set(plugins.flatMap(plugin => [...(memory.get(plugin) ?? [])]))].sort();
+    },
+    remember(plugins: readonly string[], id: string) {
+      if (!profileId.test(id)) return;
+      for (const plugin of plugins) {
+        retain(plugin, id);
+        try { if (namespace() && storageAvailable) window.localStorage.setItem(`${prefix()}${plugin}/${id}`, "1"); }
+        catch { storageAvailable = false; }
+      }
+    },
+    forget(plugins: readonly string[], confirmed: readonly string[]) {
+      for (const plugin of plugins) {
+        for (const id of confirmed) {
+          memory.get(plugin)?.delete(id);
+          try { if (namespace() && storageAvailable) window.localStorage.removeItem(`${prefix()}${plugin}/${id}`); }
+          catch { storageAvailable = false; }
+        }
+      }
+    },
+    reset() { memory.clear(); storageAvailable = true; },
+  };
+}

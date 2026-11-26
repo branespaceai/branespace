@@ -1,14 +1,17 @@
 import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { withDeadline } from "../../../composition/lifecycle";
 import type { RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
-import type { UpdatePermissionEntry, UpdateSetupItem, UpdateSetupOperations, UpdateSetupSnapshot } from "../../../contracts/plugins/updateSetup";
-import { readUpdateScope, updatePluginIds, updateScopeKey, writeUpdateScope } from "./scopePreference";
+import type { UpdatePermissionEntry, UpdatePermissionReview, UpdateSetupItem, UpdateSetupOperations, UpdateSetupSnapshot } from "../../../contracts/plugins/updateSetup";
+import { affectedProfileScope, readUpdateScope, updatePluginIds, updateScopeKey, writeUpdateScope } from "./scopePreference";
 import { createUpdatePermissionsController } from "./permissionsController";
 import { affectedIndexes, indexCheckFailed, type UpdateIndexes } from "./rebuildReview";
 import type { ProfileRenewalServices } from "./profileRenewal";
 import type { SettingsRenewalServices } from "./settingsRenewal";
 import type { ConnectionRenewalServices } from "./connectionRenewal";
 import type { IndexEntry } from "../../indexing/controller";
+
+// Keep a scoped readiness GET small enough for ordinary HTTP request-line limits.
+const AFFECTED_PROFILES_PER_REVIEW = 64;
 
 /** Presentation only. Every completion check comes from the existing owners. */
 export function createUpdateSetupController(options: {
@@ -44,11 +47,18 @@ export function createUpdateSetupController(options: {
   const [scope, setScope] = createSignal<"update" | "all" | "choose">("choose");
   const [updatedPluginIds, setUpdatedPluginIds] = createSignal<readonly string[]>([]);
   const [rememberedIds, setRememberedIds] = createSignal<readonly string[]>(readUpdateScope(preferenceKey()));
+  const affectedProfiles = affectedProfileScope(preferenceKey);
+  function reviewScope(ids: readonly string[] | undefined) {
+    const profiles = ids ? affectedProfiles.ids(ids).slice(0, AFFECTED_PROFILES_PER_REVIEW) : [];
+    return { updatedPluginIds: ids, ...(profiles.length ? { affectedProfileIds: profiles } : {}) };
+  }
   const hasPendingUpdate = createMemo(() => rememberedIds().length > 0);
   const deferredIndexTargets = new Map<string, string | null>();
   let rememberedKey = preferenceKey();
   let rememberedOperations = inspectionOperations();
   let hintRevision = 0;
+  let settledReview: UpdatePermissionReview | undefined;
+  let settledIndexAuthority: number | undefined;
   let request: AbortController | undefined;
   let generation = 0;
   let viewRevision = 0;
@@ -69,16 +79,57 @@ export function createUpdateSetupController(options: {
     connectionServices,
     indexes: options.indexes,
     onProfilesChanged: options.onProfilesChanged,
+    onToolRemoval: profileId => {
+      if (scope() === "update") affectedProfiles.remember(updatedPluginIds(), profileId);
+    },
     enabled: () => opened() && enabled() && scope() !== "choose",
     async context(signal) {
+      settledReview = undefined;
       const ids = scope() === "update" ? [...updatedPluginIds()] : undefined;
       if (ids && !ids.length) throw new Error("Choose the updated plugins before reviewing permissions.");
       const controls = runControls();
       const saved = controls ? await withDeadline(controls.refresh({ signal }), 8_000, "Read Run controls").catch(() => undefined) : undefined;
-      return { updatedPluginIds: ids, computerAllowance: saved?.controls.computerAllowance,
-        delegationLifetimeSeconds: saved?.controls.delegationLifetimeSeconds, focus: options.focus() };
+      const inspected = reviewScope(ids), revision = hintRevision, focus = options.focus();
+      return {
+        request: { ...inspected, computerAllowance: saved?.controls.computerAllowance,
+          delegationLifetimeSeconds: saved?.controls.delegationLifetimeSeconds, focus },
+        onSetupReady(review) {
+          const now = options.focus();
+          if (revision !== hintRevision || focus?.sessionId !== now?.sessionId || focus?.turnId !== now?.turnId) return;
+          // Retire this navigation hint when its owners answer. Done then only dismisses the review.
+          if (!ids || retireCheckedUpdate(ids, inspected.affectedProfileIds)) {
+            settledReview = review;
+            settledIndexAuthority = options.indexes?.authorityRevision();
+          }
+        },
+      };
     },
   });
+
+  function retireCheckedUpdate(ids: readonly string[], profiles: readonly string[] = []) {
+    affectedProfiles.forget(ids, profiles);
+    if (affectedProfiles.ids(ids).length) return false;
+    deferredIndexTargets.clear();
+    const key = preferenceKey();
+    const remaining = updatePluginIds([...new Set([...rememberedIds(), ...readUpdateScope(key)])]
+      .filter(id => !ids.includes(id)));
+    setRememberedIds(remaining); writeUpdateScope(key, remaining);
+    return true;
+  }
+
+  function reviewSettled() {
+    if (!settledReview || permissions.phase() !== "review" || permissions.review() !== settledReview) return false;
+    const ids = scope() === "update" ? updatedPluginIds() : undefined;
+    const indexes = options.indexes, owners = settledReview.entries;
+    const pendingProfiles = ids && affectedProfiles.ids(ids).length > 0;
+    const indexChanged = indexes && (settledIndexAuthority !== indexes.authorityRevision() ||
+      affectedIndexes(indexes, owners, ids).length > 0 || indexCheckFailed(indexes, owners, ids));
+    if (!pendingProfiles && !indexChanged) return true;
+    // Newly reported index work or a profile removed in another window still belongs to this update.
+    settledReview = undefined;
+    if (ids) rememberUpdate(ids);
+    return false;
+  }
 
   async function refresh(hideIfReady = false, openCombined = false) {
     if (disposed) return;
@@ -104,14 +155,18 @@ export function createUpdateSetupController(options: {
         await permissions.startReview();
         if (!currentRequest() || permissions.phase() !== "review" || permissions.indexReadFailed() || permissions.rebuilds().length ||
           !permissions.review()?.entries.every(row => row.state === "ready")) return;
-        // Confirm completion through the normal readiness owner before retiring the update hint.
+        if (reviewSettled()) {
+          if (hideIfReady && !hasPendingUpdate()) close();
+          return;
+        }
       }
       // Missing controls prevent an exact Agent review, but must not hide
       // independently inspectable settings and Basic profiles.
       const saved = controls ? await withDeadline(controls.refresh({ signal: active.signal }), 8_000, "Read Run controls").catch(() => undefined) : undefined;
       if (!currentRequest()) return;
+      const inspectedScope = reviewScope(ids);
       const result = await withDeadline(operations.inspectUpdateSetup({
-        updatedPluginIds: ids, computerAllowance: saved?.controls.computerAllowance,
+        ...inspectedScope, computerAllowance: saved?.controls.computerAllowance,
         delegationLifetimeSeconds: saved?.controls.delegationLifetimeSeconds,
         focus: options.focus(), signal: active.signal,
       }), 30_000, "Check update setup");
@@ -124,12 +179,10 @@ export function createUpdateSetupController(options: {
       }
       setSnapshot(result);
       const indexWork = pendingIndexes().length || indexCheckIncomplete();
-      if (result.complete && !indexWork && ids && hintAtStart === hintRevision) {
-        deferredIndexTargets.clear();
-        // Clear only this confirmed hint, preserving any other window's IDs.
-        const remaining = updatePluginIds([...new Set([...rememberedIds(), ...readUpdateScope(keyAtStart)])]
-          .filter(id => !ids.includes(id)));
-        setRememberedIds(remaining); writeUpdateScope(keyAtStart, remaining);
+      if (result.complete && !indexWork && ids && hintAtStart === hintRevision &&
+        !retireCheckedUpdate(ids, inspectedScope.affectedProfileIds)) {
+        await refresh(hideIfReady, openCombined);
+        return;
       }
       if (hideIfReady && result.complete && !indexWork && !hasPendingUpdate()) {
         permissions.close(); setOpened(false);
@@ -149,6 +202,7 @@ export function createUpdateSetupController(options: {
     const nextKey = preferenceKey(), nextOperations = inspectionOperations();
     if (rememberedKey === nextKey && (nextKey !== undefined || rememberedOperations === nextOperations)) return;
     deferredIndexTargets.clear();
+    affectedProfiles.reset();
     rememberedKey = nextKey; rememberedOperations = nextOperations; hintRevision += 1;
     const ids = readUpdateScope(nextKey);
     setRememberedIds(ids); setUpdatedPluginIds(ids); setScope(ids.length ? "update" : "choose");
@@ -191,6 +245,7 @@ export function createUpdateSetupController(options: {
     if (scope() === "update" && hasPendingUpdate()) {
       for (const entry of rows) deferredIndexTargets.set(entry.id, entry.targetKey);
     }
+    settledReview = undefined;
     viewRevision += 1;
     generation += 1; request?.abort(); request = undefined;
     setOpened(false); setSnapshot(undefined); setError(undefined); setBusy(false);
@@ -220,12 +275,12 @@ export function createUpdateSetupController(options: {
   }
   function backFromPermissions() { if (permissions.close()) void refresh(); }
   async function finishReview() {
-    // Only a fresh inspection can retire the persisted update hint.
     const revision = viewRevision;
     if (permissions.busy() || busy()) return;
+    if (reviewSettled()) { close(); return; }
     await refresh();
     if (viewRevision === revision) {
-      if (error()) permissions.close();
+      if (error() || pending().some(item => item.ownerKind === "agent_profile" || item.ownerKind === "routing_profile")) permissions.close();
       else close();
     }
   }
@@ -244,6 +299,7 @@ export function createUpdateSetupController(options: {
     else if (snapshot() && !snapshot()!.complete) await permissions.startReview();
   }
   createEffect(on([inspectionOperations, runControls, renewalServices, settingsServices, connectionServices, enabled, preferenceKey], () => {
+    settledReview = undefined;
     permissions.invalidate();
     syncNamespace();
     generation += 1; request?.abort(); request = undefined;

@@ -90,6 +90,7 @@ def invoke_profile_route(
                 or binding.provider_id != profile.document.router_provider_id
                 or binding.home != app_home or binding.source_roots != tuple(plugin_source_roots)):
             raise ValueError("Routing binding selection changed.")
+        memory_aliases = getattr(getattr(context_source, "context_owner", None), "memory_candidate_aliases", ())
         request = ProfileRoutingRequest(
             {
                 "schema_version": 1,
@@ -97,7 +98,11 @@ def invoke_profile_route(
                 "history_handle": uuid4().hex,
                 "task_handle": uuid4().hex,
                 "candidates": [
-                    {"alias": item.alias, "label": item.alias, "description": item.description}
+                    {
+                        "alias": item.alias,
+                        "label": "Saves and recalls memories" if item.alias in memory_aliases else "Run profile",
+                        "description": item.description,
+                    }
                     for item in profile.document.candidates
                 ],
                 "attachments": list(attachments),

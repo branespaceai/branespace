@@ -47,6 +47,7 @@ from branespace.kernel.domain.agents.presets.sequential_composition_presets impo
 from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
 )
+from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
 from branespace.kernel.services.composition_presets.agent_run import (
     AgentRunCompositionPresetService,
 )
@@ -57,6 +58,8 @@ from branespace.kernel.services.composition_presets.sequential_agent_run import 
 from tests.integration.substrate.persistence import test_conversation_storage as native
 from tests.integration.substrate.persistence import test_runtime_storage as runtime_fixture
 from tests.support.substrate.home import sqlite_storage_provider
+
+from .update_setup_relevance import relevance_owner, retained_relevance
 
 TIME = "2026-10-01T12:00:00.000Z"
 AGENT = "fixture.setup.agent"
@@ -246,45 +249,6 @@ class UpdateSetupInspectionTests(unittest.TestCase):
     def events(self):
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             return tuple(session.events.list_events())
-
-    def retained_relevance(self):
-        import shutil
-
-        from branespace.kernel.domain.relevance.message_source import MESSAGE_SOURCE_PLUGIN_ID
-        from tests.integration.relevance.custody.test_selected_projection_coordination import (
-            SelectedProjectionContract,
-        )
-        from tools.repository.repository_paths import REPOSITORY_ROOT
-
-        self.plugin(MODEL)
-        shutil.copytree(
-            REPOSITORY_ROOT / "plugins" / "core.conversations",
-            self.sources / MESSAGE_SOURCE_PLUGIN_ID,
-        )
-        activated = self.activate(MESSAGE_SOURCE_PLUGIN_ID, (self.sources,))
-        self.assertTrue(activated.activated, activated.failure_detail)
-        with self.provider.session() as session:
-            return SelectedProjectionContract().create(
-                session,
-                source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID,
-                provider_plugin_id=MODEL,
-            )
-
-    @staticmethod
-    def relevance_owner(record):
-        owner = Mock()
-        owner.inspect.return_value = SimpleNamespace(
-            routes=(
-                SimpleNamespace(
-                    source_plugin_id=record.authorization.payload["source_plugin_id"],
-                    state=SimpleNamespace(value="permission_needed"),
-                    settings_review=None,
-                    connection_review=None,
-                    embedding_permission=None,
-                ),
-            )
-        )
-        return owner
 
     def inspect(self, **kwargs):
         return UpdateSetupInspection(
@@ -525,10 +489,10 @@ class UpdateSetupInspectionTests(unittest.TestCase):
         self.assertEqual(self.events(), before)
 
     def test_retained_relevance_provider_dependency_uses_selected_canonical_inventory(self):
-        record = self.retained_relevance()
+        record = retained_relevance(self, MODEL)
         self.plugin(UNRELATED)
         source_id = record.authorization.payload["source_plugin_id"]
-        owner = self.relevance_owner(record)
+        owner = relevance_owner(record)
         inspection = UpdateSetupInspection(
             home=self.home,
             storage_provider=self.provider,
@@ -558,6 +522,35 @@ class UpdateSetupInspectionTests(unittest.TestCase):
                 session.relevance_projections.get_latest_for_source(source_plugin_id=source_id),
                 record,
             )
+
+    def test_record_source_waits_for_its_settings_while_other_indexes_are_inspected(self):
+        self.plugin(MODEL)
+        self.plugin(UNRELATED)
+        self.upgrade(MODEL)
+        route = SimpleNamespace(kind=RelevanceRouteKind.HOST_LOCAL_PROJECTION)
+        sources = [SimpleNamespace(source_plugin_id=pid, authority=object(), relevance_routes=(route,))
+                   for pid in (MODEL, UNRELATED)]
+        maintenance = Mock()
+        maintenance.inspect.return_value = SimpleNamespace(routes=())
+        query = Mock()
+        query.inspect_authorization.return_value = SimpleNamespace(routes=(
+            SimpleNamespace(source_plugin_id=MODEL, state=SimpleNamespace(value="unavailable")),
+        ))
+        inspection = UpdateSetupInspection(
+            home=self.home, storage_provider=self.provider, plugin_source_roots=(self.sources,),
+            maintenance_authorization=maintenance, relevance_query=query,
+        )
+        before = self.events()
+        with patch("branespace.app.services.extensions.management.update_setup.relevance."
+                   "list_activated_relevance_sources", return_value=sources):
+            values = inspection.inspect(updated_plugin_ids=(MODEL, UNRELATED), focus_session_id="focus")
+        rows = {(row.owner_kind, row.owner_id): row for row in values.items}
+        self.assertEqual(rows["plugin_settings", MODEL].reason_codes, ("settings_release_changed",))
+        for kind in ("semantic_indexing", "conversation_relevance"):
+            self.assertEqual(rows[kind, MODEL].reason_codes, ("settings_review_required",))
+        self.assertEqual(rows["semantic_indexing", UNRELATED].reason_codes, ("owner_unavailable",))
+        maintenance.inspect.assert_called_once_with(source_plugin_ids=frozenset({UNRELATED}))
+        self.assertEqual(self.events(), before)
 
     def test_inspection_requires_storage_but_accepts_a_falsey_selected_provider(self):
         with self.assertRaisesRegex(ValueError, "storage provider is required"):

@@ -50,7 +50,9 @@ function parseTarget(value: unknown): UpdateSetupTarget {
   };
 }
 export function parseUpdatePermissionReview(value: unknown): UpdatePermissionReview {
-  const result = object(value, ["review_id", "expires_in_seconds", "entries"]);
+  const hasReadiness = value !== null && typeof value === "object" && Object.hasOwn(value, "setup_complete");
+  const result = object(value, ["review_id", "expires_in_seconds", "entries", ...(hasReadiness ? ["setup_complete"] : [])]);
+  if (hasReadiness && typeof result.setup_complete !== "boolean") throw new TypeError("Invalid update setup readiness.");
   if (!Number.isSafeInteger(result.expires_in_seconds) || (result.expires_in_seconds as number) <= 0) throw new TypeError("Invalid permission review lifetime.");
   const entries = array(result.entries).map((value): UpdatePermissionEntry => {
     const hasDestinations = value !== null && typeof value === "object" && Object.hasOwn(value, "routing_destinations");
@@ -78,7 +80,8 @@ export function parseUpdatePermissionReview(value: unknown): UpdatePermissionRev
       reasonCode: nullable(entry.reason_code), target, requirements, ...(routingDestinations.length ? { routingDestinations } : {}) };
   });
   if (new Set(entries.map(row => row.ownerKey)).size !== entries.length) throw new TypeError("Duplicate permission review owner.");
-  return { reviewId: text(result.review_id), expiresInSeconds: result.expires_in_seconds as number, entries };
+  return { reviewId: text(result.review_id), expiresInSeconds: result.expires_in_seconds as number, entries,
+    ...(hasReadiness ? { setupComplete: result.setup_complete as boolean } : {}) };
 }
 function contextBody(options: UpdateSetupContext) {
   if ((options.computerAllowance === undefined) !== (options.delegationLifetimeSeconds === undefined)) throw new TypeError("Exact run controls are required together.");
@@ -86,6 +89,7 @@ function contextBody(options: UpdateSetupContext) {
     || !Number.isSafeInteger(options.delegationLifetimeSeconds) || options.delegationLifetimeSeconds! < 1)) throw new TypeError("Invalid run controls.");
   return {
     updated_plugin_ids: options.updatedPluginIds?.map(value => text(value)) ?? [],
+    ...(options.affectedProfileIds?.length ? { affected_profile_ids: options.affectedProfileIds.map(id => text(id)) } : {}),
     computer_allowance: options.computerAllowance ?? null,
     delegation_lifetime_seconds: options.delegationLifetimeSeconds ?? null,
     focus_session_id: options.focus ? text(options.focus.sessionId) : null,
@@ -103,6 +107,7 @@ export function createUpdateSetupOperations(client: TrustedRouteClient, current:
     async inspectUpdateSetup(options = {}) {
       const parent = current(), query = new URLSearchParams(), body = contextBody(options);
       for (const id of body.updated_plugin_ids ?? []) query.append("updated_plugin_id", id);
+      for (const id of body.affected_profile_ids ?? []) query.append("affected_profile_id", id);
       if (body.computer_allowance !== null) {
         query.set("computer_allowance", String(body.computer_allowance)); query.set("delegation_lifetime_seconds", String(body.delegation_lifetime_seconds));
       }
@@ -119,7 +124,7 @@ export function createUpdateSetupOperations(client: TrustedRouteClient, current:
         const parent = current();
         const result = await client.post("/api/v1/update-setup/permissions/review", {
           body: contextBody(options), signal: options.signal,
-          headers: { ...headers(parent), Accept: "application/json; profile=routing-updates" }, maxResponseBytes: 4_194_304,
+          headers: { ...headers(parent), Accept: "application/json; profile=routing-updates", Prefer: "include-setup-readiness" }, maxResponseBytes: 4_194_304,
         });
         assertCurrent(parent);
         return parseUpdatePermissionReview(result);

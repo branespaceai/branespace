@@ -1,0 +1,51 @@
+@layer br.layout {
+  .workspace-deck > .workspace-pane.workspace-conversation-window {
+    position: absolute;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: hidden;
+    box-sizing: border-box;
+    border: 1px solid var(--br-border-strong);
+    border-radius: var(--br-radius-panel);
+    color: var(--br-text);
+    background: var(--br-popup);
+    box-shadow: var(--br-shadow-float);
+    container: app-conversation / inline-size;
+  }
+  .workspace-conversation-window > .workspace-pane__mount { flex: 1 1 0; min-height: 0; overflow: hidden; isolation: isolate; }
+  .workspace-conversation-window > .workspace-conversation__header {
+    align-items: center;
+    padding: .35rem .5rem .35rem .85rem;
+    cursor: move;
+    user-select: none;
+    touch-action: none;
+  }
+  .workspace-conversation__header .br-dialog-window__title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: .9rem;
+  }
+  .workspace-conversation__header .br-dialog-window__title:focus-visible {
+    outline: 2px solid var(--br-accent);
+    outline-offset: 2px;
+  }
+  .workspace-deck[data-adjusting-conversation] iframe { pointer-events: none; }
+  .workspace-conversation__grip { position: absolute; z-index: 2; touch-action: none; }
+  .workspace-conversation__grip:is([data-edge="n"], [data-edge="s"]) { inset-inline: 10px; height: 6px; cursor: ns-resize; }
+  .workspace-conversation__grip:is([data-edge="e"], [data-edge="w"]) { inset-block: 10px; width: 6px; cursor: ew-resize; }
+  .workspace-conversation__grip[data-edge^="n"] { top: 0; }
+  .workspace-conversation__grip[data-edge^="s"] { bottom: 0; }
+  .workspace-conversation__grip[data-edge$="w"] { left: 0; }
+  .workspace-conversation__grip[data-edge$="e"] { right: 0; }
+  .workspace-conversation__grip:is([data-edge="nw"], [data-edge="se"]) { width: 12px; height: 12px; cursor: nwse-resize; }
+  .workspace-conversation__grip:is([data-edge="ne"], [data-edge="sw"]) { width: 12px; height: 12px; cursor: nesw-resize; }
+  @container app-conversation (max-width: 1039px) {
+    .product-shell .workspace-conversation-window .agentic-workspace:has(.spatial-enhancement:not(.spatial-enhancement--full)) {
+      --agentic-semantic-field-width: 52px;
+    }
+  }
+}

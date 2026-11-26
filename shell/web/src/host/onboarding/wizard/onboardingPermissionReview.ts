@@ -4,7 +4,7 @@ import {
   type RelevanceAuthorizationRoute, type RelevanceMaintenanceAuthorizationRoute,
 } from "../../../contracts/relevance/relevanceAuthorizations";
 import type { OnboardingProfileAuthorization } from "./onboardingHelpers";
-import { permissionDecisions, type PermissionDecision } from "./permissionDecisions";
+import { onboardingAccessRows, type OnboardingAccessRow } from "./onboardingAccessRows";
 
 export function createOnboardingPermissionReview(options: {
   active: Accessor<boolean>;
@@ -23,7 +23,7 @@ export function createOnboardingPermissionReview(options: {
   const [selection, select] = createSignal<string>();
   let request: AbortController | undefined;
 
-  const rows = createMemo(() => permissionDecisions(options.profile.ready(), queries() ?? [], indexing() ?? []));
+  const rows = createMemo(() => onboardingAccessRows(options.profile.ready(), queries() ?? [], indexing() ?? []));
   const firstPending = () => rows().find(item => !item.allowed &&
     (item.kind === "profile" || item.kind === "embedding" || item.route.state === "permission_needed"))
     ?? rows().find(item => !item.allowed);
@@ -76,7 +76,7 @@ export function createOnboardingPermissionReview(options: {
     }
   }
 
-  async function allow(decision: PermissionDecision): Promise<void> {
+  async function allow(decision: OnboardingAccessRow): Promise<void> {
     if (busy() || options.profile.busy() || !options.active() || decision !== current() || decision.allowed) return;
     // Pin the visible row while its read or command is in flight.
     select(decision.key);

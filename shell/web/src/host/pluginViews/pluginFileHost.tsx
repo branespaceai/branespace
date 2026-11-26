@@ -1,5 +1,5 @@
 import { createDialogController } from "@brane-uikit";
-import type { PluginViewTypeDescriptor } from "../../contracts/plugins/pluginViews";
+import { isWorkspaceAppVersion, type PluginViewTypeDescriptor } from "../../contracts/plugins/pluginViews";
 import type { FilesRequest } from "./sandboxViewProtocol";
 
 export type PluginFileResult =
@@ -54,7 +54,7 @@ export class PluginFileHost {
   invoke(request: FilesRequest, signal: AbortSignal): Promise<PluginFileResult> {
     const permission = request.method === "files.release" ? "save" : request.method.slice("files.".length) as "open" | "save" | "export";
     if (this.#disposed || signal.aborted || this.#active ||
-        this.options.view.bridgeVersion !== 5 || !this.options.view.fileAccess?.includes(permission)) {
+        !isWorkspaceAppVersion(this.options.view.bridgeVersion) || !this.options.view.fileAccess?.includes(permission)) {
       return Promise.resolve({ outcome: "refused" });
     }
     if (request.method === "files.release") return this.release(request.target, signal);

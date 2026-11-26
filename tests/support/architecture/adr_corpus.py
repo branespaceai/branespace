@@ -31,101 +31,10 @@ COMPANION_CLAIM_PATTERN = re.compile(
     re.IGNORECASE,
 )
 ADR_ALLOWED_STATUSES = frozenset(("Proposed", "Accepted", "Superseded", "Rejected"))
-CURRENT_ADR_NUMBERS = frozenset(
-    (
-        "001",
-        "002",
-        "003",
-        "004",
-        "005",
-        "006",
-        "007",
-        "008",
-        "010",
-        "012",
-        "013",
-        "016",
-        "023",
-        "028",
-        "034",
-        "040",
-        "042",
-        "064",
-        "065",
-        "071",
-        "074",
-        "079",
-        "081",
-        "088",
-        "095",
-        "097",
-        "103",
-        "105",
-        "115",
-        "116",
-        "117",
-        "118",
-        "120",
-        "121",
-        "122",
-        "123",
-        "124",
-        "125",
-        "126",
-        "127",
-        "128",
-        "129",
-        "130",
-        "131",
-        "132",
-        "133",
-        "134",
-        "135",
-        "136",
-        "137",
-        "138",
-        "139",
-        "140",
-        "141",
-        "142",
-        "143",
-        "144",
-        "145",
-        "146",
-        "147",
-        "148",
-        "149",
-        "150",
-        "151",
-        "152",
-        "153",
-        "154",
-        "155",
-        "156",
-        "157",
-        "158",
-        "159",
-        "160",
-        "161",
-        "162",
-        "163",
-        "164",
-        "165",
-        "166",
-        "167",
-        "168",
-        "169",
-        "170",
-        "171",
-        "172",
-        "173",
-        "174",
-        "175",
-        "176",
-    )
-)
 ADR_BASELINE_TAG = "adr-baseline-2026-07-12"
 ADR_BASELINE_COMMIT = "86a44c6432199c0c9d1a909e9f02d132ace6ff60"
+# The July consolidation first recorded which baseline decisions were retired.
+ADR_CONSOLIDATION_COMMIT = "c46467e9439a46d154839d8633f1d2d48a3a444e"
 LEGACY_ROW_PATTERN = re.compile(
     r"^\| ADR-(?P<number>\d{3}) \| (?P<title>[^|]+) \| "
     r"(?P<disposition>Absorbed|Evidence|Rejected) \| "
@@ -150,8 +59,7 @@ def adr_records() -> tuple[tuple[str, Path, str], ...]:
     return tuple(records)
 
 
-def legacy_records() -> tuple[tuple[str, str, str, str], ...]:
-    contents = ADR_LEGACY_MAP.read_text(encoding="utf-8")
+def legacy_records(contents: str) -> tuple[tuple[str, str, str, str], ...]:
     return tuple(
         (
             match.group("number"),

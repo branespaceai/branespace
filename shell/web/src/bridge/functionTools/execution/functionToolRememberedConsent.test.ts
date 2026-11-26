@@ -39,6 +39,7 @@ test("admits only the advertised conversation scope for an eligible typed approv
 
 test.each([
   ["Profile scope", { remember_scopes: ["profile"] }],
+  ["MCP connection scope", { remember_scopes: ["request_connection"] }],
   ["both scopes", { remember_scopes: ["conversation", "profile"] }],
   ["duplicate scope", { remember_scopes: ["conversation", "conversation"] }],
   ["unknown scope", { remember_scopes: ["global"] }],
@@ -66,14 +67,30 @@ test("preserves MCP conversation and Profile choices and one-time typed approval
   expect((await parseFunctionToolOperation(once, descriptor, RUN)).observation.review?.rememberScopes).toEqual([]);
 });
 
+test("accepts printable MCP reviews and rejects unprintable text even with a matching digest", async () => {
+  function connectionReview(rendering: string) {
+    const response = operationResponse(rendering);
+    return { ...response, remember_scopes: ["request_connection"],
+      approval: { ...response.approval, source_class: "remote_mcp", authentication_class: "oauth_bearer" } };
+  }
+  const rendering = '"search" (read-only)\n"execute" (may make changes)';
+  const parsed = await parseFunctionToolOperation(connectionReview(rendering), descriptor, RUN);
+  expect(parsed.observation.review?.rendering).toBe(rendering);
+  for (const separator of [" — ", "\u202e", "\x1b"]) {
+    await expect(parseFunctionToolOperation(
+      connectionReview('"execute"' + separator + "may make changes"), descriptor, RUN,
+    )).rejects.toThrow();
+  }
+});
+
 test.each([
-  ["typed_capability", "request"], ["remote_mcp", "request"],
+  ["typed_capability", "request"], ["remote_mcp", "request"], ["remote_mcp", "request_connection"],
   ["typed_capability", "conversation"], ["remote_mcp", "conversation"], ["remote_mcp", "profile"],
 ] as const)("signs one explicit %s %s choice over the existing v2 proof without replay", async (source, scope) => {
   const f = await fixture();
   try {
     await f.submit(); f.running(); await f.ops.observeInitial(coordinates);
-    const response = typedResponse(source === "remote_mcp" ? ["request", "conversation", "profile"] : ["request", "conversation"]);
+    const response = typedResponse(source === "remote_mcp" ? ["request", "request_connection", "conversation", "profile"] : ["request", "conversation"]);
     response.approval.source_class = source;
     f.setOperation(response);
     await f.ops.observeOperation(coordinates);

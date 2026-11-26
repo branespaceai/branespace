@@ -6,7 +6,7 @@ from dataclasses import asdict
 from branespace.app.services.agents.routing_profiles import errors
 from branespace.app.services.agents.routing_profiles.reviews import (
     RoutingProfileReviews,
-    routing_profile_availability,
+    routing_profile_readiness,
 )
 from branespace.app.services.agents.routing_profiles.service import RoutingProfiles
 from branespace.kernel.domain.agents.presets.composition_presets import (
@@ -163,9 +163,13 @@ class AppRoutingProfilesEndpoint:
             record = self._profiles.get(profile_id)
             if record.status.value != "active" or record.revision != expected_revision:
                 raise errors.RoutingProfileConflict("routing_profile_revision_changed")
-            state = routing_profile_availability(self._profiles, record)
+            state, changed = routing_profile_readiness(self._profiles, record)
             self.require_surface(**surface)
-            return dict(profile_id=profile_id, revision=record.revision, state=state)
+            result = dict(profile_id=profile_id, revision=record.revision, state=state)
+            if changed:
+                result["affected_destinations"] = [item.display_name for item in changed]
+                result["repair_plugin_ids"] = sorted({item.repair_plugin_id for item in changed})
+            return result
 
     def review(self, *, profile_id, expected_revision, **surface):
         with _boundary():
@@ -199,7 +203,7 @@ class AppRoutingProfilesEndpoint:
                         preset_id=candidate.preset_id,
                         preset_revision=candidate.preset_revision,
                         display_name=destination.display_name or f"Destination {position}",
-                        state="unavailable" if destination.resolved is None else "current",
+                        state="unavailable" if destination.reason else "current",
                         reason=destination.reason,
                         permission_review_path=(
                             "/api/v1/agent-run-composition-presets/"

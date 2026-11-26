@@ -124,13 +124,20 @@ export interface RoutingProfileAuthorization {
   readonly duplicate: boolean;
 }
 
-export type RoutingProfileAvailability = "available" | "needs_permission" | "configuration_changed" | "unavailable" | "not_checked";
+export type RoutingProfileAvailability = "available" | "needs_permission" | "configuration_changed" | "destination_tools_changed" | "unavailable" | "not_checked";
+
+export interface RoutingProfileReadiness {
+  readonly state: RoutingProfileAvailability;
+  readonly affectedDestinations: readonly string[];
+  readonly repairPluginIds?: readonly string[];
+}
 
 type Request = { readonly signal?: AbortSignal };
 export interface RoutingProfileOperations {
   listProfiles(options?: Request & { readonly limit?: number; readonly afterProfileId?: string }): Promise<RoutingProfilePage>;
   inspectProfile(options: Request & { readonly profileId: string }): Promise<RoutingProfile>;
   inspectAvailability?(options: Request & { readonly profileId: string; readonly expectedRevision: string }): Promise<RoutingProfileAvailability>;
+  inspectReadiness?(options: Request & { readonly profileId: string; readonly expectedRevision: string }): Promise<RoutingProfileReadiness>;
   createProfile(options: RoutingProfileWrite): Promise<RoutingProfileMutation>;
   replaceProfile(options: RoutingProfileWrite & { readonly profileId: string; readonly expectedRevision: string }): Promise<RoutingProfileMutation>;
   deleteProfile(options: Request & { readonly profileId: string; readonly expectedRevision: string }): Promise<RoutingProfileMutation>;

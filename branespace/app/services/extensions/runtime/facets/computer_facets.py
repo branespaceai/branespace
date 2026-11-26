@@ -547,7 +547,15 @@ def materialize_computer_provider_runtime_facets(
                     steward_plugin_id=sidecar.steward_plugin_id,
                     contract_id=sidecar.contract_id,
                     contract_digest=sidecar.contract_digest,
-                    artifact_acquisition_provider_id=acquisition_ids.get(provider.provider_id),
+                    artifact_acquisition_provider_id=(
+                        acquisition_ids[provider.provider_id].acquisition_provider_id
+                        if provider.provider_id in acquisition_ids
+                        else None
+                    ),
+                    confined_posix_folder_reads=(
+                        provider.provider_id in acquisition_ids
+                        and acquisition_ids[provider.provider_id].confined_posix_folder_reads
+                    ),
                 )
             except (TypeError, ValueError) as exc:
                 raise ComputerProviderRuntimeFacetValidationError(str(exc)) from exc
@@ -586,7 +594,7 @@ def materialize_computer_provider_runtime_facets(
     return tuple(facets)
 
 
-def _acquisition_bindings(activated, declarations, providers, handlers, sidecars) -> dict[str, str]:
+def _acquisition_bindings(activated, declarations, providers, handlers, sidecars):
     from .computer_registration import ComputerArtifactAcquisitionDeclaration
 
     acquisition_providers = {
@@ -648,7 +656,7 @@ def _acquisition_bindings(activated, declarations, providers, handlers, sidecars
                 "computer acquisition contract is invalid."
             )
         validate_computer_execution_handler(callback[0].handler)
-        bindings[parent] = selected
+        bindings[parent] = declaration
         seen.add(selected)
     if seen != set(acquisition_providers):
         raise ComputerProviderRuntimeFacetValidationError(

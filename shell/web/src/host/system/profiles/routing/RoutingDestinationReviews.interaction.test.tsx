@@ -203,6 +203,20 @@ describe("router destination review round trip", () => {
     expect(current.routing.authorize).not.toHaveBeenCalled();
   });
 
+  test("a plugin release warning opens the marked agent directly at its tool review", async () => {
+    const current = fixture();
+    current.routing.review.mockResolvedValue({ ...REVIEW, destinations: REVIEW.destinations.map(item => item.alias === "agent"
+      ? { ...item, state: "unavailable", reason: "routing_destination_tools_changed" } : item) });
+    await vi.waitFor(() => expect(button("Refresh routing review").disabled).toBe(false));
+    button("Refresh routing review").click();
+    await vi.waitFor(() => expect(button(`Review tools for ${GRANT_PROFILE.displayName}`).disabled).toBe(false));
+    button(`Review tools for ${GRANT_PROFILE.displayName}`).click();
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"][aria-label="Edit run profile"]') ?? [...document.querySelectorAll('[role="dialog"]')].find(node => node.querySelector("h2")?.textContent === "Edit run profile")).toBeTruthy());
+    expect(document.body.textContent).toContain("Tools & connections");
+    expect(current.toolProfiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+    expect(current.routing.authorize).not.toHaveBeenCalled();
+  });
+
   test("cancelling destination tools repair returns to the same router review without saving", async () => {
     const current = fixture();
     current.grants.inspectFunctionToolGrants.mockRejectedValue(new FunctionToolProfileToolsChangedError());
@@ -353,6 +367,15 @@ describe("Finish update saved profile navigation", () => {
     expect(onSetupClose).toHaveBeenCalledOnce();
     expect(grants.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
     expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+  });
+  test("changed-tool setup starts on the tool picker and cancel returns to setup", async () => {
+    const profile = fixtureProfile({ ...COMPACTION_SELECTION, functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
+    const current = fixture({ id: "changed-tools", family: profile.family, profileId: profile.presetId,
+      expectedRevision: profile.revision, mode: "edit", initialStep: "tools" }, profile);
+    await vi.waitFor(() => expect(document.querySelector(".profile-wizard__intro h3")?.textContent).toBe("Tools & connections"));
+    button("Cancel profile changes").click(); button("Close setup").click();
+    expect(current.onSetupClose).toHaveBeenCalledOnce();
+    expect(current.toolProfiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
   });
   test("setup repair save continues to exact saved permissions before returning to setup", async () => {
     const profile = fixtureProfile({ ...COMPACTION_SELECTION, functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });

@@ -7,7 +7,7 @@ from .contracts import item
 from .inventory import expand_dependencies
 
 
-def inspect_relevance_setup(service, updated, edges, plugins, session_id, turn_id):
+def inspect_relevance_setup(service, updated, edges, plugins, session_id, turn_id, *, settings_items):
     if service.maintenance is None and (service.relevance is None or session_id is None):
         return ()
     dependencies, retained = {}, set()
@@ -36,7 +36,23 @@ def inspect_relevance_setup(service, updated, edges, plugins, session_id, turn_i
             else source.source_plugin_id in retained
         )
     }
-    rows = []
+    # Record authority itself cannot be selected until its saved settings match
+    # the active release. Other sources still get their own live inspection.
+    waiting = {
+        source.source_plugin_id for source in sources
+        if (settings := settings_items.get(source.source_plugin_id)) is not None
+        and "settings_release_changed" in settings.reason_codes
+        and source.authority is not None
+    }
+    rows = [
+        item("semantic_indexing", source_id, plugins[source_id].name, "unavailable",
+             dependencies[source_id], reason="settings_review_required", source_plugin_id=source_id)
+        for source_id in sorted(waiting & selected)
+        if service.maintenance is not None
+    ]
+    if service.maintenance is not None:
+        rows.extend(settings_items[source_id] for source_id in waiting & selected)
+    selected -= waiting
     if selected and service.maintenance is not None:
         try:
             inspection = service.maintenance.inspect(source_plugin_ids=frozenset(selected))
@@ -80,6 +96,11 @@ def inspect_relevance_setup(service, updated, edges, plugins, session_id, turn_i
                         )
                     )
                     # Inspect the dependent source after its settings owner is saved.
+                    rows.append(
+                        item("semantic_indexing", source_id, label, "unavailable",
+                             dependencies[source_id], reason="settings_review_required",
+                             source_plugin_id=source_id)
+                    )
                     continue
                 elif route.embedding_permission is not None:
                     state, reason = "permissions", "permissions_required"
@@ -148,6 +169,9 @@ def inspect_relevance_setup(service, updated, edges, plugins, session_id, turn_i
             if updated and not updated & deps:
                 continue
             state, reason = _state(route.state.value)
+            if route.source_plugin_id in waiting and state == "unavailable":
+                reason = "settings_review_required"
+                rows.append(settings_items[route.source_plugin_id])
             rows.append(
                 item(
                     "conversation_relevance",

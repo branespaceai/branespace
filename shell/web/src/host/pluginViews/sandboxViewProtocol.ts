@@ -89,6 +89,7 @@ interface AppearanceSubscriptionRequest {
 interface ContextReadRequest {
   readonly requestId: string;
   readonly method: "context.read";
+  readonly includeRecordLabels?: true;
 }
 interface RecordProposalRequest {
   readonly requestId: string;
@@ -140,12 +141,13 @@ export function parseRequest(value: unknown, mountNonce: string, protocol = SAND
     return { method, requestId: requireText(record.request_id, 1, MAX_REQUEST_ID_LENGTH) };
   }
   if (method === "context.read" || method === "domain_records.propose_update") {
+    const labels = protocol === SANDBOX_VIEW_PROTOCOL_V4 && method === "context.read" && record.include_record_labels === true;
     requireExactKeys(record, ["protocol", "kind", "mount_nonce", "request_id", "method",
-      ...(method === "context.read" ? [] : ["expected_revision", "document"])]);
+      ...(labels ? ["include_record_labels"] : []), ...(method === "context.read" ? [] : ["expected_revision", "document"])]);
     if ((protocol !== SANDBOX_VIEW_PROTOCOL_V3 && !(protocol === SANDBOX_VIEW_PROTOCOL_V4 && method === "context.read")) || record.protocol !== protocol ||
         record.kind !== "request" || record.mount_nonce !== mountNonce) throw new TypeError();
     const requestId = requireText(record.request_id, 1, MAX_REQUEST_ID_LENGTH);
-    if (method === "context.read") return { method, requestId };
+    if (method === "context.read") return { method, requestId, ...(labels ? { includeRecordLabels: true as const } : {}) };
     const document = requireObject(record.document);
     requireStrictJson(document);
     if (canonicalJsonV1Bytes(document as CanonicalJsonValue).byteLength > 65_536) throw new TypeError();

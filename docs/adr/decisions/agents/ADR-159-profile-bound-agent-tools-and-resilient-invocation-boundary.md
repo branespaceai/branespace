@@ -43,7 +43,7 @@ Current amendment metadata (owner-approved unless identified as a clarification)
 | 2026-09-22, ADR-123/147 | The model-round policy amendment: prepared/current `agent.run` policy replaces the fixed 33-round limit, preserving plugin strategy, historical 33, packages and turn schemas. Computer allowance and delegation lifetime use policy ceilings without fixed 16/3600 maxima; positive exact values, deadlines, predicates, construction and consent/currentness remain mandatory. |
 | 2026-09-21, ADR-123/147/149/153 | Plugin declarations own Engine defaults/configuration; the compiled-settings exception and app-wide request template retire. Computer limits are policy ceilings; response construction retains separate generic custody. |
 
-Amended by ADR-153 on 2026-09-28: V4 result views optionally retain bounded presentation snapshots of successful secretless local typed tools. Raw results, transcripts, settlement and model-release authority are unchanged.
+Amended by ADR-153 on 2026-09-28: V4 result views optionally retain bounded presentation snapshots of successful secretless local typed tools. Raw results, transcripts, settlement and model-release authority are unchanged. The 2026-11-26 ADR-153 amendment permits display of the names from the exact captured local record revisions in the person's view.
 Amended by ADR-170 on 2026-09-25/27: locally paired remote routes use host-owned single-use presenters. Remote access and outbound disclosure need separate local authorization; grants remain conjunctive. Remote preflight extends only new-task readiness. Clarified on 2026-10-02 with ADR-171: existing local preflight also precedes routed Agent submission.
 Amended by ADR-165 on 2026-09-09: plugin-declared skills and optional Run-bound reading add no effect authority or generic invoker; public packages retain their bytes.
 
@@ -79,7 +79,7 @@ Typed integrations and custom MCP catalogs need model-native function proposals;
 
 ## Decision
 
-Under the owner-approved 2026-11-23 amendment with ADR-153, a Run may add a live app's two registered tools after binding the conversation, approved recipients, Profile, exact app release and live document.
+Under the 2026-11-23 amendment with ADR-153 and the owner’s 2026-11-25 window-ownership amendment, a Run may add a live app’s two registered tools only in the dedicated conversation that Core created for its presenter, window and document. Core checks ownership before offering or accepting live sharing and binds the approved recipients, Profile and exact app release.
 Core retains policy and settlement. Only a human action can commit it to the document. Under ADR-040/116, app-derived conversation history requires a durable decision for each newly named recipient, including after detachment. Unattached Runs perform no app discovery or polling.
 
 ### Unified model-facing callable catalogue
@@ -367,7 +367,7 @@ Fresh turn, Profile, binding, presenter and private launch-custody checks remain
 
 Operation consent defaults to exact approval of every argument in bounded Core rendering. Ordinary grants never approve model-authored arguments.
 Explicit consent may cover future validated arguments, including writes, for one exact MCP tool/connection in a conversation or selected Profile, or an SDK execution-context typed tool in its conversation and Profile.
-The local Web Shell also offers one-request consent for either eligible tool. Each call retains separate admission, live grants and settlement. Run, worker or presenter replacement ends this scope.
+The local Web Shell also offers one-request consent for either eligible tool. On 2026-11-25 the owner additionally approved a distinct signed choice covering all selected tools on one MCP connection. The review names the finite membership and identifies possible writes before approval. Each call retains separate admission, live grants and settlement. Run, worker or presenter replacement ends this scope.
 Typed eligibility requires a v2 binding, no connection authentication and the exact execution authority leaf. Computer operations and OAuth use their own ceremonies.
 Standing consent is durable, inspectable and revocable. Changes to provider, policy, definition, service authority, endpoint, authorization or model recipient require new consent. Catalog freshness alone does not invalidate consent.
 Risk, dispatch and no-replay rules continue to apply. Finite typed-read Run allowances are separate. Other calls require exact approval.

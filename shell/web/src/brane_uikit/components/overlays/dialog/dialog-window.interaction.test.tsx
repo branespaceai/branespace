@@ -19,6 +19,21 @@ function key(target: Element, value: string) {
 }
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
+test("a dialog with conditional visibility releases its subscriptions after autofocus and disposal", async () => {
+  const [open, setOpen] = createSignal(true);
+  const [navigating] = createSignal(false);
+  const observedOpen = vi.fn(open);
+  const focused = vi.fn();
+  mount(() => <DialogWindow open={observedOpen() && !navigating()} title="Review update"
+    onOpenAutoFocus={focused} onClose={() => setOpen(false)}>Review</DialogWindow>);
+  await vi.waitFor(() => expect(focused).toHaveBeenCalledOnce());
+  disposers.pop()!();
+  await tick();
+  observedOpen.mockClear();
+  setOpen(false);
+  expect(observedOpen).not.toHaveBeenCalled();
+});
+
 test("retains explicitly persistent content without mounting a closed modal's focus scope", async () => {
   const [open, setOpen] = createSignal(false);
   const mounted = vi.fn(), cleaned = vi.fn();

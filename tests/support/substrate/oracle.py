@@ -83,8 +83,9 @@ class OracleFixture:
         cls.addClassCleanup(cls.drop_users)
         with cls.admin() as connection, connection.cursor() as cursor:
             for name, password in ((owner, owner_password), (runtime, runtime_password)):
+                quota = "128M" if name == owner else "64M"
                 cursor.execute(
-                    f'CREATE USER {name} IDENTIFIED BY "{password}" DEFAULT TABLESPACE USERS QUOTA 64M ON USERS'
+                    f'CREATE USER {name} IDENTIFIED BY "{password}" DEFAULT TABLESPACE USERS QUOTA {quota} ON USERS'
                 )
                 cls.created_users.append(name)
                 cursor.execute(f"GRANT CREATE SESSION TO {name}")

@@ -5,6 +5,7 @@ import { RequestScope } from "../lifecycle/requests";
 import { buildWorkspace } from "../workspace/view";
 import { ProfileSelectionController } from "./selection";
 import { COMPOSER_PROFILE_STORAGE_KEY } from "./preference";
+import { UNIFIED_FUNCTION_TOOLS } from "../../../contracts/functionTools/functionTools";
 import { authority as grantedAuthority } from "../interactionFixtures/profiles.test.fixture";
 
 const disposers: (() => void)[] = [];
@@ -17,6 +18,26 @@ afterEach(() => {
 });
 
 describe("Profile selection owner", () => {
+  test("offers compatible profiles in an app chat without changing the ordinary composer preference", async () => {
+    const { functionToolOperations, CONVERSATION_TOOL_PROFILE } = await import("../../../../test-support/functionToolConversation");
+    const tools = functionToolOperations();
+    const compatible = { ...CONVERSATION_TOOL_PROFILE, presetId: "studio-agent", executionProfile: UNIFIED_FUNCTION_TOOLS } as const;
+    tools.listFunctionToolProfiles.mockResolvedValue({ presets: [compatible], limit: 50, returnedCount: 1, nextAfterPresetId: null });
+    window.localStorage.setItem(COMPOSER_PROFILE_STORAGE_KEY, "first");
+    const doc = new AbortController();
+    const setup = fixture({ functionTools: tools }, doc.signal);
+    setup.controller.startRequestedRefresh();
+    await settle(() => !setup.controller.loading);
+    expect(setup.elements.profile.trigger.textContent).toContain("Choose a compatible profile");
+    expect(setup.controller.selectedProfile).toBeUndefined();
+    expect(setup.operations.listSequentialCompositionPresets).not.toHaveBeenCalled();
+    expect(setup.operations.listModelOnlyCompositionPresets).not.toHaveBeenCalled();
+    await setup.controller.chooseProfile("first");
+    expect(setup.controller.selectedProfile).toBeUndefined();
+    await setup.controller.chooseProfile("studio-agent");
+    expect(setup.controller.selectedProfile?.preset.presetId).toBe("studio-agent");
+    expect(window.localStorage.getItem(COMPOSER_PROFILE_STORAGE_KEY)).toBe("first");
+  });
   test("allows a slow catalog to finish and releases its deadline before authority inspection", async () => {
     vi.useFakeTimers();
     const setup = fixture();
@@ -289,7 +310,7 @@ describe("Profile selection owner", () => {
   });
 });
 
-function fixture(overrides: Pick<AgenticViewOperations, "functionTools"> = {}) {
+function fixture(overrides: Pick<AgenticViewOperations, "functionTools"> = {}, appDocument?: AbortSignal) {
   const operations = {
     listModelOnlyCompositionPresets: vi.fn<AgenticViewOperations["listModelOnlyCompositionPresets"]>(async () => ({
       defaultPresetId: "authority-first", presets: [companion("first"), companion("second")],
@@ -308,6 +329,7 @@ function fixture(overrides: Pick<AgenticViewOperations, "functionTools"> = {}) {
   const state = { active: true };
   const onLoaded = vi.fn();
   const controller = new ProfileSelectionController({
+    appDocument,
     operations,
     request: (deadline) => scope.request(deadline), isActive: () => state.active,
     isRunning: () => false, isUncertain: () => false, hasActiveTurn: () => false,

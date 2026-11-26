@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import unittest
 from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from branespace.app.server.application.lifespan import AppServerLifespan
 from branespace.app.server.features.agents.agent_runs.function_tool_inspection import (
@@ -25,6 +27,9 @@ from branespace.surfaces.http.features.agents.agent_sessions import function_too
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpointConflict,
     FunctionToolWebEndpointUnavailable,
+)
+from branespace.surfaces.http.features.agents.agent_sessions.function_tool_schemas import (
+    FunctionToolApprovalResponse,
 )
 from branespace.surfaces.http.features.agents.agent_sessions.schemas import (
     AgentSessionTurnSubmissionResponse,
@@ -105,6 +110,23 @@ class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpo
         def negotiated_review(**query):
             modern = read(**query)
             legacy = read(**(query | {"wait_ms": 0}), request_scope=False)
+            group = read(**(query | {"wait_ms": 0}), request_scope="connection")
+            self.assertEqual(group["approval_id"], modern["approval_id"])
+            self.assertIn("request_connection", group["remember_scopes"])
+            # The Shell verifies the digest of exactly these printable bytes before enabling either button.
+            self.assertRegex(group["rendering"], r"\A[\t\r\n\x20-\x7e]+\Z")
+            for record in (legacy, modern):
+                self.assertEqual(record["rendering"], group["rendering"])
+            for character in ("—", "\x1b", "\u202e"):
+                with self.subTest(character=ascii(character)):
+                    invalid = group["rendering"] + character
+                    digest = "sha256:" + hashlib.sha256(invalid.encode()).hexdigest()
+                    with self.assertRaises(ValidationError) as caught:
+                        FunctionToolApprovalResponse.model_validate(group | {
+                            "rendering": invalid,
+                            "approval": group["approval"] | {"trusted_rendering_digest": digest},
+                        })
+                    self.assertEqual(caught.exception.errors()[0]["loc"], ("rendering",))
             self.assertEqual(legacy["approval_id"], modern["approval_id"])
             self.assertEqual(legacy["remember_scopes"], ["conversation", "profile"])
             self.assertEqual(modern["remember_scopes"], ["request", *legacy["remember_scopes"]])
@@ -171,6 +193,33 @@ class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpo
         self.assertEqual(page["items"][0]["effect_certainty"], "confirmed")
         self.assertNotIn("hosted Web argument", receipts.text)
         self.assertNotIn("hosted Web result", receipts.text)
+
+    def test_denied_and_disabled_proposals_remain_readable_when_live_packages_change(self):
+        self.exercise_hosted_tool_worker(retire=False, tool_decision="deny", expected_model_calls=3)
+        session_id = self.f.f.session_id
+        turn = self.f.f.sessions.get_session(session_id=session_id).turns[-1]
+        with patch(
+            "branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata."
+            "agent_run_sequential_contract_digest",
+            return_value="sha256:" + "f" * 64,
+        ):
+            response = self.client.get(
+                f"/api/v1/agent-sessions/{session_id}/turns/{turn.turn_id}/tool-receipts",
+                headers=AUTHORIZATION,
+            )
+        self.assertEqual(response.status_code, 200)
+        page = response.json()
+        self.assertEqual((page["known_attempt_count"], page["known_unsuccessful_count"]), (2, 2))
+        denied, disabled = page["items"]
+        self.assertNotEqual(denied["attempt_id"], disabled["attempt_id"])
+        for receipt in (denied, disabled):
+            self.assertIsNone(receipt["move_id"])
+            self.assertIsNone(receipt["settled_at"])
+        self.assertEqual(
+            (denied["reason_code"], denied["effect_certainty"], denied["recovery"], denied["next_action"]),
+            ("approval_denied", "no_effect", "user_action_required", "review_authorization"),
+        )
+        self.assertEqual(disabled["next_action"], "review_tool_settings")
 
     def test_activity_observer_failure_keeps_the_same_http_turn_and_effect_counts(self):
         with patch.object(
@@ -320,7 +369,10 @@ class _HttpControls:
     def tool_approval(self, *, request_scope=True, **query):
         headers = self.headers(query)
         if request_scope:
-            headers["Accept"] = "application/json; profile=request-approval"
+            profile = (
+                "request-domain-approval" if request_scope == "connection" else "request-approval"
+            )
+            headers["Accept"] = f"application/json; profile={profile}"
         job = query.pop("job_id")
         return self.request(
             "GET",

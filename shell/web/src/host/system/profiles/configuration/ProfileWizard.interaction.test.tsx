@@ -76,6 +76,25 @@ function fixture(editing = false) {
   return { host: document.body, button, input, save, cancel, step, setBusy };
 }
 
+test("finishing releases conditional save eligibility when the editor closes", () => {
+  const [ready, setReady] = createSignal(true);
+  const [busy] = createSignal(false);
+  const observedReady = vi.fn(ready);
+  const save = vi.fn();
+  const host = document.createElement("div");
+  document.body.append(host);
+  dispose = render(() => <ProfileWizard steps={[{ id: "save", title: "Save", description: "" }]}
+    step="save" onStep={() => {}} canFinish={observedReady() && !busy()} onFinish={save}
+    onCancel={() => {}}>Review</ProfileWizard>, host);
+  profileButton(host, "Finish").click();
+  expect(save).toHaveBeenCalledOnce();
+  dispose();
+  dispose = undefined;
+  observedReady.mockClear();
+  setReady(false);
+  expect(observedReady).not.toHaveBeenCalled();
+});
+
 test("Next validates this step, Previous preserves the draft, and only Finish saves", async () => {
   const { host: _host, button, input, save, step } = fixture();
   button("Next").click();

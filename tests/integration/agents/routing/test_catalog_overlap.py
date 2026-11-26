@@ -4,6 +4,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import replace
 from threading import Event
 from unittest.mock import Mock, patch
 
@@ -30,6 +31,32 @@ def slow_refresh_clock(wait_started):
 
 
 class RoutedCatalogOverlapTests(unittest.TestCase):
+    def test_changed_selected_plugin_stops_before_reading_or_refreshing_an_mcp_catalog(self):
+        remote = remote_fixture.RemoteFunctionToolPreparationTests()
+        self.addCleanup(remote.doCleanups)
+        remote.setUp()
+        profile = remote.harness.preset
+        saved = profile.document.function_tool_bindings
+        tool, *others = saved.bindings
+        self.assertEqual(tool.payload["source_class"], "typed_capability")
+        self.assertTrue(any(item.payload["source_class"] == "remote_mcp" for item in others))
+        for field in ("runtime_artifact_revision", "steward_activated_manifest_digest"):
+            with self.subTest(field=field):
+                old = replace(tool, payload={**tool.payload, field: "sha256:" + "f" * 64})
+                document = replace(profile.document, function_tool_bindings=replace(saved, bindings=(old, *others)))
+                with (
+                    patch.object(catalog_readiness, "selected_binding_observations") as read,
+                    patch.object(remote.catalog, "discover_command") as discover,
+                    self.assertRaises(RoutingCatalogPreflightFailed) as failure,
+                ):
+                    refresh_routed_catalogs(remote.catalog, profile=replace(profile, document=document),
+                                            attempt_id="stale-plugin", deadline_ns=time.monotonic_ns() + 10**10,
+                                            require_current=lambda: None)
+                self.assertEqual((failure.exception.state, failure.exception.reason_code),
+                                 ("failed", "routing_catalog_tools_changed"))
+                read.assert_not_called()
+                discover.assert_not_called()
+
     def test_expired_catalog_review_uses_the_routing_read_and_waits_for_cleanup(self):
         from branespace.data_layer.transactions.connections import StorageVisitCounter
 

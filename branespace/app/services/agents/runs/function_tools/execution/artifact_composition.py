@@ -64,6 +64,26 @@ def compose_computer_artifact_acquisition(
         live.read_current_boundary(scope, (), phase=phase)
         model._bound.require_current(phase)
 
+    from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.web_presenter import (
+        SequentialWebComputerOperationApprovalPresenter,
+    )
+
+    computer = native._computer
+    folder_presenter = None
+    if (
+        source.confined_posix_folder_reads
+        and computer is not None
+        and type(computer.approval_presenter) is SequentialWebComputerOperationApprovalPresenter
+        and any(
+            predicate["executable"] == "/usr/bin/env"
+            and predicate["approval_requirement"] == "per_operation"
+            for predicate in computer.callback._identity.computer_plan.payload[
+                "approved_predicates"
+            ]
+        )
+    ):
+        folder_presenter = computer.approval_presenter
+        folder_presenter.bind_folder_source(source.binding_digest)
     approvals = ComputerArtifactApprovalOwner(
         **persistence,
         job_id=claim.job.id,
@@ -75,6 +95,7 @@ def compose_computer_artifact_acquisition(
         presenter_session_id=tool_owner._presenter_id,
         require_current=require_current,
         source_binding_digest=source.binding_digest,
+        folder_presenter=folder_presenter,
         computer_label=(
             f"{source.projection['computer_provider_id']} · "
             f"{source.projection['resource_reference']}"

@@ -52,6 +52,8 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
                 (
                     "request-scoped decision signs a distinct computer target kind",
                     "executable, argument vector and working directory must match",
+                    "computer_folder_for_request",
+                    "O_DIRECTORY | O_NOFOLLOW",
                 ),
             ),
             (
@@ -59,6 +61,8 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
                 (
                     "same Job, Run, worker generation, presenter, binding, tool identity and model recipient",
                     "A new turn, Run or presenter does not acquire a prior request's consent",
+                    "request_connection",
+                    "agent.run.computer_artifact_folder_read_approval.v1",
                 ),
             ),
         ):

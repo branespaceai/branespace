@@ -16,6 +16,7 @@ const contextual = vi.hoisted(() => ({
   hasView: vi.fn((_reference: unknown) => true),
   refreshCatalog: vi.fn(async () => {}),
   invalidate: vi.fn(),
+  refreshResultAssessments: vi.fn(),
   setConversation: vi.fn(),
   dispose: vi.fn(),
 }));
@@ -26,6 +27,7 @@ vi.mock("../../../host/contextualViews/ContextualPluginViewHost", () => ({
     hasView = contextual.hasView;
     refreshCatalog = contextual.refreshCatalog;
     invalidate = contextual.invalidate;
+    refreshResultAssessments = contextual.refreshResultAssessments;
     setConversation = contextual.setConversation;
     dispose = contextual.dispose;
   },
@@ -79,7 +81,7 @@ function context(sessionId = "session", conversationRevision = 1) {
 function harness(eligible?: (identity: string) => Promise<boolean>, stillEligible = () => true,
   type = recordType) {
   let feedback!: () => void;
-  let authorization!: () => void;
+  let authorization!: (reason?: "index" | "authorization") => void;
   let revision = 1;
   const unexpected = async () => { throw new Error("Unexpected record mutation"); };
   const records: DomainRecordOperations = {
@@ -102,7 +104,7 @@ function harness(eligible?: (identity: string) => Promise<boolean>, stillEligibl
   }, (change) => { if (change === "result") owner.rebuildDomainRecordIndex(); }, eligible, stillEligible);
   owners.push(owner);
   owner.mount(document.createElement("div"), document.createElement("section"), document.createElement("section"), vi.fn());
-  return { owner, query, feedback: () => feedback(), authorization: () => authorization(),
+  return { owner, query, feedback: () => feedback(), authorization: (reason?: "index" | "authorization") => authorization(reason),
     changeCatalog: () => { revision += 1; owner.sync(context()); } };
 }
 
@@ -141,7 +143,10 @@ describe("contextual record particles", () => {
     expect(contextual.refreshCatalog).toHaveBeenCalledOnce();
     expect(owner.supportsInteractive(identity)).toBe(false);
     await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(3));
-    authorization();
+    for (let n = 0; n < 10; n++) authorization("index");
+    expect(contextual.invalidate).not.toHaveBeenCalled();
+    expect(contextual.open).toHaveBeenCalledOnce();
+    authorization("authorization");
     expect(contextual.invalidate).toHaveBeenCalledOnce();
     owner.sync(context("another-session"));
     expect(contextual.setConversation).toHaveBeenLastCalledWith("another-session");

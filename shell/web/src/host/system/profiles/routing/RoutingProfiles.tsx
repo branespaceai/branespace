@@ -21,7 +21,7 @@ export function createRoutingProfiles(props: {
   readonly requestMode?: "edit" | "permissions";
   readonly onNavigationClose?: () => void;
   readonly onChanged?: () => void;
-  readonly onOpenDestination: (candidate: RoutingCandidate, onAccessReview: (review: ProfileAccessReview) => void) => void;
+  readonly onOpenDestination: (candidate: RoutingCandidate, onAccessReview: (review: ProfileAccessReview) => void, initialStep?: "tools") => void;
   readonly onOpenModuleSettings?: (pluginId: string) => void;
   readonly onSelectFamily: (family: Exclude<ProfileRunType, "routing">, name: string) => void;
 }) {
@@ -92,12 +92,12 @@ export function createRoutingProfiles(props: {
     controller.saved(profile);
     setEditor(undefined); setDetails(profile);
   }
-  function openDestination(candidate: RoutingCandidate) {
+  function openDestination(candidate: RoutingCandidate, initialStep?: "tools") {
     const profile = details();
     props.onOpenDestination(candidate, review => {
       if (details() !== profile || review.presetId !== candidate.presetId || review.presetRevision !== candidate.presetRevision) return;
       setDestinationReviews(previous => ({ ...previous, [candidate.alias]: review }));
-    });
+    }, initialStep);
   }
   return {
     controller,

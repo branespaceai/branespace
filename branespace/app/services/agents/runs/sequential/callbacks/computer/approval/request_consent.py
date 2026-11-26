@@ -14,7 +14,10 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_ope
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.events import Event
 
+from .folder_listing import folder_contains, reviewed_listing_folder
+
 REQUEST_TARGET = "computer_operation_for_request"
+FOLDER_TARGET = "computer_folder_for_request"
 _CONSENT_EVENT = "kernel.sequential_computer.request_approval"
 
 
@@ -22,12 +25,14 @@ _CONSENT_EVENT = "kernel.sequential_computer.request_approval"
 class CommandConsent:
     presenter: WebShellPresenterSessionBinding
     event: Event
+    folder: str | None = None
 
 
 class RequestCommandConsents:
     def __init__(self):
         self._key = token_bytes(32)
         self._choices: dict[bytes, CommandConsent] = {}
+        self._folders: dict[str, CommandConsent] = {}
 
     def _identity(self, packet):
         plan = packet.plan.payload
@@ -56,17 +61,35 @@ class RequestCommandConsents:
         return hmac.digest(self._key, canonical_json_bytes(value), "sha256")
 
     def remember(self, packet, *, presenter, event):
-        self._choices[self._identity(packet)] = CommandConsent(presenter, event)
+        if event.payload.get("target_kind") == FOLDER_TARGET:
+            root = reviewed_listing_folder(packet.plan.payload["request"])
+            if root is None:
+                raise ValueError("Folder approval requires a confined listing.")
+            self._folders[root] = CommandConsent(presenter, event, root)
+        else:
+            self._choices[self._identity(packet)] = CommandConsent(presenter, event)
 
     def find(self, packet, *, presenter):
         if self._choices:
             consent = self._choices.get(self._identity(packet))
             if consent is not None and consent.presenter == presenter:
                 return consent
-        return None
+        path = reviewed_listing_folder(packet.plan.payload["request"]) if self._folders else None
+        return self.folder_for(path, presenter=presenter) if path else None
+
+    def folder_for(self, path, *, presenter):
+        return next(
+            (
+                consent
+                for root, consent in self._folders.items()
+                if consent.presenter == presenter and folder_contains(root, path)
+            ),
+            None,
+        )
 
     def clear(self):
         self._choices.clear()
+        self._folders.clear()
 
 
 def require_consumed_consent(storage, consent, packet, *, plan_presenter_expiry):
@@ -102,7 +125,7 @@ def require_consumed_consent(storage, consent, packet, *, plan_presenter_expiry)
         raise ValueError("The original command approval could not be confirmed.")
 
 
-def append_command_consent(storage, scope, packet, *, presenter, source=None):
+def append_command_consent(storage, scope, packet, *, presenter, source=None, target_kind=REQUEST_TARGET):
     plan = packet.plan.payload
     return storage.events.append_in_current_transaction(
         scope=scope,
@@ -116,6 +139,7 @@ def append_command_consent(storage, scope, packet, *, presenter, source=None):
             "approval_plan_commitment": packet.approval_plan_commitment,
             "presenter_session_id": presenter.presenter_session_id,
             "decision": "remember" if source is None else "reuse",
+            **({"target_kind": FOLDER_TARGET} if target_kind == FOLDER_TARGET or source and source.folder else {}),
             "source_event_id": None if source is None else source.event.id,
         },
     )

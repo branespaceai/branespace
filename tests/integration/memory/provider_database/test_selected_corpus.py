@@ -12,6 +12,7 @@ from branespace.kernel.ports.memory.corpus import (
     MemoryCorpusGeneration,
     MemoryCorpusOwner,
     MemoryCorpusStorageError,
+    MemoryForgetAction,
     MemoryObservationIdentity,
     MemoryRetainedItem,
 )
@@ -50,7 +51,7 @@ class MemoryCorpusContract:
         )
         return owner, observation, generation, items
 
-    def publish(self, facts, *, expected_pin=None):
+    def publish(self, facts, *, expected_pin=None, equivalent_wordings=None):
         owner, observation, generation, items = facts
         with self.provider.session() as session, session.transaction() as scope:
             store = session.memory_corpus
@@ -60,14 +61,11 @@ class MemoryCorpusContract:
                 expected_generation_pin=expected_pin,
                 scope=scope,
             )
-            return store.retain(
-                owner=owner,
-                observation=observation,
-                expected_generation_pin=expected_pin,
-                generation=generation,
-                items=items,
-                scope=scope,
-            )
+            proposal = dict(owner=owner, observation=observation, expected_generation_pin=expected_pin,
+                            generation=generation, items=items, scope=scope)
+            if equivalent_wordings is None:
+                return store.retain(**proposal)
+            return store.retain_new(**proposal, equivalent_wordings=equivalent_wordings)
 
     def test_retained_text_vectors_receipt_reopen_in_selected_database(self):
         facts = self.facts()
@@ -100,6 +98,56 @@ class MemoryCorpusContract:
             ["instance.sqlite3"] if self.engine == "sqlite" else [],
         )
         self.assertFalse((self.home / "data" / "plugins").exists())
+
+    def test_equivalent_wordings_suppress_only_active_facts_in_the_same_scope(self):
+        owner, first, generation, seed = self.facts(count=1)
+        # Exercise historical receipts, non-ASCII and the long Oracle CLOB bind path.
+        fact = "Žluťoučký 🧠" + "a" * 5000
+        seed = (replace(seed[0], proposition=fact),)
+        self.publish((owner, first, generation, seed))
+        _, second, _, proposed = self.facts(owner=owner, generation=generation)
+        groups = ((proposed[0].proposition, fact), (proposed[1].proposition,))
+        facts = owner, second, generation, proposed
+        options = dict(expected_pin=generation.generation_pin, equivalent_wordings=groups)
+        receipt = self.publish(facts, **options)
+        self.assertEqual(receipt.items, (proposed[1],))
+        self.assertEqual(self.publish(facts, **options), receipt)
+        other, _, _, _ = self.facts()
+        self.assertEqual(self.publish((other, second, generation, proposed),
+                                      equivalent_wordings=groups).items, proposed)
+        _, third, _, more = self.facts(owner=owner, generation=generation)
+        repeated = self.publish((owner, third, generation, more), **options)
+        self.assertEqual((repeated.disposition, repeated.items), ("declined", ()))
+
+        with self.provider.session() as session, session.transaction() as scope:
+            action = MemoryForgetAction(str(uuid4()), seed[0].memory_id, 1)
+            session.memory_corpus.record_forget(owner=owner, action=action, outcome="forgotten", scope=scope)
+        # Replaying a mixed original observation returns its exact receipt,
+        # regardless of what happened to the independently stored duplicate.
+        self.assertEqual(self.publish(facts, **options), receipt)
+        _, fourth, _, fresh = self.facts(owner=owner, generation=generation)
+        learned = self.publish((owner, fourth, generation, fresh), **options)
+        self.assertEqual(learned.items, (fresh[0],))
+
+    def test_concurrent_equivalent_observations_keep_one_active_fact(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        seed = self.facts(count=1)
+        owner, _, generation, _ = seed
+        self.publish(seed)
+        ready = Barrier(2)
+
+        def observe():
+            _, observation, _, (item,) = self.facts(owner=owner, generation=generation, count=1)
+            item = replace(item, proposition="Independent shared fact.")
+            ready.wait(timeout=20)
+            return self.publish((owner, observation, generation, (item,)), expected_pin=generation.generation_pin,
+                                equivalent_wordings=((item.proposition,),)).disposition
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = [pool.submit(observe) for _ in range(2)]
+            self.assertCountEqual([result.result() for result in results], ["retained", "declined"])
 
     def test_idempotent_publication_and_conflicting_binding_or_bytes(self):
         facts = self.facts()
@@ -429,16 +477,16 @@ class PostgreSQLMemoryCorpusTests(MemoryCorpusContract, PostgreSQLVectorFixture,
     engine = "postgresql"
 
 
-@unittest.skipUnless(ORACLE_AVAILABLE or ORACLE_REQUIRED, "Oracle fixture not configured")
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
 class OracleMemoryCorpusTests(MemoryCorpusContract, OracleVectorFixture, unittest.TestCase):
     engine = "oracle"
 
 
-@unittest.skipUnless(MYSQL_AVAILABLE or MYSQL_REQUIRED, "MySQL fixture not configured")
+@unittest.skipUnless(MYSQL_AVAILABLE, MYSQL_REQUIRED)
 class MySQLMemoryCorpusTests(MemoryCorpusContract, MySQLVectorFixture, unittest.TestCase):
     engine = "mysql"
 
 
-@unittest.skipUnless(SQLSERVER_AVAILABLE or SQLSERVER_REQUIRED, "SQL Server fixture not configured")
+@unittest.skipUnless(SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED)
 class SQLServerMemoryCorpusTests(MemoryCorpusContract, SQLServerVectorFixture, unittest.TestCase):
     engine = "sqlserver"

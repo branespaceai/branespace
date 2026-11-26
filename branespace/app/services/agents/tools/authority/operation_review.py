@@ -5,6 +5,7 @@ from contextlib import contextmanager, nullcontext
 
 from branespace.app.services.agents.tools.authority.remembered_consent import (
     remembered_consent_scopes,
+    selected_connection_tools,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 
@@ -102,6 +103,7 @@ def render_operation_review(owner, binding, arguments, ordinal, *, phase=None):
             else "Approve one typed read"
             if read_only
             else "Approve one typed tool call",
+            *(_connection_review(owner, binding, endpoint) if "request_connection" in remember_scopes else ()),
             "Job: " + owner._admission._job_id,
             "Run: " + owner._journal._run_id,
             "Call: " + str(ordinal),
@@ -165,6 +167,15 @@ def render_operation_review(owner, binding, arguments, ordinal, *, phase=None):
         )
     )
     return text
+
+
+def _connection_review(owner, binding, endpoint):
+    lines = ["Allow all for this request covers these selected tools on " + _quoted(endpoint) + ":"]
+    for tool in selected_connection_tools(owner, binding):
+        effect = tool.payload["effective_policy"]["effect_floor"]
+        label = "read-only" if effect == "read_only" else "may make changes"
+        lines.append(f"  {_quoted(tool.payload['remote_tool_id'])} ({label})")
+    return (*lines, "Each may use different arguments until this prompt finishes.")
 
 
 def _channel_review(binding, endpoint, arguments, model, *, mcp):

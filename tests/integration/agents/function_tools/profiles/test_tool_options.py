@@ -557,10 +557,15 @@ def register(context):
 
     def test_runtime_replacement_invalidates_even_identical_public_options(self):
         snapshot = self.catalog.issue(**QUERY)
-        candidate = load_plugin_runtime_providers(home=self.home, plugin_source_roots=(self.root,))
+        current = self.mounted.loading_result
+        candidate = load_plugin_runtime_providers(
+            home=self.home,
+            plugin_source_roots=(self.root,),
+            storage_provider=current._publication_metadata.storage_provider,
+        )
         self.assertTrue(
             self.mounted._publish_bounded_onboarding_expansion(
-                expected_loading_result=self.mounted.loading_result,
+                expected_loading_result=current,
                 candidate_loading_result=candidate,
             )
         )

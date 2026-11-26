@@ -2,6 +2,7 @@ import type { Disposable } from "../../../composition/contracts";
 
 export type SpatialCandidateCorpusObservation =
   | "changed"
+  | "index_changed"
   | "feedback_changed"
   | "unavailable"
   | "recovered";
@@ -46,8 +47,8 @@ export class SpatialCandidateCorpusMonitor {
   }
 
   /** Immediate invalidation after a locally observed canonical mutation. */
-  invalidate(): void {
-    this.#notify("changed");
+  invalidate(reason: "changed" | "index_changed" = "changed"): void {
+    this.#notify(reason);
   }
 
   subscribe(

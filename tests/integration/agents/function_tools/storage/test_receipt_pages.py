@@ -30,16 +30,14 @@ from tests.integration.agents.function_tool_approval.inspection import (
 )
 from tests.integration.agents.function_tool_approval.worker.test_remote_worker import FINAL
 from tests.integration.agents.function_tool_preparation.storage import test_profile
+from tests.integration.agents.function_tools.storage import test_launch
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
 from tests.integration.agents.function_tools.storage.test_currentness_facts import (
     _NativeFactsFixture,
 )
 from tests.integration.agents.function_tools.storage.test_host import SelectedHostFixture
 from tests.integration.agents.function_tools.storage.test_inspection import selected_cli
-from tests.integration.agents.function_tools.storage.test_launch import (
-    MySQLLaunchTests,
-    SelectedLaunchContract,
-)
+from tests.integration.agents.function_tools.storage.test_launch import SelectedLaunchContract
 from tests.integration.agents.function_tools.storage.test_terminal import SelectedTerminalContract
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
@@ -237,7 +235,7 @@ class PostgreSQLModelReceiptTests(ModelMoveReceiptContract, ModelReceiptFixture,
 class MySQLModelReceiptTests(_NativeFactsFixture, ModelMoveReceiptContract, ModelReceiptFixture, MySQLRestoreFixture):
     dialect = "mysql"
     fixture_type = MySQLRestoreFixture
-    reopen = MySQLLaunchTests.reopen
+    reopen = test_launch.MySQLLaunchTests.reopen
 
 
 class OracleModelReceiptTests(_NativeFactsFixture, ModelMoveReceiptContract, ModelReceiptFixture, OracleRestoreFixture):
@@ -279,13 +277,19 @@ class SelectedReceiptPageContract(SelectedHostFixture):
         )
 
     def test_actual_receipt_and_turn_pages_read_the_selected_run(self):
+        from branespace.app.services.agents.runs.function_tools.inspection import (
+            receipts as evidence,
+        )
+
         result = self.completed_tool_run()
         with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
             before = storage.events.list_events()
         receipts = self.job_page(result.job_id)
         self.assertEqual(receipts.known_attempt_count, 1)
         self.assertEqual(receipts.known_unsuccessful_count, 0)
-        turn = self.turn_page()
+        with patch.object(evidence, "_require_context", wraps=evidence._require_context) as validate:
+            turn = self.turn_page()
+        self.assertEqual(validate.call_count, 1)
         self.assertEqual(turn["known_attempt_count"], 1)
         self.assertEqual(tuple(turn["items"]), receipts.items)
         self.assertEqual(turn["run_classification"], "completed")

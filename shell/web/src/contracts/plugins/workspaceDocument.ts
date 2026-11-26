@@ -8,7 +8,13 @@ export interface DocumentCall {
   replaces: string | null;
 }
 
+export interface WorkspaceConversation {
+  readonly sessionId: string;
+  readonly title: string;
+}
+
 export interface WorkspaceDocument {
+  readonly mountId: string;
   readonly view: PluginViewTypeDescriptor;
   readonly label: string;
   readonly epoch: number;

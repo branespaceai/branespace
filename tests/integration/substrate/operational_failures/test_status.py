@@ -435,6 +435,35 @@ class OperationalStatusTests(unittest.TestCase):
         self.assertIn("current runtime", command["unavailable_reason"])
         self.assertEqual([action["id"] for action in row["actions"]], ["retry_indexing", "view_plugin"])
 
+    def test_unconfirmed_embedding_is_explained_in_status_and_history(self):
+        failure = self.observe(replace(
+            self.observation, operation="model.embed", diagnostic_code="operation_failed",
+            outcome="outcome_unknown", actions=(),
+        ))
+        endpoint = self.endpoint()
+        row, = endpoint.status()["failures"]
+        event, = endpoint.history(failure_id=failure.failure_id)["items"]
+        self.assertEqual(row["status"], "outcome_unknown")
+        self.assertEqual(row["title"], "Embedding request unconfirmed")
+        self.assertIn("confirm whether the model produced an embedding", event["detail"])
+        self.assertIn(event["detail"], row["detail"])
+
+    def test_generic_request_detail_distinguishes_failure_from_uncertainty(self):
+        endpoint = self.endpoint()
+        for outcome, expected in (
+            ("failed", "This operation could not be completed."),
+            ("outcome_unknown", "Core could not confirm whether the provider completed this request."),
+        ):
+            with self.subTest(outcome=outcome):
+                failure = self.observe(replace(
+                    self.observation, problem_key=outcome, operation="example.lookup",
+                    diagnostic_code="operation_failed", outcome=outcome, actions=(),
+                ))
+                row = next(row for row in endpoint.status()["failures"] if row["id"] == failure.failure_id)
+                event, = endpoint.history(failure_id=failure.failure_id)["items"]
+                self.assertEqual(event["detail"], expected)
+                self.assertIn(expected, row["detail"])
+
     def test_navigation_follows_current_plugin_state_without_changing_the_image_failure(self):
         failure = self.observe(replace(
             self.observation, operation="image.generate", diagnostic_code="resource_unavailable",

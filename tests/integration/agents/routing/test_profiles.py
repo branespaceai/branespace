@@ -321,6 +321,22 @@ class RoutingProfilesTests(unittest.TestCase):
         with self.assertRaisesRegex(RoutingProfileConflict, "routing_review_grant_collision"):
             canonical_grants((request, (request[0], altered, request[2], request[3])))
 
+    def test_mounted_readiness_checks_each_destination_once_and_still_reports_a_missing_router(self):
+        from branespace.app.services.agents.routing.inspection import RouterBindingUnavailable
+        from branespace.app.services.agents.routing_profiles import candidates
+
+        self.profiles.mounted = object()  # inspect_router_binding uses the fixture binding.
+        other = self.create_target()
+        second = replace(self.candidate, alias="other", preset_id=other.preset_id, preset_revision=other.revision)
+        record, _ = self.create(candidates=(self.candidate, second))
+        with patch.object(candidates, "_candidate_record", wraps=candidates._candidate_record) as read:
+            self.assertEqual(routing_profile_availability(self.profiles, record), "needs_permission")
+            self.assertEqual([call.args[0] for call in read.call_args_list], list(record.document.candidates))
+        with patch.object(self.profiles, "binding", side_effect=RouterBindingUnavailable("unavailable")):
+            self.assertEqual(routing_profile_availability(self.profiles, record), "unavailable")
+            with patch.object(candidates, "_candidate_record", return_value=None):
+                self.assertEqual(routing_profile_availability(self.profiles, record), "configuration_changed")
+
     def test_disclosure_grants_exact_router_and_classifier_but_no_destination(self):
         record, _ = self.create()
         review = self.review(record)
@@ -593,7 +609,8 @@ class RoutingProfilesTests(unittest.TestCase):
             )
             self.assertEqual(stale.status_code, 409)
             self.assertEqual(stale.json()["detail"], {"code": "routing_profile_revision_changed"})
-            self.assertEqual(availability(), coordinates | {"state": "needs_permission"})
+            for _ in range(3):
+                self.assertEqual(availability(), coordinates | {"state": "needs_permission"})
             granted = client.post(
                 path + "/authorize",
                 headers=headers,

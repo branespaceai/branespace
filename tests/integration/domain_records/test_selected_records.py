@@ -5,7 +5,7 @@ import json
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -736,12 +736,21 @@ class SQLiteNativeRecordFieldsTests(unittest.TestCase):
             self.principal = PrincipalScope(identity.principal_id, identity.private_space_id)
         self.layout = compile_record_layout(PLUGIN, record_declaration(reference=True))
         self.target = compile_record_layout(PLUGIN, record_declaration("target"))
-        # Explicit disposable operator preparation, with no mounted runtime.
-        # Production catalog custody and activation are intentionally not implied.
-        with self.storage.session() as session:
+        with self.operator_connection() as connection:
             for layout in (self.target, self.layout):
                 for obj in record_schema_objects(layout, declarations=(self.target, self.layout)):
-                    session._connection.execute(obj.sql)
+                    connection.execute(obj.sql)
+
+    @contextmanager
+    def operator_connection(self):
+        from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+        from branespace.data_layer.sqlite.database.manager import connect_existing_database
+
+        with (
+            personal_storage_maintenance(self.home.resolve()),
+            closing(connect_existing_database(database_path(self.home))) as connection,
+        ):
+            yield connection
 
     def publish(self, document, *, layout=None, record=None, principal=None, fail_child=False):
         from branespace.data_layer.domain_record_fields.rows import (
@@ -866,15 +875,15 @@ class SQLiteNativeRecordFieldsTests(unittest.TestCase):
         version = self.publish({"label": "Child", "tags": ["a", "b"]})
         array = next(field.child for field in self.layout.root.fields if field.name == "tags")
         items = array.fields[0].child
-        with self.storage.session() as session, session.transaction():
+        with self.operator_connection() as connection:
             # Operator-only fault injection removes the immutability guard.
-            session._connection.execute("DROP TRIGGER " + identifier(items.name + "_d"))
-            session._connection.execute(
+            connection.execute("DROP TRIGGER " + identifier(items.name + "_d"))
+            connection.execute(
                 f"DELETE FROM {identifier(items.name)} WHERE version_id=? AND i0=1",
                 (version.version_id,),
             )
             self.assertIsNotNone(
-                session._connection.execute(
+                connection.execute(
                     "SELECT 1 FROM structured_content_objects WHERE object_id=?",
                     (version.content_object_id,),
                 ).fetchone()
@@ -928,8 +937,8 @@ class SQLiteNativeRecordFieldsTests(unittest.TestCase):
         version = self.publish({"label": "Bounds", "text": "a\x00b", "count": 1, "enabled": True})
         columns = {field.name: identifier(field.column) for field in self.layout.root.fields}
         # Isolate CHECK constraints from the independent immutability guard.
-        with self.storage.session() as session, session.transaction():
-            session._connection.execute("DROP TRIGGER " + identifier(self.layout.root.name + "_u"))
+        with self.operator_connection() as connection:
+            connection.execute("DROP TRIGGER " + identifier(self.layout.root.name + "_u"))
         for name, value in (
             ("text", "a\x00" + "b" * 8),
             ("count", -1),

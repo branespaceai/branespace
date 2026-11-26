@@ -237,6 +237,10 @@ Branespace is currently a local-first, same-user, trusted-host system:
   it does not lower registered risk or authorize replay of uncertain effects.
   The local Web Shell may also remember one reviewed tool during its original
   live request. Later arguments may exercise any effect that tool permits.
+  An explicit connection-wide request review lists every selected MCP tool and
+  its possible writes. A reviewed folder can also allow native listing and local
+  file reads within its enforced boundary until the prompt finishes. Sending file
+  contents to a model or editing them requires a separate decision.
   A separately approved computer command may repeat only with
   the identical command and working directory on the same computer and Run.
   Arbitrary remote MCP is critical unclassified-effect work. A possible
@@ -1762,12 +1766,20 @@ Branespace is currently a local-first, same-user, trusted-host system:
   closes the frame, fences pending reads and saves a browser-local per-particle
   opt-out; explicit opening is then required. This preference is not a durable
   grant. Unreadable preferences disable automatic opening, and failed preference
-  saves are reported. Current renderer release and
+  saves are reported. A newer activated release of the same continuously installed
+  plugin can present an older snapshot under the identical v4 declaration and
+  tool-result contract. Core verifies the original activation, the in-place
+  update and the same local source or registry receipts. Uninstalling the plugin
+  breaks that continuity. Current renderer release and
   original successful invocation/capture provenance are checked again on read;
   reading history does not prepare a live tool or reuse its grants. Ordinary
   settings saves do not invalidate core-local source identity. A later source
   selection cannot retarget a retained result. The frame can read only its assigned
-  historical snapshot and appearance; it has no record query or mutation methods.
+  historical snapshot and appearance. A v4 read may also request display
+  labels for the private record revisions already identified in that snapshot.
+  Core verifies the originating local record-read scope, record declaration,
+  ownership, immutable version, lifecycle event and content before releasing a
+  label. Frames supply no record selectors and have no record query or mutation methods.
   This local profile does not retain remote results or expand iframe containment.
 - ADR-153 views may opt in to closed host appearance updates on their existing
   mount-bound port. These contain effective theme values only, grant no settings
@@ -1788,6 +1800,13 @@ Branespace is currently a local-first, same-user, trusted-host system:
   misleading UI inside its frame, or consume the browser main thread. Do not
   claim network-proof confidentiality, process isolation, or availability, and
   do not install or authorize an unreviewed view for sensitive records.
+- An ADR-153 v6 app document gets a fresh private conversation when the person opens
+  the chat from that app window. The presenter checks the current document and
+  browser activation. Showing or focusing the chat grants no sharing authority.
+  Core checks the presenter, mount, document epoch, release and conversation
+  before live sharing review or acceptance. The signed review covers that window’s
+  recipients. The document’s closure retires its live tools. Recorded recipient
+  protections continue to apply to history that contains app data.
 - ADR-153 v5 workspace apps may declare human-directed physical-file actions.
   The trusted Shell requires a fresh user action for every open, save or export;
   plugin requests and view consent cannot approve filesystem effects. File

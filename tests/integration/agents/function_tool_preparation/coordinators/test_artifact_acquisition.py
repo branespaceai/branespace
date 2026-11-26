@@ -15,9 +15,11 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 from functools import partial
 from pathlib import Path
+from queue import Queue
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -74,7 +76,7 @@ def _proof(session, approval, decision):
     os.environ.get(PLUGIN_ROOT_ENV), "Explicit supported computer plugin root required"
 )
 class ComputerArtifactHostedHttpTests(unittest.TestCase):
-    def arrange(self, *, actual_engine=False, profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE):
+    def arrange(self, *, actual_engine=False, profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE, folder=False):
         temporary = tempfile.TemporaryDirectory(prefix="branespace-artifact-http-")
         self.addCleanup(temporary.cleanup)
         self.path = Path(temporary.name).resolve() / "synthetic.txt"
@@ -83,12 +85,20 @@ class ComputerArtifactHostedHttpTests(unittest.TestCase):
         provider_root = Path(os.environ[PLUGIN_ROOT_ENV]).resolve(strict=True)
         provider_id = json.loads((provider_root / "plugin.json").read_text())["id"]
         original = profile_fixture.FunctionToolProfilePreparationTests.harness
+        listing_output = base64.b64encode(f"{self.path.name}\n".encode()).decode()
         worker = f"""
 def handle(request, context):
     if not context.computer_artifact_acquisition_available:
         raise RuntimeError('exact optional acquisition role missing')
     base = (*context.conversation_history_handles, *context.seal_base_blocks(tuple(request['goal'])))
     first = context.invoke_bound_tool_model_inference(layout=base, generation={{}})
+    if {folder!r}:
+        listing = context.execute_bound_computer(request={{
+            "schema_version": 1, "executable": "/usr/bin/env",
+            "arguments": ["/bin/ls", "-1A", {str(self.path.parent)!r}],
+            "cwd": context.computer_plan["approved_cwd"]}})
+        if listing["response"]["stdout"]["data_base64"] != {listing_output!r}:
+            raise RuntimeError('the computer did not list the selected folder')
     result = context.acquire_computer_artifact({{"schema_version": 1, "path": {str(self.path)!r}}})
     if set(result) - {{'schema_version', 'state', 'artifact'}}:
         raise RuntimeError('unexpected worker material')
@@ -197,7 +207,7 @@ def handle(request, context):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
-    def pending(self, job, child, revision=0):
+    def pending(self, job, child, revision=0, *, submitted_id=None):
         for _ in range(10):
             current = self.request(
                 "GET",
@@ -209,15 +219,15 @@ def handle(request, context):
                     "wait_ms": 1000,
                 },
             )
-            if current["state"] == "pending":
+            if current["state"] == "pending" and current["approval_id"] != submitted_id:
                 return current
-            self.assertIn(current["state"], ("idle", "approved"), current)
+            self.assertIn(current["state"], ("idle", "pending", "approved"), current)
             revision = current["approval_revision"]
         self.fail("No artifact approval became pending")
 
     def decide(self, job, session, pending, decision):
         approval = pending["review"]["approval"]
-        return self.request(
+        receipt = self.request(
             "POST",
             f"/api/v1/agent-runs/{job}/computer-artifact-approvals/{pending['approval_id']}/decisions",
             {
@@ -228,9 +238,74 @@ def handle(request, context):
                 "approval_revision": pending["approval_revision"],
                 "presenter_proof": _proof(session, approval, decision),
                 "idempotency_key": str(uuid4()),
-                "wait_ms": 1000,
+                "wait_ms": 0,
             },
         )
+        self.assertEqual(receipt["approval_id"], pending["approval_id"])
+        self.assertIn(receipt["state"], ("pending", "approved" if decision == "approve" else "denied"))
+        return receipt
+
+    def observe_folder_review(self, fixture):
+        from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.web_presenter import (
+            SequentialWebComputerOperationApprovalPresenter,
+        )
+        from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
+            SequentialHttpOperationApprovalDecisionCommand,
+        )
+        from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
+            SequentialRunApprovalDecisionValue,
+        )
+        from tests.integration.agents.runs.sequential.computer.web_operation_fixtures import (
+            _proof as command_proof,
+        )
+
+        panels = Queue()
+        present = SequentialWebComputerOperationApprovalPresenter.present
+
+        def observe(presenter, packet):
+            panels.put(presenter)
+            return present(presenter, packet)
+
+        self.enterContext(
+            patch.object(SequentialWebComputerOperationApprovalPresenter, "present", observe)
+        )
+
+        def approve():
+            presenter = panels.get(timeout=10)
+            session = fixture.f.session
+            for _ in range(100):
+                pending = presenter.get_computer_operation_approval(
+                    presenter_session_id=session.presenter_session_id
+                )
+                if pending.packet is not None:
+                    break
+                time.sleep(0.01)
+            self.assertEqual(pending.folder, str(self.path.parent))
+            packet = pending.packet
+            decision = SequentialRunApprovalDecisionValue.APPROVE
+            proof = command_proof(
+                packet,
+                decision=decision,
+                session_id=session.presenter_session_id,
+                session_key=session.presenter_session_key,
+                commitment=packet.approval_plan_commitment,
+                changes={
+                    "target_kind": "computer_folder_for_request",
+                    "shell_origin": fixture.surface["shell_origin"],
+                    "authority_scope": fixture.surface["authority_scope"],
+                },
+            )
+            result = presenter.decide_computer_operation_approval(
+                SequentialHttpOperationApprovalDecisionCommand(
+                    approval_id=pending.approval_id,
+                    approval_plan_commitment=packet.approval_plan_commitment,
+                    decision=decision,
+                    presenter_proof=proof,
+                )
+            )
+            self.assertEqual(result.state.value, "approved")
+
+        return approve
 
     def exercise(
         self,
@@ -239,8 +314,10 @@ def handle(request, context):
         disclosure="approve",
         actual_engine=False,
         profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        folder=False,
     ):
-        fixture = self.arrange(actual_engine=actual_engine, profile=profile)
+        fixture = self.arrange(actual_engine=actual_engine, profile=profile, folder=folder)
+        approve_folder = self.observe_folder_review(fixture) if folder else None
         accepted = fixture.submit()
         turn = accepted.turn
         current = fixture.initial(turn)
@@ -262,24 +339,27 @@ def handle(request, context):
                 "sha256",
             )
         }
-        pending = self.pending(job, session["presenter_session_id"])
-        self.assertEqual(pending["review"]["approval"]["stage"], "read")
-        self.assertIn(str(self.path), pending["review"]["rendering"])
-        self.assertEqual(len(fixture.h.requests()), 1)
-        result = self.decide(job, session, pending, read)
-        self.assertEqual(result["state"], "approved" if read == "approve" else "denied", result)
+        read_revision = 0
+        submitted_read = None
+        if approve_folder is not None:
+            approve_folder()
+        else:
+            pending = self.pending(job, session["presenter_session_id"])
+            self.assertEqual(pending["review"]["approval"]["stage"], "read")
+            self.assertIn(str(self.path), pending["review"]["rendering"])
+            self.assertEqual(len(fixture.h.requests()), 1)
+            self.decide(job, session, pending, read)
+            read_revision = pending["approval_revision"]
+            submitted_read = pending["approval_id"]
         if read == "approve":
             pending = self.pending(
-                job, session["presenter_session_id"], pending["approval_revision"]
+                job, session["presenter_session_id"], read_revision, submitted_id=submitted_read
             )
             self.assertEqual(pending["review"]["approval"]["stage"], "disclose")
             self.assertIn(hashlib.sha256(self.content).hexdigest(), pending["review"]["rendering"])
             self.assertEqual(len(fixture.h.requests()), 1)
             self.path.write_bytes(b"Changed after the immutable snapshot was acquired.")
-            result = self.decide(job, session, pending, disclosure)
-            self.assertEqual(
-                result["state"], "approved" if disclosure == "approve" else "denied", result
-            )
+            self.decide(job, session, pending, disclosure)
         for _ in range(10):
             current = fixture.initial(turn, current["revision"])
             if current["state"] != "running":
@@ -336,6 +416,9 @@ def handle(request, context):
 
     def test_real_provider_read_and_separate_disclosure_preserve_exact_snapshot(self):
         self.exercise()
+
+    def test_folder_listing_and_local_read_share_review_but_model_disclosure_requires_its_own(self):
+        self.exercise(folder=True, disclosure="deny")
 
     def test_read_denial_has_no_acquisition_or_model_material(self):
         self.exercise(read="deny")

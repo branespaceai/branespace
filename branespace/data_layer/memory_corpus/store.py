@@ -29,6 +29,7 @@ from branespace.kernel.ports.memory.corpus import (
 
 from .management import MemoryCorpusManagement
 from .rebuild import MemoryCorpusRebuild
+from .retention import new_items, validate_wordings
 
 
 def require_vector_bytes(raw, space):
@@ -299,6 +300,14 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
             return receipt
 
     def retain(self, *, owner, observation, expected_generation_pin, generation, items, scope):
+        return self._retain(owner, observation, expected_generation_pin, generation, items, scope, None)
+
+    def retain_new(self, *, owner, observation, expected_generation_pin, generation, items, scope, equivalent_wordings):
+        if equivalent_wordings is None:
+            raise MemoryCorpusStorageError("Memory wording batch is invalid.")
+        return self._retain(owner, observation, expected_generation_pin, generation, items, scope, equivalent_wordings)
+
+    def _retain(self, owner, observation, expected_generation_pin, generation, items, scope, equivalent_wordings):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         if (
             type(generation) is not MemoryCorpusGeneration
@@ -310,6 +319,8 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
             raise MemoryCorpusStorageError("Memory retention batch is invalid.")
         for item in items:
             require_vector_bytes(item.vector_f32le, generation.vector_space)
+        if equivalent_wordings is not None:
+            validate_wordings(items, equivalent_wordings)
         with self._atomic():
             key, current, receipt, fence_phase = self._acquire_observation(
                 owner, observation, expected_generation_pin, scope,
@@ -320,15 +331,25 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
             if current is not None and current != generation:
                 raise MemoryCorpusStorageError("Memory generation facts conflict.")
             if receipt.disposition == "retained":
+                if equivalent_wordings is not None:
+                    # Suppressed proposals were never stored. Verify the published
+                    # subset even if another observation's earlier fact was forgotten.
+                    published_ids = {item.memory_id for item in receipt.items}
+                    items = tuple(item for item in items if item.memory_id in published_ids)
                 if receipt.generation_pin != generation.generation_pin or receipt.items != items:
                     raise MemoryCorpusStorageError("Memory retained facts conflict.")
                 return receipt
+            if equivalent_wordings is not None:
+                items = new_items(self, key, current, items, equivalent_wordings)
             # Existing receipts and decline remain usable while promotion is
             # ready; only new retained content must stop at this interlock.
             if fence_phase == "ready":
                 raise MemoryCorpusStorageError(
                     "Memory retention is fenced for generation promotion."
                 )
+            if not items:
+                self._finish_observation(key, observation.observation_id, "declined")
+                return self._receipt(key, observation.observation_id)
             if current is None:
                 self._retain_space(generation.vector_space)
                 self._insert_generation(key, generation, observation.observation_id)
@@ -339,6 +360,9 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
             self._insert_items(key, observation.observation_id, generation.generation_pin, items)
             self._finish_observation(key, observation.observation_id, "retained")
             return self._receipt(key, observation.observation_id)
+
+    def _wording_matches(self, statement, values):
+        return self._row(statement, values)
 
     def _retain_space(self, space):
         row = self._space(space.digest)

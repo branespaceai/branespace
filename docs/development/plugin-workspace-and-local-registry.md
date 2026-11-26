@@ -786,7 +786,17 @@ removes just that preview and calls the same method. Async handlers receive an
 `AbortSignal` in `call.signal`. Call `live.close()` when the document closes.
 Registering another document also retires the old handlers.
 
-Open the Agent beside the workspace and choose a tool-capable Agent profile.
+Offer **Open conversation** in the app menu when `braneView.agent.openConversation`
+is available. Call it directly from the person’s menu action to show or focus
+the private chat named for the app and its open document. The person can move
+or resize the chat and keep working in the app. Reopening returns to the same chat.
+When an animated menu closes, keep focus in the chat if the Shell has already
+focused it. For a Kobalte `Menubar.Content`, use
+`onCloseAutoFocus={event => { if (!document.hasFocus()) event.preventDefault(); }}`.
+Each additional window or replacement document gets its own chat. If the usual
+profile cannot use the app’s tools, **Choose a compatible profile** lists the
+saved Agents that can. This choice applies to the app chat. Send a follow-up
+after the current reply so it can use the same live document.
 Before the first turn, the Shell shows the document and the recipients selected
 by that profile. A single confirmation covers further reads and proposals for
 this attachment. If a later turn would share the chat history with a new

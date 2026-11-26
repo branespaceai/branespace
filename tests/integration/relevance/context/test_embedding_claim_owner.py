@@ -15,15 +15,13 @@ from branespace.data_layer.transactions.connections import ConnectionOwner
 from tests.integration.extensions.authorization.costs.portable_driver_calls import (
     PortableDriverCalls,
 )
-from tests.integration.relevance.context.test_embedding_source_eligibility import (
-    EmbeddingSourceEligibilityTests,
-)
+from tests.integration.relevance.context import test_embedding_source_eligibility
 from tests.integration.relevance.runtime.test_selected_worker import VECTOR
 
 
 class EmbeddingClaimOwnerTests(unittest.TestCase):
-    worker = EmbeddingSourceEligibilityTests.worker
-    mutate_and_prove = EmbeddingSourceEligibilityTests.mutate_and_prove
+    worker = test_embedding_source_eligibility.EmbeddingSourceEligibilityTests.worker
+    mutate_and_prove = test_embedding_source_eligibility.EmbeddingSourceEligibilityTests.mutate_and_prove
 
     def test_one_complete_claim_matches_ordinary_effect_and_removes_sibling_acquisitions(self):
         results = {}

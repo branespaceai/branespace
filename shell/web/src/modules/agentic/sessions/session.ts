@@ -26,6 +26,7 @@ interface SessionOptions {
 /** Canonical reads, exact-turn materialization and reconnects for one durable session. */
 export class SessionController {
   #selectedSession: AgentSessionView | undefined;
+  #catalogSummary: AgentSessionSummary | undefined;
   #sessionReadSequence = 0;
   #sessionSnapshotSequence = 0;
   #sessionPollTimer: number | undefined;
@@ -105,6 +106,10 @@ export class SessionController {
     if (elements === undefined || this.options.isDisposed()) {
       return;
     }
+    // An idle transcript can wait until the browser tab returns. A cold tab
+    // with no catalog evidence still reads once to discover pending approvals.
+    const knownSession = this.#selectedSession !== undefined || this.#catalogSummary !== undefined;
+    if (background && document.visibilityState === "hidden" && knownSession && !this.hasPendingWork()) return;
     this.stopSessionStream();
     this.clearSessionPoll();
     const sequence = ++this.#sessionReadSequence;
@@ -198,13 +203,16 @@ export class SessionController {
   observeCatalogSessionSummary(
     summary: AgentSessionSummary | undefined,
   ): void {
+    if (this.options.isDisposed() || (summary !== undefined && summary.sessionId !== this.options.sessionId)) {
+      return;
+    }
+    this.#catalogSummary = summary;
     const selected = this.#selectedSession?.summary;
-    if (this.options.isDisposed() || selected === undefined) return;
-    if (
-      summary === undefined ||
-      (summary.sessionId === selected.sessionId &&
-        summary.revision > selected.revision)
-    ) {
+    if (selected === undefined &&
+      (this.options.getElements() === undefined || this.isVisible() || !this.hasPendingWork())) {
+      return;
+    }
+    if (selected === undefined || summary === undefined || summary.revision > selected.revision) {
       if (this.isVisible()) void this.refreshSelectedSession(true);
       // Coalesce catalog changes without postponing an existing background
       // read. New turns and generated titles also arrive while a view is idle.
@@ -380,7 +388,10 @@ export class SessionController {
   }
 
   private hasPendingWork(): boolean {
-    return this.#selectedSession?.summary.activeTurnId != null || this.options.isUncertain();
+    const selected = this.#selectedSession?.summary;
+    const catalog = this.#catalogSummary;
+    return selected?.activeTurnId != null || this.options.isUncertain() ||
+      (catalog?.activeTurnId != null && (selected === undefined || catalog.revision > selected.revision));
   }
 
   private activePollDelay(): number {

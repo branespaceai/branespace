@@ -10,6 +10,7 @@ const presentation: Record<Status, { label: string; tone: string; help: string; 
   available: { label: "Available", tone: "success", help: "The router passed its last check. Each destination checks its own permissions before it runs." },
   needs_permission: { label: "Needs permission", tone: "warning", help: "Review the permissions this router needs to choose a destination.", action: "Review permissions" },
   configuration_changed: { label: "Setup changed", tone: "warning", help: "Review the router and its saved destinations.", action: "Edit router" },
+  destination_tools_changed: { label: "Tools changed", tone: "warning", help: "A destination profile uses tools from a plugin that changed. Review its tool selection before sending.", action: "Review destination tools" },
   unavailable: { label: "Unavailable", tone: "danger", help: "Check that the selected router is enabled and configured.", action: "Review setup" },
   checking: { label: "Checking…", tone: "neutral", help: "Checking the router, its destinations and routing permissions." },
   not_checked: { label: "Not checked", tone: "neutral", help: "Open the router’s access review to check availability.", action: "Check availability" },

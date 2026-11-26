@@ -315,6 +315,7 @@ def _prepare_roles(
                     _read_cancellation(computer_read)
                 raw = catalog.prepare_resource_for_challenge(
                     resource_reference=profile.computer_resource_reference,
+                    profile_only=True,
                     durable_quarantined_physical_resource_lock_ids=(
                         durable_quarantined_computer_resource_lock_ids(
                             home=profile.home,

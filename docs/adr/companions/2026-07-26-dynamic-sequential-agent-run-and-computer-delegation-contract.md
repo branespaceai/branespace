@@ -4454,3 +4454,14 @@ usable after its acknowledged decision and consumption. Each repeat stores a
 content-free receipt pointing to the original signed choice in the same approval
 transaction. A presenter rotation requires a new choice. Denial, closure and
 uncertain outcomes cannot create or restore it.
+
+A separately signed folder choice binds the reviewed absolute directory, computer,
+live request and presenter. The executing provider must enforce containment at
+open time for every path component. The grant covers directory entries and local
+acquisition of file bytes. Model disclosure, edits, commands and paths outside
+the directory require their own approval. The signed target is
+`computer_folder_for_request`. The local POSIX provider explicitly opts into
+no-follow file acquisition. A basic directory listing uses a fixed, isolated
+argv program that opens each path component with `O_DIRECTORY | O_NOFOLLOW`
+and enumerates the opened directory. The exact program and folder are bound by
+the command commitment. Legacy exact-command signatures retain their original meaning.

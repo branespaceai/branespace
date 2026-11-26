@@ -576,14 +576,13 @@ export function createTrustedShellSession(
     async sign(
       unsigned: UnsignedWebShellPresenterProof,
     ): Promise<WebShellPresenterProof> {
-      if (["run_plan", "computer_operation"].includes(unsigned.target_kind) && scheduled.hasPresenter(unsigned.presenter_session_id)) return scheduled.sign(unsigned);
+      if (scheduled.hasPresenter(unsigned.presenter_session_id)) return scheduled.sign(unsigned);
       const metadata = retainedPresenterMetadata;
       const key = retainedPresenterKey;
       if (
         !isActive() ||
         metadata === undefined ||
         key === undefined ||
-        !["computer_operation", "run_plan"].includes(unsigned.target_kind) ||
         unsigned.presenter_session_id !== metadata.presenterSessionId ||
         unsigned.actor_id !== metadata.actorId ||
         unsigned.authority_scope !== metadata.authorityScope ||

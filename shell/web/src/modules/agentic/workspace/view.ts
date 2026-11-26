@@ -86,6 +86,7 @@ export interface WorkspaceElements {
   readonly operationApprovalCopy: HTMLElement;
   readonly operationApprovalFacts: HTMLElement;
   readonly operationApprovalCommand: HTMLElement;
+  readonly operationApprovalCommandDetail: HTMLElement;
   readonly operationApprovalCwd: HTMLElement;
   readonly operationApprovalResource: HTMLElement;
   readonly operationApprovalFingerprint: HTMLElement;
@@ -187,6 +188,8 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     primaryOperationFacts,
     "Working directory",
   );
+  const operationApprovalCommandDetail = operationFact(additionalOperationFacts, "Exact command", true);
+  operationApprovalCommandDetail.closest<HTMLElement>(".agentic-operation-approval__fact")!.hidden = true;
   const operationApprovalResource = operationFact(
     additionalOperationFacts,
     "Computer resource",
@@ -794,6 +797,7 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     operationApprovalCopy,
     operationApprovalFacts,
     operationApprovalCommand,
+    operationApprovalCommandDetail,
     operationApprovalCwd,
     operationApprovalResource,
     operationApprovalFingerprint,

@@ -20,6 +20,7 @@ _CORRELATIONS = (
     "relation_type",
     "turn_id",
     "source_id",
+    "plugin_id",
 )
 
 
@@ -154,7 +155,7 @@ def _query(windows, dialect):
 
 
 def read_event_windows(connection, windows, *, dialect, decode):
-    """One native query per 16 windows, at most 4096 rows and 688 bind values.
+    """One native query per 16 windows, at most 4096 rows.
 
     No cache or new acquisition: repeated calls see preceding writes. Empty
     groups and overlapping selections keep their input positions and evidence.

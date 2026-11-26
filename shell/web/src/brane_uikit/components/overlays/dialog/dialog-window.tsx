@@ -1,4 +1,4 @@
-import { children, createUniqueId, Show, type JSX } from "solid-js";
+import { children, createMemo, createUniqueId, Show, type JSX } from "solid-js";
 import { Dialog } from "./dialog";
 import { Button } from "../../button/button";
 import { Icon } from "../../icon/icon";
@@ -35,6 +35,7 @@ export interface DialogWindowProps {
 export function DialogWindow(props: DialogWindowProps) {
   const titleId = props.titleId ?? `dialog-title-${createUniqueId()}`;
   const descriptionId = props.descriptionId ?? `dialog-description-${createUniqueId()}`;
+  const isOpen = createMemo(() => props.open ?? true);
   // Settings also owns background inventory. Its caller can explicitly retain
   // that content owner while Kobalte mounts only the open window's focus scope.
   const retainedContent = props.keepContentMounted ? children(() => props.children) : undefined;
@@ -48,10 +49,10 @@ export function DialogWindow(props: DialogWindowProps) {
   return <>
     <Show when={retainedContent}>
       <div hidden data-dialog-retained-content="">
-        <Show when={!(props.open ?? true)}>{retainedContent?.()}</Show>
+        <Show when={!isOpen()}>{retainedContent?.()}</Show>
       </div>
     </Show>
-    <Dialog open={props.open ?? true} modal onOpenChange={open => { if (!open) close(); }}>
+    <Dialog open={isOpen()} modal onOpenChange={open => { if (!open) close(); }}>
     <Dialog.Portal>
       <Dialog.Overlay class="br-overlay" />
       <div class="br-dialog-positioner">
@@ -66,7 +67,7 @@ export function DialogWindow(props: DialogWindowProps) {
             // Let Kobalte pause the parent focus scope before focusing a child
             // window. The microtask also keeps focus handlers out of its effect.
             queueMicrotask(() => {
-              if (content?.isConnected && (props.open ?? true)) {
+              if (content?.isConnected && isOpen()) {
                 (props.initialFocus?.() ?? closeButton)?.focus({ preventScroll: true });
                 props.onOpenAutoFocus?.();
               }

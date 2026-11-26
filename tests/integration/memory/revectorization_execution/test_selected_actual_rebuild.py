@@ -583,7 +583,7 @@ class PostgreSQLActualRebuildTests(SelectedActualRebuildTests):
     reopen = storage.PostgreSQLRuntimeStorageTests.reopen
 
 
-@unittest.skipUnless(ORACLE_AVAILABLE or ORACLE_REQUIRED, "Oracle fixture not configured")
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
 class OracleActualRebuildTests(OracleVectorFixture, SelectedActualRebuildTests):
     setUp = SelectedActualRebuildTests.setUp
     setup_storage = OracleVectorFixture.setUp
@@ -592,7 +592,7 @@ class OracleActualRebuildTests(OracleVectorFixture, SelectedActualRebuildTests):
         return self.provider
 
 
-@unittest.skipUnless(MYSQL_AVAILABLE or MYSQL_REQUIRED, "MySQL fixture not configured")
+@unittest.skipUnless(MYSQL_AVAILABLE, MYSQL_REQUIRED)
 class MySQLActualRebuildTests(MySQLVectorFixture, SelectedActualRebuildTests):
     setUp = SelectedActualRebuildTests.setUp
     setup_storage = MySQLVectorFixture.setUp

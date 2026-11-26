@@ -1,6 +1,6 @@
 schema_version = 3
-test_count = 25280
-test_id_sha256 = "9179dd9a25778d8ef93e01185b4d01155646ea96c655a65f0774626efc80d6df"
+test_count = 33259
+test_id_sha256 = "bd844d49d3606d34266ea27bd02a1ff7562620cad9333d83347f3d6b2408559a"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 module_files = [
   "test-modules-architecture.toml",
@@ -12,32 +12,32 @@ module_files = [
 ]
 
 [lanes.unit]
-test_count = 5282
-test_id_sha256 = "2f56bf673b10622b163d2583318b91e6362493b520d857034ffe5f36874e31ba"
+test_count = 6037
+test_id_sha256 = "c2047e11ebd9e8577f49282d48e122ceaef8fad92179710f2b963af55a1df55a"
 
 [lanes.contract]
-test_count = 1027
-test_id_sha256 = "ac9b196b3e9f417ba18841e5042bf565499d802c0ce1badc8211d46839cce6de"
+test_count = 1049
+test_id_sha256 = "ac1ce4b063243f18cc8e838efc334571920146cd893c19d8a7a7faee32ccc0d7"
 
 [lanes.architecture]
-test_count = 693
-test_id_sha256 = "f2aebd332b71f23e45954e47b3acfdd863172706aa7177f2041e15c1a6959954"
+test_count = 751
+test_id_sha256 = "9a8bbcac4b9825a188dbfc4981818befac0100f2b6ddf7fff69dcf46ffce26dc"
 
 [lanes.fast]
-test_count = 7002
-test_id_sha256 = "19ce1aca567306f9f89141be221762132c05c89bb5b5586c6d9f97eea90b453b"
+test_count = 7837
+test_id_sha256 = "86fcbaf4230a355369407312a806bf105aea70376afb7a87c04f5bff330eefbe"
 
 [lanes.integration]
-test_count = 17195
-test_id_sha256 = "4a708fadaff047f6e7621d65446972f3107ba18427b6214c11d5f39185035da0"
+test_count = 24335
+test_id_sha256 = "88d36c74f219f4364796ef8ceceb63bba8f414ddc0a30bd6ef8487db58af20e7"
 
 [lanes.system]
-test_count = 1082
-test_id_sha256 = "74bcc1005497453c359097a4bdade85c663efc663022cf1e5dd6e941de2c4255"
+test_count = 1086
+test_id_sha256 = "5303fbe7f2ce3cdb1d4a6797002a55479a4448f822a84fb8e50cdc2ac4fd5620"
 
 [lanes.extended]
-test_count = 18277
-test_id_sha256 = "6832a09a6af5b831e289d6d74153e0db5b431a28518d9c89858ba9ef15c811e0"
+test_count = 25421
+test_id_sha256 = "78952404964151f1b6a952d3bea983799e6cb7227cdd03e8c35fa26676dbefda"
 
 [lanes.live]
 test_count = 1

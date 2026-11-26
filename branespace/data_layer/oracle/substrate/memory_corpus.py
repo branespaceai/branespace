@@ -10,6 +10,8 @@ from branespace.data_layer.relevance.vectors.records import SPACE_COLUMNS
 
 class OracleMemoryCorpusStore(SelectedMemoryCorpusStore):
     _receipt_limit = " FETCH FIRST 9 ROWS ONLY"
+    _wording_bind = ':{}'
+    _wording_equals = 'DBMS_LOB.COMPARE(r.proposition_text, {}) = 0'
     _snapshot_binds = (":1", ":2")
     _observation_binds = (":3", ":4")
     _encode = staticmethod(to_native)
@@ -262,6 +264,10 @@ class OracleMemoryCorpusStore(SelectedMemoryCorpusStore):
             ("DELETE FROM memory_corpus_write_fences WHERE scope_key=:1 AND job_id=:2"),
             (key, job_id),
         )
+
+    def _wording_matches(self, statement, values):
+        return row(self._connection, statement, values,
+                   clob_parameters=tuple(str(i) for i in range(1, len(values) - 1)))
 
     def _row(self, statement, values):
         return row(self._connection, statement, values)

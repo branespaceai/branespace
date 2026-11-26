@@ -521,6 +521,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 ("features/agents/agent_sessions/function_tool_routes.py", path, method): 1
                 for path, method in (
                     ("/api/v1/agent-tools/remembered-approvals/{consent_id}/revoke", "post"),
+                    ("/api/v1/workspace-documents/conversation", "post"),
                     ("/api/v1/agent-sessions/{session_id}/workspace-document/{action}", "post"),
                     ("/api/v1/agent-sessions/{session_id}/function-tool-turns", "post"),
                     (
@@ -823,7 +824,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            375,  # Includes profile access and availability, reasoning preferences, workspace documents, and uninstall.
+            376,  # Includes profile access and availability, reasoning preferences, workspace documents, and uninstall.
         )
         self.assertEqual(
             tuple(
@@ -841,7 +842,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ACTIONS,
         )
 
-        self.assertEqual(set(ACTIONS), {"review", "accept", "poll", "reply", "close"})
+        self.assertEqual(set(ACTIONS), {"review", "accept", "poll", "reply", "close", "retire"})
 
     def test_http_routes_do_not_import_command_policy_internals(self) -> None:
         forbidden_prefixes = (

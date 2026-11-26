@@ -7,7 +7,6 @@ from tests.support.architecture.adr_corpus import (
     adr_declared_amendment_targets,
     adr_records,
     adr_status,
-    legacy_records,
     markdown_section,
 )
 
@@ -136,12 +135,6 @@ class AcceptedNativeToolAdrTests(unittest.TestCase):
         self.assertIn("its status is not rewritten", security)
         self.assertIn("all-actions-completed", register)
         self.assertIn("another request, automatic retry, wider grant or budget extension", security)
-        reserved = {int(number) for number, _, _ in adr_records()}
-        reserved.update(int(number) for number, _, _, _ in legacy_records())
-        next_number = max(reserved) + 1
-        next_clause = f"The next eligible number is `{next_number}`"
-        self.assertIn(next_clause, " ".join(register.split()))
-        self.assertIn(next_clause, " ".join(legacy.split()))
         self.assertIn("not hidden `model.infer` tools", security)
         self.assertIn("untrusted external evidence", " ".join(security.split()))
         self.assertIn("image.generate.v2", security)

@@ -654,11 +654,6 @@ class FunctionToolWebTurn:
                     if owner is not None:
                         owner.close()
         except BaseException as error:
-            report_run_failure(
-                turn_id=None if self._turn is None else self._turn.turn_id,
-                stage=stage,
-                error=error,
-            )
             unknown = (
                 started_execution
                 or not isinstance(error, Exception)
@@ -672,6 +667,7 @@ class FunctionToolWebTurn:
                     ),
                 )
             )
+            tools_changed = False
             if not self._submitted.done():
                 # Role preparation precedes this owner's submission, but an
                 # earlier owner may already have accepted the same logical key.
@@ -690,6 +686,12 @@ class FunctionToolWebTurn:
                     else FunctionToolWebTurnToolsChanged()
                     if tools_changed
                     else FunctionToolWebTurnUnavailable()
+                )
+            if not tools_changed:
+                report_run_failure(
+                    turn_id=None if self._turn is None else self._turn.turn_id,
+                    stage=stage,
+                    error=error,
                 )
             if self._turn is not None:
                 try:

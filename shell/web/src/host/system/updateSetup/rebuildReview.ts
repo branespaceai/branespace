@@ -1,4 +1,4 @@
-import type { UpdatePermissionEntry } from "../../../contracts/plugins/updateSetup";
+import type { UpdatePermissionEntry, UpdateSetupItem } from "../../../contracts/plugins/updateSetup";
 import { indexComplete, indexRunning, rebuildDigest, type IndexEntry, type IndexingController } from "../../indexing/controller";
 
 export type UpdateIndexes = Pick<IndexingController, "entries" | "refreshForReview" | "uncertain" | "start" | "readError" | "authorityRevision" | "isConfirmedRebuild">;
@@ -10,7 +10,7 @@ export interface ReviewedRebuild {
   permission?: UpdatePermissionEntry;
 }
 
-type IndexOwner = Pick<UpdatePermissionEntry, "ownerKind" | "target">;
+type IndexOwner = UpdatePermissionEntry | UpdateSetupItem;
 
 function scopedIndexes(indexes: UpdateIndexes, owners: readonly IndexOwner[], updated?: readonly string[]) {
   if (!updated) return indexes.entries();
@@ -27,9 +27,12 @@ export function affectedIndexes(indexes: UpdateIndexes, owners: readonly IndexOw
 export function indexCheckFailed(indexes: UpdateIndexes, owners: readonly IndexOwner[], updated?: readonly string[]): boolean {
   if (indexes.readError()) return true;
   const rows = scopedIndexes(indexes, owners, updated);
-  return rows.some(row => row.inspectionUnavailable || row.state === "unavailable") ||
+  const waiting = new Set(owners.filter(owner => owner.ownerKind === "semantic_indexing" &&
+    ("reasonCodes" in owner ? owner.reasonCodes.includes("settings_review_required") : owner.reasonCode === "settings_review_required"))
+    .map(owner => owner.target.sourcePluginId));
+  return rows.some(row => row.inspectionUnavailable || (row.state === "unavailable" && !(row.relevance && waiting.has(row.source)))) ||
     indexes.entries().some(row => row.inspectionUnavailable && updated?.some(id => row.unverifiedEmbeddingPluginIds?.includes(id))) ||
-    owners.some(owner => owner.ownerKind === "semantic_indexing" && !!owner.target.sourcePluginId &&
+    owners.some(owner => owner.ownerKind === "semantic_indexing" && !!owner.target.sourcePluginId && !waiting.has(owner.target.sourcePluginId) &&
       !rows.some(row => row.relevance && row.source === owner.target.sourcePluginId));
 }
 

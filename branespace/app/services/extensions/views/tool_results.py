@@ -14,6 +14,8 @@ from branespace.app.services.extensions.views.catalog import (
     activated_plugin_view_type_value,
     project_activated_plugin_view_types,
 )
+from branespace.app.services.extensions.views.record_labels import historical_result_labels
+from branespace.app.services.extensions.views.result_renderers import ResultRenderers
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.plugin_views import PLUGIN_VIEW_RESULT_BRANE_TYPE
@@ -72,26 +74,30 @@ class ToolViewResultService:
             if view.bridge_version == 4
         )
 
-    def _require_capture_provenance(self, binding, view):
-        access = view.tool_result_access
+    def _result_renderers(self, session):
+        return ResultRenderers(self.home, session, self._views(session))
+
+    def _require_capture_provenance(self, binding, captured):
+        access = captured["tool_result_access"]
+        contract = access["contract_reference"]
         value = binding.payload
         if (
-            access is None
-            or value["source_class"] != "typed_capability"
+            value["source_class"] != "typed_capability"
             or value["authentication_class"] != "none"
             or value["schema_version"] != 2
-            or value["provider_plugin_id"] != view.declaring_plugin_id
-            or value["activated_manifest_digest"] != view.manifest_digest
-            or value["runtime_artifact_revision"] != view.runtime_artifact_revision
-            or value["provider_id"] != access.provider_id
-            or value["capability_name"] != access.capability_name
-            or value["contract_id"] != access.contract_reference.contract_id
-            or value["contract_digest"] != access.contract_reference.contract_digest
+            or value["provider_plugin_id"] != captured["declaring_plugin_id"]
+            or value["activated_manifest_digest"] != captured["manifest_digest"]
+            or value["runtime_artifact_revision"] != captured["runtime_artifact_revision"]
+            or value["provider_id"] != access["provider_id"]
+            or value["capability_name"] != access["capability_name"]
+            or value["contract_steward_plugin_id"] != contract["steward_plugin_id"]
+            or value["contract_id"] != contract["contract_id"]
+            or value["contract_digest"] != contract["contract_digest"]
         ):
             raise ValueError("presentation_result_source_changed")
 
     def _require_binding(self, binding, view):
-        self._require_capture_provenance(binding, view)
+        self._require_capture_provenance(binding, activated_plugin_view_type_value(view))
         value = binding.payload
         resolved = resolve_typed_tool_projection(
             current_runtime_loading_result(self.runtime), projection_id=value["projection_id"]
@@ -164,24 +170,16 @@ class ToolViewResultService:
                     )
                 self._require_current(session, scope)
 
-    def _eligible(self, session, event, views):
+    def _eligible(self, session, event, renderers):
         value = event.payload
         self._require_conversation(session, value["conversation_id"])
-        view = next(
-            (
-                item
-                for item in views
-                if activated_plugin_view_type_value(item) == to_json_compatible(value["view"])
-            ),
-            None,
-        )
-        if view is None:
-            raise ValueError("presentation_result_renderer_changed")
+        captured = to_json_compatible(value["view"])
+        view = renderers.resolve(captured, event.sequence)
         binding = SavedToolBinding(value["binding"])
         # The canonical capture already proves local service admission. Reading
         # its immutable bytes must not prepare a new invocation against today's
         # settings, connection or tool grants.
-        self._require_capture_provenance(binding, view)
+        self._require_capture_provenance(binding, captured)
         current = session.tool_invocations.get(value["invocation_id"])
         if (
             current is None
@@ -212,7 +210,7 @@ class ToolViewResultService:
             "conversation_id": value["conversation_id"],
             "turn_id": value["turn_id"],
             "captured_at": event.created_at,
-            "view": activated_plugin_view_type_value(view),
+            "view": view,
         }
 
     def list(self, *, conversation_id):
@@ -225,14 +223,15 @@ class ToolViewResultService:
             )
             # An empty canonical capture inventory has no renderer to resolve.
             # Do not hold scarce storage while validating unrelated UI bundles.
-            views = self._views(session) if events else ()
-            for event in events:
-                try:
-                    items.append(self._eligible(session, event, views))
-                except ValueError, RuntimeError:
-                    continue
-                if len(items) == 3:
-                    break
+            if events:
+                renderers = self._result_renderers(session)
+                for event in events:
+                    try:
+                        items.append(self._eligible(session, event, renderers))
+                    except ValueError, RuntimeError:
+                        continue
+                    if len(items) == 3:
+                        break
             self._require_current(session)
         return {"schema_version": 1, "items": items}
 
@@ -244,7 +243,7 @@ class ToolViewResultService:
         if len(rows) != 1:
             raise ValueError("presentation_result_unavailable")
         event = rows[0]
-        offer = self._eligible(session, event, self._views(session))
+        offer = self._eligible(session, event, self._result_renderers(session))
         expected = {
             key: offer["view"][key]
             for key in (
@@ -262,7 +261,7 @@ class ToolViewResultService:
         self._require_current(session)
         return event, offer
 
-    def read(self, *, conversation_id, result_id, source_binding_digest, view):
+    def read(self, *, conversation_id, result_id, source_binding_digest, view, include_record_labels=False):
         require_correlation_id(conversation_id)
         require_correlation_id(result_id)
         selector = dict(
@@ -289,6 +288,18 @@ class ToolViewResultService:
             current, _ = self._selected_result(session, **selector)
             if current != event:
                 raise ValueError("presentation_result_changed")
+            labels = None
+            if include_record_labels and isinstance(data, Mapping):
+                try:
+                    labels = historical_result_labels(
+                        home=self.home, roots=self.roots, runtime=self.runtime, session=session,
+                        principal=self._principal, event=current, view=offer["view"], data=data,
+                    )
+                except (ValueError, RuntimeError):
+                    # An unavailable name must not cost the user their original table.
+                    labels = None
+                if labels is not None:
+                    self._require_current(session)
         return {
             "schema_version": 1,
             "subject": {
@@ -299,4 +310,5 @@ class ToolViewResultService:
                 },
             },
             "data": data,
+            **({"record_labels": labels} if labels is not None else {}),
         }

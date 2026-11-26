@@ -1,8 +1,8 @@
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type { UpdateSetupItem, UpdateSetupOperations, UpdateSetupSnapshot } from "../../../contracts/plugins/updateSetup";
+import type { UpdatePermissionReview, UpdateSetupItem, UpdateSetupOperations, UpdateSetupSnapshot } from "../../../contracts/plugins/updateSetup";
 import { createUpdateSetupController } from "./controller";
-import { readUpdateScope, updateScopeKey } from "./scopePreference";
+import { affectedProfileScope, readUpdateScope, updateScopeKey, writeUpdateScope } from "./scopePreference";
 
 const disposers: (() => void)[] = [];
 const tick = async () => { await new Promise(resolve => setTimeout(resolve, 0)); };
@@ -39,6 +39,19 @@ beforeEach(() => window.localStorage.clear());
 afterEach(() => { disposers.splice(0).forEach(dispose => dispose()); vi.restoreAllMocks(); });
 
 describe("browser-local update scope", () => {
+  test("a late ready review cannot clear updates remembered since its request started", async () => {
+    const response = deferred<UpdatePermissionReview>(), review = vi.fn(() => response.promise);
+    const api = { ...operations("home-one", snapshot()), permissions: { review, authorize: vi.fn() } };
+    const { controller } = mount(() => api);
+    controller.open(["plugin.one"]);
+    await vi.waitFor(() => expect(review).toHaveBeenCalledOnce());
+    controller.rememberUpdate(["plugin.one", "plugin.two"]);
+    response.resolve({ reviewId: "earlier", expiresInSeconds: 300, setupComplete: true, entries: [] });
+    await vi.waitFor(() => expect(controller.busy()).toBe(false));
+    expect(controller.opened()).toBe(true);
+    expect(readUpdateScope(updateScopeKey("home-one"))).toEqual(["plugin.one", "plugin.two"]);
+  });
+
   test("missing hint opens a chooser and refresh never makes a broad request", async () => {
     const api = operations(), { controller } = mount(() => api);
     controller.open(); await tick(); await controller.refresh();
@@ -103,6 +116,22 @@ describe("browser-local update scope", () => {
     expect(readUpdateScope(updateScopeKey("home-one"))).toEqual(["plugin.two"]);
     expect(controller.hasPendingUpdate()).toBe(true);
   });
+  test("a review in another window that drops a last tool stays in scope during a pending readiness check", async () => {
+    const check = deferred<UpdateSetupSnapshot>();
+    const id = "preset_" + "b".repeat(32);
+    const api = operations("home-one", snapshot(row("permissions", id)));
+    api.inspectUpdateSetup.mockReturnValueOnce(check.promise);
+    const { controller } = mount(() => api);
+    controller.open(["plugin.one"]);
+    await tick();
+    affectedProfileScope(() => updateScopeKey("home-one")).remember(["plugin.one"], id);
+    check.resolve(snapshot());
+    await tick();
+    expect(api.inspectUpdateSetup).toHaveBeenLastCalledWith(expect.objectContaining({ affectedProfileIds: [id] }));
+    expect(controller.opened()).toBe(true);
+    expect(controller.pending().map(item => item.ownerId)).toEqual([id]);
+    expect(controller.hasPendingUpdate()).toBe(true);
+  });
   test("authority namespace replacement rejects late results and never broadens the check", async () => {
     const result = deferred<UpdateSetupSnapshot>(), old = operations(); old.inspectUpdateSetup.mockReturnValue(result.promise);
     const replacement = operations("home-two"), [current, setCurrent] = createSignal<UpdateSetupOperations>(old);
@@ -159,6 +188,42 @@ describe("browser-local update scope", () => {
     const api = operations(), { controller } = mount(() => api);
     for (const ids of [["plugin one"], ["plugin.one", "../bad"], Array.from({ length: 65 }, (_, i) => `plugin.p${i}`)]) controller.open(ids);
     await tick(); expect(api.inspectUpdateSetup).not.toHaveBeenCalled(); expect(controller.hasPendingUpdate()).toBe(false);
+  });
+  test("a profile that dropped its last plugin tool survives reload in that update until Core confirms readiness", async () => {
+    const key = updateScopeKey("home-one");
+    const id = "preset_" + "a".repeat(32);
+    writeUpdateScope(key, ["plugin.one"]);
+    affectedProfileScope(() => key).remember(["plugin.one"], id);
+    const other = affectedProfileScope(() => updateScopeKey("home-two"));
+    expect(other.ids(["plugin.one"])).toEqual([]);
+    expect(affectedProfileScope(() => key).ids(["plugin.two"])).toEqual([]);
+    const api = operations("home-one", snapshot(row("permissions", id)));
+    const { controller } = mount(() => api);
+    controller.open(); await tick();
+    expect(api.inspectUpdateSetup).toHaveBeenCalledWith(expect.objectContaining({
+      updatedPluginIds: ["plugin.one"], affectedProfileIds: [id],
+    }));
+    expect(controller.hasPendingUpdate()).toBe(true);
+    api.inspectUpdateSetup.mockResolvedValue(snapshot(row("ready", id)));
+    await controller.refresh();
+    expect(controller.hasPendingUpdate()).toBe(false);
+    expect(affectedProfileScope(() => key).ids(["plugin.one"])).toEqual([]);
+  });
+  test("a large plugin update checks every affected profile in bounded requests before it finishes", async () => {
+    const key = updateScopeKey("home-one"), plugins = ["plugin.one"];
+    const ids = Array.from({ length: 257 }, (_, index) => `preset_${index.toString(16).padStart(32, "0")}`);
+    const writer = affectedProfileScope(() => key);
+    for (const id of ids) writer.remember(plugins, id);
+    const api = operations("home-one", snapshot());
+    const { controller } = mount(() => api);
+    controller.open(plugins);
+    await tick();
+    const batches = api.inspectUpdateSetup.mock.calls.map(([options]) => options?.affectedProfileIds ?? []);
+    expect(batches.length).toBeGreaterThan(1);
+    expect(batches.every(batch => batch.length <= 64)).toBe(true);
+    expect(batches.flat().sort()).toEqual(ids);
+    expect(controller.hasPendingUpdate()).toBe(false);
+    expect(affectedProfileScope(() => key).ids(plugins)).toEqual([]);
   });
   test("only a current item with an available action can open a review", async () => {
     const unavailable = row("unavailable", "unavailable"), review = row("permissions", "review");

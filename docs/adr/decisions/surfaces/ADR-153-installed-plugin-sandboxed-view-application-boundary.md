@@ -6,12 +6,31 @@ Date: 2026-08-29
 
 Accepted
 
+Amended in place on 2026-11-26 at the owner's request. An app command may
+ask the presenter to show or focus its window's dedicated conversation during
+the person's own action in that window, for its current open document.
+This presentation request grants no access to the chat or document.
+
+Amended in place on 2026-11-26 at the owner's request. A v4 record-result
+renderer can request the display names of the exact local record revisions
+in its saved rows. This extends the snapshot-only display rule for names.
+The saved result and the model's disclosure keep their original contents.
+
+Amended in place on 2026-11-26 at the owner's request. A newer activated
+release in the same uninterrupted plugin installation may automatically present
+its own earlier v4 snapshots under the identical view declaration and tool-result
+contract. This replaces the rule that a capture could only use its original
+renderer release. The original invocation and capture keep their exact identity.
+Each mount and read uses the exact current renderer and respects the particle's
+existing automatic-view preference.
+
 Amended in place on 2026-11-23 with ADR-159 for a general opt-in workspace
 app Agent SDK. The view declares two bounded, same-manifest capability
 contracts, `describe` and `propose`. Their schemas and domain meaning belong
-to the app. A trusted Shell presenter connects one verified mount and open
-document to an ordinary conversation after the person reviews its actual model
-recipients. The frame may answer correlated requests and stage a preview.
+to the app. On 2026-11-25 the owner amended this rule with ADR-159. When a person opens the
+conversation, Core creates a private chat dedicated to that verified window and
+document. A trusted Shell presenter reconnects only that chat and reviews its
+actual recipients before sharing. The frame may answer correlated requests and stage a preview.
 Applying the preview and saving are separate human actions. Code running inside
 the frame is trusted to implement its own document semantics. It receives no
 Profile, transcript, provider connection, bearer or general capability invoker.
@@ -119,7 +138,11 @@ v5 file and worker boundary. Its `agent_access` names the app's same-manifest
 presenter to one exact-release mount. Replacing the open document retires its
 callbacks and outstanding previews. The editor owns its draft, revision,
 validation, human Apply and Discard, and separate trusted Save. The presenter
-owns the conversation and recipient review under ADR-159. No conversation
+opens the window’s dedicated conversation and owns recipient review under ADR-159.
+Core issues the conversation identity and enforces the exact presenter, mount,
+document epoch and release before review and acceptance. The app can request
+presentation from its own menu during user activation. Hiding the window keeps
+the binding. Another window or replacement document receives a fresh conversation. No conversation
 token, transcript or model connection is handed to the installed view.
 
 ### Interactive Workspace Apps (v5, 2026-10-25)
@@ -216,16 +239,31 @@ transcripts remain ephemeral under ADR-159. Capture failure never changes tool
 settlement or permits replay. Initial eligibility requires secretless typed
 execution-context tools with local-only services; remote data is not mirrored.
 
-Discovery returns content-free offers for the selected conversation. Exact
+Discovery returns content-free offers for the selected conversation. The exact
 installed renderer/release, contract, original saved binding and successful
 invocation/conversation provenance are rechecked before content release.
 Live services are validated at capture, not prepared again to read a retained
 snapshot. A later settings, source-selection or tool-grant change cannot retarget
-that snapshot or give it access to current records. Renderer deactivation,
-release drift or invalid capture provenance still prevents disclosure.
+that snapshot or give it access to current records. For a newer release, Core
+verifies the capture's original activation and a recorded in-place update of
+that installation, together with the identical v4 view declaration, provider,
+contract and response field. The local manifest path or the registry's verified
+acquisition history must link both releases to the same source.
+An uninstall, downgrade, same-version replacement,
+incompatible declaration or invalid capture provenance prevents reuse. Renderer
+deactivation and stale mount coordinates prevent disclosure on every read.
 Eligible v4 result particles open automatically through that same verified
-opaque-origin frame. The host admits only the exact captured result and current
-installed renderer; automatic presentation grants no live read or effect authority.
+opaque-origin frame. The host admits the exact captured result and current installed renderer, and
+automatic presentation grants no live read or effect authority.
+A renderer may opt into historical record names on its selector-free
+`context.read`. Core reads the record type, row identities and revisions from
+the verified capture. The original local tool must have had read access to
+that same plugin's record type, with the same execution-context and record
+declarations. Core verifies private ownership and the canonical version and
+content at or before capture. Only the declared display label for each
+provable revision can accompany the original bytes. Missing evidence leaves
+that name unavailable. The frame cannot supply a record, revision or field.
+Names are transient presentation data and have no model recipient.
 The trusted particle menu provides **Revoke automatic view**: it closes the frame,
 fences pending disclosure and remembers a per-result, per-conversation opt-out in
 this browser. An opted-out particle requires explicit opening; that permission

@@ -790,7 +790,7 @@ class _ComputerMountCatalogState:
         purpose = object.__getattribute__(preparation, "_purpose")
         if purpose == "operation":
             self._invalidate_operation_preparations_for_resource_locked(resource)
-        elif purpose != "challenge":
+        elif purpose not in ("challenge", "profile"):
             raise MountedComputerResourcesUnavailable(MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON)
         self._preparations[id(preparation)] = preparation
 
@@ -813,6 +813,10 @@ class _ComputerMountCatalogState:
         consumed: PreparedComputerResource | None = None,
     ) -> None:
         for preparation_id, candidate in tuple(self._preparations.items()):
+            # A successful freeze retires the exact worker proxy. Profile
+            # preparation owns only the mount identity and has no proxy to retire.
+            if consumed is not None and candidate._purpose == "profile":
+                continue
             if object.__getattribute__(candidate, "_resource") is resource:
                 object.__setattr__(
                     candidate, "_state", "consumed" if candidate is consumed else "invalidated"

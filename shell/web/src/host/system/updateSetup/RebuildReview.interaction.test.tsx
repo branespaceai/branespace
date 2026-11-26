@@ -34,7 +34,7 @@ async function mount(initial: RelevanceIndex[], owners: UpdatePermissionEntry[])
     set(next); return next;
   });
   const relevance = { inspectRelevanceIndexes, startRelevanceReindex };
-  const review = vi.fn(async () => ({ reviewId: "review", expiresInSeconds: 120, entries: owners }));
+  const review = vi.fn(async () => ({ reviewId: "review", expiresInSeconds: 120, setupComplete: owners.every(row => row.state === "ready"), entries: owners }));
   const authorize = vi.fn<UpdatePermissionOperations["authorize"]>(async ({ ownerKey }) => ({ ownerKey, state: "authorized" }));
   const operations = { permissions: { review, authorize }, inspectUpdateSetup: vi.fn(async () => ({ complete: true, checkedOwnerCount: owners.length,
     items: owners.map(owner => ({ ...owner, ownerId: owner.target.sourcePluginId!, state: "ready" as const, reasonCodes: [], dependencyPluginIds: ["models"] })) })) };
@@ -92,6 +92,20 @@ test("a compatible or inference-only update silently retires without rebuilding"
   expect(state.startRelevanceReindex).not.toHaveBeenCalled();
 });
 
+test("new index work reported while the final review is open keeps the update pending", async () => {
+  const state = await mount([{ ...ready, sourcePluginId: "records" }], [records]);
+  state.setup.chooseUpdate(["models"]);
+  await vi.waitFor(() => expect(button("Done")).toBeDefined());
+  expect(state.setup.hasPendingUpdate()).toBe(false);
+  state.set(needed);
+  await state.indexes.refresh();
+  const reads = state.inspectRelevanceIndexes.mock.calls.length;
+  await state.setup.finishReview();
+  expect(state.inspectRelevanceIndexes.mock.calls.length).toBeGreaterThan(reads);
+  expect(state.setup.hasPendingUpdate()).toBe(true);
+  expect(state.startRelevanceReindex).not.toHaveBeenCalled();
+});
+
 test("a confirmed start releases the dialog even while progress is still loading", async () => {
   const state = await mount([needed], [records]);
   let publish!: (value: RelevanceIndex[]) => void;
@@ -129,6 +143,18 @@ test("an unavailable affected index stays in the review until its owner can repo
   state.set(needed);
   button("Review search indexes")!.click();
   await vi.waitFor(() => expect(button("Approve selected changes")).toBeDefined());
+  expect(state.startRelevanceReindex).not.toHaveBeenCalled();
+});
+
+test("a source waiting for settings has one actionable explanation and an independent outage stays visible", async () => {
+  const unavailable = { ...ready, sourcePluginId: "records", state: "unavailable" as const, canReindex: false };
+  const waiting = { ...records, state: "needs_attention" as const, reasonCode: "settings_review_required" };
+  const state = await mount([unavailable, ready], [waiting, conversations]);
+  expect(document.body.textContent).toContain("Save the reviewed module settings to check this index.");
+  expect(button("Check indexes again")).toBeUndefined();
+  state.set({ ...ready, state: "unavailable", canReindex: false });
+  await state.setup.permissions.startReview();
+  expect(button("Check indexes again")).toBeDefined();
   expect(state.startRelevanceReindex).not.toHaveBeenCalled();
 });
 

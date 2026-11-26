@@ -87,7 +87,7 @@ describe("combined permission review transport", () => {
     await operations.review({ updatedPluginIds: ["updated"], computerAllowance: 16, delegationLifetimeSeconds: 1800, focus: { sessionId: "session" } });
     expect(post).toHaveBeenNthCalledWith(1, "/api/v1/update-setup/permissions/review", expect.objectContaining({
       body: { updated_plugin_ids: ["updated"], computer_allowance: 16, delegation_lifetime_seconds: 1800, focus_session_id: "session", focus_turn_id: null },
-      headers: { "Branespace-Presenter-Session-Id": "presenter", Accept: "application/json; profile=routing-updates" },
+      headers: { "Branespace-Presenter-Session-Id": "presenter", Accept: "application/json; profile=routing-updates", Prefer: "include-setup-readiness" },
     }));
     expect(post).toHaveBeenCalledTimes(1);
     await expect(operations.authorize({ reviewId: "review", ownerKey: "basic_profile:basic", idempotencyKey: "request" })).resolves.toEqual({ ownerKey: "basic_profile:basic", state: "authorized" });
@@ -95,6 +95,9 @@ describe("combined permission review transport", () => {
   });
   test("closed parsing rejects duplicate owners, hidden fields, inconsistent permission state and wrong targets", () => {
     const value = permissionReview();
+    expect(parseUpdatePermissionReview(value).setupComplete).toBeUndefined();
+    expect(parseUpdatePermissionReview({ ...value, setup_complete: true }).setupComplete).toBe(true);
+    expect(() => parseUpdatePermissionReview({ ...value, setup_complete: "true" })).toThrow();
     expect(parseUpdatePermissionReview(value).entries[0]?.requirements[0]?.recipient).toBe("Provider · model");
     expect(() => parseUpdatePermissionReview({ ...value, entries: [...value.entries, ...value.entries] })).toThrow();
     const row = value.entries[0]!;

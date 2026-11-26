@@ -413,14 +413,6 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
     def test_hosted_endpoint_completes_the_real_model_tool_model_worker_flow(self):
         self.exercise_hosted_tool_worker(retire=False)
 
-    def test_presenter_read_can_finish_while_another_submission_owns_the_endpoint_lock(self):
-        with ThreadPoolExecutor(max_workers=1) as pool, self.endpoint._lock:
-            checked = pool.submit(self.endpoint.require_surface, **self.surface)
-            self.assertEqual(checked.result(timeout=3), self.surface)
-        self.endpoint.close()
-        with self.assertRaises(FunctionToolWebEndpointUnavailable):
-            self.endpoint.require_surface(**self.surface)
-
     def exercise_hosted_tool_worker(
         self,
         *,
@@ -430,6 +422,7 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
         expected_model_calls=2,
         terminal_from_history=False,
         remember_scope=None,
+        tool_decision="approve",
     ):
         alias = self.f.roles.profile.record.document.function_tool_bindings.bindings[
             0
@@ -445,6 +438,9 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
             },
             run_fixture.worker_fixture.FINAL,
         ]
+        if tool_decision == "deny":
+            # The model proposes the declined tool again before its final answer.
+            responses.insert(1, responses[0])
         original = run_fixture.FunctionToolWorkerHostSession.invoke_bound_tool_model_inference
 
         def model(host, **values):
@@ -560,8 +556,10 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
                 worker_generation=review.approval.payload["worker_generation"],
                 approval_id=pending["approval_id"],
                 approval_revision=pending["approval_revision"],
-                decision="approve",
-                presenter_proof=to_json_compatible(signer.proof(review, **proof_args).payload),
+                decision=tool_decision,
+                presenter_proof=to_json_compatible(
+                    signer.proof(review, decision=tool_decision, **proof_args).payload
+                ),
                 idempotency_key=str(uuid4()),
                 wait_ms=30_000,
             )
@@ -583,8 +581,8 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
                 with self.assertRaises(FunctionToolWebEndpointUnavailable):
                     self.endpoint.tool_session(**self.surface, job_id=job_id)
             else:
-                approved = self.endpoint.decide_tool(**decision)
-                self.assertEqual(approved["state"], "approved")
+                receipt = self.endpoint.decide_tool(**decision)
+                self.assertEqual(receipt["state"], {"approve": "approved", "deny": "denied"}[tool_decision])
                 if after_tool is not None:
                     after_tool(turn, challenge_id)
             if terminal_from_history:
@@ -615,7 +613,7 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
             if expected_state == "completed"
             else (),
         )
-        self.assertEqual(len(seen), 0 if retire else 1)
+        self.assertEqual(len(seen), 0 if retire or tool_decision == "deny" else 1)
         self.assertEqual(len(self.h.requests()), expected_model_calls)
         self.assertIsNone(
             self.f.registry.resolve_tool_operation_session(
@@ -624,6 +622,18 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
         )
         self.assertNotIn(session.presenter_session_key, repr(self.h.events.list_events()))
         self.assertNotIn(session.presenter_session_key, repr(self.h.requests()))
+
+
+class FunctionToolPresenterConcurrencyTests(unittest.TestCase):
+    setUp = FunctionToolHostedWebEndpointTests.setUp
+
+    def test_presenter_read_can_finish_while_another_submission_owns_the_endpoint_lock(self):
+        with ThreadPoolExecutor(max_workers=1) as pool, self.endpoint._lock:
+            checked = pool.submit(self.endpoint.require_surface, **self.surface)
+            self.assertEqual(checked.result(timeout=3), self.surface)
+        self.endpoint.close()
+        with self.assertRaises(FunctionToolWebEndpointUnavailable):
+            self.endpoint.require_surface(**self.surface)
 
 
 class FunctionToolSubmissionTests(unittest.TestCase):

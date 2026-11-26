@@ -4,7 +4,7 @@ import type { AgentRunAuthorityGrantKind, AgenticViewOperations, AgentSessionTur
 import type { RunRequestControls } from "../../../contracts/agents/runRequestControls";
 import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
 import type { SequentialCompositionPreset } from "../../../contracts/onboarding/onboarding";
-import { FUNCTION_TOOL_FAMILY, type FunctionToolProfile } from "../../../contracts/functionTools/functionTools";
+import { FUNCTION_TOOL_FAMILY, UNIFIED_FUNCTION_TOOLS, type FunctionToolProfile } from "../../../contracts/functionTools/functionTools";
 import { FunctionToolProfileControls, listConversationFunctionToolProfiles } from "../functionTools/functionToolProfiles";
 import type { BoundedRequest } from "../lifecycle/requests";
 import { setLoadingIndicator, type WorkspaceElements } from "../workspace/view";
@@ -33,6 +33,7 @@ export type FunctionToolProfileReadiness = Pick<FunctionToolProfileControls,
 >;
 
 export interface ProfileSelectionOptions {
+  readonly appDocument?: AbortSignal;
   readonly operations: ProfileOperations | undefined;
   readonly request: (deadlineMs: number) => BoundedRequest;
   readonly isActive: () => boolean;
@@ -76,7 +77,8 @@ export class ProfileSelectionController {
   constructor(readonly options: ProfileSelectionOptions) {
     this.#operations = options.operations;
     this.routing = new RoutingProfileSelection({ operations: options.operations?.routing?.profiles, request: options.request,
-      getElements: () => this.#elements, onChange: options.onChange, openDetails: options.onOpenRoutingProfileDetails });
+      getElements: () => this.#elements, onChange: options.onChange, openDetails: options.onOpenRoutingProfileDetails,
+      reloadProfiles: value => this.refreshPresets(value) });
   }
 
   mount(elements: WorkspaceElements): void {
@@ -205,13 +207,14 @@ export class ProfileSelectionController {
     const request = this.options.request(PROFILE_CATALOG_DEADLINE_MS);
     elements.status.textContent = "Connecting";
     try {
+      const appOpen = this.options.appDocument?.aborted === false;
       const listSequential = operations.listSequentialCompositionPresets;
-      const sequentialRequest = typeof listSequential === "function"
+      const sequentialRequest = appOpen ? Promise.resolve(null) : typeof listSequential === "function"
         ? listSequential({ signal: request.signal })
         : Promise.reject(new TypeError("Autonomous run profiles are unavailable."));
       // Model-only presets provide companions for ordinary sequential profiles.
       // A tool-only catalog has no consumer for their provider/model inspection.
-      const modelRequest = sequentialRequest.then(catalog => catalog.presets.length === 0
+      const modelRequest = sequentialRequest.then(catalog => !catalog?.presets.length
         ? null : operations.listModelOnlyCompositionPresets({ signal: request.signal }));
       const [modelRead, sequentialRead, toolRead, routingRead] = await Promise.allSettled([
         modelRequest,
@@ -219,7 +222,7 @@ export class ProfileSelectionController {
         operations.functionTools
           ? listConversationFunctionToolProfiles(operations.functionTools, request.signal)
           : Promise.resolve([] as readonly FunctionToolProfile[]),
-        this.routing.load(request.signal),
+        appOpen ? undefined : this.routing.load(request.signal),
       ]);
       request.finish();
       if (sequence !== this.#presetSequence || this.#disposed) {
@@ -231,7 +234,7 @@ export class ProfileSelectionController {
       const failures = [modelRead, sequentialRead, toolRead, routingRead].filter(read => read.status === "rejected");
       const defaultPresetId = sequentialCatalog?.defaultPresetId ?? null;
       this.#profileChoices = [
-        ...(sequentialCatalog?.presets.length === 0 ? [] : catalog !== null && sequentialCatalog !== null
+        ...(appOpen || sequentialCatalog?.presets.length === 0 ? [] : catalog !== null && sequentialCatalog !== null
           ? selectableSequentialProfiles(catalog, sequentialCatalog)
           : this.#profileChoices.filter(choice => choice.preset.family !== FUNCTION_TOOL_FAMILY)
             .map(choice => ({ ...choice, availability: "unavailable" as const,
@@ -247,9 +250,12 @@ export class ProfileSelectionController {
               : preset.availabilityReason,
           }))),
       ];
-      if (this.#profileChoices.length === 0 && this.routing.menuOptions.length === 0 && failures.length > 0) throw failures[0]!.reason;
+      if (appOpen) this.#profileChoices = this.#profileChoices.filter(({ preset }) =>
+        preset.family === FUNCTION_TOOL_FAMILY && preset.executionProfile === UNIFIED_FUNCTION_TOOLS);
+      const routers = appOpen ? [] : this.routing.menuOptions;
+      if (this.#profileChoices.length === 0 && routers.length === 0 && failures.length > 0) throw failures[0]!.reason;
       const previousId = this.#selectedProfile?.preset.presetId;
-      const routingId = this.routing.menuOptions.find(item => item.value === preferredPresetId || item.value === routingSelectionValue(preferredPresetId ?? ""))?.value
+      const routingId = routers.find(item => item.value === preferredPresetId || item.value === routingSelectionValue(preferredPresetId ?? ""))?.value
         ?? (preferredPresetId === undefined ? this.routing.value : undefined);
       const exactPreferredChoice = this.#profileChoices.find(
         (choice) => choice.preset.presetId === preferredPresetId,
@@ -295,12 +301,14 @@ export class ProfileSelectionController {
       renderPresetCatalog(
         elements,
         this.#profileChoices,
-        selectedId, this.routing.menuOptions,
+        selectedId, routers, appOpen ? "Choose a compatible profile" : undefined,
       );
       // A recovered catalog is no longer unavailable while its model/authority
       // checks run. Partial catalog failures remain visible and retryable.
       if (failures.length === 0) elements.profileLoadNotice.clear();
       await this.selectProfile(selectedId ?? "", loadingSequence);
+      if (appOpen && !this.#profileChoices.length && !failures.length)
+        elements.profileMessage.textContent = "Set up an Agent profile with tool support in Settings → Profiles to use this document.";
       if (
         sequence === this.#presetSequence &&
         loadingSequence === this.#profileLoadingSequence &&
@@ -336,7 +344,7 @@ export class ProfileSelectionController {
     if (this.#disposed || this.#elements === undefined ||
       !this.#profileChoices.some(choice => choice.preset.presetId === presetId) &&
       !this.routing.menuOptions.some(choice => choice.value === presetId)) return;
-    saveComposerProfile(presetId);
+    if (this.options.appDocument?.aborted !== false) saveComposerProfile(presetId);
     await this.selectProfile(presetId);
   }
 
@@ -380,9 +388,9 @@ export class ProfileSelectionController {
         : undefined;
       const routingRead = this.routing.select(presetId);
       const permissionRead = this.#functionToolProfiles?.select(toolProfile);
-      if (toolProfile !== undefined) {
-        // The saved selection is available synchronously. Typing need not wait
-        // for its passive review; Send performs its own current preflight.
+      if (toolProfile !== undefined || this.routing.selected) {
+        // Keep the draft and picker usable while the selected profile's access is checked.
+        void routingRead;
         void permissionRead;
         this.options.onChange();
         return;

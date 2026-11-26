@@ -32,6 +32,7 @@ from .schemas import (
     Choices,
     CreateProfile,
     DeleteProfile,
+    DestinationToolAvailability,
     Profile,
     ProfileAvailability,
     ProfileMutation,
@@ -202,12 +203,9 @@ async def availability(
 ):
     endpoint, surface = await _surface(request, services)
     revision = await _exact_revision(request)
-    return _response(
-        await _call(
-            endpoint.availability, **surface, profile_id=profile_id, expected_revision=revision
-        ),
-        ProfileAvailability,
-    )
+    result = await _call(endpoint.availability, **surface, profile_id=profile_id, expected_revision=revision)
+    schema = DestinationToolAvailability if result.get("state") == "destination_tools_changed" else ProfileAvailability
+    return _response(result, schema)
 
 
 @router.get("/{profile_id}/review")

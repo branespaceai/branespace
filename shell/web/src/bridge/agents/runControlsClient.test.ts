@@ -15,7 +15,29 @@ import {
 } from "./agenticClient.test.fixture";
 
 describe("computer operation approval and settlement", () => {
-  test.each([false, true])("signs the selected computer scope, request-scoped %s", async (remember) => {
+  test("a signing failure leaves the reviewed command unsent", async () => {
+    const get = vi.fn<TrustedRouteClient["get"]>(async path => path.endsWith("/sequential-challenge")
+      ? { schema_id: "conversation.turn.sequential_challenge.v1", schema_version: 1, state: "active", challenge_id: CHALLENGE_ID }
+      : { ...computerOperationApprovalResponse(), can_remember_for_request: true });
+    const post = vi.fn<TrustedRouteClient["post"]>();
+    const host = createAgenticHostOperations(routeClient(get, post), {
+      ...currentPresenterAuthority(), async sign() { throw new Error("Signing key unavailable."); },
+    });
+    try {
+      const view = host.operations.bindAgenticView({ moduleId: "agentic", viewId: "computer" });
+      const selection = { sessionId: SESSION_ID, turnId: TURN_ID };
+      await view.getAgentSessionComputerOperationApproval!(selection);
+      await expect(view.decideAgentSessionComputerOperation!({
+        ...selection, approvalId: APPROVAL_ID, decision: "approve", rememberForRequest: true,
+      })).rejects.toMatchObject({ kind: "invalid_request" });
+      expect(post).not.toHaveBeenCalled();
+    } finally { host.clear(); }
+  });
+
+  test.each(["once", "command", "folder"])("signs the selected %s scope", async (scope) => {
+    const remember = scope !== "once";
+    const folder = scope === "folder" ? "/example/photos" : undefined;
+    const args = folder ? ["/bin/ls", "-1A", folder] : ["lp", "-d", "HP30138B534DD6", "summary.pdf"];
     const get = vi.fn<TrustedRouteClient["get"]>(async (path, options) => {
       if (path === "/api/v1/agent-run-sequential-composition-presets?limit=100") {
         return sequentialPresetCatalogResponse();
@@ -38,9 +60,12 @@ describe("computer operation approval and settlement", () => {
       ) {
         expect(options?.headers).toEqual({
           "Branespace-Presenter-Session-Id": CURRENT_PRESENTER_ID,
-          Accept: "application/json; profile=request-approval",
+          Accept: "application/json; profile=request-domain-approval",
         });
-        return { ...computerOperationApprovalResponse(), ...(remember ? { can_remember_for_request: true } : {}) };
+        const review = computerOperationApprovalResponse();
+        review.packet.plan.request.arguments = args;
+        return { ...review, ...(remember ? { can_remember_for_request: true } : {}),
+          ...(folder ? { folder_for_request: folder } : {}) };
       }
       throw new Error(`unexpected GET ${path}`);
     });
@@ -85,12 +110,18 @@ describe("computer operation approval and settlement", () => {
       })).rejects.toThrow("no longer current");
       expect(sign).not.toHaveBeenCalled();
     }
+    if (!folder) {
+      await expect(operations.decideAgentSessionComputerOperation?.({
+        sessionId: SESSION_ID, turnId: TURN_ID, approvalId: APPROVAL_ID, decision: "approve", allowFolderForRequest: true,
+      })).rejects.toThrow("no longer current");
+      expect(sign).not.toHaveBeenCalled();
+    }
     const outcome = await operations.decideAgentSessionComputerOperation?.({
       sessionId: SESSION_ID,
       turnId: TURN_ID,
       approvalId: APPROVAL_ID,
       decision: "approve",
-      ...(remember ? { rememberForRequest: true } : {}),
+      ...(folder ? { allowFolderForRequest: true } : remember ? { rememberForRequest: true } : {}),
     });
 
     expect(presets?.defaultPresetId).toBe(SEQUENTIAL_PRESET_ID);
@@ -99,8 +130,9 @@ describe("computer operation approval and settlement", () => {
       operation: {
         approvalId: APPROVAL_ID,
         ...(remember ? { canRememberForRequest: true } : {}),
+        ...(folder ? { folderForRequest: folder } : {}),
         executable: "/usr/bin/env",
-        arguments: ["lp", "-d", "HP30138B534DD6", "summary.pdf"],
+        arguments: args,
         cwd: "/tmp/branespace-work/outputs",
         resourceReference: "aaaaaaaa-0000-4000-8000-00000000000a",
         principalClass: "current_user",
@@ -111,7 +143,7 @@ describe("computer operation approval and settlement", () => {
     expect(sign).toHaveBeenCalledWith(
       expect.objectContaining({
         presenter_session_id: CURRENT_PRESENTER_ID,
-        target_kind: remember ? "computer_operation_for_request" : "computer_operation",
+        target_kind: folder ? "computer_folder_for_request" : remember ? "computer_operation_for_request" : "computer_operation",
         target_id: APPROVAL_ID,
         target_commitment: APPROVAL_COMMITMENT,
         presenter_nonce: "A".repeat(43),

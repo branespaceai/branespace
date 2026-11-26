@@ -103,13 +103,14 @@ export class SpatialRecordNeighborhood {
       onRecordsChanged: () => this.invalidateDomainRecordProjection(),
     });
     this.#authorizationSubscription = this.options.subscribeRelevanceAuthorizationInvalidation?.(
-      () => {
-        this.#contextualViewHost?.invalidate();
+      reason => {
+        if (reason !== "index") this.#contextualViewHost?.invalidate();
         this.invalidateDomainRecordProjection();
       }
     );
     this.#sessionSubscription = this.options.subscribeSessionChanges?.(() => this.#contextualViewHost?.refreshToolResults());
     this.#feedbackSubscription = this.options.subscribeFeedbackInvalidation?.(() => {
+      this.#contextualViewHost?.refreshResultAssessments();
       this.#feedbackRefreshPending = true;
       this.refreshAfterFeedback();
     });

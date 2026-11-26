@@ -127,6 +127,10 @@ class FunctionToolCatalogChangeResponseTests(unittest.TestCase):
                 lambda body, _: reply(body, {"content": []}),
             ) as seen,
             patch("socket.getaddrinfo", side_effect=AssertionError("Rejection performed DNS")),
+            self.assertNoLogs(
+                "branespace.app.services.agents.runs.sequential.preparation.session.diagnostics",
+                level="WARNING",
+            ),
         ):
             rejected = self.client.post(self.f.path, headers=headers, json=self.f.body)
             self.assertEqual(rejected.status_code, 409, rejected.text)

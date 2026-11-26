@@ -8,7 +8,7 @@ let queue: PromptQueueController | undefined;
 afterEach(() => { queue?.dispose(); queue = undefined; document.body.replaceChildren(); vi.useRealTimers(); vi.restoreAllMocks(); });
 const item = { inputId: "input-1", revision: 1, mode: "queue" as const, state: "pending" as const,
   text: "Follow up", turnId: null, reason: null };
-function setup(snapshot: PendingInputSnapshot) {
+function setup(snapshot: PendingInputSnapshot, appDocument?: AbortSignal) {
   const elements = buildWorkspace("queue-test"); document.body.append(elements.root);
   let current = snapshot;
   const ops: PendingInputOperations = {
@@ -21,6 +21,7 @@ function setup(snapshot: PendingInputSnapshot) {
   };
   const accepted = vi.fn(), prepareTextOnlyDraft = vi.fn(() => true);
   queue = new PromptQueueController({ operations: ops, sessionId: "session-1", elements,
+    appDocument,
     prepareTextOnlyDraft,
     capture: async text => ({ input_id: "new-input", mode: "queue", family: "ordinary",
       submission: { goal: [{ type: "text", text }] } }), onAccepted: accepted,
@@ -36,6 +37,19 @@ async function details() {
 }
 
 describe("Core-owned prompt queue", () => {
+  it("keeps live app prompts on the reviewed document path and restores queuing after close", async () => {
+    const document = new AbortController();
+    const { elements, ops } = setup({ revision: 0, paused: false, steeringTurnId: null, items: [] }, document.signal);
+    await tick();
+    elements.goal.value = "Make the chairs wooden";
+    await queue!.enqueue();
+    expect(queue!.available).toBe(false);
+    expect(ops.read).not.toHaveBeenCalled();
+    expect(ops.enqueue).not.toHaveBeenCalled();
+    document.abort();
+    await queue!.refresh();
+    expect(queue!.available).toBe(true);
+  });
   it("renders editable ordered prompts and sends revision-bound actions", async () => {
     const { ops } = setup({ revision: 0, paused: false, steeringTurnId: null, items: [item] });
     await tick();
@@ -158,7 +172,7 @@ describe("Core-owned prompt queue", () => {
     expect(ops.control).not.toHaveBeenCalled();
   });
   it.each([
-    ["routing_catalog_tools_changed", "Tool review needed", "could not be verified against the current tool list"],
+    ["routing_catalog_tools_changed", "Tool review needed", "review and save the updated tools"],
     ["routing_catalog_unavailable", "Tool list unavailable", "could not be prepared or verified"],
     ["routing_catalog_preparation_expired", "Tool check timed out", "exceeded its time limit"],
     ["routing_catalog_authorization_required", "Tool permission needed", "permission to refresh"],

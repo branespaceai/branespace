@@ -1,11 +1,19 @@
 """An explicit Web decision covers repeat commands only within its live request."""
 
+import subprocess
+import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from pathlib import Path
 from threading import Timer
 
+from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.folder_listing import (
+    guarded_listing_request,
+    reviewed_listing_folder,
+)
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.request_consent import (
+    FOLDER_TARGET,
     REQUEST_TARGET,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
@@ -68,7 +76,7 @@ class RequestCommandConsentTests(unittest.TestCase):
             finally:
                 timeout.cancel()
 
-    def decide(self, *, remember=False, tamper=False):
+    def decide(self, *, remember=False, tamper=False, folder=False):
         packet = self.web._wait_for_packet(self.presenter)
         once = self.web._command(packet, Decision.APPROVE)
         if tamper:
@@ -81,7 +89,7 @@ class RequestCommandConsentTests(unittest.TestCase):
         command = self.web._command(
             packet,
             Decision.APPROVE,
-            proof_changes={"target_kind": REQUEST_TARGET} if remember else {},
+            proof_changes={"target_kind": FOLDER_TARGET if folder else REQUEST_TARGET} if remember or folder else {},
         )
         self.assertEqual(
             self.presenter.decide_computer_operation_approval(command).state.value, "approved"
@@ -105,6 +113,84 @@ class RequestCommandConsentTests(unittest.TestCase):
         self.assertEqual([e.payload["decision"] for e in events], ["remember", "reuse"])
         self.assertEqual(events[1].payload["source_event_id"], events[0].id)
         self.assertNotIn("Desktop", repr(events))
+
+    def test_folder_choice_covers_nested_listings_and_checks_exact_source_for_reads(self):
+        source = "sha256:" + "a" * 64
+        self.presenter.bind_folder_source(source)
+
+        def listing(path):
+            payload = guarded_listing_request(
+                {"executable": "/usr/bin/env", "arguments": ["/bin/ls", "-1A", path]}
+            )
+            return self.command(arguments=payload["arguments"])
+
+        root = "/Users/example/Desktop"
+        self.review = lambda: self.decide(folder=True)
+        first = self.propose(1, listing(root))
+        self.web._consume_and_release(first, listing(root))
+        self.web.utc.set("2026-07-26T12:03:00Z")
+        self.review = None
+        self.propose(2, listing(root + "/images"))
+        self.assertIsNone(self.presenter.folder_read_consent(root, source))
+        self.assertIsNone(self.presenter.folder_read_consent(root + "-elsewhere/p.png", source))
+        self.assertIsNone(self.presenter.folder_read_consent(root + "/../p.png", source))
+        consent = self.presenter.folder_read_consent(root + "/images/p.png", source)
+        self.assertIsNotNone(consent)
+        identity = self.presenter._identity
+        with self.web.run_storage.read("fixture.folder.read") as phase:
+            self.presenter.require_folder_read(
+                phase.session,
+                root + "/images/p.png",
+                consent=consent,
+                source=source,
+                run_id=identity.run_id,
+                job_id=identity.job_id,
+                worker_generation=identity.worker_generation_id,
+            )
+        self.presenter.close()
+        self.assertIsNone(self.presenter.folder_read_consent(root + "/file", source))
+
+    def test_directory_walk_rejects_symlinks_and_arbitrary_commands_do_not_qualify(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            (root / "inside").mkdir()
+            (root / "inside" / "visible.txt").write_text("private file contents")
+            (root / "link").symlink_to(root / "inside", target_is_directory=True)
+
+            def run(path):
+                request = guarded_listing_request(
+                    {"executable": "/usr/bin/env", "arguments": ["/bin/ls", "-1A", str(path)]}
+                )
+                self.assertEqual(reviewed_listing_folder(request), str(path))
+                return subprocess.run(
+                    [request["executable"], *request["arguments"]],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+
+            result = run(root / "inside")
+            self.assertEqual((result.returncode, result.stdout), (0, "visible.txt\n"))
+            long_listing = guarded_listing_request(
+                {
+                    "executable": "/usr/bin/env",
+                "arguments": ["/bin/ls", "-lah", "--", str(root / "inside") + "/"],
+                }
+            )
+            self.assertEqual(reviewed_listing_folder(long_listing), str(root / "inside"))
+            linked = run(root / "link")
+            self.assertNotEqual(linked.returncode, 0)
+            self.assertEqual(linked.stdout, "")
+            for arguments in (
+                ["/bin/cat", str(root / "inside" / "visible.txt")],
+                ["/bin/ls", "-L", str(root)],
+                ["/bin/ls", str(root) + "/../"],
+                ["/bin/ls", "-1A", "/"],
+                ["/bin/ls", str(root), str(root)],
+            ):
+                raw = {"executable": "/usr/bin/env", "arguments": arguments}
+                self.assertIs(guarded_listing_request(raw), raw)
+                self.assertIsNone(reviewed_listing_folder(raw))
 
     def _expect_new_review(self, **changes):
         self.begin()

@@ -38,12 +38,12 @@ class NativeOracleRecoveryFixture(OracleVectorFixture):
             OracleVectorFixture.setUpClass.__func__(type(self))
         super().setUp()
         self.operator = self.owner
-        # Native indexes plus Data Pump staging exceed the basic 64 MiB
-        # schema fixture quota (ORA-01536). Bound only this owned test schema.
+        # Data Pump stages the complete schema alongside the source tables and
+        # indexes. Give only this fixture's disposable owner room for both.
         self.assertIn(self.operator.user, self.created_users)
         with self.admin() as connection, connection.cursor() as cursor:
             cursor.execute(
-                "ALTER USER " + catalog.identifier(self.operator.user) + " QUOTA 128M ON USERS"
+                "ALTER USER " + catalog.identifier(self.operator.user) + " QUOTA 512M ON USERS"
             )
         self.revision = CoreStorageRevision(
             self.initialization_identity, 1, "2" * 64, self.initialization_identity.bootstrap_digest

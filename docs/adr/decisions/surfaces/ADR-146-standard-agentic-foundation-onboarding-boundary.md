@@ -372,15 +372,10 @@ not silently authorize them.
 
 ## Alternatives Considered
 
-### Require A Manual Restart And Second Apply
-
-Rejected because it makes ordinary first-run success depend on an operator
-understanding process generations and repeating configuration.
-
-### Activate Standard Plugins Before Consent At Every Server Start
-
-Rejected because source presence or first-party authorship is not activation
-authority and would bypass durable lifecycle intent.
+- **Manual restart and second Apply.** This makes first-run success depend on the operator
+  understanding process generations and repeating configuration.
+- **Activate standard plugins at startup before consent.** Source presence and first-party
+  authorship confer no activation authority. This would bypass durable lifecycle intent.
 
 ### Add Memory And Computer To The Existing Registration-Only Swap
 

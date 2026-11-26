@@ -12,8 +12,8 @@ does not imply a local SQLite file. Native search/storage belongs to that adapte
 provider-owned ranking, scoped disclosure and explicit external authority remain.
 
 Accepted on 2026-09-04 for local/LAN/remote conversation relevance without mandatory host indexes or embeddings.
-Amended by ADR-167 on 2026-09-25/28: proved rejection differs from uncertainty;
-same-scope host-local read-only recovery restores availability, never old outcomes or replay authority.
+Amended by ADR-167 on 2026-09-25/28: proved rejection differs from uncertainty. Same-scope host-local read-only recovery restores availability without revising old outcomes or granting replay authority.
+Clarified with ADR-167 on 2026-11-26: archiving an owned conversation during a connectionless host-local read retires its exact availability scope.
 Amended by ADR-166 on 2026-09-10 for shared feedback and provider-owned interpretation.
 Amended by ADR-158 on 2026-09-04: prepublication v1 adds authority kind and conditional
 connection presence for plugin-local host-local or connectionless authority-local routes.

@@ -6,6 +6,9 @@ Date: 2026-08-31
 
 Accepted
 
+Amended in place on 2026-11-26 for explicitly retaining saved settings across
+verified runtime packaging changes.
+
 Clarified in place on 2026-10-17 with owner approval, coordinated with ADR-175:
 plugins may optionally integrate with separately owned external databases of their
 choice. One selected instance database governs Branespace-managed state, not an
@@ -166,6 +169,16 @@ check and dataset-switch ceremony still apply; reads remain unavailable until
 the save commits. This is neither automatic configuration migration nor grant
 carryover. A changed contract still requires a separately admitted migration;
 an old external grant never authorizes the new release.
+
+2026-11-26 amendment to the version-only rule. A person reviewing an exact
+new release may also retain the identical settings document when only the
+version and runtime artifact inventories changed. Reconstructing the saved
+manifest digest from the current contract, the old successful activation and
+its verified runtime artifact inventory proves this condition. This covers
+changes such as adding a file to a packaged provider. It grants no permission
+to use the provider or execute the file. Any other contract difference or
+missing proof precludes this renewal. Revision and release checks still apply
+at the settings write.
 
 The declaration has one normalized digest. Activation identity also commits
 the complete ordered set of same-manifest domain-record declaration digests.

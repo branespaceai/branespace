@@ -1,5 +1,6 @@
 """Actual replacement preserves binding retirement and shared native object custody."""
 
+import os
 import unittest
 from dataclasses import replace
 from importlib import import_module
@@ -10,7 +11,7 @@ from tests.integration.relevance.native_vectors.fixture import NativeMessageVect
 from tests.integration.relevance.native_vectors.test_cleanup import NativeCleanupContract
 from tests.integration.substrate.restore.native_vectors.fixture import NativeRecoveryFixture
 from tests.integration.substrate.restore.oracle_native.fixture import NativeOracleRecoveryFixture
-from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
+from tests.support.substrate.oracle import ORACLE_AVAILABLE
 
 
 class CleanupRecoveryContract:
@@ -131,14 +132,62 @@ class PostgreSQLNativeCleanupRecoveryTests(
     steps = cleanup_tests.PostgreSQLNativeCleanupTests.steps
 
 
-@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
+@unittest.skipUnless(
+    ORACLE_AVAILABLE and os.environ.get("BRANESPACE_TEST_ORACLE_PUMP_DIRECTORY"),
+    "requires disposable Oracle with a Data Pump directory",
+)
 class OracleNativeCleanupRecoveryTests(
-    CleanupRecoveryContract, NativeOracleRecoveryFixture, unittest.TestCase
+    NativeOracleRecoveryFixture, NativeMessageVectorFixture, unittest.TestCase
 ):
     engine_module = "branespace.data_layer.oracle"
-    provisioner_name = "OracleNativeVectorLayoutProvisioner"
-    native_manifest = cleanup_tests.OracleNativeCleanupTests.native_manifest
-    steps = cleanup_tests.OracleNativeCleanupTests.steps
+
+    def test_archived_space_preserves_published_vectors_after_an_abandoned_successor(self):
+        from branespace.data_layer.oracle.agents.composition.provider import (
+            OracleConversationProofProvider,
+        )
+        from branespace.data_layer.oracle.database.connection import open_connection
+        from branespace.data_layer.oracle.database.statements import rows
+        from branespace.data_layer.oracle.models.embedding_spaces import table_name
+        from branespace.data_layer.oracle.models.native_vector_layout import (
+            INDEX_DIGEST,
+            INDEX_KIND,
+        )
+        from branespace.data_layer.oracle.models.native_vector_provisioning import (
+            OracleNativeVectorLayoutProvisioner,
+        )
+        from branespace.data_layer.oracle.models.native_vector_values import from_native
+
+        self.index_kind = INDEX_KIND, INDEX_DIGEST
+        self.provisioner = OracleNativeVectorLayoutProvisioner(
+            self.operator, self.runtime, self.revision
+        )
+        request, retirement, frozen, _, vectors = NativeCleanupContract.retired_native(self)
+        self.assertIsNone(self.provisioner.retire_message_binding(retirement, reconcile_only=True))
+        self.assertIsNone(self.provisioner.inspect_message_retirement(retirement))
+        table = table_name(request.vector_space)
+
+        def retained():
+            with open_connection(self.operator) as connection:
+                data = rows(connection, f'SELECT message_id, vector_data FROM "{table}"')
+            return {item["message_id"]: from_native(item["vector_data"]) for item in data}
+
+        expected = {item.message_id: item.vector_f32le for item in vectors}
+        self.assertEqual(retained(), expected)
+        self.begin_recovery()
+        artifact = self.capture()
+        (space,) = self.manifest()
+        self.assertEqual(
+            (space["family"], space["table"], space["indexed"]), ("message-space", table, True)
+        )
+        current = self.restore(artifact)
+        self.assertEqual(retained(), expected)
+        provider = OracleConversationProofProvider(
+            self.runtime, self.initialization_identity.store_id, expected_history=current
+        )
+        self.addCleanup(provider.close)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.relevance_projections.get(request.job_id), frozen)
+            self.assertTrue(session.message_vectors.read_page(job_id=frozen.base_generation.job_id))
 
     def retire_fixture_job(self, job_id):
         # The recovery fixture owns full schema teardown. Never mutate old

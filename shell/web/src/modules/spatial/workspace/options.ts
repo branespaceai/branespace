@@ -19,5 +19,5 @@ export interface SpatialModuleOptions {
   readonly onOpenPlugins?: () => void;
   readonly onOpenIndexing?: () => void;
   readonly onOpenRelevancePermissions?: (category: "query" | "maintenance") => void;
-  readonly subscribeRelevanceAuthorizationInvalidation?: (listener: () => void) => Disposable;
+  readonly subscribeRelevanceAuthorizationInvalidation?: (listener: (reason?: "index" | "authorization") => void) => Disposable;
 }

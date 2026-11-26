@@ -1,9 +1,9 @@
 import { Accordion, Badge, Button, Checkbox, Icon, Progress } from "@brane-uikit";
 import { For, Show, onMount } from "solid-js";
 import type { UpdatePermissionEntry, UpdatePermissionRequirement } from "../../../contracts/plugins/updateSetup";
-import { UiAlert, UiTooltip } from "../../ui/UiPrimitives";
+import { UiAlert, UiAsyncButton, UiTooltip } from "../../ui/UiPrimitives";
 import type { PermissionResult, UpdatePermissionsController } from "./permissionsController";
-import type { ProfileRenewal } from "./profileRenewal";
+import { needsToolSelectionReview, requiresToolChoice, type ProfileRenewal } from "./profileRenewal";
 import type { ConnectionRenewal } from "./connectionRenewal";
 import { schemaFields } from "../../ui/SchemaFields";
 import { nativeCheckDisclosure } from "../profiles/nativeTools/nativeToolSelections";
@@ -50,10 +50,17 @@ export function PermissionReview(props: { controller: UpdatePermissionsControlle
                   </Checkbox>
                   </Show>
                   <Show when={entry.reasonCode === "routing_profile_renewal" || state.renewingDestinations(entry).length && !state.waitsForDestination(entry)}><span class="update-setup__state">Update routing profile</span></Show>
-                  <Show when={state.waitsForDestination(entry)}><span class="update-setup__state">{entry.ownerKind === "semantic_indexing" ? "Access current" : "Current"}</span></Show>
+                  <Show when={state.waitsForDestination(entry)}><span class="update-setup__state">{state.waitsForToolChanges(entry) ? "Waiting for updated tools" : entry.ownerKind === "semantic_indexing" ? "Access current" : "Current"}</span></Show>
+                  <Show when={state.plans().get(entry.ownerKey)}>{plan =>
+                    <Show when={requiresToolChoice(plan()) && state.phase() === "review"}>
+                      <Button variant="quiet" size="small" onClick={() => props.onOpen(entry)}>Choose different tools</Button>
+                    </Show>
+                  }</Show>
                   <Show when={entry.state === "needs_attention" && !state.isEligible(entry) || state.results()[entry.ownerKey] === "rejected"}>
                     <Show when={entry.reasonCode !== "settings_review_required"} fallback={<span class="update-setup__state">Waiting for settings</span>}>
-                      <Button variant="secondary" size="small" disabled={state.busy()} onClick={() => props.onOpen(entry)}>Open setup</Button>
+                      <Button variant="secondary" size="small" disabled={state.busy()} onClick={() => props.onOpen(entry)}>
+                        {needsToolSelectionReview(entry) ? "Review tools" : "Open setup"}
+                      </Button>
                     </Show>
                   </Show>
                   <Show when={state.results()[entry.ownerKey]}>{result => <span role="status" class="update-setup__state">{resultLabel(result())}</span>}</Show>
@@ -122,10 +129,21 @@ function RenewalRows(props: { plan: ProfileRenewal }) {
     <tr class="update-setup__permission-row update-setup__renewal-row"><th scope="row">Renew saved tool selections</th>
       <td colSpan={4}>{plan().profile.modelProviderPluginId} · {plan().profile.modelId} · {plan().modelEgress.replaceAll("_", " ")}
         <p class="update-setup__permission-disclosure">{plan().computerLabel}</p></td></tr>
-    <For each={plan().profile.functionToolBindings}>{tool => <tr class="update-setup__permission-row update-setup__renewal-row">
-      <th scope="row">{tool.publicName}</th><td>{plan().catalogs.find(catalog => catalog.sourceId === tool.sourceId && catalog.connectionId === tool.connectionId)?.access.endpoint ?? tool.sourceId}</td>
-      <td>{tool.riskClass} risk</td><td colSpan={2}>{tool.dataEgressClass.replaceAll("_", " ")} · {tool.effectClass.replaceAll("_", " ")}</td>
-    </tr>}</For>
+    <For each={plan().profile.functionToolBindings}>{(saved, index) => {
+      const current = () => plan().selection[index()];
+      const updated = () => !!current() && current()!.toolScopeDigest !== saved.toolScopeDigest;
+      const tool = () => current() ?? saved;
+      return <tr class="update-setup__permission-row update-setup__renewal-row">
+        <th scope="row">{tool().publicName}
+          <Show when={current() === null}><p>Remove this unavailable tool from the profile</p></Show>
+          <Show when={updated()}><p>Use the updated tool</p><p class="update-setup__permission-disclosure">{tool().publicDescription}</p></Show>
+        </th><td>{plan().catalogs.find(catalog => catalog.sourceId === saved.sourceId && catalog.connectionId === saved.connectionId)?.access.endpoint ?? saved.sourceId}</td>
+        <td>{tool().riskClass} risk</td><td colSpan={2}>{tool().dataEgressClass.replaceAll("_", " ")} · {tool().effectClass.replaceAll("_", " ")}
+          <Show when={updated() && (saved.riskClass !== tool().riskClass || saved.dataEgressClass !== tool().dataEgressClass || saved.effectClass !== tool().effectClass)}>
+            <p class="update-setup__permission-disclosure">Previously {saved.riskClass} risk · {saved.dataEgressClass.replaceAll("_", " ")} · {saved.effectClass.replaceAll("_", " ")}</p>
+          </Show>
+        </td></tr>;
+    }}</For>
     <For each={plan().catalogs}>{catalog => <tr class="update-setup__permission-row update-setup__renewal-row"><th scope="row">MCP tool catalog</th>
       <td>{catalog.access.endpoint}</td><td colSpan={3}>{catalog.operation ? "Use current catalog" : "Read the tool list with existing catalog access"}</td></tr>}</For>
     <For each={plan().native}>{option => <tr class="update-setup__permission-row update-setup__renewal-row">
@@ -177,14 +195,16 @@ function ownerLabel(entry: UpdatePermissionEntry): string {
     routing_profile: "Routing profile", semantic_indexing: "Semantic indexing", conversation_relevance: "Related items" })[entry.ownerKind];
 }
 
-export function PermissionReviewActions(props: { controller: UpdatePermissionsController; onBack(): void; onClose(): void }) {
+export function PermissionReviewActions(props: { controller: UpdatePermissionsController; onBack(): void; onClose(): Promise<void> }) {
   const state = props.controller;
   return <div class="update-setup__actions">
     <Show when={state.phase() === "applying"} fallback={<Button variant="quiet" onClick={props.onBack}>{state.phase() === "review" ? "Review individually" : "Check current setup"}</Button>}>
       <Button variant="secondary" disabled={state.stopRequested()} onClick={state.cancelRemaining}>Stop after current item</Button>
     </Show>
     <Show when={state.phase() === "review" && state.eligibleCount() > 0}><Button variant="primary" disabled={!state.canAllow()} onClick={() => void state.allow()}>Approve selected changes</Button></Show>
-    <Show when={state.phase() === "complete" || (state.phase() === "review" && !state.eligibleCount())}><Button variant="primary" onClick={props.onClose}>Done</Button></Show>
+    <Show when={state.phase() === "complete" || (state.phase() === "review" && !state.eligibleCount())}>
+      <UiAsyncButton variant="primary" onClick={props.onClose}>Done</UiAsyncButton>
+    </Show>
     <Show when={state.phase() === "stopped"}><Button variant="primary" disabled={!state.available()} onClick={() => void state.startReview()}>Review again</Button></Show>
   </div>;
 }
@@ -197,7 +217,15 @@ function reviewLifetime(seconds: number): string {
   return Number.isInteger(minutes) ? `${minutes} ${minutes === 1 ? "minute" : "minutes"}` : `${seconds} seconds`;
 }
 function attentionLabel(entry: UpdatePermissionEntry): string {
-  if (entry.reasonCode === "settings_review_required") return "Review the updated module settings to check access for this profile.";
+  if (entry.reasonCode === "routing_destination_tools_changed")
+    return "This router will be ready to review here once its destination tools are updated.";
+  if (needsToolSelectionReview(entry))
+    return "Review the selected tools, save the profile, then check its permissions before sending another prompt.";
+  if (entry.reasonCode === "settings_review_required") {
+    if (entry.ownerKind === "semantic_indexing") return "Save the reviewed module settings to check this index.";
+    if (entry.ownerKind === "conversation_relevance") return "Save the reviewed module settings to check related items.";
+    return "Review the updated module settings to check access for this profile.";
+  }
   if (entry.reasonCode === "settings_incomplete") return "The updated module requires a change to its saved settings.";
   if (entry.reasonCode === "connection_definition_changed") return "The provider changed this connection’s definition. Review the saved settings and credential references.";
   if (entry.reasonCode === "connection_settings_incomplete") return "This connection needs updated settings or a credential before it can be used.";

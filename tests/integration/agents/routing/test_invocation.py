@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import unittest
+from dataclasses import replace
 from threading import Event
 from time import monotonic_ns
 from unittest.mock import patch
@@ -436,6 +438,18 @@ class MountedRoutingInvocationTests(unittest.TestCase):
                 ),
                 0,
             )
+
+    def test_classifier_receives_configured_memory_only_on_its_pinned_candidate(self):
+        fixture = self.fixture()
+        source = fixture.context_source(())
+        source = replace(source, context_owner=replace(source.context_owner, memory_candidate_aliases=("act",)))
+        result = fixture.invoke(context_source=source)
+        self.assertEqual(result.state, "selected", result)
+        call, = fixture.model_calls()
+        data = json.loads(call["input"][-1]["text"].split("\n", 1)[1])
+        labels = {item["alias"]: item["label"] for item in data["candidates"]}
+        self.assertEqual(labels, {"act": "Saves and recalls memories", "answer": "Run profile"})
+        self.assertTrue(all(set(item) == {"alias", "description", "label"} for item in data["candidates"]))
 
     def test_real_plugin_selects_exact_model_once_preserving_authorized_inputs(self):
         fixture = self.fixture()

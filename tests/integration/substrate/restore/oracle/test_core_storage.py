@@ -1,6 +1,5 @@
 """Oracle composition/history contracts and native same-deployment replacement."""
 
-import os
 import tempfile
 import unittest
 from dataclasses import replace
@@ -15,10 +14,13 @@ from tests.integration.conversations.test_private_conversation_storage import (
 )
 from tests.integration.substrate.restore.contracts.sessions import HistorySessionContract
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED, OracleFixture
 
 
 class OracleHistoryCompositionTests(HistorySessionContract, OracleRestoreFixture):
-    pass
+    def history_observers(self, history=None):
+        # Unpooled clients can stay open across restore. A runtime lease holds the maintenance barrier.
+        return tuple(replace(provider, connection_owner=None) for provider in super().history_observers(history))
 
 
 class OracleHistoryInspectionTests(OracleRestoreFixture):
@@ -260,17 +262,13 @@ class OracleCurrentAdmissionQueryTests(OracleRestoreFixture):
                 self.assertEqual(decode.call_count, 1)
 
 
-@unittest.skipUnless(
-    os.environ.get("BRANESPACE_TEST_ORACLE_FIXTURE"), "requires disposable Oracle fixture"
-)
-class OraclePersonalSetupTests(unittest.TestCase):
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
+class OraclePersonalSetupTests(OracleFixture, unittest.TestCase):
+    initialize_storage = False
+
     def test_local_tcp_password_probe_create_and_reopen_through_native_http(self):
-        import json
-        import secrets
-        import subprocess
         from uuid import uuid4
 
-        import oracledb
         from fastapi.testclient import TestClient
 
         from branespace.app.runtime.storage.selection import select_core_storage
@@ -282,137 +280,87 @@ class OraclePersonalSetupTests(unittest.TestCase):
         from branespace.bootstrap.storage.credential_resolver import BootCredentialResolver
         from tests.integration.governance.secrets.test_storage_setup_operations import OwnedAPI
 
-        stage = Path(os.environ["BRANESPACE_TEST_ORACLE_FIXTURE"])
-        ready = json.loads((stage / "ready.json").read_text())
-        credentials = json.loads((stage / "credentials.json").read_text())
-        native = dict(
-            host="127.0.0.1",
-            port=ready["port"],
-            service_name=ready["service_name"],
-            tcp_connect_timeout=5,
-        )
-        owner_name, runtime_name = ("BRANE_SETUP_" + secrets.token_hex(5).upper() for _ in range(2))
-        owner_password, runtime_password = ("R" + secrets.token_hex(20) for _ in range(2))
-        created = []
-        with oracledb.connect(
-            user=credentials["user"], password=credentials["password"], **native
-        ) as admin:
-
-            def cleanup():
-                with admin.cursor() as cursor:
-                    for name in reversed(created):
-                        cursor.execute(f"DROP USER {name} CASCADE")
-
-            try:
-                with admin.cursor() as cursor:
-                    for name, password in (
-                        (owner_name, owner_password),
-                        (runtime_name, runtime_password),
-                    ):
-                        cursor.execute(
-                            f'CREATE USER {name} IDENTIFIED BY "{password}" DEFAULT TABLESPACE USERS QUOTA 64M ON USERS'
-                        )
-                        created.append(name)
-                        cursor.execute(f"GRANT CREATE SESSION TO {name}")
-                    cursor.execute(
-                        "GRANT CREATE TABLE, CREATE TRIGGER, CREATE SEQUENCE, "
-                        f"CREATE VIEW, CREATE PROCEDURE TO {owner_name}"
-                    )
-                container = os.environ["BRANESPACE_TEST_ORACLE_SYSDBA_CONTAINER"]
-                result = subprocess.run(
-                    ["docker", "exec", "-i", container, "sqlplus", "-s", "/", "as", "sysdba"],
-                    input="whenever sqlerror exit failure\nalter session set container=FREEPDB1;\n"
-                    + "\n".join(f"GRANT EXECUTE ON SYS.DBMS_LOCK TO {name};" for name in created)
-                    + f"\nGRANT EXECUTE ON SYS.DBMS_CRYPTO TO {owner_name};"
-                    + "\nexit\n",
-                    text=True,
-                    capture_output=True,
-                    timeout=20,
+        with tempfile.TemporaryDirectory() as directory:
+            home = (Path(directory) / "home").resolve()
+            api = OwnedAPI()
+            vault = BootCredentialVault(api)
+            origin = "http://127.0.0.1:39281"
+            authority = StorageSetupAuthority(home, origin, "127.0.0.1:39281")
+            owner = StorageSetupOwner(
+                home, generation_id=authority.generation_id, owned_vault=vault
+            )
+            with TestClient(
+                create_storage_setup_app(owner=owner, authority=authority), base_url=origin
+            ) as client:
+                prefix = "/api/v1/storage-setup/"
+                handoff = client.post(
+                    prefix + "authority-handoff",
+                    headers={"Origin": origin},
+                    json={"handoff_code": authority.launch_url().split("=", 1)[1]},
                 )
-                self.assertEqual(result.returncode, 0)
-                with tempfile.TemporaryDirectory() as directory:
-                    home = (Path(directory) / "home").resolve()
-                    api = OwnedAPI()
-                    vault = BootCredentialVault(api)
-                    origin = "http://127.0.0.1:39281"
-                    authority = StorageSetupAuthority(home, origin, "127.0.0.1:39281")
-                    owner = StorageSetupOwner(
-                        home, generation_id=authority.generation_id, owned_vault=vault
-                    )
-                    with TestClient(
-                        create_storage_setup_app(owner=owner, authority=authority), base_url=origin
-                    ) as client:
-                        prefix = "/api/v1/storage-setup/"
-                        handoff = client.post(
-                            prefix + "authority-handoff",
-                            headers={"Origin": origin},
-                            json={"handoff_code": authority.launch_url().split("=", 1)[1]},
-                        )
-                        self.assertEqual(handoff.status_code, 200)
-                        headers = {
-                            "Origin": origin,
-                            "Authorization": "Bearer " + handoff.json()["authority_token"],
-                        }
+                self.assertEqual(handoff.status_code, 200)
+                headers = {
+                    "Origin": origin,
+                    "Authorization": "Bearer " + handoff.json()["authority_token"],
+                }
 
-                        def post(action, payload):
-                            reply = client.post(prefix + action, headers=headers, json=payload)
-                            self.assertEqual(reply.status_code, 200)
-                            if action != "inspect":
-                                owner._thread.join(30)
-                                self.assertFalse(owner._thread.is_alive())
-                                return post("inspect", {})
-                            return reply.json()
+                def post(action, payload):
+                    reply = client.post(prefix + action, headers=headers, json=payload)
+                    self.assertEqual(reply.status_code, 200)
+                    if action != "inspect":
+                        owner._thread.join(30)
+                        self.assertFalse(owner._thread.is_alive())
+                        return post("inspect", {})
+                    return reply.json()
 
-                        choice = next(
-                            item
-                            for item in post("inspect", {})["profiles"]
-                            if item["id"] == "personal-core.v1" and item["engine"] == "oracle"
-                        )
-                        target = {
-                            "profile": choice["id"],
-                            "provider_id": choice["provider_id"],
-                            "artifact_digest": choice["artifact_digest"],
-                            "destination": {
-                                "host": "localhost",
-                                "port": ready["port"],
-                                "service_name": ready["service_name"],
-                                "namespace": owner_name,
-                                "runtime_user": runtime_name,
-                                "operator_user": owner_name,
-                                "transport": "local-tcp",
-                                "tls_ca_certificate": "",
-                            },
-                        }
-                        passwords = {"runtime": runtime_password, "operator": owner_password}
-                        for values, state in (
-                            ({**passwords, "runtime": "synthetic-wrong"}, "unavailable"),
-                            (passwords, "completed"),
-                        ):
-                            result = post(
-                                "test-connection",
-                                {**target, "test_id": str(uuid4()), "passwords": values},
-                            )
-                            self.assertEqual(result["operation"]["state"], state)
-                            self.assertEqual(read_setup_custody(home).intents, ())
-                            self.assertEqual(api.creates, 0)
-                        planned = post("prepare", target)["intent"]
-                        result = post(
-                            "create",
-                            {
-                                "intent_id": planned["intent_id"],
-                                "expected_revision": planned["revision"],
-                                "passwords": passwords,
-                            },
-                        )
-                        self.assertEqual(result["state"], "personal_ready", result["operation"])
-                        self.assertEqual(api.creates, 2)
-                    selected = select_core_storage(
-                        home, vault=BootCredentialResolver(home, None, owned=vault)
+                choice = next(
+                    item
+                    for item in post("inspect", {})["profiles"]
+                    if item["id"] == "personal-core.v1" and item["engine"] == "oracle"
+                )
+                target = {
+                    "profile": choice["id"],
+                    "provider_id": choice["provider_id"],
+                    "artifact_digest": choice["artifact_digest"],
+                    "destination": {
+                        **{field["key"]: field["default"] for field in choice["fields"]},
+                        "host": "localhost",
+                        "port": self.owner.port,
+                        "service_name": self.owner.service_name,
+                        "namespace": self.owner.user,
+                        "runtime_user": self.runtime.user,
+                        "operator_user": self.owner.user,
+                        "transport": "local-tcp",
+                    },
+                }
+                passwords = {"runtime": self.runtime.password(), "operator": self.owner.password()}
+                for values, state in (
+                    ({**passwords, "runtime": "synthetic-wrong"}, "unavailable"),
+                    (passwords, "completed"),
+                ):
+                    result = post(
+                        "test-connection",
+                        {**target, "test_id": str(uuid4()), "passwords": values},
                     )
-                    self.assertEqual(selected.engine, "oracle")
-                    selected.bootstrap.require_ready(selected.binding.identity)
-            finally:
-                cleanup()
+                    self.assertEqual(result["operation"]["state"], state, result["operation"].get("error_code"))
+                    self.assertEqual(read_setup_custody(home).intents, ())
+                    self.assertEqual(api.creates, 0)
+                planned = post("prepare", target)["intent"]
+                result = post(
+                    "create",
+                    {
+                        "intent_id": planned["intent_id"],
+                        "expected_revision": planned["revision"],
+                        "passwords": passwords,
+                    },
+                )
+                self.assertEqual(result["state"], "personal_ready", result["operation"])
+                self.assertEqual(api.creates, 2)
+            with select_core_storage(
+                home, vault=BootCredentialResolver(home, None, owned=vault)
+            ) as selected:
+                self.assertEqual(selected.engine, "oracle")
+                selected.bootstrap.require_ready(selected.binding.identity)
 
 
 class OracleNativeRecoveryTests(OracleRestoreFixture):

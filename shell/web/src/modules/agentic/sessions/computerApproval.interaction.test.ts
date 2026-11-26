@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
+import { ApiClientError } from "../../../bridge/transport/apiClient";
 import { describe, test, vi, expect } from "vitest";
 import { CONVERSATION_TOOL_PROFILE, functionToolOperations } from "../../../../test-support/functionToolConversation";
 import { CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS } from "../../../contracts/functionTools/functionTools";
@@ -52,35 +53,6 @@ describe("Agentic workspace interaction boundary", () => {
     expect(decide).not.toHaveBeenCalled();
   });
 
-
-  test("remembers a reviewed command only after its visible request action is chosen", async () => {
-    const turn = { ...completedSessionTurn(["List a directory."], completedSubmission()),
-      state: "running" as const, outputMessageId: null, outputTextBlocks: [], terminalAt: null };
-    const pending = pendingComputerOperationApproval();
-    if (pending.state !== "pending") throw Error("Missing fixture command.");
-    const decide = vi.fn<NonNullable<AgenticViewOperations["decideAgentSessionComputerOperation"]>>(
-      async ({ approvalId }) => ({ approvalId, state: "approved" }),
-    );
-    const { host } = await renderAgentic({
-      durableSession: sessionWithTurn(emptySession(), turn),
-      getAgentSessionComputerOperationApproval: vi.fn(async () => ({
-        ...pending, operation: { ...pending.operation, canRememberForRequest: true as const },
-      })),
-      decideAgentSessionComputerOperation: decide,
-    });
-    const panel = await waitForElement<HTMLElement>(host, ".agentic-operation-approval:not([hidden])");
-    const button = queryButton(panel, "Allow for this request")!;
-    expect(button.hidden).toBe(false);
-    expect(queryButton(panel, "Approval details")?.getAttribute("aria-expanded")).toBe("false");
-    expect(panel.textContent).toContain("same arguments and working directory");
-    expect(decide).not.toHaveBeenCalled();
-    button.click();
-    button.click();
-    await waitFor(() => decide.mock.calls.length === 1);
-    expect(decide).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      approvalId: pending.operation.approvalId, turnId: turn.turnId, decision: "approve", rememberForRequest: true,
-    }));
-  });
 
   test("keeps the approval dock visible when another approval controller is hidden", async () => {
     const runningTurn: AgentSessionTurn = {
@@ -430,6 +402,38 @@ describe("Agentic workspace interaction boundary", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test("keeps an unsent decision visible across polls and clears it on a changed review", async () => {
+    vi.useFakeTimers();
+    try {
+      const turn = { ...completedSessionTurn(["List the folder."], completedSubmission()),
+        state: "running" as const, terminalAt: null, outputMessageId: null, outputTextBlocks: [] };
+      const original = pendingComputerOperationApproval();
+      const folder = "/example/Desktop";
+      let offerFolder = false;
+      const get = vi.fn(async () => ({ state: "pending" as const, operation: { ...original.operation!,
+        arguments: ["/bin/ls", folder], canRememberForRequest: true as const,
+        ...(offerFolder ? { folderForRequest: folder } : {}),
+      } }));
+      const decide = vi.fn().mockRejectedValue(new ApiClientError("Fixture signing failure", "invalid_request"));
+      const { host } = await renderAgentic({ awaitReady: false, durableSession: sessionWithTurn(emptySession(), turn),
+        getAgentSessionComputerOperationApproval: get, decideAgentSessionComputerOperation: decide });
+      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(0);
+      const panel = host.querySelector<HTMLElement>(".agentic-operation-approval")!;
+      queryButton(panel, "Allow for this request")!.click();
+      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(panel.textContent).toContain("Your decision could not be sent.");
+      expect(queryButton(panel, "Allow for this request")?.disabled).toBe(false);
+      expect(decide).toHaveBeenCalledOnce();
+      offerFolder = true;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(panel.textContent).not.toContain("Your decision could not be sent.");
+      expect(queryButton(panel, "Allow all for this request")?.hidden).toBe(false);
+      expect(decide).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
   });
 
   test("a late aborted poll cannot re-enable an in-flight exact decision", async () => {

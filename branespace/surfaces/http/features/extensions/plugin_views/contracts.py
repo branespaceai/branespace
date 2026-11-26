@@ -49,6 +49,7 @@ class PluginViewEndpoint(Protocol):
         result_id: str,
         source_binding_digest: str,
         view: Mapping[str, Any],
+        include_record_labels: bool = False,
     ) -> Mapping[str, Any]: ...
 
     def invoke_operation(

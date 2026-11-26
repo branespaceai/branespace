@@ -1,5 +1,7 @@
 import { canonicalJsonV1, canonicalJsonV1Bytes, type CanonicalJsonValue } from "../../../presenter/canonicalJson";
-import type { DocumentCall, WorkspaceDocument } from "../../../contracts/plugins/workspaceDocument";
+import type { DocumentCall, WorkspaceConversation, WorkspaceDocument } from "../../../contracts/plugins/workspaceDocument";
+import { requireExactRecord, requireIdentity, requireString } from "../../agents/agenticProjectionValidation";
+import { MAX_SESSION_TITLE } from "../../agents/agentSessionProjections";
 import { ApiClientError } from "../../transport/apiClient";
 import type { TrustedRouteClient } from "../../transport/trustedRouteClient";
 
@@ -12,8 +14,9 @@ interface Selection {
 interface Attachment {
   session: string;
   doc: WorkspaceDocument;
-  mount: string;
   stop: AbortController;
+  active?: { grant: string; selection: string; stop: AbortController };
+  review?: { selection: string; result: Promise<string | undefined> };
 }
 interface Review {
   review_id: string;
@@ -27,13 +30,13 @@ interface Review {
 
 const chooseAgent = "Choose an Agent profile with tool support in the profile picker to work with this app.";
 
-function documentCoordinate(attached?: Attachment) {
-  if (!attached) return null;
-  const view = attached.doc.view;
+function documentCoordinate(doc?: WorkspaceDocument) {
+  if (!doc) return null;
+  const view = doc.view;
   return {
-    mount: attached.mount,
-    label: attached.doc.label,
-    epoch: attached.doc.epoch,
+    mount: doc.mountId,
+    label: doc.label,
+    epoch: doc.epoch,
     coordinate: {
       declaring_plugin_id: view.declaringPluginId,
       plugin_version: view.pluginVersion,
@@ -69,8 +72,9 @@ export function createWorkspaceDocumentConnection(
   headers: () => Record<string, string>,
   sign: ((digest: string) => Promise<string>) | undefined,
 ) {
-  let selected: Attachment | undefined;
-  let active: { session: string; grant: string; selection: string; stop: AbortController } | undefined;
+  const attachments = new Map<string, Attachment>();
+  const openings = new WeakMap<WorkspaceDocument, Promise<WorkspaceConversation>>();
+  let closed = false;
 
   async function send(session: string, action: string, body: Record<string, unknown>, signal?: AbortSignal) {
     return await client.post(`/api/v1/agent-sessions/${session}/workspace-document/${action}`, {
@@ -78,29 +82,53 @@ export function createWorkspaceDocumentConnection(
       errorDetails: { 409: ["workspace_profile_unavailable"] },
     }) as Record<string, unknown>;
   }
-  function release() {
-    const previous = active;
-    active = undefined;
+  function release(attachment: Attachment) {
+    const previous = attachment.active;
+    attachment.active = undefined;
     if (previous) {
       previous.stop.abort();
-      void send(previous.session, "close", { grant: previous.grant }).catch(() => {});
+      void send(attachment.session, "close", { grant: previous.grant }).catch(() => {});
     }
   }
-  function select(session?: string, doc?: WorkspaceDocument) {
-    if (selected?.doc === doc && selected?.session === session) return;
-    const previous = selected;
-    selected = undefined;
-    previous?.stop.abort();
-    previous?.doc.detach();
-    release();
-    if (session && doc && !doc.signal.aborted) {
-      const stop = new AbortController();
-      selected = { session, doc, stop, mount: crypto.randomUUID() };
-      doc.signal.addEventListener("abort", () => select(), { once: true, signal: stop.signal });
+  function retire(attachment: Attachment) {
+    const { session, doc, stop } = attachment;
+    stop.abort();
+    doc.detach();
+    // Retiring the window also closes its grant on Core.
+    attachment.active?.stop.abort();
+    attachment.active = undefined;
+    attachments.delete(session);
+    openings.delete(doc);
+    void send(session, "retire", { document: documentCoordinate(doc) }).catch(() => {});
+  }
+
+  async function register(doc: WorkspaceDocument): Promise<WorkspaceConversation> {
+    const reply = requireExactRecord(await client.post("/api/v1/workspace-documents/conversation", {
+      headers: headers(), body: { document: documentCoordinate(doc) }, maxResponseBytes: 4096,
+    }), ["session_id", "title"]);
+    const sessionId = requireIdentity(reply.session_id, "App conversation");
+    const title = requireString(reply.title, 1, MAX_SESSION_TITLE, "App conversation title");
+    if (closed || doc.signal.aborted) {
+      void send(sessionId, "retire", { document: documentCoordinate(doc) }).catch(() => {});
+      throw new Error("The app document closed while opening its conversation.");
     }
+    if (attachments.has(sessionId)) throw new Error("The conversation already belongs to another document.");
+    const attachment = { session: sessionId, doc, stop: new AbortController() };
+    attachments.set(sessionId, attachment);
+    doc.signal.addEventListener("abort", () => retire(attachment), { once: true, signal: attachment.stop.signal });
+    return { sessionId, title };
+  }
+  function open(doc: WorkspaceDocument) {
+    if (closed || doc.signal.aborted) return Promise.reject(new Error("The app document has closed."));
+    let pending = openings.get(doc);
+    if (!pending) {
+      pending = register(doc).catch(error => { openings.delete(doc); throw error; });
+      openings.set(doc, pending);
+    }
+    return pending;
   }
   function requireStandaloneChat(session: string) {
-    if (selected?.session === session) throw new ApiClientError(chooseAgent, "invalid_request");
+    if (attachments.has(session)) throw new ApiClientError(chooseAgent, "invalid_request");
   }
   async function serve(attachment: Attachment, grant: string, signal: AbortSignal) {
     try {
@@ -112,14 +140,14 @@ export function createWorkspaceDocumentConnection(
         await send(attachment.session, "reply", { grant, call_id: call.id, reply }, signal);
       }
     } catch {
-      if (active?.grant === grant) {
+      if (attachment.active?.grant === grant) {
         attachment.doc.detach();
-        release();
+        release(attachment);
       }
     }
   }
   async function prepare(session: string, body: Selection, history = false, signal?: AbortSignal) {
-    const attached = selected?.session === session ? selected : undefined;
+    const attached = attachments.get(session);
     if (!attached && !history) return undefined;
     const selection = {
       preset_id: body.preset_id,
@@ -128,11 +156,24 @@ export function createWorkspaceDocumentConnection(
       delegation_lifetime_seconds: body.delegation_lifetime_seconds,
     };
     const key = JSON.stringify(selection);
-    if (active?.session === session && active.selection === key && !history) return active.grant;
-    release();
-    const document = documentCoordinate(attached);
+    if (attached?.review) {
+      if (attached.review.selection !== key) throw new Error("Finish the open sharing review before changing profiles.");
+      const grant = await attached.review.result;
+      signal?.throwIfAborted();
+      return grant;
+    }
+    if (attached?.active?.selection === key && !history) return attached.active.grant;
+    if (attached) release(attached);
+    const result = reviewAndAttach(session, selection, key, attached, signal);
+    if (!attached) return result;
+    attached.review = { selection: key, result };
+    try { return await result; }
+    finally { attached.review = undefined; }
+  }
+  async function reviewAndAttach(session: string, selection: Selection, key: string, attached?: Attachment, signal?: AbortSignal) {
+    const document = documentCoordinate(attached?.doc);
     const checkCurrent = () => {
-      if (signal?.aborted || (attached && (attached !== selected || attached.stop.signal.aborted))) {
+      if (signal?.aborted || (attached && (attached !== attachments.get(session) || attached.stop.signal.aborted))) {
         throw new Error("The open document changed. Review sharing again.");
       }
     };
@@ -148,8 +189,8 @@ export function createWorkspaceDocumentConnection(
     checkCurrent();
     if (packet.review === null && !attached) return undefined;
     const review = packet.review as Review | undefined;
-    if (!sign || !review || review.conversation !== session || review.profile !== body.preset_id ||
-        review.revision !== body.expected_revision ||
+    if (!sign || !review || review.conversation !== session || review.profile !== selection.preset_id ||
+        review.revision !== selection.expected_revision ||
         canonicalJsonV1(review.document as CanonicalJsonValue) !== canonicalJsonV1(document as CanonicalJsonValue) ||
         !Array.isArray(review.recipients) || !review.recipients.length || !Array.isArray(review.new_recipients)) {
       throw new Error("The sharing review does not match the selected chat, profile and document.");
@@ -163,12 +204,16 @@ export function createWorkspaceDocumentConnection(
     const signature = await sign(fingerprint);
     checkCurrent();
     const response = await send(session, "accept", { review_id: review.review_id, signature }, signal);
-    checkCurrent();
+    try { checkCurrent(); }
+    catch (error) {
+      if (typeof response.grant === "string") void send(session, "close", { grant: response.grant }).catch(() => {});
+      throw error;
+    }
     if (!attached) return undefined;
     if (typeof response.grant !== "string") throw new Error("The document connection could not be confirmed.");
     const grant = response.grant;
     const stop = new AbortController();
-    active = { session, grant, selection: key, stop };
+    attached.active = { grant, selection: key, stop };
     void serve(attached, grant, AbortSignal.any([stop.signal, attached.stop.signal, attached.doc.signal]));
     return grant;
   }
@@ -180,5 +225,9 @@ export function createWorkspaceDocumentConnection(
       throw new ApiClientError(error instanceof Error ? error.message : "Review document sharing again.", "invalid_request");
     }
   }
-  return { select, prepare: prepareSubmission, requireStandaloneChat, close: () => select() };
+  return {
+    open, prepare: prepareSubmission, requireStandaloneChat,
+    lifetime: (session: string) => attachments.get(session)?.stop.signal,
+    close() { closed = true; for (const attachment of attachments.values()) retire(attachment); },
+  };
 }

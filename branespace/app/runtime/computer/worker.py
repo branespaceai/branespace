@@ -34,7 +34,6 @@ from branespace.app.runtime.computer.recipe import (
     ComputerSupervisorLaunchRecipe,
 )
 from branespace.app.runtime.computer.wire import (
-    _COMPUTER_SUPERVISOR_FRAME_MAX_WAIT_NS,
     _COMPUTER_SUPERVISOR_HANDSHAKE_MAX_WAIT_NS,
     _send_computer_supervisor_handshake,
 )
@@ -257,6 +256,7 @@ class _ExactComputerRegistrationContext:
         contract_id,
         contract_digest,
         handler,
+        confined_posix_folder_reads=False,
     ) -> None:
         if (
             any(
@@ -270,6 +270,7 @@ class _ExactComputerRegistrationContext:
                 )
             )
             or provider_id != self.__recipe.provider_id
+            or confined_posix_folder_reads is not self.__recipe.confined_posix_folder_reads
             or self.__recipe.artifact_acquisition_provider_id is None
             or acquisition_provider_id != self.__recipe.artifact_acquisition_provider_id
             or self.__acquisition_handler is not None
@@ -767,13 +768,11 @@ def _worker_main(
                 deadline_monotonic_ns=ready_deadline,
             )
 
-            request_wait_deadline = _MONOTONIC_NS() + _COMPUTER_SUPERVISOR_FRAME_MAX_WAIT_NS
             operation_id, request, operation_deadline, limits = receive_computer_operation(
                 control,
                 identity=identity,
                 limits=declaration.limits,
                 recipe=launch.recipe,
-                deadline_monotonic_ns=request_wait_deadline,
             )
             _require_worker_invariants(monitor)
             acquiring = type(request) is ComputerArtifactAcquisitionRequest

@@ -477,6 +477,7 @@ class SequentialHttpOperationApprovalQueryResult:
         default=None,
         repr=False,
     )
+    folder: str | None = None
     schema_id: str = SEQUENTIAL_HTTP_OPERATION_APPROVAL_QUERY_SCHEMA_ID
     schema_version: int = 1
 
@@ -496,7 +497,7 @@ class SequentialHttpOperationApprovalQueryResult:
                 != self.packet.plan.payload["approval_id"]
             ):
                 raise ValueError(HTTP_OWNER_UNAVAILABLE)
-        elif self.approval_id is not None or self.packet is not None:
+        elif self.approval_id is not None or self.packet is not None or self.folder is not None:
             raise ValueError(HTTP_OWNER_UNAVAILABLE)
 
     def __repr__(self) -> str:
@@ -527,8 +528,14 @@ class SequentialHttpOperationApprovalDecisionCommand:
         hmac_sha256("approval_plan_commitment", self.approval_plan_commitment)
         proof = self.presenter_proof
         if (
-            proof.target_kind not in ("computer_operation", "computer_operation_for_request")
-            or proof.target_kind == "computer_operation_for_request"
+            proof.target_kind
+            not in (
+                "computer_operation",
+                "computer_operation_for_request",
+                "computer_folder_for_request",
+            )
+            or proof.target_kind
+            in ("computer_operation_for_request", "computer_folder_for_request")
             and proof.decision != "approve"
             or proof.target_id != approval_id
             or proof.decision != self.decision.value

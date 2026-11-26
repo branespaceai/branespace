@@ -25,6 +25,7 @@ from .computer_facets import ComputerResourceResolverReference
 class ComputerArtifactAcquisitionDeclaration:
     provider_id: str
     acquisition_provider_id: str
+    confined_posix_folder_reads: bool = False
 
 
 @dataclass(frozen=True)
@@ -98,6 +99,7 @@ class ComputerRuntimeRegistration:
         contract_id: str,
         contract_digest: str,
         handler: Callable[..., Any],
+        confined_posix_folder_reads: bool = False,
     ) -> None:
         parent = tuple(
             item for item in self._provider_descriptors if item.provider_id == provider_id
@@ -113,6 +115,7 @@ class ComputerRuntimeRegistration:
                     contract_digest,
                 )
             )
+            or type(confined_posix_folder_reads) is not bool
             or len(parent) != 1
             or parent[0].capability_name != COMPUTER_EXECUTE_CAPABILITY_NAME
             or parent[0].risk_class is not COMPUTER_EXECUTE_REQUIRED_RISK_CLASS
@@ -144,5 +147,5 @@ class ComputerRuntimeRegistration:
             contract_digest=contract_digest,
         )
         self._computer_artifact_acquisitions.append(
-            ComputerArtifactAcquisitionDeclaration(provider_id, acquisition_provider_id)
+            ComputerArtifactAcquisitionDeclaration(provider_id, acquisition_provider_id, confined_posix_folder_reads)
         )

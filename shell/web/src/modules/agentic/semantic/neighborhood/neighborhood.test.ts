@@ -54,6 +54,26 @@ describe("view-owned semantic neighborhoods", () => {
     expect(query).toHaveBeenCalledTimes(initialReads + 3);
   });
 
+  test("defers a hidden tab's related-items lookup until its conversation is visible", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const query = vi.fn<Query>().mockResolvedValue(neighborhoodFixture());
+    const current = fixture(query);
+    try {
+      current.owner.refresh(current.session);
+      current.owner.invalidate();
+      await flushPromises();
+      expect(query).not.toHaveBeenCalled();
+      visibility.mockReturnValue("visible");
+      current.owner.refresh(current.session);
+      await flushPromises();
+      expect(query).toHaveBeenCalledOnce();
+      expect(current.owner.freshness).toBe("current");
+    } finally {
+      current.owner.dispose();
+      visibility.mockRestore();
+    }
+  });
+
   test("reuses a settled projection and cursor when returning to an unchanged view", async () => {
     const original = neighborhoodFixture();
     const query = vi.fn<Query>().mockResolvedValueOnce(original)

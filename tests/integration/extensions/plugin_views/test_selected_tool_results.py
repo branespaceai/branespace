@@ -4,7 +4,7 @@ import os
 import sqlite3
 import time
 import unittest
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from threading import Event, Thread
 from unittest.mock import patch
@@ -164,10 +164,9 @@ class CapturedToolResultContract(ToolResultFixture):
         with self.reopen().session(readonly=True) as session:
             return type(session.structured_content)
 
-    def test_native_roster_accounts_for_database_snapshot(self):
+    def assert_database_only_roster(self):
         from types import SimpleNamespace
 
-        self.run_result()
         with self.reopen().session(readonly=True) as session, session.read_snapshot():
             snapshot = SimpleNamespace(
                 _connection=session._connection,
@@ -175,6 +174,10 @@ class CapturedToolResultContract(ToolResultFixture):
                 require_active=session._require_read_participants,
             )
             self.assertEqual(self.capture_roster(snapshot), ())
+
+    def test_native_roster_accounts_for_database_snapshot(self):
+        self.run_result()
+        self.assert_database_only_roster()
 
     def test_snapshot_is_retained_in_the_selected_database(self):
         self.run_result()
@@ -203,6 +206,7 @@ class CapturedToolResultContract(ToolResultFixture):
         )
         self.sessions.archive_session(**command, idempotency_key="archive-result")
         self.sessions.delete_archived_session(**command, idempotency_key="delete-result")
+        self.assert_database_only_roster()
         with self.reopen().session(readonly=True) as session, session.read_snapshot():
             self.assertIsNone(session.branes.get_brane(event.payload["result_id"]))
             self.assertIsNone(session.relations.get_relation(event.payload["result_id"]))
@@ -546,7 +550,7 @@ class CapturedToolResultContract(ToolResultFixture):
                 replace(event, payload=dict(event.payload) | {"turn_id": str(uuid4())}),
             ):
                 with self.assertRaises(ValueError):
-                    service._eligible(session, forged, service._views(session))
+                    service._eligible(session, forged, service._result_renderers(session))
         disable_plugin(
             home=self.home,
             plugin_id=offer["view"]["declaring_plugin_id"],
@@ -737,7 +741,6 @@ class SQLiteCapturedToolResultTests(CapturedToolResultContract, unittest.TestCas
 
     def test_backup_retains_snapshot_in_database_without_a_physical_object(self):
         import tempfile
-        from contextlib import closing
         from pathlib import Path
 
         from branespace.app.services.backups.personal import create_personal_backup
@@ -804,7 +807,7 @@ class SQLiteCapturedToolResultTests(CapturedToolResultContract, unittest.TestCas
         path = database_path(self.home)
         for corruption in ("missing-body", "missing-relation"):
             with self.subTest(corruption=corruption):
-                with sqlite3.connect(path) as connection:
+                with closing(sqlite3.connect(path)) as connection, connection:
                     connection.execute("PRAGMA foreign_keys=ON")
                     if corruption == "missing-body":
                         connection.execute(

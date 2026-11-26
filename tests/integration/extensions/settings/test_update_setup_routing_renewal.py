@@ -1,14 +1,24 @@
 """Combined consent reaches the same saved routing readiness used by a new view."""
 
+import asyncio
+import json
 import unittest
 from dataclasses import asdict, replace
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agents.routing_profiles.reviews import routing_profile_availability
+from branespace.app.services.agents.routing_profiles.reviews import (
+    routing_profile_availability,
+    routing_profile_readiness,
+)
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolAuthorityToolsChanged,
+)
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.extensions.runtime import (
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
 )
 from branespace.kernel.domain.agents.presets.routing_presets import RoutingProfileCandidate
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
@@ -21,8 +31,13 @@ from branespace.kernel.domain.tools.agent.declarations.bindings import (
     SavedToolBindingSet,
 )
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+from branespace.surfaces.http.features.agents.sequential_presets.function_tool_schemas import (
+    FunctionToolPresetCreateRequest,
+)
+from tests.integration.agents.function_tools.profiles.test_http_presets import OPTIONS, PATH
 from tests.integration.agents.function_tools.profiles.test_saved_presets import LATER, ORIGIN
 from tests.integration.extensions.settings import test_http_update_setup_permissions as permissions
+from tests.support.plugins.lifecycle import install_enable_activate_plugin
 
 
 class UpdateSetupRoutingRenewalTests(unittest.TestCase):
@@ -35,7 +50,7 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
         self.owner = self.web.endpoint._permissions.profiles.routers
         self.profiles = self.owner._profiles
         self.binding = SimpleNamespace(
-            runtime=self.web.runtime.mounted,
+            runtime=self.web.runtime.mounted.loading_result,
             classifier=None,
             provider_id="fixture.router",
             plugin_id="fixture.router.plugin",
@@ -158,6 +173,149 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
         )
         self.assert_available(saved)
         self.assertEqual(self.web.authorize(review, self.key).status_code, 409)
+
+    def test_updated_tool_plugin_marks_its_exact_destination_before_submission(self):
+        self.assertEqual(self.web.authorize(self.web.review(), self.key).status_code, 200)
+        runtime = self.binding.runtime
+        saved = self.leaf.document.function_tool_bindings.bindings[0].payload
+        releases = tuple(
+            replace(release, runtime_artifact_revision="sha256:" + "e" * 64)
+            if release.plugin_id == saved["provider_plugin_id"] else release
+            for release in runtime.activated_manifest_digests
+        )
+        self.binding.runtime = replace(runtime, activated_manifest_digests=releases)
+        state, (affected,) = routing_profile_readiness(self.profiles, self.router)
+        self.assertEqual(state, "destination_tools_changed")
+        self.assertEqual(affected.display_name, self.leaf.document.display_name)
+        self.assertEqual(affected.repair_plugin_id, saved["provider_plugin_id"])
+        surface = {name: self.web.request[name] for name in ("authority_scope", "shell_origin", "presenter_session_id")}
+        review = self.owner.inspect(
+            profile_id=self.router.profile_id, expected_revision=self.router.revision, **surface
+        )
+        destination, = review.destinations
+        self.assertEqual(destination.reason, "routing_destination_tools_changed")
+        self.assertEqual(destination.resolved.record, self.leaf)
+        self.assertEqual(self.row(self.web.review())["reason_code"], "routing_destination_tools_changed")
+        self.binding.runtime = runtime
+        self.assertEqual(routing_profile_availability(self.profiles, self.router), "available")
+
+    def upgrade_selected_plugin(self, *, remove_projection):
+        web, harness = self.web, self.web.runtime
+        binding, = self.leaf.document.function_tool_bindings.bindings
+        plugin_id = binding.payload["provider_plugin_id"]
+        web.context["updated_plugin_ids"] = [plugin_id]
+        for key in (web.owner(), self.key):
+            response = web.authorize(web.review(), key)
+            self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(all(row["state"] == "ready" for row in web.review()["entries"]))
+        asyncio.run(harness.mounted.stop())
+        disable_plugin(home=harness.home, plugin_id=plugin_id, command_origin="local.http")
+        source = harness.root / plugin_id
+        manifest = source / "plugin.json"
+        old = json.loads(manifest.read_text())
+        self.assertEqual(old["version"], "0.1.0")
+        manifest.write_text(json.dumps(old | {"version": "0.1.1"}))
+        if remove_projection:
+            module = source / "runtime.py"
+            lines = module.read_text().splitlines(keepends=True)
+            declaration = f"'projection_id': '{binding.payload['projection_id']}'"
+            removed, = [line for line in lines if "declare_agent_tool_projection" in line and declaration in line]
+            module.write_text("".join(line for line in lines if line != removed))
+        install_enable_activate_plugin(harness.home, plugin_id, harness.root, require_activated=True)
+        harness.mounted = mount_plugin_runtime(
+            home=harness.home, source_roots=(harness.root,),
+            loading_result=load_plugin_runtime_providers(home=harness.home, plugin_source_roots=(harness.root,)),
+        )
+        web.open_shell()
+        web.context["updated_plugin_ids"] = [plugin_id]
+        web.headers["Accept"] = "application/json; profile=routing-updates"
+        self.profiles = web.endpoint._permissions.profiles.routers._profiles
+        self.binding.runtime = harness.mounted.loading_result
+
+    def check_mounted_upgrade(self, *, remove_projection):
+        web = self.web
+        self.upgrade_selected_plugin(remove_projection=remove_projection)
+        web.headers["Prefer"] = "include-setup-readiness"
+        review = web.review()
+        self.assertFalse(review["setup_complete"])
+        self.assertEqual(self.row(review)["reason_code"], "routing_destination_tools_changed")
+        agent, = [row for row in review["entries"] if row["owner_key"] == web.owner()]
+        self.assertEqual(agent["reason_code"], "profile_binding_changed")
+        self.assertEqual(routing_profile_availability(self.profiles, self.router), "destination_tools_changed")
+
+        def read(path, **params):
+            response = web.client.get(path, params=params, headers=web.headers)
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()
+
+        path = f"{PATH}/{self.leaf.preset_id}"
+        saved = read(path)
+        original, = saved["function_tool_bindings"]
+        selected_model = {key: saved[key] for key in ("execution_profile", "model_provider_id", "model_id")}
+        params = dict(**selected_model, preset_id=saved["preset_id"], preset_revision=saved["revision"])
+        preview = read(OPTIONS, purpose="preview", **params)
+        page = read(OPTIONS, purpose="selection", **params)
+        options = [row for row in page["options"] if row["selection_key"] == original["selection_key"]]
+        self.assertEqual(
+            [row["review_digest"] for row in page["options"]],
+            [row["review_digest"] for row in preview["options"]],
+        )
+        # A similar tool published by the same plugin is never a replacement for a missing one.
+        self.assertGreater(len(page["options"]), len(options))
+        if remove_projection:
+            self.assertEqual(options, [])
+        else:
+            current, = options
+            self.assertNotEqual(current["tool_scope_digest"], original["tool_scope_digest"])
+        composition = read(
+            "/api/v1/agent-run-sequential-function-tool-composition-options",
+            execution_profile=saved["execution_profile"],
+        )
+        computer, = [
+            row for row in composition["computer_options"]
+            if row["computer_selection_id"] == saved["computer_selection_id"]
+        ]
+        command = {key: value for key, value in saved.items() if key in FunctionToolPresetCreateRequest.model_fields}
+        command.update(
+            expected_revision=saved["revision"], computer_resource_reference=computer["resource_reference"],
+            tool_options_snapshot_id=page["tool_options_snapshot_id"],
+            tool_binding_ids=[row["binding_id"] for row in options],
+        )
+        if remove_projection:
+            # The Shell keeps this navigation hint before a confirmed removal, including after reload.
+            web.context["affected_profile_ids"] = [saved["preset_id"]]
+        response = web.client.put(path, json=command, headers=web.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        updated = response.json()["preset"]
+        self.assertNotEqual(updated["revision"], saved["revision"])
+        self.assertEqual(
+            [row["selection_key"] for row in updated["function_tool_bindings"]],
+            [row["selection_key"] for row in options],
+        )
+        self.assertTrue(all(updated[key] == saved[key] for key in command if key in saved))
+        # Renewing the router first severs its last old-plugin dependency too.
+        for key in (self.key, web.owner()):
+            current = web.review()
+            entry, = [item for item in current["entries"] if item["owner_key"] == key]
+            self.assertEqual(entry["state"], "eligible")
+            response = web.authorize(current, key)
+            self.assertEqual(response.status_code, 200, response.text)
+        final = web.review()
+        self.assertTrue(final["setup_complete"])
+        self.assertEqual(
+            {row["owner_key"]: row["state"] for row in final["entries"]},
+            {self.key: "ready", web.owner(): "ready"},
+        )
+        with self.profiles.read() as session:
+            destination = session.agent_profile_presets.get(self.leaf.preset_id)
+        self.assertEqual(destination.revision, updated["revision"])
+        self.assert_available(destination)
+
+    def test_mounted_plugin_upgrade_recovers_the_same_agent_and_router_through_http(self):
+        self.check_mounted_upgrade(remove_projection=False)
+
+    def test_mounted_plugin_removing_a_tool_can_be_reviewed_and_recovered_through_http(self):
+        self.check_mounted_upgrade(remove_projection=True)
 
     def test_current_router_can_follow_a_confirmed_save_in_same_review(self):
         first = self.web.review()

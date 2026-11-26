@@ -22,11 +22,7 @@ from tests.support.architecture.web_shell import (
 
 # Exact explanations deny authority; altered copy and executable controls still reject.
 PERMISSION_EXPLANATIONS = {
-    "host/system/profiles/functionTools/FunctionToolCatalogPicker.tsx": (
-        "Loading a list does not select tools or grant permission to run them."
-    ),
     "host/permissions/RelevancePermissionDetails.tsx": "Saving settings does not grant permission to index your data.",
-    "host/system/profiles/routing/RoutingProfileReview.tsx": "Saving does not grant permissions or send your message.",
     "modules/agentic/profiles/preference.ts": (
         "A browser-local picker preference, never a saved Profile or permission grant."
     ),
@@ -34,6 +30,23 @@ PERMISSION_EXPLANATIONS = {
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
+    def test_header_scan_distinguishes_status_values_from_header_access(self) -> None:
+        choice = 'const status = changed ? "authorization" : "index";'
+        headers = (
+            'fetch(url, {headers: {"Authorization": token}})',
+            'const selected = changed ? {"Authorization": token} : {}',
+            'request.headers.get("Authorization")',
+            'const selected = headers["authorization"]',
+            'const headerKey = "Authorization"',
+        )
+        self.assertEqual(shell_web_files_containing_header_key({"sample": choice}, "Authorization"), ())
+        for header in headers:
+            with self.subTest(header=header):
+                self.assertEqual(
+                    shell_web_files_containing_header_key({"sample": choice + "\n" + header}, "Authorization"),
+                    ("sample",),
+                )
+
     def test_shell_authority_handoff_http_route_remains_thin(self) -> None:
         route_path = HTTP_FEATURES_ROOT / "governance/local_access/routes.py"
         offenders = shell_authority_handoff_route_offenders(route_path)
@@ -745,7 +758,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_permission_probe_guard_allows_only_the_exact_catalog_explanation(self) -> None:
+    def test_permission_probe_guard_allows_only_the_declared_explanations(self) -> None:
         sources = shell_web_source_map()
         for path, notice in PERMISSION_EXPLANATIONS.items():
             original = sources[path]

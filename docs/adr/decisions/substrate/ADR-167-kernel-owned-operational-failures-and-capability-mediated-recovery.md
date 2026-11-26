@@ -23,7 +23,7 @@ Owner-approved history: accepted 2026-09-17; amended with ADR-161 on 2026-09-22
 for explicit unfinished-index retirement/rebuilding, preserving failed attempts
 and disclosing repeated embedding calls; amended 2026-09-25 for contract-owned
 recovery and 2026-09-28 for host-local query availability distinct from historical
-uncertainty. ADR-156 owns that query boundary; receipts grant no replay authority.
+uncertainty. The 2026-11-26 clarification covers archive during an ADR-156 query. Receipts grant no replay authority.
 On 2026-09-27, clarified exact-custody reporting reconciliation, mandatory provider
 independence, and ADR-161's exact non-dispatch closure preserving proved completed
 effects. Unrelated success cannot clear lost reports; missing proof or unresolved
@@ -242,10 +242,10 @@ generations remain frozen unless the existing owner obtains accepted terminal
 proof. Authority-local work remains provider-owned; Core observes bounded failure
 and readiness without creating a Job or inspecting its private ledger.
 
-**ADR-156:** a host-local read-only query with a typed returned response, closed
-execution context and proved child-call completion may settle as
-`response_rejected` when release validation fails. It remains unavailable to the
-caller, with a closed host-authored diagnostic for the failed validation stage.
+**ADR-156:** a host-local read-only query with a typed returned response, closed context and proved child-call completion may settle as `response_rejected` when release validation fails.
+An owned conversation archive may also end a connectionless host-local read at a host page or release check. Closed execution and settled children allow a quiet rejection.
+For an older unknown lookup, its owner may retire only the exact archived availability scope with canonical archive evidence inside the dispatch interval and completed child receipts.
+The original receipt remains unchanged. Other release failures retain their closed host-authored diagnostic.
 Unproved child calls, opaque authority-local effects, lost responses and timeout
 remain conservative unknown outcomes. The query owner may restore availability
 from a later complete/current accepted query for the same exact route,

@@ -4,6 +4,7 @@ import hashlib
 import time
 from contextlib import ExitStack
 
+from branespace.app.services.agents.tools.preparation.tools import selected_typed_release_issue
 from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
     RemoteCatalogDiscoveryBusy,
@@ -144,6 +145,11 @@ def refresh_routed_catalogs(catalog, *, profile, attempt_id, deadline_ns, requir
             return
         if type(catalog) is not RemoteCatalogDiscovery:
             raise RoutingCatalogPreflightFailed("unavailable")
+        issue = selected_typed_release_issue(
+            profile.document.function_tool_bindings.bindings, catalog._mounted.loading_result.activated_manifest_digests
+        )
+        if issue:
+            raise RoutingCatalogPreflightFailed(issue[0])
         if (read_stage is not None and _original_source_pipeline(catalog)
                 and preparation_materializers_original()):
             return _refresh_in_stages(catalog, bindings, attempt_id, deadline_ns, require_current,

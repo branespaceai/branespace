@@ -22,9 +22,11 @@ from branespace.kernel.domain.tools.agent.authority.execution_authority import (
 )
 from branespace.kernel.domain.tools.agent.authority.remembered_approvals import (
     REMEMBERED_TOOL_APPROVAL_SCHEMA,
+    REQUEST_CONNECTION_APPROVAL_SCHEMA,
     REQUEST_REMEMBERED_TOOL_APPROVAL_SCHEMA,
     TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA,
     RememberedToolApproval,
+    connection_member_authority,
     remembered_tool_identity,
     typed_remembered_tool_identity,
 )
@@ -178,6 +180,61 @@ class TypedRememberedApprovalTests(unittest.TestCase):
                         )
                 with self.assertRaises(AgentToolContractValidationError):
                     RememberedToolApproval(dict(record.payload) | {"scope": "conversation"})
+
+    def test_connection_receipt_requires_membership_and_the_reviewed_effect_and_recipient(self):
+        value = consent_payload(typed=False)
+        source = value["source_approval"] | {
+            "presenter_origin": "local.http",
+            "presenter_decision_proof_digest": DIGEST,
+        }
+        binding = source["saved_profile_tool_binding_digest"]
+        member = {
+            "identity": value["tool_identity_digest"],
+            "authority": connection_member_authority(
+                source["agent_use_scope_digest"],
+                source["leaf_scope_schema_id"],
+                source["leaf_scope_digest"],
+                source["leaf_consumer_requirement_digest"],
+                source["effect_class"],
+                source["data_egress_class"],
+            ),
+        }
+        value.update(
+            schema_id=REQUEST_CONNECTION_APPROVAL_SCHEMA,
+            scope="request",
+            source_profile_id=value.pop("profile_id"),
+            source_approval=source,
+            members={binding: member},
+        )
+        record = RememberedToolApproval(value)
+        self.assertTrue(record.admits_identity(binding, member["identity"]))
+        self.assertFalse(record.admits_identity(binding, OTHER_DIGEST))
+        other_binding = next(key for key in (DIGEST, OTHER_DIGEST) if key != binding)
+        self.assertFalse(record.admits_identity(other_binding, member["identity"]))
+        derived = ToolOperationApproval(
+            source
+            | {
+                "schema_id": record.operation_schema_id,
+                "presenter_decision_proof_digest": None,
+                "approval_id": OTHER_IDENTITY,
+                "call_ordinal": source["call_ordinal"] + 1,
+                "remembered_approval_id": record.payload["consent_id"],
+                "remembered_approval_revision": 1,
+                "remembered_approval_digest": record.digest,
+                "issued_at": NOW,
+            }
+        )
+        record.require_operation(derived)
+        for change in (
+            {"saved_profile_tool_binding_digest": other_binding},
+            {"leaf_scope_digest": OTHER_DIGEST},
+            {"effect_class": "idempotent_write"},
+            {"destination_model": dict(source["destination_model"]) | {"provider_plugin_id": "fixture.other_model"}},
+        ):
+            with self.subTest(change=change), self.assertRaises(AgentToolContractValidationError):
+                record.require_operation(ToolOperationApproval(derived.payload | change))
+        with self.assertRaises(AgentToolContractValidationError):
+            RememberedToolApproval(value | {"members": {other_binding: member}})
 
     def test_typed_lifecycle_requires_matching_consent_variant(self):
         typed = RememberedToolApproval(consent_payload())

@@ -4,6 +4,9 @@ from contextlib import suppress
 from dataclasses import dataclass
 
 from branespace.app.runtime.agent_worker.host_protocol import _HostCallbackStopped
+from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.folder_listing import (
+    guarded_listing_request,
+)
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.contracts import (
     SequentialComputerCallbackUnavailable,
 )
@@ -230,9 +233,13 @@ class FunctionToolNativeRoles:
         self._callbacks.require_retained_role()
         self._callbacks._begin(operation_ordinal)
         try:
-            return self._computer.callback.invoke(
-                payload["request"], callback_ordinal=len(self._read_prefix()) + 1
-            )
+            request = payload["request"]
+            if (
+                self._artifact_acquisition is not None
+                and self._artifact_acquisition._approvals.folder_presenter is not None
+            ):
+                request = guarded_listing_request(request)
+            return self._computer.callback.invoke(request, callback_ordinal=len(self._read_prefix()) + 1)
         except SequentialComputerCallbackUnavailable as exc:
             if exc.failure_code in {"computer_operation_approval_denied", "computer_operation_approval_expired"}:
                 self._callbacks._failure_kind = exc.failure_code

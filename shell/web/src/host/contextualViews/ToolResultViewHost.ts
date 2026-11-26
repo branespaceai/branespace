@@ -84,9 +84,10 @@ export class ToolResultViewHost implements Disposable {
           if (offer.conversationId !== conversationId || offer.view.bridgeVersion !== 4) continue;
           const existing = this.#instances.get(offer.resultId);
           if (existing) {
+            const subjectChanged = existing.offer.focusVersionId !== offer.focusVersionId;
             existing.offer = offer;
             this.syncPreference(existing);
-            existing.controls?.dispatchEvent(new Event("feedbackrefresh"));
+            if (subjectChanged) existing.controls?.dispatchEvent(new Event("feedbackrefresh"));
           } else this.offer(offer);
         }
         this.publishSubjects();
@@ -123,13 +124,20 @@ export class ToolResultViewHost implements Disposable {
   }
 
   refreshFeedbackVisibility(): void {
+    let changed = false;
     for (const instance of this.#instances.values()) {
       const hidden = this.options.feedback?.suppresses(this.subject(instance)) ?? false;
-      if (hidden && !instance.surface.element.hidden) this.collapse(instance);
+      if (hidden === instance.surface.element.hidden) continue;
+      if (hidden) this.collapse(instance);
       instance.surface.element.hidden = hidden;
+      changed = true;
     }
     this.openAutomaticViews();
-    this.options.onChanged();
+    if (changed) this.options.onChanged();
+  }
+
+  refreshAssessments(): void {
+    for (const instance of this.#instances.values()) instance.controls?.dispatchEvent(new Event("feedbackrefresh"));
   }
 
   private openAutomaticViews(): void {
@@ -235,9 +243,10 @@ export class ToolResultViewHost implements Disposable {
       const controller = new SandboxedPluginViewController({ view: instance.offer.view, pluginViews: operations,
         presentations: { presentCreate: async () => "unavailable", presentUpdate: async () => "unavailable", presentDelete: async () => "unavailable" },
         toolResult: { resultId: instance.offer.resultId, conversationId: instance.offer.conversationId,
-          read: async signal => {
+          read: async (signal, includeRecordLabels) => {
             if (!current() || !this.permitted(instance)) throw new Error();
-            const value = await operations.readPluginViewToolResult!({ offer: instance.offer, signal });
+            const value = await operations.readPluginViewToolResult!({ offer: instance.offer, signal,
+              ...(includeRecordLabels ? { includeRecordLabels } : {}) });
             if (!current() || operations !== this.options.pluginViews() || !this.permitted(instance)) throw new Error();
             return value;
           } },

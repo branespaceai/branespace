@@ -204,6 +204,8 @@ def _launch_body(specification: _ComputerSupervisorLaunchSpecification) -> dict[
     }
     if recipe.artifact_acquisition_provider_id is not None:
         result["artifact_acquisition_provider_id"] = recipe.artifact_acquisition_provider_id
+    if recipe.confined_posix_folder_reads:
+        result["confined_posix_folder_reads"] = True
     return result
 
 
@@ -239,7 +241,7 @@ def _receive_worker_launch(
     )
     _require_exact_fields(
         body,
-        _LAUNCH_FIELDS
+        _LAUNCH_FIELDS | ({"confined_posix_folder_reads"} & body.keys())
         | (
             {"artifact_acquisition_provider_id"}
             if "artifact_acquisition_provider_id" in body
@@ -270,6 +272,7 @@ def _receive_worker_launch(
         contract_id=body["contract_id"],
         contract_digest=body["contract_digest"],
         artifact_acquisition_provider_id=body.get("artifact_acquisition_provider_id"),
+        confined_posix_folder_reads=body.get("confined_posix_folder_reads", False),
     )
     placeholder = _ComputerSupervisorHandshakeIdentity(
         provider_id=recipe.provider_id,
@@ -650,6 +653,7 @@ def _launch_specification_identity(
         specification.recipe.runtime_entrypoint,
         specification.recipe.contract_sidecar_identity,
         specification.recipe.artifact_acquisition_provider_id,
+        specification.recipe.confined_posix_folder_reads,
         specification.mounted_resource,
         specification.binding.payload,
         specification.declaration.payload,

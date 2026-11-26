@@ -29,6 +29,7 @@ export interface UpdateSetupSnapshot {
 }
 export interface UpdateSetupContext {
   readonly updatedPluginIds?: readonly string[];
+  readonly affectedProfileIds?: readonly string[];
   readonly computerAllowance?: number;
   readonly delegationLifetimeSeconds?: number;
   readonly focus?: { readonly sessionId: string; readonly turnId?: string };
@@ -70,6 +71,7 @@ export interface UpdatePermissionReview {
   readonly reviewId: string;
   readonly expiresInSeconds: number;
   readonly entries: readonly UpdatePermissionEntry[];
+  readonly setupComplete?: boolean;
 }
 export interface UpdatePermissionOperations {
   review(options: UpdateSetupContext & { readonly signal?: AbortSignal }): Promise<UpdatePermissionReview>;

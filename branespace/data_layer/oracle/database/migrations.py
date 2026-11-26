@@ -193,7 +193,7 @@ def run_forward_migrations(connection, *, require_custody, migrations=None) -> i
             raise CoreStorageUnavailable("Oracle DDL receipt is unavailable.")
         connection.commit()
     require_migration_history(connection, complete=True, migrations=migrations)
-    _materialize_ledger_segments(connection, require_custody=require_custody)
+    _materialize_core_segments(connection, require_custody=require_custody)
     require_readable_schema_after_ddl(connection, require_custody=require_custody)
     if any(item.name.endswith("plugin_activation_current") for item in migrations):
         from branespace.data_layer.oracle.extensions.plugins import complete_activation_projection
@@ -220,24 +220,28 @@ def run_forward_migrations(connection, *, require_custody, migrations=None) -> i
     return len(pending)
 
 
-def _materialize_ledger_segments(connection, *, require_custody):
-    """Allocate the canonical event and graph segments before concurrent snapshots."""
+def _materialize_core_segments(connection, *, require_custody):
+    """Keep the first insert into any owned table from invalidating an open snapshot."""
+    from branespace.data_layer.oracle.database.connection import _SUBSTRATE_TABLES
+
     require_custody()
     if connection.transaction_in_progress:
         raise CoreStorageUnavailable("Oracle segment allocation requires an idle maintenance owner.")
     # Capture the owned names before the first implicit DDL commit. A later
     # maintenance visit skips every allocation Oracle has already acknowledged.
+    names = tuple(sorted(_SUBSTRATE_TABLES))
+    binds = ",".join(f":{index}" for index in range(1, len(names) + 1))
     execute(
         connection,
         "DECLARE TYPE table_names IS TABLE OF VARCHAR2(128); pending table_names; BEGIN "
         "IF SYS_CONTEXT('USERENV','CURRENT_SCHEMA') <> SYS_CONTEXT('USERENV','SESSION_USER') THEN "
         "RAISE_APPLICATION_ERROR(-20001,'Core segment allocation requires the schema owner'); END IF; "
         "SELECT table_name BULK COLLECT INTO pending FROM user_tables "
-        "WHERE segment_created='NO' AND table_name IN "
-        "('EVENTS','BRANES','RELATIONS','RELATION_PARTICIPANTS') ORDER BY table_name; "
+        f"WHERE segment_created='NO' AND table_name IN ({binds}) ORDER BY table_name; "
         "FOR i IN 1..pending.COUNT LOOP "
         """EXECUTE IMMEDIATE 'ALTER TABLE "' || pending(i) || '" ALLOCATE EXTENT'; """
         "END LOOP; END;",
+        names,
     )
     require_custody()
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -39,7 +39,9 @@ from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.extensions.plugin_management.contracts import (
     PluginSettingsListProjection,
     PluginSettingsNotFound,
+    PluginSettingsOutcomeUnknown,
     PluginSettingsProjection,
+    PluginSettingsReleaseReviewRequired,
     PluginSettingsRevisionConflict,
     PluginSettingsUnavailable,
     PluginSettingsValidationRejected,
@@ -321,6 +323,8 @@ class HttpPluginSettingsRouteTests(unittest.TestCase):
         cases = (
             ("get", PluginSettingsNotFound("private-sentinel"), 404),
             ("replace", PluginSettingsRevisionConflict("private-sentinel"), 409),
+            ("replace", PluginSettingsReleaseReviewRequired("private-sentinel"), 412),
+            ("replace", PluginSettingsOutcomeUnknown("private-sentinel"), 503),
             ("replace", PluginSettingsValidationRejected("private-sentinel"), 422),
             ("replace", PluginSettingsUnavailable("private-sentinel"), 503),
             ("list", PluginSettingsUnavailable("private-sentinel"), 503),
@@ -434,7 +438,7 @@ class AppPluginSettingsServiceTests(unittest.TestCase):
     def test_real_server_composition_uses_revision_cas_without_idempotency_rows(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as clients:
             root = Path(tmpdir)
             source_root = root / "plugins"
             write_memory_settings_fixture(source_root)
@@ -453,7 +457,7 @@ class AppPluginSettingsServiceTests(unittest.TestCase):
                     app_home=app_home,
                     plugin_source_roots=(source_root,),
                 )
-            client = TestClient(app)
+            client = clients.enter_context(TestClient(app))
 
             first = client.put(
                 PATH,

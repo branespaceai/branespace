@@ -6,6 +6,15 @@ Date: 2026-07-17
 
 Accepted
 
+Clarified 2026-11-26 with ADR-171. An observing provider may supply bounded
+equivalent wordings of its proposed facts when it commits retention. The
+selected store checks active revisions within the same private scope under its
+existing writer lock. It records only new facts and settles a wholly repeated
+observation as declined. Existing observations and forgotten revisions retain
+their history. Observe receives its own receipt and no earlier private text.
+A router may describe the presence of Observe and Recall on an exact candidate.
+Neither a candidate label nor a successful route grants either operation.
+
 Clarified 2026-11-05 with ADR-175: the Memory-aware selection owner validates
 the current Run prefix, appends its canonical selection and validates that
 receipt in one admitted writer. Native mutation guards protect both validators;

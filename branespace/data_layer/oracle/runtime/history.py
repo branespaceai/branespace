@@ -504,20 +504,13 @@ storage_latest_transition AS (SELECT id FROM storage_transitions ORDER BY sequen
 storage_provider_head AS (SELECT id FROM events WHERE storage_effective_admission=1 ORDER BY sequence DESC FETCH
     FIRST 1
     ROWS ONLY),
-storage_event_head AS (SELECT id FROM events WHERE sequence=(SELECT MAX(sequence) FROM events)),
-storage_anchor_participants AS (SELECT relation_id,position FROM relation_participants WHERE
-    relation_id=:storage_anchor_relation_id ORDER BY position FETCH FIRST 3 ROWS ONLY),
-storage_anchor_touching AS (SELECT storage_r.id FROM relations storage_r WHERE
-    storage_r.relation_type=:storage_anchor_relation_type AND EXISTS (SELECT 1
+storage_event_head AS (SELECT id FROM events WHERE sequence=(SELECT MAX(sequence) FROM events))"""
+_RECEIPT_CTES = """storage_{kind}_participants AS (SELECT relation_id,position FROM relation_participants WHERE
+    relation_id=:storage_{kind}_relation_id ORDER BY position FETCH FIRST 3 ROWS ONLY),
+storage_{kind}_touching AS (SELECT storage_r.id FROM relations storage_r WHERE
+    storage_r.relation_type=:storage_{kind}_relation_type AND EXISTS (SELECT 1
     FROM relation_participants storage_p WHERE storage_p.relation_id=storage_r.id AND storage_p.target_type='brane'
-    AND storage_p.target_id=:storage_anchor_id)
-    FETCH FIRST 2 ROWS ONLY),
-storage_history_participants AS (SELECT relation_id,position FROM relation_participants WHERE
-    relation_id=:storage_history_relation_id ORDER BY position FETCH FIRST 3 ROWS ONLY),
-storage_history_touching AS (SELECT storage_r.id FROM relations storage_r WHERE
-    storage_r.relation_type=:storage_history_relation_type AND EXISTS (SELECT 1
-    FROM relation_participants storage_p WHERE storage_p.relation_id=storage_r.id AND storage_p.target_type='brane'
-    AND storage_p.target_id=:storage_history_id)
+    AND storage_p.target_id=:storage_{kind}_id)
     FETCH FIRST 2 ROWS ONLY)"""
 _CURRENT_ADMISSION_KEYS = """SELECT 'storage_identity' AS record_role, CAST(store_id AS VARCHAR2(512)) AS
     record_key, 0 AS record_position FROM
@@ -538,10 +531,6 @@ UNION ALL
 SELECT 'storage_head' AS record_role, CAST(id AS VARCHAR2(512)) AS record_key, 0 AS record_position FROM
     storage_event_head
 UNION ALL
-SELECT 'storage_cursor' AS record_role, CAST(id AS VARCHAR2(512)) AS record_key, 0 AS record_position FROM events
-    WHERE
-    sequence=:storage_cursor_sequence
-UNION ALL
 SELECT 'storage_store_brane' AS record_role, CAST(store_id AS VARCHAR2(512)) AS record_key, 0 AS record_position
     FROM storage_headers
 UNION ALL
@@ -558,61 +547,18 @@ UNION ALL
 SELECT 'storage_backup' AS record_role, CAST(JSON_VALUE(storage_e.payload_json,'$.backup_event_id' RETURNING
     VARCHAR2(512) NULL ON
     ERROR) AS VARCHAR2(512)) AS record_key, 0 AS record_position FROM storage_latest_transition t JOIN events
-    storage_e ON storage_e.id=t.id
-UNION ALL
-SELECT 'storage_anchor_receipt' AS record_role, CAST(:storage_anchor_id AS VARCHAR2(512)) AS record_key, 0 AS
-    record_position FROM dual
-    WHERE :storage_anchor_id IS NOT NULL
-UNION ALL
-SELECT 'storage_anchor_brane' AS record_role, CAST(:storage_anchor_id AS VARCHAR2(512)) AS record_key, 0 AS
-    record_position FROM dual WHERE
-    :storage_anchor_id IS NOT NULL
-UNION ALL
-SELECT 'storage_anchor_creation' AS record_role, CAST(source_event_id AS VARCHAR2(512)) AS record_key, 0 AS
-    record_position FROM
-    branes WHERE id=:storage_anchor_id
-UNION ALL
-SELECT 'storage_anchor_relation' AS record_role, CAST(:storage_anchor_relation_id AS VARCHAR2(512)) AS record_key,
-    0 AS record_position
-    FROM dual WHERE :storage_anchor_id IS NOT NULL
-UNION ALL
-SELECT 'storage_anchor_participant' AS record_role, CAST(relation_id AS VARCHAR2(512)) AS record_key, position AS
-    record_position
-    FROM storage_anchor_participants
-UNION ALL
-SELECT 'storage_anchor_count' AS record_role, CAST(:storage_anchor_id AS VARCHAR2(512)) AS record_key, (SELECT
-    COUNT(*) FROM
-    storage_anchor_touching) AS record_position FROM dual WHERE :storage_anchor_id IS NOT NULL
-UNION ALL
-SELECT 'storage_history_receipt' AS record_role, CAST(:storage_history_id AS VARCHAR2(512)) AS record_key, 0 AS
-    record_position FROM dual
-    WHERE :storage_history_id IS NOT NULL
-UNION ALL
-SELECT 'storage_history_brane' AS record_role, CAST(:storage_history_id AS VARCHAR2(512)) AS record_key, 0 AS
-    record_position FROM dual
-    WHERE :storage_history_id IS NOT NULL
-UNION ALL
-SELECT 'storage_history_creation' AS record_role, CAST(source_event_id AS VARCHAR2(512)) AS record_key, 0 AS
-    record_position FROM
-    branes WHERE id=:storage_history_id
-UNION ALL
-SELECT 'storage_history_relation' AS record_role, CAST(:storage_history_relation_id AS VARCHAR2(512)) AS
-    record_key, 0 AS record_position
-    FROM dual WHERE :storage_history_id IS NOT NULL
-UNION ALL
-SELECT 'storage_history_participant' AS record_role, CAST(relation_id AS VARCHAR2(512)) AS record_key, position AS
-    record_position
-    FROM storage_history_participants
-UNION ALL
-SELECT 'storage_history_count' AS record_role, CAST(:storage_history_id AS VARCHAR2(512)) AS record_key, (SELECT
-    COUNT(*) FROM
-    storage_history_touching) AS record_position FROM dual WHERE :storage_history_id IS NOT NULL
-UNION ALL
-SELECT 'storage_runtime_changed' AS record_role, CAST('' AS VARCHAR2(512)) AS record_key, CASE WHEN EXISTS (SELECT
-    1 FROM events
+    storage_e ON storage_e.id=t.id"""
+_RECEIPT_KEYS = """SELECT 'storage_{kind}_receipt', CAST(:storage_{kind}_id AS VARCHAR2(512)), 0 FROM dual
+UNION ALL SELECT 'storage_{kind}_brane', :storage_{kind}_id, 0 FROM dual
+UNION ALL SELECT 'storage_{kind}_creation', source_event_id, 0 FROM branes WHERE id=:storage_{kind}_id
+UNION ALL SELECT 'storage_{kind}_relation', :storage_{kind}_relation_id, 0 FROM dual
+UNION ALL SELECT 'storage_{kind}_participant', relation_id, position FROM storage_{kind}_participants
+UNION ALL SELECT 'storage_{kind}_count', :storage_{kind}_id, (SELECT COUNT(*) FROM storage_{kind}_touching) FROM dual"""
+_CURSOR_KEYS = """SELECT 'storage_cursor', id, 0 FROM events WHERE sequence=:storage_cursor_sequence
+UNION ALL SELECT 'storage_runtime_changed', CAST(NULL AS VARCHAR2(512)), CASE WHEN EXISTS (SELECT 1 FROM events
     WHERE sequence>:storage_cursor_sequence AND (event_type IN ({runtime_types}) OR source IN ({runtime_sources})))
     THEN 1
-    ELSE 0 END AS record_position FROM dual"""
+    ELSE 0 END FROM dual"""
 _CURRENT_ADMISSION_COLUMNS = tuple(
     f"storage_sc.{name} AS storage_sc_{name}" for name in SCHEMA_COLUMNS
 ) + (
@@ -664,15 +610,20 @@ def _current_admission_locators(*, expected_history=None, cursor=None):
         "storage_initialization_kind": CORE_STORE_INITIALIZED_EVENT,
         "storage_anchor_kind": CORE_ANCHOR_ENROLLED_EVENT,
         "storage_history_kind": CORE_HISTORY_TRANSITION_EVENT,
-        "storage_anchor_id": anchor_id,
-        "storage_history_id": history_id,
-        "storage_anchor_relation_type": CORE_ANCHOR_RELATION,
-        "storage_history_relation_type": CORE_HISTORY_RELATION,
-        "storage_anchor_relation_id": None if anchor_id is None else _relation_id(anchor_id),
-        "storage_history_relation_id": None if history_id is None else _relation_id(history_id),
-        "storage_cursor_sequence": None if cursor is None else cursor.sequence,
     }
-    return parameters
+    receipt_kinds = []
+    for kind, identifier, relation in (
+        ("anchor", anchor_id, CORE_ANCHOR_RELATION), ("history", history_id, CORE_HISTORY_RELATION),
+    ):
+        if identifier is not None:
+            receipt_kinds.append(kind)
+            parameters[f"storage_{kind}_id"] = identifier
+            parameters[f"storage_{kind}_relation_id"] = _relation_id(identifier)
+            parameters[f"storage_{kind}_relation_type"] = relation
+    if cursor is not None:
+        parameters["storage_cursor_sequence"] = cursor.sequence
+        parameters.update(_admission_filter()[0])
+    return parameters, tuple(receipt_kinds)
 
 
 @lru_cache(maxsize=1)
@@ -682,7 +633,7 @@ def _admission_filter():
         names = tuple(f"storage_{category}_{index}" for index in range(len(values)))
         parameters.update(zip(names, values, strict=True))
         clauses[category] = ",".join(":" + name for name in names)
-    return tuple(parameters.items()), _CURRENT_ADMISSION_KEYS.format(**clauses)
+    return tuple(parameters.items()), _CURSOR_KEYS.format(**clauses)
 
 
 def decode_current_admission_records(
@@ -783,71 +734,74 @@ def _read_current_admission(
 _CURRENT_ADMISSION_READER = read_current_admission
 
 
-# Each disjoint role family has one bounded unique-key lookup. This avoids the
-# former chain of six lateral joins, which exhausted Oracle's parse memory.
-# Scalar locators and their native payloads remain in one coherent statement;
-# the independent locator count keeps missing and duplicate evidence visible.
+# Each lookup uses a native unique key. The independent locator count makes
+# missing or duplicated payload rows observable to the original decoder.
 _STORAGE_PAYLOAD_FAMILIES = (
-    ("storage_e", "events", "id=k.record_key", (
+    ("storage_e", "events", "storage_e.id=k.record_key", (
         "storage_initialization", "storage_anchor", "storage_transition",
         "storage_provider", "storage_head", "storage_cursor", "storage_backup",
         "storage_store_creation", "storage_anchor_creation", "storage_history_creation",
     )),
-    ("storage_h", "core_storage_identity", "store_id=k.record_key", ("storage_identity",)),
-    ("storage_b", "branes", "id=k.record_key", (
+    ("storage_h", "core_storage_identity", "storage_h.store_id=k.record_key", ("storage_identity",)),
+    ("storage_b", "branes", "storage_b.id=k.record_key", (
         "storage_store_brane", "storage_anchor_brane", "storage_history_brane",
     )),
-    ("storage_r", "relations", "id=k.record_key", (
+    ("storage_r", "relations", "storage_r.id=k.record_key", (
         "storage_anchor_relation", "storage_history_relation",
     )),
-    ("storage_p", "relation_participants", "relation_id=k.record_key AND position=k.record_position", (
-        "storage_anchor_participant", "storage_history_participant",
-    )),
-    ("storage_sc", "core_schema_current", "singleton=1", ("storage_schema_current",)),
-    ("storage_m", "core_schema_migrations", "version=k.record_key", ("storage_migration",)),
-    ("storage_receipt", "core_storage_history_receipts", "receipt_id=k.record_key", (
+    ("storage_p", "relation_participants",
+     "storage_p.relation_id=k.record_key AND storage_p.position=k.record_position",
+     ("storage_anchor_participant", "storage_history_participant")),
+    ("storage_sc", "core_schema_current", "storage_sc.singleton=1", ("storage_schema_current",)),
+    ("storage_m", "core_schema_migrations", "storage_m.version=k.record_key", ("storage_migration",)),
+    ("storage_receipt", "core_storage_history_receipts", "storage_receipt.receipt_id=k.record_key", (
         "storage_anchor_receipt", "storage_history_receipt",
     )),
-    (None, None, None, ("storage_anchor_count", "storage_history_count", "storage_runtime_changed")),
 )
 _STORAGE_KEY_LIMIT = 64
 
 
 _KEY_COLUMNS = ("record_role", "record_key", "record_position")
 _STORAGE_FIELDS = tuple(column.rpartition(" AS ")[2] for column in _CURRENT_ADMISSION_COLUMNS)
-_STORAGE_ROLES = frozenset(role for _, _, _, names in _STORAGE_PAYLOAD_FAMILIES for role in names)
+_STORAGE_ROLES = frozenset(role for _, _, _, names in _STORAGE_PAYLOAD_FAMILIES for role in names) | {
+    "storage_anchor_count", "storage_history_count", "storage_runtime_changed",
+}
 
 
 @lru_cache(maxsize=64)
-def _admission_statement(shape, maximum_rows):
-    keys = _admission_filter()[1]
+def _admission_statement(shape, maximum_rows, receipt_kinds, has_cursor):
+    # Always look for native enrollment and restore events, even with no
+    # external pin. Only a supplied pin can name a receipt graph or cursor.
+    ctes = [_CURRENT_ADMISSION_CTES]
+    key_sets = [_CURRENT_ADMISSION_KEYS]
+    for kind in receipt_kinds:
+        ctes.append(_RECEIPT_CTES.format(kind=kind))
+        key_sets.append(_RECEIPT_KEYS.format(kind=kind))
+    key_sets.append(_admission_filter()[1] if has_cursor else
+                    "SELECT 'storage_runtime_changed', CAST(NULL AS VARCHAR2(512)), 0 FROM dual")
+    ctes.append("storage_bound_keys AS (SELECT * FROM (" + " UNION ALL ".join(key_sets)
+                + f") FETCH FIRST {_STORAGE_KEY_LIMIT + 1} ROWS ONLY)")
     columns = _CURRENT_ADMISSION_COLUMNS
-    ctes = [_CURRENT_ADMISSION_CTES, "storage_bound_keys AS (SELECT * FROM (" + keys
-            + f") FETCH FIRST {_STORAGE_KEY_LIMIT + 1} ROWS ONLY)"]
-    branches = []
+    aliases, joins = [], []
     for alias, table, predicate, names in _STORAGE_PAYLOAD_FAMILIES:
-        fields = []
-        for column in columns:
-            expression, _, name = column.rpartition(" AS ")
-            fields.append((expression if expression.partition(".")[0] == alias else "NULL") + " AS " + name)
-        branch = (
-            "SELECT k.record_role,k.record_key,k.record_position," + ",".join(fields)
-            + " FROM storage_bound_keys k "
-        )
-        if table is not None:
-            branch += (
-                "OUTER APPLY (SELECT * FROM " + table + " WHERE " + predicate
-                + " FETCH FIRST 1 ROW ONLY) " + alias
-            )
-        branch += " WHERE k.record_role IN (" + ",".join("'" + name + "'" for name in names) + ")"
-        branches.append(branch)
+        if not receipt_kinds and alias in {"storage_r", "storage_p", "storage_receipt"}:
+            continue
+        aliases.append(alias)
+        roles = ",".join("'" + name + "'" for name in names)
+        joins.append(f"LEFT JOIN {table} {alias} ON k.record_role IN ({roles}) AND {predicate}")
+    fields = (column if column.partition(".")[0] in aliases else "NULL AS " + name
+              for column, name in zip(columns, _STORAGE_FIELDS, strict=True))
+    hint = "/*+ LEADING(k " + " ".join(aliases) + ") " + " ".join(
+        f"USE_NL({alias}) INDEX({alias})" for alias in aliases) + " */ "
+    data = ("SELECT " + hint + "k.record_role,k.record_key,k.record_position," + ",".join(fields)
+            + " FROM storage_bound_keys k " + " ".join(joins))
     audit = (
         "SELECT 'storage_locator_audit' AS record_role,CAST(NULL AS VARCHAR2(512)) AS record_key,"
         "COUNT(*) AS record_position," + ",".join(
             "NULL AS " + column.rpartition(" AS ")[2] for column in columns
         ) + " FROM storage_bound_keys"
     )
-    payload = ("SELECT * FROM (" + " UNION ALL ".join((*branches, audit))
+    payload = ("SELECT * FROM (" + data + " UNION ALL " + audit
                + f") FETCH FIRST {_STORAGE_KEY_LIMIT + 2} ROWS ONLY")
     fields = ()
     if shape:
@@ -875,15 +829,16 @@ def acquire_current_admission_records(*, read, expected_history=None, cursor=Non
     """Validate the full locator inventory independently of each extra owner."""
     if type(maximum_rows) is not int or maximum_rows < 1:
         raise ValueError("Oracle admitted payload bound is invalid.")
-    parameters = _current_admission_locators(expected_history=expected_history, cursor=cursor)
-    parameters.update(_admission_filter()[0])
+    parameters, receipt_kinds = _current_admission_locators(expected_history=expected_history, cursor=cursor)
     shape = []
     for ctes, keys, columns, joins, bindings in parts:
         if parameters.keys() & bindings.keys():
             raise ValueError("Oracle admission parameter collision.")
         parameters.update(bindings)
         shape.append((tuple(ctes), tuple(keys), tuple(columns), tuple(joins)))
-    sql, expected_columns, extra_fields = _admission_statement(tuple(shape), maximum_rows)
+    sql, expected_columns, extra_fields = _admission_statement(
+        tuple(shape), maximum_rows, receipt_kinds, cursor is not None,
+    )
     records = tuple(read(sql, parameters))
     if len(records) > maximum_rows or any(
         type(record) is not dict or record.keys() != expected_columns for record in records

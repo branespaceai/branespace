@@ -397,17 +397,37 @@ test("unknown effects have no invented failed receipt and stale reads do not rep
 });
 
 test.each([
-  ["approval_expired", "The approval expired before this tool ran."],
-  ["approval_denied", "You declined this tool request."],
-])("explains a confirmed pre-dispatch tool refusal (%s)", async (reasonCode, explanation) => {
+  ["proposal", "approval_expired", "The approval expired before this tool ran."],
+  ["proposal", "approval_denied", "You declined this tool request."],
+  ["authorization", "approval_expired", "The approval expired before this tool ran."],
+  ["authorization", "approval_denied", "You declined this tool request."],
+] as const)("explains a confirmed %s tool refusal (%s)", async (stage, reasonCode, explanation) => {
   const { controls, operations } = fixture();
   operations.getTurnReceipts.mockResolvedValueOnce({ ...receiptPage,
-    items: [{ ...receiptPage.items[0]!, reasonCode, stage: "authorization", effectCertainty: "no_effect" }] });
+    items: [{ ...receiptPage.items[0]!, reasonCode, stage, effectCertainty: "no_effect", nextAction: "review_tool_settings" }] });
   controls.reconcile(receiptSession());
   await settle();
   const { root } = controls.activityFor(receiptTurn)!;
   expect(root.textContent).toContain(explanation);
+  expect(root.textContent).not.toContain("Profiles and Connections");
+  if (reasonCode === "approval_expired") expect(root.textContent).toContain("approve the tool in this conversation");
   expect(operations.decideOperation).not.toHaveBeenCalled();
+});
+
+test.each([
+  [3, "Tools · 2 succeeded · 3 approvals expired"],
+  [4, "Tools · 2 succeeded · 4 unsuccessful"],
+])("summarizes expiry only when it accounts for all %i known failures", async (failures, expected) => {
+  const { controls, operations } = fixture();
+  const items = [1, 2, 3].map(index => ({ ...receiptPage.items[0]!, sequence: index,
+    attemptId: receiptId(index), reasonCode: "approval_expired", stage: "proposal" as const }));
+  operations.getTurnReceipts.mockResolvedValueOnce({ ...receiptPage,
+    knownAttemptCount: failures, knownUnsuccessfulCount: failures, items,
+    nativeToolActivity: [{ kind: "web_search", succeeded: 2, unsuccessful: 0, unresolved: 0 }],
+  });
+  controls.reconcile(receiptSession());
+  await settle();
+  expect(controls.activityFor(receiptTurn)!.summary.textContent).toBe(expected);
 });
 
 test("pages stay bounded and refreshing reads status without retrying the recorded effect", async () => {

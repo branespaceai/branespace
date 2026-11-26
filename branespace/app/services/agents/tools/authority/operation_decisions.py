@@ -235,8 +235,11 @@ def _confirm_decision(self, replacement, remembered):
         except Exception:
             self._uncertain()
         if remembered.payload["scope"] == "request":
-            binding = replacement.payload["saved_profile_tool_binding_digest"]
-            self._request_consents[binding] = remembered.payload["consent_id"]
+            bindings = remembered.payload.get(
+                "members", (replacement.payload["saved_profile_tool_binding_digest"],)
+            )
+            for binding in bindings:
+                self._request_consents[binding] = remembered.payload["consent_id"]
     return replacement
 
 

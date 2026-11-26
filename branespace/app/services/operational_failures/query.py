@@ -157,6 +157,8 @@ def publish_query_settlement(service, record, provider_plugin_id, *, captured=No
     }:
         return
     unknown = record.state is RelevanceQueryOperationState.OUTCOME_UNKNOWN
+    if not unknown and record.failure_code == "relevance.invocation.focus_archived":
+        return
     service.observe_failure(
         FailureObservation(
             problem_key=(
@@ -174,7 +176,8 @@ def publish_query_settlement(service, record, provider_plugin_id, *, captured=No
 
 
 def reconcile_existing_query_failures(*, storage_provider, expected_history=None) -> None:
-    """Correct old generic labels from exact owner evidence, without resolving them."""
+    """Reconcile query availability against retained owner evidence at startup."""
+    from .archived_queries import archived_query_evidence
     from .storage import operational_storage
 
     with operational_storage(provider=storage_provider, expected_history=expected_history) as owner:
@@ -184,10 +187,7 @@ def reconcile_existing_query_failures(*, storage_provider, expected_history=None
             with transactions.transaction() as scope:
                 page = store.list_active(limit=100, after=after)
                 for failure in page:
-                    if (
-                        failure.operation != "relevance.query"
-                        or failure.outcome == "outcome_unknown"
-                    ):
+                    if failure.operation != "relevance.query":
                         continue
                     evidence = failure.evidence
                     if len(evidence) != 1 or evidence[0].target_type.value != "object":
@@ -197,27 +197,44 @@ def reconcile_existing_query_failures(*, storage_provider, expected_history=None
                         continue
                     record = owner.queries.get(evidence[0].target_id[len(prefix) :])
                     if (
-                        record is not None
-                        and record.operation_kind is RelevanceQueryOperationKind.QUERY
-                        and record.state is RelevanceQueryOperationState.OUTCOME_UNKNOWN
+                        record is None or record.operation_kind is not RelevanceQueryOperationKind.QUERY
+                        or record.state is not RelevanceQueryOperationState.OUTCOME_UNKNOWN
                     ):
-                        service.observe_failure(
-                            replace(
-                                failure.observation,
-                                outcome="outcome_unknown",
-                                diagnostic_code="outcome_unconfirmed",
-                                evidence=failure.evidence
-                                + (
-                                    FailureEvidence(
-                                        "object",
-                                        f"relevance-query:{record.operation_id}",
-                                        record.terminal_at,
-                                    ),
+                        continue
+                    if failure.outcome == "outcome_unknown":
+                        if (
+                            failure.scope_id != query_availability_key(record)
+                            or failure.plugin_id != record.provider_plugin_id
+                            or failure.problem_key != f"relevance-query:{record.operation_id}"
+                            or failure.observation.diagnostic_code != "outcome_unconfirmed"
+                        ):
+                            continue
+                        try:
+                            archive = archived_query_evidence(owner, record, scope=scope)
+                        except ValueError:
+                            continue
+                        if archive:
+                            with suppress(OperationalFailureConflict):
+                                service.resolve_failure(
+                                    failure_id=failure.failure_id, expected_revision=failure.revision,
+                                    evidence=archive, scope=scope,
+                                )
+                        continue
+                    service.observe_failure(
+                        replace(
+                            failure.observation,
+                            outcome="outcome_unknown",
+                            diagnostic_code="outcome_unconfirmed",
+                            evidence=failure.evidence
+                            + (
+                                FailureEvidence(
+                                    "object", f"relevance-query:{record.operation_id}", record.terminal_at
                                 ),
-                                actions=(),
                             ),
-                            scope=scope,
-                        )
+                            actions=(),
+                        ),
+                        scope=scope,
+                    )
             if len(page) < 100:
                 break
             after = page[-1].failure_id

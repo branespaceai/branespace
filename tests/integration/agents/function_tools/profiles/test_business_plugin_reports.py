@@ -12,6 +12,7 @@ from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
@@ -43,7 +44,7 @@ from tests.integration.agents.function_tools.profiles import (
 )
 from tests.support.substrate.home import sqlite_storage_provider
 
-REPORT_TYPE = "crm.query_report.v1"
+REPORT_TYPE = "crm.query_report.v2"
 
 
 class BusinessPluginReportTests(unittest.TestCase):
@@ -313,7 +314,7 @@ class BusinessPluginReportTests(unittest.TestCase):
                 replace(event, payload={**event.payload, "turn_id": str(uuid4())}),
             ):
                 with self.subTest(forged=forged.id), self.assertRaises(ValueError):
-                    service._eligible(session, forged, service._views())
+                    service._eligible(session, forged, service._result_renderers(session))
         disable_plugin(
             home=profile.home,
             plugin_id="ai.branespace.crm.simple",
@@ -379,9 +380,14 @@ class BusinessPluginReportTests(unittest.TestCase):
             sorted(contact.record_id for contact in contacts)[:2],
         )
         self.assertTrue(all(row["revision"] == 1 for row in document["rows"]))
-        saved_query = json.loads(document["query_json"])
-        self.assertEqual(saved_query["where"], query["where"])
-        self.assertNotIn("cursor", saved_query)
+        self.assertEqual(document["schema_version"], 2)
+        self.assertEqual(to_json_compatible(document["query"]), {
+            "conditions": [{
+                "kind": "predicate", "field": "lifecycle_stage", "operator": "eq",
+                "text_mode": "exact", "values": [{"kind": "string", "string_value": "lead"}],
+            }],
+            "order_by": [],
+        })
         self.assertNotIn("conversation_id", document)
 
         events = self.f.owner.harness.events.list_events()
@@ -448,12 +454,13 @@ class BusinessPluginReportTests(unittest.TestCase):
             )
             self.assertEqual(materialized.material.presentable_parent["brane_id"], record_id)
 
+        selected = self.enterContext(select_core_storage(profile.home)).conversation_storage()
         (view,) = (
             item
             for item in list_activated_plugin_view_types(
                 app_home=profile.home,
                 plugin_source_roots=profile.source_roots,
-                storage_provider=sqlite_storage_provider(profile.home),
+                storage_provider=selected,
             )
             if item.declaring_plugin_id == declaration.declaring_plugin_id
             and any(subject.record_type_id == REPORT_TYPE for subject in item.subject_access)
@@ -479,7 +486,7 @@ class BusinessPluginReportTests(unittest.TestCase):
                 path=asset.path,
                 size_bytes=asset.size_bytes,
                 content_digest=asset.content_digest,
-                storage_provider=sqlite_storage_provider(profile.home),
+                storage_provider=selected,
             )
             self.assertEqual(len(read.content), asset.size_bytes)
         return record

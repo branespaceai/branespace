@@ -233,7 +233,8 @@ export function createAgenticHostOperations(
 
   const operations: AgenticHostOperations = Object.freeze({
     sessionWorkspace,
-    ...(functionTools?.setWorkspaceDocument ? { setWorkspaceDocument: functionTools.setWorkspaceDocument } : {}),
+    ...(functionTools?.openWorkspaceConversation ? { openWorkspaceConversation: functionTools.openWorkspaceConversation } : {}),
+    ...(functionTools?.workspaceDocumentLifetime ? { workspaceDocumentLifetime: functionTools.workspaceDocumentLifetime } : {}),
     bindAgenticView(attribution: AgenticViewAttribution, receipts: AgenticViewReceiptCustody = {}): AgenticViewOperations {
       const exactAttribution = validateAttribution(attribution);
       const routed = functionTools?.bindRoutingView?.(exactAttribution);
@@ -248,7 +249,7 @@ export function createAgenticHostOperations(
         pendingInputs: presenterAuthority ? createPendingInputOperations(client, () => {
           if (!active) throw new Error("Conversation authority is unavailable.");
           return presenterAuthority.currentMetadata();
-        }) : undefined,
+        }, functionTools?.workspaceDocumentLifetime) : undefined,
         skills: Object.freeze({ list: createSkillOperations(client).list }),
         functionTools: routed?.functionTools ?? functionTools?.bindView(exactAttribution),
         ...(routed ? { routing: routed.routing } : {}),
@@ -487,7 +488,7 @@ async function getAgentSessionComputerOperationApproval(
       signal: options.signal,
       headers: {
         "Branespace-Presenter-Session-Id": metadata.presenterSessionId,
-        Accept: "application/json; profile=request-approval",
+        Accept: "application/json; profile=request-domain-approval",
       },
       acceptedStatuses: [503],
       maxResponseBytes: 65_536,
@@ -545,6 +546,7 @@ async function getAgentSessionComputerOperationApproval(
     operation: {
       approvalId: projection.material.approvalId,
       ...(projection.material.canRememberForRequest ? { canRememberForRequest: true } : {}),
+      ...(projection.material.folderForRequest ? { folderForRequest: projection.material.folderForRequest } : {}),
       executable: projection.material.executable,
       arguments: projection.material.arguments,
       cwd: projection.material.cwd,
@@ -566,11 +568,12 @@ async function decideAgentSessionComputerOperation(
     approvalId: string;
     decision: "approve" | "deny";
     rememberForRequest?: true;
+    allowFolderForRequest?: true;
     signal?: AbortSignal;
   },
 ): Promise<AgentSessionComputerOperationDecisionOutcome> {
   if (presenterAuthority === undefined) {
-    throw new TypeError("Computer-operation approval presentation is unavailable.");
+    throw new ApiClientError("Computer-operation approval presentation is unavailable.", "invalid_request");
   }
   const sessionId = requireIdentity(options.sessionId, "Agent session identity");
   const turnId = requireIdentity(options.turnId, "Agent session turn identity");
@@ -583,28 +586,36 @@ async function decideAgentSessionComputerOperation(
     material === undefined ||
     material.sessionId !== sessionId ||
     material.turnId !== turnId ||
+    (options.allowFolderForRequest !== undefined && (options.allowFolderForRequest !== true ||
+      options.decision !== "approve" || options.rememberForRequest !== undefined || !material.folderForRequest)) ||
     (options.rememberForRequest !== undefined && (options.rememberForRequest !== true ||
       options.decision !== "approve" || material.canRememberForRequest !== true))
   ) {
-    throw new TypeError("Computer-operation approval is no longer current.");
+    throw new ApiClientError("Computer-operation approval is no longer current.", "invalid_request");
   }
-  const metadata = presenterAuthority.currentMetadata(turnId);
-  const presenterProof = await presenterAuthority.sign({
-    schema_id: "agent.run.web_shell_presenter_proof.v1",
-    schema_version: 1,
-    presenter_session_id: metadata.presenterSessionId,
-    target_kind: options.rememberForRequest ? "computer_operation_for_request" : "computer_operation",
-    target_id: approvalId,
-    decision: options.decision,
-    target_commitment: material.approvalPlanCommitment,
-    fingerprint: material.fingerprint,
-    actor_id: metadata.actorId,
-    authority_scope: metadata.authorityScope,
-    shell_origin: metadata.shellOrigin,
-    presenter_nonce: material.presenterNonce,
-    issued_at: material.issuedAt,
-    expires_at: material.expiresAt,
-  });
+  let presenterProof: WebShellPresenterProof;
+  try {
+    const metadata = presenterAuthority.currentMetadata(turnId);
+    presenterProof = await presenterAuthority.sign({
+      schema_id: "agent.run.web_shell_presenter_proof.v1",
+      schema_version: 1,
+      presenter_session_id: metadata.presenterSessionId,
+      target_kind: options.allowFolderForRequest ? "computer_folder_for_request" :
+        options.rememberForRequest ? "computer_operation_for_request" : "computer_operation",
+      target_id: approvalId,
+      decision: options.decision,
+      target_commitment: material.approvalPlanCommitment,
+      fingerprint: material.fingerprint,
+      actor_id: metadata.actorId,
+      authority_scope: metadata.authorityScope,
+      shell_origin: metadata.shellOrigin,
+      presenter_nonce: material.presenterNonce,
+      issued_at: material.issuedAt,
+      expires_at: material.expiresAt,
+    });
+  } catch {
+    throw new ApiClientError("The Shell could not sign the computer approval.", "invalid_request");
+  }
   const result = parseComputerOperationDecision(
     await client.post(
       `/api/v1/agent-runs/sequential/challenges/${encodeURIComponent(material.challengeId)}` +

@@ -58,6 +58,13 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                 resource_reference=record.descriptor.resource_reference,
                 durable_quarantined_physical_resource_lock_ids=(),
             )
+            profile = catalog.prepare_resource_for_challenge(
+                resource_reference=record.descriptor.resource_reference,
+                durable_quarantined_physical_resource_lock_ids=(),
+                profile_only=True,
+            )
+            with self.assertRaises(MountedComputerResourcesUnavailable):
+                _freeze_resource(catalog, preparation=profile, operation_id=RESOURCE_REFERENCE_ONE)
             execution_preparation = catalog.prepare_resource(
                 resource_reference=record.descriptor.resource_reference,
                 identity=_identity(
@@ -79,6 +86,15 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                 object.__getattribute__(challenge_preparation, "_state"),
                 "invalidated",
             )
+            with catalog._lock:
+                self.assertIs(catalog._require_live_preparation_locked(profile).binding, profile.binding)
+            self.assertIsNone(profile._proxy)
+            with self.assertRaises(MountedComputerResourcesUnavailable):
+                _freeze_resource(catalog, preparation=profile, operation_id=RESOURCE_REFERENCE_ONE)
+            catalog.retain_process_local_quarantine(profile)
+            with catalog._lock, self.assertRaises(MountedComputerResourcesUnavailable):
+                catalog._require_live_preparation_locked(profile)
+            catalog.revoke_prepared_resource_for_challenge(profile)
 
         self.assertIsInstance(handoff, ComputerResourceOperationHandoff)
         self.assertEqual(len(manager.leases), 1)

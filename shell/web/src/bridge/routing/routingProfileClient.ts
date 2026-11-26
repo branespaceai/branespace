@@ -1,9 +1,9 @@
-import { RoutingProfileMutationError, RoutingProfileReviewError, type RoutingProfileAvailability, type RoutingProfileOperations, type RoutingProfileWrite } from "../../contracts/routing/routingProfiles";
+import { RoutingProfileMutationError, RoutingProfileReviewError, type RoutingProfileAvailability, type RoutingProfileOperations, type RoutingProfileReadiness, type RoutingProfileWrite } from "../../contracts/routing/routingProfiles";
 import type { WebShellPresenterSessionMetadata } from "../../contracts/governance/authority/shellAuthority";
 import { ApiClientError } from "../transport/apiClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import { parseRoutingAuthorization, parseRoutingCandidate, parseRoutingChoices, parseRoutingProfile, parseRoutingProfileMutation, parseRoutingProfilePage, parseRoutingReview } from "./routingProfileProjections";
-import { array, identity, integer, nullable, oneOf, profileId, profileText, record, revision, text } from "./routingValidation";
+import { array, displayText, identity, integer, nullable, oneOf, profileId, profileText, record, revision, text } from "./routingValidation";
 
 const ROOT = "/api/v1/routing-profiles";
 const MAX_RESPONSE_BYTES = 2_097_152;
@@ -47,6 +47,31 @@ export function createRoutingProfileOperations(client: TrustedRouteClient, curre
       return result;
     });
   }
+  async function inspectReadiness(options: Request & { profileId: string; expectedRevision: string }): Promise<RoutingProfileReadiness> {
+    const id = profileId(options.profileId), expected = revision(options.expectedRevision), presenter = parent().presenterSessionId;
+    const previous = lastChecks.get(id);
+    let value: unknown;
+    try {
+      value = await client.get(`${ROOT}/${id}/availability?${new URLSearchParams({ expected_revision: expected })}`, {
+        headers: headers(), signal: options.signal, maxResponseBytes: 65_536, errorDetails: { 404: ["Not Found"] },
+      });
+    } catch (error) {
+      if (options.signal?.aborted || parent().presenterSessionId !== presenter) throw error;
+      if (error instanceof ApiClientError && error.kind === "http" && error.status === 404 && error.detailCode === "Not Found") {
+        const last = lastChecks.get(id);
+        return { state: last?.parentId === presenter && last.revision === expected && last.state ? last.state : "not_checked", affectedDestinations: [] };
+      }
+      if (lastChecks.get(id) === previous) lastChecks.delete(id);
+      throw error;
+    }
+    const changed = value !== null && typeof value === "object" && "state" in value && value.state === "destination_tools_changed";
+    const result = record(value, ["profile_id", "revision", "state", ...(changed ? ["affected_destinations", "repair_plugin_ids"] : [])]);
+    if (options.signal?.aborted || parent().presenterSessionId !== presenter || result.profile_id !== id || result.revision !== expected)
+      throw new TypeError("Router availability does not match the current request.");
+    return { state: oneOf(result.state, ["available", "needs_permission", "configuration_changed", "destination_tools_changed", "unavailable"]),
+      affectedDestinations: changed ? array(result.affected_destinations, 1, 32).map(name => displayText(name, 255)) : [],
+      ...(changed ? { repairPluginIds: array(result.repair_plugin_ids, 1, 32).map(identity) } : {}) };
+  }
   return Object.freeze({
     async listProfiles(options = {}) {
       const limit = integer(options.limit ?? 50, 1, 100);
@@ -63,28 +88,8 @@ export function createRoutingProfileOperations(client: TrustedRouteClient, curre
       if (result.profileId !== id) throw new TypeError("Routing profile does not match the request.");
       return result;
     },
-    async inspectAvailability(options) {
-      const id = profileId(options.profileId), expected = revision(options.expectedRevision), presenter = parent().presenterSessionId;
-      const previous = lastChecks.get(id);
-      let value: unknown;
-      try {
-        value = await client.get(`${ROOT}/${id}/availability?${new URLSearchParams({ expected_revision: expected })}`, {
-          headers: headers(), signal: options.signal, maxResponseBytes: 1_024, errorDetails: { 404: ["Not Found"] },
-        });
-      } catch (error) {
-        if (options.signal?.aborted || parent().presenterSessionId !== presenter) throw error;
-        if (error instanceof ApiClientError && error.kind === "http" && error.status === 404 && error.detailCode === "Not Found") {
-          const last = lastChecks.get(id);
-          return last?.parentId === presenter && last.revision === expected && last.state ? last.state : "not_checked";
-        }
-        if (lastChecks.get(id) === previous) lastChecks.delete(id);
-        throw error;
-      }
-      const result = record(value, ["profile_id", "revision", "state"]);
-      if (options.signal?.aborted || parent().presenterSessionId !== presenter || result.profile_id !== id || result.revision !== expected)
-        throw new TypeError("Router availability does not match the current request.");
-      return oneOf(result.state, ["available", "needs_permission", "configuration_changed", "unavailable"]);
-    },
+    inspectReadiness,
+    async inspectAvailability(options) { return (await inspectReadiness(options)).state; },
     createProfile(options) { return save(options); },
     replaceProfile(options) { return save(options, options); },
     deleteProfile(options) {
@@ -123,7 +128,8 @@ export function createRoutingProfileOperations(client: TrustedRouteClient, curre
       for (const [key, retained] of reviews) if (retained.expiresAt <= Date.now() || retained.profileId === id) reviews.delete(key);
       if (reviews.size >= 32) throw new TypeError("Too many routing reviews are retained.");
       reviews.set(result.reviewId, { profileId: id, revision: expected, parentId: authority.presenterSessionId, expiresAt: Date.now() + result.expiresInSeconds * 1_000 });
-      check.state = result.destinations.some(item => item.state !== "current") ? "configuration_changed"
+      check.state = result.destinations.some(item => item.state !== "current" && item.reason !== "routing_destination_tools_changed") ? "configuration_changed"
+        : result.destinations.some(item => item.reason === "routing_destination_tools_changed") ? "destination_tools_changed"
         : result.requirements.every(item => item.grantStatus === "active") ? "available" : "needs_permission";
       return result;
     },

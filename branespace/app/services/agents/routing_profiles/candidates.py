@@ -31,6 +31,7 @@ class RoutingDestinationReview:
     resolved: CanonicalRoutingCandidate | None
     display_name: str | None
     reason: str | None
+    repair_plugin_id: str | None = None
 
 
 def resolve_routing_candidates(candidates, *, session):
@@ -39,6 +40,24 @@ def resolve_routing_candidates(candidates, *, session):
         _resolve_candidate(candidate, _candidate_record(candidate, session), session)
         for candidate in candidates
     )
+
+
+def memory_candidate_aliases(candidates, *, session):
+    """Read configured Memory only from exact, active destinations on this router."""
+    aliases = []
+    records = {}
+    for candidate in candidates:
+        if candidate.family == AGENT_RUN_COMPOSITION_PRESET_FAMILY:
+            continue
+        if candidate.preset_id not in records:
+            records[candidate.preset_id] = session.agent_profile_presets.get(candidate.preset_id)
+        record = records[candidate.preset_id]
+        if (record is not None and record.status.value == "active"
+                and record.revision == candidate.preset_revision
+                and sequential_preset_family(record.document) == candidate.family
+                and record.document.memory_mode.value == "bound"):
+            aliases.append(candidate.alias)
+    return tuple(aliases)
 
 
 def current_candidate_versions(candidates, *, session):

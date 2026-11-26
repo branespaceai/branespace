@@ -45,9 +45,8 @@ class AcceptedMemoryManagerAdrTests(unittest.TestCase):
         self.assertIn("Amended by ADR-149 on 2026-08-29", records["040"])
         self.assertIn("Amended by ADR-149 on 2026-08-29", records["121"])
 
-    def test_register_reserves_the_next_identity(self) -> None:
+    def test_register_links_the_memory_manager_to_its_governing_decisions(self) -> None:
         register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
-        legacy = (ADR_DIRECTORY / "LEGACY-MAP.md").read_text(encoding="utf-8")
 
         self.assertIn("ADR-040 -> ADR-149", register)
         self.assertIn("ADR-115 -> ADR-116 -> ADR-121", register)
@@ -56,8 +55,6 @@ class AcceptedMemoryManagerAdrTests(unittest.TestCase):
             "custom managers belong to their plugin's verified sandboxed view",
             register,
         )
-        self.assertIn("The next eligible number is `169`", register)
-        self.assertIn("The next eligible\nnumber is `169`", legacy)
 
 
 if __name__ == "__main__":

@@ -5,11 +5,11 @@ import { authorityGrantLabel } from "../../../modules/agentic/profiles/presentat
 import { egressLabel } from "../../permissions/RelevancePermissionPresentation";
 import { UiAlert, UiAsyncButton, UiKeyValueTable, UiLoadingIndicator } from "../../ui/UiPrimitives";
 import type { OnboardingWizardViewModel } from "../OnboardingWizardView";
-import type { PermissionDecision } from "./permissionDecisions";
+import type { OnboardingAccessRow } from "./onboardingAccessRows";
 
 type Model = OnboardingWizardViewModel;
-type RelatedDecision = Exclude<PermissionDecision, { kind: "profile" }>;
-const icons: Record<PermissionDecision["kind"], IconName> = { profile: "message", query: "search", embedding: "cpu", index: "layers" };
+type RelatedDecision = Exclude<OnboardingAccessRow, { kind: "profile" }>;
+const icons: Record<OnboardingAccessRow["kind"], IconName> = { profile: "message", query: "search", embedding: "cpu", index: "layers" };
 
 function name(model: Model, id: string): string {
   const snapshot = model.snapshot();
@@ -18,12 +18,12 @@ function name(model: Model, id: string): string {
   return provider?.label ?? (module && module !== id ? module : snapshot?.foundations.find(item => item.pluginId === id)?.label ?? id);
 }
 
-function embeddingProvider(model: Model, decision: Extract<PermissionDecision, { kind: "embedding" }>) {
+function embeddingProvider(model: Model, decision: Extract<OnboardingAccessRow, { kind: "embedding" }>) {
   const id = decision.route.embeddingPermission?.providerId ?? decision.route.embeddingRecipientId;
   return id ? name(model, id) : "the embedding model";
 }
 
-function title(model: Model, decision: PermissionDecision) {
+function title(model: Model, decision: OnboardingAccessRow) {
   switch (decision.kind) {
     case "profile": {
       const provider = model.profileAuthorization.authority()?.modelProviderId ?? model.snapshot()?.defaultInference?.providerId;
@@ -40,7 +40,7 @@ function title(model: Model, decision: PermissionDecision) {
   }
 }
 
-function rowState(model: Model, decision: PermissionDecision, expanded: boolean) {
+function rowState(model: Model, decision: OnboardingAccessRow, expanded: boolean) {
   if (model.permissionReview.commandError()?.key === decision.key) return "Check status";
   if (decision.allowed) return "Allowed";
   if (decision.kind === "index" && decision.prerequisite) return "Needs model access";

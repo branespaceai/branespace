@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_schemas import (
     PresetId,
@@ -27,10 +27,28 @@ class Coordinate(StrictSchema):
 
 
 class Document(StrictSchema):
-    label: Annotated[str, Field(min_length=1, max_length=160)]
+    label: Annotated[
+        str,
+        Field(
+            min_length=1,
+            max_length=128,
+            pattern=r"^[^\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]+$",
+        ),
+    ]
     mount: Correlation
     epoch: Annotated[int, Field(ge=1, le=9007199254740991)]
     coordinate: Coordinate
+
+    @field_validator("label")
+    @classmethod
+    def require_document_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("The document needs a name.")
+        return value
+
+
+class Window(StrictSchema):
+    document: Document
 
 
 class Review(StrictSchema):
@@ -63,4 +81,11 @@ class Reply(Grant):
     reply: ReplyValue
 
 
-ACTIONS = {"review": Review, "accept": Accept, "poll": Grant, "reply": Reply, "close": Grant}
+ACTIONS = {
+    "retire": Window,
+    "review": Review,
+    "accept": Accept,
+    "poll": Grant,
+    "reply": Reply,
+    "close": Grant,
+}

@@ -614,6 +614,20 @@ class OracleFixedLoanSegmentTests(unittest.TestCase):
         self.assertIsNotNone(loan.proof("authorization"))
         self.assertEqual(self.witness.call_count, 1)
 
+    def test_overlapping_writer_requires_fresh_equal_native_witness(self):
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        loan = self.loan()
+        phase, scope = loan.phase, loan.phase.scope
+        cut = phase.read_checkpoint(scope)
+        loan.proofs["authorization"].local_owner.prompt_generation = (1, 3)
+        phase.require_read_unchanged(scope, cut)
+        self.witness.assert_called_once()
+        self.assertIsNone(loan.proof("authorization"))
+        self.native[1] += 1
+        with self.assertRaises(TransactionScopeError):
+            phase.require_read_unchanged(scope, cut)
+
     def test_callback_suspension_retires_reuse(self):
         loan = self.loan()
         loan.phase._exit_owner.suspend()

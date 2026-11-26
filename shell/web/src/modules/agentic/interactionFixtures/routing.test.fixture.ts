@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import type { RoutingConversationOperations, RoutingSubmission } from "../../../contracts/routing/routingRuns";
-import type { RoutingProfile, RoutingProfileReview } from "../../../contracts/routing/routingProfiles";
+import type { RoutingProfile, RoutingProfileReadiness, RoutingProfileReview } from "../../../contracts/routing/routingProfiles";
 import { completedSessionTurn, completedSubmission, SESSION_ID } from "./sessions.test.fixture";
 
 export const profile: RoutingProfile = {
@@ -26,6 +26,7 @@ export function routing() {
     profiles: {
       listProfiles: vi.fn(async () => ({ profiles: [profile], limit: 100, returnedCount: 1, nextAfterProfileId: null })),
       inspectProfile: vi.fn(), createProfile: vi.fn(), replaceProfile: vi.fn(), deleteProfile: vi.fn(), listChoices: vi.fn(),
+      inspectReadiness: vi.fn(async (): Promise<RoutingProfileReadiness> => ({ state: "available", affectedDestinations: [] })),
       review: vi.fn(async () => review), authorize: vi.fn(),
     },
     submit: vi.fn<RoutingConversationOperations["submit"]>(async () => receipt("submitted")),

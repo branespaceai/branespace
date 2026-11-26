@@ -218,6 +218,18 @@ class MemoryCorpusStore(Protocol):
         scope: TransactionScope,
     ) -> MemoryObservationReceipt: ...
 
+    def retain_new(
+        self,
+        *,
+        owner: MemoryCorpusOwner,
+        observation: MemoryObservationIdentity,
+        expected_generation_pin: str | None,
+        generation: MemoryCorpusGeneration,
+        items: tuple[MemoryRetainedItem, ...],
+        equivalent_wordings: tuple[tuple[str, ...], ...],
+        scope: TransactionScope,
+    ) -> MemoryObservationReceipt: ...
+
     def read_page(
         self,
         *,

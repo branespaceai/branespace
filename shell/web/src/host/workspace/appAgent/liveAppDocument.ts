@@ -74,6 +74,7 @@ export class LiveAppDocument {
     readonly view: PluginViewTypeDescriptor,
     readonly label: string,
     readonly epoch: number,
+    readonly mountId: string,
     private readonly nonce: string,
     private readonly port: MessagePort,
     private readonly revalidate: (signal: AbortSignal) => Promise<unknown>,

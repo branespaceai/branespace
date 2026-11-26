@@ -3,13 +3,18 @@ import { RemoteCatalogLoadError, sameCatalogAccess } from "../../../contracts/co
 import { FUNCTION_TOOL_FAMILY, FunctionToolProfileMutationError, type FunctionToolOption, type FunctionToolProfile,
   type FunctionToolProfileOperations } from "../../../contracts/functionTools/functionTools";
 import type { NativeToolSelection, NativeToolOption, OnboardingOperations } from "../../../contracts/onboarding/onboarding";
-import { UpdatePermissionAuthorizationError, type UpdatePermissionEntry } from "../../../contracts/plugins/updateSetup";
+import { UpdatePermissionAuthorizationError, type UpdatePermissionEntry, type UpdateSetupItem } from "../../../contracts/plugins/updateSetup";
 import { nativeToolBindings, savedNativeSelections } from "../profiles/nativeTools/nativeToolSelections";
 
 export interface ProfileRenewalServices {
   profiles: FunctionToolProfileOperations;
   remote?: Pick<RemoteToolOperations, "inspectLatestRemoteCatalog" | "reviewRemoteCatalogAccess" | "loadRemoteCatalog">;
   native?: Pick<OnboardingOperations, "listNativeToolOptions" | "checkNativeToolCompatibility">;
+}
+export function needsToolSelectionReview(item: UpdateSetupItem | UpdatePermissionEntry) {
+  const reasons = "reasonCodes" in item ? item.reasonCodes : [item.reasonCode];
+  return item.target.family === FUNCTION_TOOL_FAMILY &&
+    (reasons.includes("profile_binding_changed") || reasons.includes("profile_catalog_expired"));
 }
 interface CatalogReview extends RemoteTarget {
   access: RemoteCatalogAccess;
@@ -23,10 +28,15 @@ export interface ProfileRenewal {
   computerLabel: string;
   catalogs: readonly CatalogReview[];
   native: readonly NativeToolOption[];
-  selection: readonly (FunctionToolOption | undefined)[];
+  // The saved tool order is retained. Null is a reviewed removal. Undefined
+  // means its exact connection still needs an already-authorized catalog read.
+  selection: readonly (FunctionToolOption | null | undefined)[];
   snapshotId: string;
 }
 function changed(): never { throw new UpdatePermissionAuthorizationError("rejected"); }
+export class UpdatedCatalogNeedsReview extends UpdatePermissionAuthorizationError {
+  constructor() { super("rejected"); }
+}
 const sameTarget = (a: RemoteTarget, b: RemoteTarget) => a.connectionId === b.connectionId && a.sourceId === b.sourceId;
 const sameModel = (a: NativeToolSelection, b: NativeToolSelection) => a.capabilityName === b.capabilityName && a.modelId === b.modelId &&
   a.providerId === b.providerId && a.providerPluginId === b.providerPluginId;
@@ -56,9 +66,12 @@ function currentTool(saved: FunctionToolOption, options: readonly FunctionToolOp
   const catalog = saved.sourceClass === "remote_mcp" ? catalogs.find(row => row.sourceId === saved.sourceId && row.connectionId === saved.connectionId) : undefined;
   if (catalog && !catalog.operation) return undefined;
   const matches = options.filter(row => row.selectionKey === saved.selectionKey);
+  if (!matches.length) return null;
   if (matches.length !== 1) changed();
   const current = matches[0]!;
-  if (saved.toolScopeDigest !== current.toolScopeDigest ||
+  if (!current.toolScopeDigest || current.sourceClass !== saved.sourceClass || current.sourceId !== saved.sourceId ||
+    current.providerId !== saved.providerId || current.connectionId !== saved.connectionId ||
+    current.projectionId !== saved.projectionId || current.remoteToolId !== saved.remoteToolId ||
     (catalog && (current.catalogOperationId !== catalog.operation!.operationId || current.connectionId !== catalog.connectionId))) changed();
   return current;
 }
@@ -113,8 +126,33 @@ function compare(before: ProfileRenewal, now: ProfileRenewal) {
     if (!sameCatalogAccess(old.access, current.access) || old.operation && !current.operation) changed();
   }
   for (const [index, tool] of before.selection.entries()) {
-    if (tool && tool.reviewDigest !== now.selection[index]?.reviewDigest) changed();
+    const current = now.selection[index];
+    if (tool === null && current !== null || tool && (tool.reviewDigest !== current?.reviewDigest ||
+      tool.toolScopeDigest !== current?.toolScopeDigest || tool.selectionKey !== current?.selectionKey)) changed();
+    // An expired list concealed the tool at review time. Discovery can prove
+    // the old scope, but a different or missing tool needs a visible new review.
+    if (tool === undefined && current !== undefined &&
+      (!current || current.toolScopeDigest !== before.profile.functionToolBindings[index]!.toolScopeDigest)) {
+      throw new UpdatedCatalogNeedsReview();
+    }
   }
+}
+
+export function changesSelectedTools(plan: ProfileRenewal) {
+  return plan.selection.some((option, index) => option === null ||
+    option !== undefined && option.toolScopeDigest !== plan.profile.functionToolBindings[index]!.toolScopeDigest);
+}
+
+export function requiresToolChoice(plan: ProfileRenewal) {
+  return plan.selection.some((current, index) => {
+    if (current === null) return true;
+    if (current === undefined) return false;
+    const saved = plan.profile.functionToolBindings[index]!;
+    return (saved.sourceClass === "remote_mcp" && current.toolScopeDigest !== saved.toolScopeDigest) ||
+      current.riskClass !== saved.riskClass || current.effectClass !== saved.effectClass ||
+      current.dataEgressClass !== saved.dataEgressClass || current.publicName !== saved.publicName ||
+      current.publicDescription !== saved.publicDescription;
+  });
 }
 
 export function needsProfileRenewal(plan: ProfileRenewal) {
@@ -147,7 +185,7 @@ export async function applyProfileRenewal(entry: UpdatePermissionEntry, before: 
     requireCurrent();
     now = await inspectProfileRenewal(entry, services, signal);
     compare(before, now);
-    if (now.catalogs.some(row => !row.operation) || now.selection.some(item => !item)) changed();
+    if (now.catalogs.some(row => !row.operation) || now.selection.includes(undefined)) changed();
   }
   const uncheckedModels = now.native.filter(item => item.compatibility === "unverified");
   for (const option of uncheckedModels) {
@@ -165,13 +203,14 @@ export async function applyProfileRenewal(entry: UpdatePermissionEntry, before: 
     now = await inspectProfileRenewal(entry, services, signal);
     compare(before, now);
   }
-  if (now.native.some(item => item.compatibility === "unverified") || now.selection.some(item => !item)) changed();
+  if (now.native.some(item => item.compatibility === "unverified") || now.selection.includes(undefined)) changed();
   if (!needsProfileRenewal(now)) return;
   requireCurrent();
   now = await inspectProfileRenewal(entry, services, signal, true);
   compare(before, now);
-  if (now.native.some(item => item.compatibility === "unverified") || now.selection.some(item => !item)) changed();
+  if (now.native.some(item => item.compatibility === "unverified") || now.selection.includes(undefined)) changed();
   const profile = now.profile;
+  const selected = now.selection.filter((tool): tool is FunctionToolOption => tool != null);
   requireCurrent();
   progress(`Saving ${profile.displayName}`);
   try {
@@ -183,12 +222,12 @@ export async function applyProfileRenewal(entry: UpdatePermissionEntry, before: 
       memoryMode: profile.memoryMode, memoryPluginId: profile.memoryPluginId, memoryRecallProviderId: profile.memoryRecallProviderId,
       memoryObserveProviderId: profile.memoryObserveProviderId, memoryScopeId: profile.memoryScopeId,
       ...nativeToolBindings(profile), computerResourceReference: now.computer, snapshotId: now.snapshotId,
-      bindingIds: now.selection.map(tool => tool!.bindingId), signal,
+      bindingIds: selected.map(tool => tool.bindingId), signal,
     });
     if (result.preset.presetId !== profile.presetId || result.preset.status !== "active" ||
       result.changed !== (result.preset.revision !== profile.revision) ||
-      result.preset.functionToolBindings.length !== now.selection.length ||
-      result.preset.functionToolBindings.some((tool, index) => tool.reviewDigest !== now.selection[index]!.reviewDigest)) {
+      result.preset.functionToolBindings.length !== selected.length ||
+      result.preset.functionToolBindings.some((tool, index) => tool.reviewDigest !== selected[index]!.reviewDigest)) {
       throw new UpdatePermissionAuthorizationError("unknown");
     }
     if (result.changed) return result.preset;

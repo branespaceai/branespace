@@ -10,6 +10,7 @@ import {
   SANDBOX_VIEW_PROTOCOL,
   SANDBOX_VIEW_PROTOCOL_V3,
   SANDBOX_VIEW_PROTOCOL_V5,
+  SANDBOX_VIEW_PROTOCOL_V6,
   SANDBOX_VIEW_HOST_PATH,
   SANDBOX_VIEW_HOST_PROTOCOL,
   SandboxedPluginViewController,
@@ -43,6 +44,68 @@ describe("ADR-153 sandboxed installed-plugin view", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     document.body.replaceChildren();
+  });
+
+  test("shows a conversation only for the focused app, its live document and a user action", async () => {
+    const h = await mountedController({}, undefined, undefined, {
+      bridgeVersion: 6, agentAccess: { describe: "test.describe", propose: "test.propose" },
+    });
+    const activation = { isActive: false };
+    vi.stubGlobal("navigator", Object.create(navigator, { userActivation: { value: activation } }));
+    const send = async (kind: string, epoch: number, fields = {}) => {
+      h.pluginPort.postMessage({ protocol: SANDBOX_VIEW_PROTOCOL_V6, mount_nonce: h.mountNonce, kind, epoch, ...fields });
+      await Promise.resolve();
+    };
+    await send("agent_conversation", 0);
+    await send("agent_document", 1, { label: "Scene" });
+    const frame = h.container.querySelector("iframe")!;
+    frame.focus();
+    await send("agent_conversation", 1);
+    activation.isActive = true;
+    frame.blur();
+    await send("agent_conversation", 1);
+    frame.focus();
+    await send("agent_conversation", 0);
+    expect(h.onAgentConversation).not.toHaveBeenCalled();
+    await send("agent_conversation", 1);
+    expect(h.onAgentConversation).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ label: "Scene", epoch: 1 }));
+    await send("agent_document", 2, { label: null });
+    await send("agent_conversation", 2);
+    expect(h.onAgentConversation).toHaveBeenCalledTimes(1);
+    expect(h.terminated).not.toHaveBeenCalled();
+    h.controller.dispose();
+  });
+
+  test.each([
+    { epoch: 1 }, { epoch: -1 }, { epoch: 0, extra: true }, { epoch: 0, mount_nonce: "different" },
+  ])("rejects malformed or future conversation messages %o", async fields => {
+    const h = await mountedController({}, undefined, undefined, {
+      bridgeVersion: 6, agentAccess: { describe: "test.describe", propose: "test.propose" },
+    });
+    h.pluginPort.postMessage({ protocol: SANDBOX_VIEW_PROTOCOL_V6, kind: "agent_conversation", mount_nonce: h.mountNonce, ...fields });
+    await Promise.resolve();
+    expect(h.terminated).toHaveBeenCalledOnce();
+    expect(h.onAgentConversation).not.toHaveBeenCalled();
+  });
+
+  test.each([5, 6] as const)("an undeclared conversation request on bridge %s closes the port", async bridgeVersion => {
+    const h = await mountedController({}, undefined, undefined, { bridgeVersion, agentAccess: undefined });
+    h.pluginPort.postMessage({ protocol: h.initialization.application_protocol, kind: "agent_conversation", mount_nonce: h.mountNonce, epoch: 0 });
+    await Promise.resolve();
+    expect(h.terminated).toHaveBeenCalledOnce();
+    expect(h.onAgentConversation).not.toHaveBeenCalled();
+  });
+
+  test("ignored conversation requests count toward the existing mount rate limit", async () => {
+    const h = await mountedController({}, undefined, undefined, {
+      bridgeVersion: 6, agentAccess: { describe: "test.describe", propose: "test.propose" },
+    });
+    for (let i = 0; i < 65; i++) h.pluginPort.postMessage({
+      protocol: SANDBOX_VIEW_PROTOCOL_V6, kind: "agent_conversation", mount_nonce: h.mountNonce, epoch: 0,
+    });
+    await Promise.resolve();
+    expect(h.terminated).toHaveBeenCalledOnce();
+    expect(h.onAgentConversation).not.toHaveBeenCalled();
   });
 
   test("mounts only after ready and projects closed query/read/presentation envelopes", async () => {
@@ -684,6 +747,7 @@ async function mountedController(
     ...presentationOverrides,
   };
   const terminated = vi.fn();
+  const onAgentConversation = vi.fn();
   let initialization: Record<string, unknown> | undefined;
   let pluginPort: FakePort | undefined;
   const controller = new SandboxedPluginViewController({
@@ -694,6 +758,7 @@ async function mountedController(
     contextual,
     ...(operation ? { operations: { invoke: operation as never } } : {}),
     onTerminated: terminated,
+    onAgentConversation,
     postHostChallenge: (_target, message, port) => {
       const challenge = message.challenge as string;
       const hostControlPort = port as unknown as FakePort;
@@ -737,6 +802,7 @@ async function mountedController(
     presentations,
     domainRecords,
     terminated,
+    onAgentConversation,
     view,
     initialization: initialization!,
     container,

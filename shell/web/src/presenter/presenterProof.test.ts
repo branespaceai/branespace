@@ -67,6 +67,21 @@ describe("Web Shell presenter proof v1", () => {
     );
   });
 
+  test.each([
+    ["computer_operation_for_request", "deny"],
+    ["computer_folder_for_request", "deny"],
+    ["unknown", "approve"],
+    ["toString", "approve"],
+  ])("refuses to sign %s with %s", async (target_kind, decision) => {
+    const vector: PresenterProofVector = JSON.parse(readFileSync(VECTOR_PATH, "utf8"));
+    const { mac: _mac, ...unsigned } = vector.proof;
+    const key = await crypto.subtle.importKey("raw", decodeBase64Url(vector.session_key_base64url),
+      { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    await expect(signWebShellPresenterProof(
+      { ...unsigned, target_kind, decision } as UnsignedWebShellPresenterProof, key,
+    )).rejects.toThrow("unavailable for the selected approval");
+  });
+
   test("rejects floats, negative zero, sparse arrays, and lone surrogates", () => {
     expect(() => canonicalJsonV1(1.5)).toThrow("only exact integers");
     expect(() => canonicalJsonV1(-0)).toThrow("only exact integers");

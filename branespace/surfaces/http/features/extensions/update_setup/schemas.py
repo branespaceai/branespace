@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -55,6 +55,9 @@ class Snapshot(Closed):
 
 class PermissionReviewRequest(Closed):
     updated_plugin_ids: list[str] = Field(default_factory=list)
+    affected_profile_ids: list[Annotated[str, Field(pattern=r"^preset_[0-9a-f]{32}$")]] = Field(
+        default_factory=list, max_length=256
+    )
     computer_allowance: int | None = Field(default=None, ge=0)
     delegation_lifetime_seconds: int | None = Field(default=None, ge=1)
     focus_session_id: str | None = None
@@ -64,6 +67,8 @@ class PermissionReviewRequest(Closed):
     def consistent_context(self):
         if (
             (self.computer_allowance is None) != (self.delegation_lifetime_seconds is None)
+            or len(self.affected_profile_ids) != len(set(self.affected_profile_ids))
+            or self.affected_profile_ids and not self.updated_plugin_ids
             or self.focus_turn_id is not None
             and self.focus_session_id is None
             or len(self.updated_plugin_ids) != len(set(self.updated_plugin_ids))
@@ -111,6 +116,7 @@ class PermissionReview(Closed):
     review_id: str
     expires_in_seconds: int = Field(ge=1)
     entries: list[PermissionEntry]
+    setup_complete: bool = False
 
 
 class RenewedDestination(Closed):

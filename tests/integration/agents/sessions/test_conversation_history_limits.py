@@ -375,7 +375,7 @@ class ConversationHistoryCoverageTests(unittest.TestCase):
             )
 
 
-@unittest.skipUnless(ORACLE_AVAILABLE or ORACLE_REQUIRED, "Native Oracle fixture not configured.")
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
 class OraclePersonalTurnTests(unittest.TestCase):
     """Native private custody through the actual claim writer, with synthetic model input."""
 

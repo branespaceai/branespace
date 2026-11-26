@@ -77,6 +77,7 @@ class PluginViewTypeCatalogResponse(BaseModel):
 
 class PluginViewToolResultReadRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+    include_record_labels: bool = False
     conversation_id: str = Field(
         pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
     )

@@ -260,6 +260,7 @@ describe("trusted Web Shell session expiry", () => {
       "memoryRebuildStatus",
       "nativeStats",
       "onboardConnection",
+      "openWorkspaceConversation",
       "pairBrowserProfile",
       "preflightSystemProviderProbe",
       "prepareOAuthSetup",
@@ -311,7 +312,6 @@ describe("trusted Web Shell session expiry", () => {
       "setDefaultEmbeddingTargetPreset",
       "setDefaultSequentialCompositionPreset",
       "setFeedback",
-      "setWorkspaceDocument",
       "skills",
       "startMemoryRebuild",
       "startRelevanceReindex",
@@ -322,6 +322,7 @@ describe("trusted Web Shell session expiry", () => {
       "updatePluginRegistry",
       "updateRemoteSource",
       "updateSetup",
+      "workspaceDocumentLifetime",
     ]);
 
     expect(Object.keys(session.commands.coreStorage ?? {})).toEqual(["inspect"]);

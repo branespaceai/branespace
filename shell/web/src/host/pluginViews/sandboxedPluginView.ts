@@ -98,10 +98,11 @@ export interface SandboxedPluginViewOptions {
   readonly toolResult?: {
     readonly resultId: string;
     readonly conversationId: string;
-    read(signal: AbortSignal): Promise<Readonly<Record<string, JsonValue>>>;
+    read(signal: AbortSignal, includeRecordLabels?: true): Promise<Readonly<Record<string, JsonValue>>>;
   };
   readonly onTerminated?: (message: string) => void;
   readonly onAgentDocument?: (document: LiveAppDocument | undefined) => void;
+  readonly onAgentConversation?: (document: LiveAppDocument) => void;
   /** Test seam retained inside the trusted host; never exposed to a plugin. */
   readonly postHostChallenge?: (
     target: Window,
@@ -138,6 +139,7 @@ export class SandboxedPluginViewController implements Disposable {
   #fileHost: PluginFileHost | undefined;
   #agentDocument: LiveAppDocument | undefined;
   #documentEpoch = 0;
+  #agentWindowId?: string;
   #handshakeTimer: number | undefined;
   #mountResolve: (() => void) | undefined;
   #mountReject: ((reason?: unknown) => void) | undefined;
@@ -354,6 +356,11 @@ export class SandboxedPluginViewController implements Disposable {
         this.observeAgentDocument(envelope);
         return;
       }
+      if (this.protocol === SANDBOX_VIEW_PROTOCOL_V6 && envelope?.protocol === this.protocol &&
+          envelope.mount_nonce === this.#mountNonce && envelope.kind === "agent_conversation") {
+        this.observeAgentConversation(envelope);
+        return;
+      }
       if (envelope && envelope.protocol === this.protocol && envelope.mount_nonce === this.#mountNonce &&
           envelope.kind === "terminate" && Object.keys(envelope).length === 3) {
         this.fail("The installed plugin app closed its connection.");
@@ -434,10 +441,22 @@ export class SandboxedPluginViewController implements Disposable {
     this.#documentEpoch = epoch;
     this.#agentDocument?.close();
     this.#agentDocument = label === null ? undefined : new LiveAppDocument(
-      this.options.view, label, epoch, this.#mountNonce, this.#port,
+      this.options.view, label, epoch, this.#agentWindowId ??= crypto.randomUUID(), this.#mountNonce, this.#port,
       (signal) => this.revalidateCurrent(signal),
     );
     this.options.onAgentDocument?.(this.#agentDocument);
+  }
+
+  private observeAgentConversation(message: Record<string, unknown>): void {
+    const { epoch } = message;
+    if (!this.options.view.agentAccess || Object.keys(message).length !== 4 ||
+        typeof epoch !== "number" || !Number.isSafeInteger(epoch) || epoch < 0 ||
+        epoch > this.#documentEpoch || !this.acceptRate()) {
+      this.fail("The app sent an invalid conversation request.");
+      return;
+    }
+    if (epoch === this.#documentEpoch && this.#agentDocument && document.activeElement === this.#iframe &&
+        navigator.userActivation?.isActive === true) this.options.onAgentConversation?.(this.#agentDocument);
   }
 
   private async executeRequest(request: ParsedRequest): Promise<void> {
@@ -502,7 +521,7 @@ export class SandboxedPluginViewController implements Disposable {
       if (request.method === "context.read" && this.options.view.bridgeVersion === 4) {
         const gateway = this.options.toolResult;
         if (!gateway || !this.options.view.toolResultAccess) throw new NotCurrentError();
-        const value = await gateway.read(controller.signal);
+        const value = request.includeRecordLabels ? await gateway.read(controller.signal, true) : await gateway.read(controller.signal);
         await this.revalidateCurrent(controller.signal);
         const subject = value.subject as Record<string, JsonValue> | undefined;
         if (!subject || subject.kind !== "tool_result" || subject.result_id !== gateway.resultId ||

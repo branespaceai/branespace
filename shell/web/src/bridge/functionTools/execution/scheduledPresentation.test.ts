@@ -1,12 +1,14 @@
-import { webcrypto } from "node:crypto";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { createHmac, webcrypto } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ToolPresenterDescriptor } from "../../../presenter/functionToolProof";
 import { createScheduledPresentationVault } from "./scheduledPresentation";
 import type { TrustedRouteClient } from "../../transport/trustedRouteClient";
 import { acceptedSubmission, coordinates, descriptor, fixture as bridgeFixture, id, meta, GENERATION, NOW, SESSION, TURN, ROOT_BYTES } from "./functionToolRunClient.test.fixture";
 import { createAgenticHostOperations } from "../../agents/agenticClient";
 import { ApiClientError } from "../../transport/apiClient";
-import { CHALLENGE_ID, SESSION_ID, TURN_ID, computerOperationApprovalResponse, currentPresenterAuthority, routeClient } from "../../agents/agenticClient.test.fixture";
+import { createTrustedShellSession } from "../../governance/authority/trustedShellSession";
+import { canonicalJsonV1 } from "../../../presenter/canonicalJson";
+import { APPROVAL_ID, CHALLENGE_ID, SESSION_ID, TURN_ID, computerOperationApprovalResponse, currentPresenterAuthority, jsonResponse, routeClient } from "../../agents/agenticClient.test.fixture";
 
 beforeEach(() => { vi.stubGlobal("crypto", webcrypto); vi.useFakeTimers(); vi.setSystemTime(new Date(NOW)); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -22,6 +24,66 @@ function fixture(value: unknown = response()) {
   const vault = createScheduledPresentationVault({ get } as unknown as TrustedRouteClient, () => current);
   return { get, vault, replace: () => { current = { ...current, generation: id(90) }; } };
 }
+
+describe.each(["browser", "scheduled"] as const)("%s presenter", custody => {
+  test.each([
+    { target: "computer_operation", choice: {} },
+    { target: "computer_operation_for_request", choice: { rememberForRequest: true } },
+    { target: "computer_folder_for_request", choice: { allowFolderForRequest: true } },
+  ] as const)("sends a single signed $target decision", async ({ target, choice }) => {
+    const scheduled = custody === "scheduled";
+    const handoff = response();
+    const occurrenceBytes = Buffer.alloc(32, 83);
+    handoff.presenter.presenter_session_key = occurrenceBytes.toString("base64url");
+    const presenterId = scheduled ? handoff.presenter.presenter_session_id : meta.presenterSessionId;
+    const key = await crypto.subtle.importKey("raw", ROOT_BYTES, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const review = computerOperationApprovalResponse();
+    const folder = "/example/Desktop";
+    review.packet.plan.presenter_session_id = presenterId;
+    review.packet.plan.request.arguments = ["/bin/ls", "-1A", "-B", folder];
+    let settled = false;
+    const offerFolder = "allowFolderForRequest" in choice;
+    const targets: string[] = [];
+    const fetchImpl: typeof fetch = async (input, options) => {
+      const path = new URL(String(input)).pathname;
+      if (path === `/api/v1/agent-sessions/${SESSION}/turns/${TURN}/sequential-challenge`) {
+        return jsonResponse({ schema_id: "conversation.turn.sequential_challenge.v1", schema_version: 1,
+          state: "active", challenge_id: CHALLENGE_ID });
+      }
+      if (path === `/api/v1/scheduled-tasks/presentation/${SESSION}/${TURN}` && scheduled) return jsonResponse(handoff);
+      if (path === `/api/v1/agent-runs/sequential/challenges/${CHALLENGE_ID}/computer-operation-approval`) {
+        const current = new Headers(options?.headers).get("Branespace-Presenter-Session-Id") === presenterId;
+        return jsonResponse(current && !settled
+          ? { ...review, can_remember_for_request: true, ...(offerFolder ? { folder_for_request: folder } : {}) }
+          : { schema_id: review.schema_id, schema_version: 1, state: current ? "none" : "unavailable", approval_id: null, packet: null });
+      }
+      expect(options?.method).toBe("POST");
+      expect(path).toBe(`/api/v1/agent-runs/sequential/challenges/${CHALLENGE_ID}/computer-operation-approvals/${APPROVAL_ID}/decisions`);
+      const { mac, ...proof } = JSON.parse(String(options?.body)).presenter_proof;
+      expect(proof).toMatchObject({ presenter_session_id: presenterId, target_id: APPROVAL_ID,
+        decision: "approve", target_commitment: review.packet.approval_plan_commitment });
+      const digest = createHmac("sha256", scheduled ? occurrenceBytes : ROOT_BYTES).update(canonicalJsonV1(proof)).digest("hex");
+      expect(mac).toBe(`hmac-sha256:${digest}`);
+      targets.push(proof.target_kind);
+      settled = true;
+      return jsonResponse({ schema_id: "agent.run.computer_operation_approval_decision_result.v1", schema_version: 1,
+        approval_id: APPROVAL_ID, state: "approved" });
+    };
+    const session = createTrustedShellSession("synthetic-bearer", meta, key, {
+      apiBase: "http://127.0.0.1:18874", fetchImpl, runtimeGenerationId: GENERATION,
+    });
+    try {
+      const view = session.commands.bindAgenticView({ moduleId: "agentic", viewId: "approval" });
+      expect((await view.getAgentSessionComputerOperationApproval!(coordinates)).state).toBe("pending");
+      const decision = { ...coordinates, approvalId: APPROVAL_ID, decision: "approve" as const, ...choice };
+      expect((await view.decideAgentSessionComputerOperation!(decision)).state).toBe("approved");
+      expect((await view.getAgentSessionComputerOperationApproval!(coordinates)).state).toBe("none");
+      await expect(view.decideAgentSessionComputerOperation!(decision)).rejects.toMatchObject({ kind: "invalid_request" });
+      expect(targets).toEqual([target]);
+    } finally { session.invalidate(); }
+  });
+});
+
 test("claim uses the actual browser, but keeps the exact turn's separate approval key private", async () => {
   const f = fixture();
   const claim = await f.vault.claim(SESSION, TURN);

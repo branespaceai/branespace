@@ -53,13 +53,14 @@ class RoutingProfiles:
         self.roots = tuple(plugin_source_roots)
         self.mounted = mounted_runtime
 
-    def binding(self, provider_id):
+    def binding(self, provider_id, *, storage_session=None):
         return inspect_router_binding(
             self.home,
             provider_id,
             self.roots,
             self.mounted,
             storage_provider=self.storage_provider,
+            storage_session=storage_session,
         )
 
     @contextmanager

@@ -8,6 +8,7 @@ import type {
   FunctionToolRetirementState,
 } from "../../../contracts/functionTools/functionToolRuns";
 import { ApprovalObservation, approvalDecisionSignal } from "./approvalObservation";
+import { ApiClientError } from "../../../bridge/transport/apiClient";
 import { approvalDeadline } from "../workspace/feedback";
 import { ComputerArtifactApprovalControls } from "./computerArtifactApproval";
 import { createComponent } from "solid-js";
@@ -109,7 +110,8 @@ export class FunctionToolRunControls {
     }
     this.#approve.addEventListener("click", () => void this.decide("approve"));
     this.#forRequest.hidden = this.#conversation.hidden = this.#profile.hidden = true;
-    this.#forRequest.addEventListener("click", () => void this.decide("approve", "request"));
+    this.#forRequest.addEventListener("click", () => void this.decide("approve",
+      this.#review?.value.rememberScopes?.includes("request_connection") ? "request_connection" : "request"));
     this.#conversation.addEventListener("click", () => void this.decide("approve", "conversation"));
     this.#profile.addEventListener("click", () => void this.decide("approve", "profile"));
     this.#deny.addEventListener("click", () => void this.decide("deny"));
@@ -246,11 +248,12 @@ export class FunctionToolRunControls {
   }
 
   private async observeInitial(signal: AbortSignal): Promise<void> {
+    let retryingTimedOutRead = false;
     while (!signal.aborted && this.#turnId) {
       try {
         if (this.#recoverQueued) {
           const recovered = await this.#observations.read(signal, requestSignal => this.operations.recoverQueuedTurn!({
-            ...this.coordinates(), signal: boundedSignal(requestSignal, 8_000),
+            ...this.coordinates(), signal: requestSignal,
           }));
           if (signal.aborted) return;
           if (recovered === "pending") { await this.#observations.pause(signal, 500); continue; }
@@ -259,11 +262,12 @@ export class FunctionToolRunControls {
         const observed = await this.#observations.read(signal, (requestSignal, waitMilliseconds) => this.operations.observeInitial({
           ...this.coordinates(),
           afterRevision: this.#initialRevision,
-          waitMilliseconds,
+          waitMilliseconds: retryingTimedOutRead ? 0 : waitMilliseconds,
           signal: boundedSignal(requestSignal, 30_000),
         }));
         if (signal.aborted) return;
         this.#initialReadInterrupted = false;
+        retryingTimedOutRead = false;
         this.#initialRevision = observed.revision;
         if (observed.review) this.showReview("initial", observed.review);
         else if (observed.state === "running") {
@@ -303,9 +307,15 @@ export class FunctionToolRunControls {
         await this.#observations.pause(signal, observed.state === "preparing" ? 500 : 0);
       } catch (error) {
         if (!signal.aborted) {
+          const timedOut = (error instanceof ApiClientError && error.kind === "aborted") ||
+            (error instanceof DOMException && error.name === "TimeoutError");
+          if (timedOut && !retryingTimedOutRead && !this.#review && !this.#deciding && !this.#issue) {
+            retryingTimedOutRead = true;
+            continue;
+          }
           this.unavailable(
-            "Initial approval status could not be confirmed. " + queryError(error),
-            "Run setup check interrupted",
+            "The latest approval status could not be read. " + queryError(error),
+            "Approval status unavailable",
           );
           this.#initialReadInterrupted = true;
           this.recoverInitialReadAfterRunBinding();
@@ -373,6 +383,8 @@ export class FunctionToolRunControls {
     this.#copy.textContent =
       stage === "initial"
         ? "Review the selected model, tools, destinations and limits. Tools use the approval choices shown in the plan."
+        : value.rememberScopes?.includes("request_connection")
+          ? "Allow once for this call, or allow the listed tools on this connection until this prompt finishes. Review which tools may make changes below."
         : value.rememberScopes?.includes("request")
           ? "Allow once for these arguments, or allow this tool to use other arguments until this prompt finishes. This includes changes the tool can make."
           : "Review the complete request and destination. Allow once applies only to these exact arguments.";
@@ -394,7 +406,9 @@ export class FunctionToolRunControls {
     this.#approve.hidden = this.#deny.hidden = false;
     this.#approve.disabled = this.#deny.disabled = false;
     this.#approve.textContent = stage === "operation" ? "Allow once" : "Approve";
-    this.#forRequest.hidden = stage !== "operation" || !value.rememberScopes?.includes("request");
+    const connection = value.rememberScopes?.includes("request_connection");
+    this.#forRequest.textContent = connection ? "Allow all for this request" : "Allow for this request";
+    this.#forRequest.hidden = stage !== "operation" || (!connection && !value.rememberScopes?.includes("request"));
     this.#conversation.hidden = stage !== "operation" || !value.rememberScopes?.includes("conversation");
     this.#profile.hidden = stage !== "operation" || !value.rememberScopes?.includes("profile");
     this.#forRequest.disabled = this.#conversation.disabled = this.#profile.disabled = false;
@@ -417,7 +431,7 @@ export class FunctionToolRunControls {
     );
   }
 
-  private async decide(decision: "approve" | "deny", rememberScope?: "request" | "conversation" | "profile"): Promise<void> {
+  private async decide(decision: "approve" | "deny", rememberScope?: "request" | "request_connection" | "conversation" | "profile"): Promise<void> {
     const review = this.#review;
     if (
       !review ||

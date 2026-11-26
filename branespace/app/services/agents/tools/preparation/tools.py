@@ -378,6 +378,33 @@ def resolve_remote_tool_client(
     return ResolvedRemoteToolClient(facet, owner, binding, *handlers)
 
 
+def selected_typed_release_issue(bindings, activated_releases):
+    """Compare selected local tools with an already observed runtime, without discovery."""
+    selected = [row.payload for row in bindings if row.payload["source_class"] == "typed_capability"]
+    if not selected:
+        return None
+    releases = {row.plugin_id: (row.manifest_digest, row.runtime_artifact_revision)
+                for row in activated_releases}
+    for tool in selected:
+        for plugin, manifest, artifact in (
+            ("provider_plugin_id", "activated_manifest_digest", "runtime_artifact_revision"),
+            ("contract_steward_plugin_id", "steward_activated_manifest_digest", "steward_runtime_artifact_revision"),
+        ):
+            current = releases.get(tool[plugin])
+            if current is None:
+                return "unavailable", tool[plugin]
+            if current != (tool[manifest], tool[artifact]):
+                return "tools_changed", tool[plugin]
+    return None
+
+
+class TypedToolBindingChanged(AgentToolContractValidationError):
+    """An available typed tool differs from the valid binding the profile saved."""
+
+    def __init__(self):
+        super().__init__("tool_projection_binding_stale")
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class ResolvedTypedToolProjection:
     projection: AgentToolProjection
@@ -486,14 +513,14 @@ class ResolvedTypedToolProjection:
         execution = self.family.execution_context
         if execution is None:
             if binding.payload["schema_version"] != 1:
-                raise AgentToolContractValidationError("tool_projection_binding_stale")
+                raise TypedToolBindingChanged()
         elif (
             binding.payload["schema_version"] != 2
             or binding.payload["execution_context_digest"] != self.family.execution_context_digest
             or tuple(item["service_id"] for item in binding.payload["host_service_bindings"])
             != tuple(item["service_id"] for item in execution["host_services"])
         ):
-            raise AgentToolContractValidationError("tool_projection_binding_stale")
+            raise TypedToolBindingChanged()
         expected = dict(self.projection.payload) | {
             "provider_plugin_id": self.provider.provider_plugin_id,
             "activated_manifest_digest": self.provider_contribution.activated_manifest_digest,
@@ -511,7 +538,7 @@ class ResolvedTypedToolProjection:
             "effective_policy": self.effective_policy,
         }
         if any(binding.payload[key] != value for key, value in expected.items()):
-            raise AgentToolContractValidationError("tool_projection_binding_stale")
+            raise TypedToolBindingChanged()
 
     def saved_oauth_binding(self, *, authorization, **coordinates) -> SavedToolBinding:
         """Project one explicitly selected current OAuth connection; no grant or token access."""

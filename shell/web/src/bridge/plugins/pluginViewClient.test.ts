@@ -291,6 +291,21 @@ describe("completed tool-result view facade", () => {
     post.mockResolvedValue({ schema_version: 1, subject: { kind: "tool_result", result_id: turnId, conversation_id: conversation, turn_id: turnId, captured_at: value.captured_at }, data: {} });
     await expect(operations.readPluginViewToolResult!({ offer: offer! })).rejects.toThrow("subject changed");
   });
+  test("historical names are opt-in and aligned with the mounted rows", async () => {
+    const value = resultOffer();
+    const response = { schema_version: 1, subject: { kind: "tool_result", result_id: resultId, conversation_id: conversation, turn_id: turnId, captured_at: value.captured_at }, data: { rows: [{}] } };
+    const post = vi.fn().mockResolvedValue({ ...response, record_labels: ["Original name"] });
+    const operations = createPluginViewOperations({ get: vi.fn().mockResolvedValue({ schema_version: 1, items: [value] }), post } as unknown as TrustedRouteClient);
+    const [offer] = await operations.listPluginViewToolResults!({ conversationId: conversation });
+    const named = { offer: offer!, includeRecordLabels: true } as const;
+    await expect(operations.readPluginViewToolResult!(named)).resolves.toMatchObject({ record_labels: ["Original name"] });
+    expect(post.mock.calls[0]?.[1].body.include_record_labels).toBe(true);
+    await expect(operations.readPluginViewToolResult!({ offer: offer! })).rejects.toThrow();
+    for (const labels of [[], ["Name", null], [""], [false], ["x".repeat(257)]]) {
+      post.mockResolvedValue({ ...response, record_labels: labels });
+      await expect(operations.readPluginViewToolResult!(named)).rejects.toThrow("Invalid historical record labels");
+    }
+  });
   test("rejects mixed record access, foreign conversations and undeclared offer fields", async () => {
     for (const changed of [
       { ...resultOffer(), conversation_id: turnId },

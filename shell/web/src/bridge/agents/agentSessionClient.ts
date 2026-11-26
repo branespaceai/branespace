@@ -625,6 +625,7 @@ function boundedCorpusRevisionWait(value: number): number {
 export function createPendingInputOperations(
   client: TrustedRouteClient,
   metadata: () => import("../../contracts/governance/authority/shellAuthority").WebShellPresenterSessionMetadata,
+  workspaceDocumentLifetime?: (sessionId: string) => AbortSignal | undefined,
 ): import("../../contracts/agents/pendingInputs").PendingInputOperations {
   const call = async (sessionId: string, suffix: string, body: unknown | undefined, signal?: AbortSignal) => {
     const parent = metadata();
@@ -660,7 +661,11 @@ export function createPendingInputOperations(
   };
   return {
     read: o => call(o.sessionId, "", undefined, o.signal),
-    enqueue: o => call(o.sessionId, "", o.command, o.signal),
+    async enqueue(o) {
+      if (workspaceDocumentLifetime?.(o.sessionId)?.aborted === false)
+        throw new ApiClientError("Wait for the current app reply, then send your next message.", "invalid_request");
+      return call(o.sessionId, "", o.command, o.signal);
+    },
     edit: o => call(o.sessionId, `/${encodeURIComponent(requireIdentity(o.inputId, "Input"))}`,
       { revision: o.revision, action: o.action, ...(o.text === undefined ? {} : { text: o.text }) }, o.signal),
     control: o => call(o.sessionId, "/control", { revision: o.revision, paused: o.paused }, o.signal),

@@ -131,9 +131,10 @@ export function renderPresetCatalog(
   profiles: readonly SelectableSequentialProfile[],
   selectedPresetId: string | null,
   routingOptions: readonly { value: string; label: string }[] = [],
+  placeholder?: string,
 ): void {
   const options = profiles.map(({ preset }) => ({ value: preset.presetId, label: preset.displayName }));
-  elements.profile.update([...options, ...routingOptions], selectedPresetId ?? "");
+  elements.profile.update([...options, ...routingOptions], selectedPresetId ?? "", placeholder);
 }
 
 export function renderSelectedProfile(

@@ -96,6 +96,9 @@ function proxyCore(incoming, outgoing, url) {
     const value = incoming.headers[name];
     if (value !== undefined) headers[name] = value;
   }
+  if (url.pathname === "/api/v1/update-setup/permissions/review" && incoming.headers.prefer === "include-setup-readiness") {
+    headers.prefer = incoming.headers.prefer;
+  }
   const upstream = httpRequest({
     protocol: CORE_ORIGIN.protocol,
     hostname: CORE_ORIGIN.hostname,

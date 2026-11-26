@@ -1,6 +1,7 @@
 """Real worker/native/MCP composition; provider replies and the operator are synthetic."""
 
 import asyncio
+import hashlib
 import time
 import unittest
 from unittest.mock import patch
@@ -58,7 +59,7 @@ def handler(request, context):
             "sources": [{"url": "https://example.com/", "title": "Synthetic source"}],
             "provider_trace": trace | {"request_schema": "web.search.request.v1",
                                        "response_schema": "web.search.response.v1"}}
-    content = b"\\x89PNG\\r\\n\\x1a\\nfixture-native-image"
+    content = b"\\x89PNG\\r\\n\\x1a\\n" + hashlib.sha256(request.payload["prompt"].encode()).digest()
     return {"schema_version": 2, "image": {
         "display_name": request.payload["display_name"], "media_type": "image/png",
         "encoding": "base64_chunks", "data_base64_chunks": [base64.b64encode(content).decode()],
@@ -260,7 +261,7 @@ class FunctionToolNativeCoordinatorTests(unittest.TestCase):
         native = context.search_bound_web(query="synthetic native query")
         if native["answer"] != "Synthetic native answer":
             raise RuntimeError("native search did not return")
-        image = context.generate_bound_image(prompt="synthetic native image", display_name="native.png")
+        image = context.generate_bound_image(prompt=native["answer"], display_name="native.png")
         if image["artifact"]["display_name"] != "native.png":
             raise RuntimeError("native image did not return")
         base = base + context.seal_transient_blocks(({"type": "text", "text": native["answer"]},))""",
@@ -305,7 +306,8 @@ class FunctionToolNativeCoordinatorTests(unittest.TestCase):
         self.assertEqual(len(result.generated_artifacts), 1)
         self.assertEqual(result.generated_artifacts[0].display_name, "native.png")
         self.assertEqual(
-            result.generated_artifacts[0].content, b"\x89PNG\r\n\x1a\nfixture-native-image"
+            result.generated_artifacts[0].content,
+            b"\x89PNG\r\n\x1a\n" + hashlib.sha256(b"Synthetic native answer").digest(),
         )
         observed = inspect_function_tool_run(
             storage_provider=sqlite_storage_provider(fixture.f.prepared.profile.home),

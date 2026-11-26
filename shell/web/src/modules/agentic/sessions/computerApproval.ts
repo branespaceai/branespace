@@ -1,7 +1,9 @@
 import type { AgenticViewOperations, AgentSessionComputerOperationApproval, AgentSessionView } from "../../../contracts/agents/agentic";
+import { ApiClientError } from "../../../bridge/transport/apiClient";
 import type { BoundedRequest } from "../lifecycle/requests";
 import type { WorkspaceElements } from "../workspace/view";
 import { approvalDeadline, commandError, mutationOutcomeMayBeUnknown } from "../workspace/feedback";
+import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import { sessionStatusText } from "./snapshot";
 const QUERY_DEADLINE_MS = 8_000;
 const SESSION_COMMAND_DEADLINE_MS = 15_000;
@@ -267,7 +269,7 @@ export class ComputerApprovalController {
     setComputerOperationApprovalStatus(
       elements,
       decision === "approve"
-        ? (rememberForRequest ? "Allowing this command for this request…" : "Approving this operation once…")
+        ? (rememberForRequest ? "Allowing access for this request…" : "Approving this operation once…")
         : "Denying this operation…",
     );
     const request = this.options.request(SESSION_COMMAND_DEADLINE_MS);
@@ -277,7 +279,7 @@ export class ComputerApprovalController {
         turnId,
         approvalId: operation.approvalId,
         decision,
-        ...(rememberForRequest ? { rememberForRequest: true } : {}),
+        ...(rememberForRequest ? (operation.folderForRequest ? { allowFolderForRequest: true } : { rememberForRequest: true }) : {}),
         signal: request.signal,
       });
       if (this.options.isDisposed() || this.options.getSession()?.summary.activeTurnId !== turnId) return;
@@ -294,17 +296,20 @@ export class ComputerApprovalController {
       hideComputerOperationApproval(elements);
       if (elements.sessionStatus.hidden) elements.sessionStatus.textContent =
         result.state === "approved"
-          ? (rememberForRequest ? "Command allowed for this request." : "Approved once. The agent is continuing…")
+          ? (rememberForRequest ? "Access allowed for this request." : "Approved once. The agent is continuing…")
           : result.state === "denied"
             ? "Operation denied."
             : "The operation approval was already settled.";
     } catch (error) {
       if (!this.options.isDisposed() && this.options.getSession()?.summary.activeTurnId === turnId) {
-        if (mutationOutcomeMayBeUnknown(error)) this.reportApprovalReadIssue(elements, "outcome_unknown", turnId);
+        const uncertain = mutationOutcomeMayBeUnknown(error);
+        if (uncertain) this.reportApprovalReadIssue(elements, "outcome_unknown", turnId);
         setComputerOperationApprovalStatus(
           elements,
-          mutationOutcomeMayBeUnknown(error)
+          uncertain
             ? "The decision response is uncertain. Branespace will not submit it again automatically."
+            : error instanceof ApiClientError && error.kind === "invalid_request"
+            ? "Your decision could not be sent. Try again, or reopen the Shell from Core."
             : commandError(error),
         );
       }
@@ -357,22 +362,34 @@ export function renderComputerOperationApproval(
 ): void {
   if (presentationChanged) {
     elements.operationApprovalHeading.textContent =
-      COMPUTER_OPERATION_APPROVAL_TITLE;
-    elements.operationApprovalCopy.textContent = operation.canRememberForRequest
+      operation.folderForRequest ? "Allow access to this folder?" : COMPUTER_OPERATION_APPROVAL_TITLE;
+    elements.operationApprovalCopy.textContent = operation.folderForRequest
+      ? "Allow once to list this folder, or allow listing and local file reads inside it until this prompt finishes. Edits and sending a file to the model each require separate approval."
+      : operation.canRememberForRequest
       ? "This command can change files or access networks and devices. Allow it once, or allow repeats with the same arguments and working directory until this prompt finishes."
       : COMPUTER_OPERATION_APPROVAL_COPY;
     elements.operationApprovalCopy.append(approvalDeadline(operation.expiresAt));
     elements.operationApprovalFacts.hidden = false;
     elements.operationApprovalActions.hidden = false;
     elements.allowOperationForRequest.hidden = !operation.canRememberForRequest;
+    elements.allowOperationForRequest.textContent = operation.folderForRequest ? "Allow all for this request" : "Allow for this request";
+    setUiTooltip(elements.allowOperationForRequest, operation.folderForRequest
+      ? "Allow listing and local reads inside this folder until this prompt finishes"
+      : "Allow this exact command here until the prompt finishes");
     elements.approveOperation.hidden = false;
     elements.denyOperation.hidden = false;
-    elements.operationApprovalCommand.textContent = [
+    const command = [
       operation.executable,
       ...operation.arguments,
     ]
       .map((value) => JSON.stringify(value))
       .join(" ");
+    elements.operationApprovalCommand.textContent = operation.folderForRequest || command;
+    const detail = elements.operationApprovalCommandDetail;
+    detail.textContent = operation.folderForRequest ? command : "";
+    detail.closest<HTMLElement>(".agentic-operation-approval__fact")!.hidden = !operation.folderForRequest;
+    const commandLabel = elements.operationApprovalCommand.closest("dd")?.previousElementSibling;
+    if (commandLabel) commandLabel.textContent = operation.folderForRequest ? "Folder" : "Command";
     elements.operationApprovalCwd.textContent = operation.cwd;
     elements.operationApprovalResource.textContent = operation.resourceReference;
     elements.operationApprovalFingerprint.textContent = operation.fingerprint;
@@ -381,8 +398,8 @@ export function renderComputerOperationApproval(
       ? operation.expiresAt
       : expiry.toLocaleString();
     elements.operationApproval.dataset.approvalId = operation.approvalId;
+    setComputerOperationApprovalStatus(elements, "");
   }
-  setComputerOperationApprovalStatus(elements, "");
   if (elements.allowOperationForRequest.disabled !== !operation.canRememberForRequest) {
     elements.allowOperationForRequest.disabled = !operation.canRememberForRequest;
   }
@@ -448,6 +465,7 @@ export function sameComputerOperationApprovalPresentation(
     current !== undefined &&
     current.approvalId === next.approvalId &&
     current.canRememberForRequest === next.canRememberForRequest &&
+    current.folderForRequest === next.folderForRequest &&
     current.executable === next.executable &&
     current.cwd === next.cwd &&
     current.resourceReference === next.resourceReference &&

@@ -7,7 +7,6 @@ from tests.support.architecture.adr_corpus import (
     adr_declared_amendment_targets,
     adr_records,
     adr_status,
-    legacy_records,
 )
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
@@ -119,11 +118,6 @@ class AcceptedStableComputerSelectionAdrTests(unittest.TestCase):
 
         self.assertIn("ADR-147 -> ADR-163", register)
         self.assertIn("ADR-148 -> ADR-163", register)
-        reserved = {int(number) for number, _, _ in adr_records()}
-        reserved.update(int(number) for number, _, _, _ in legacy_records())
-        next_clause = f"The next eligible number is `{max(reserved) + 1}`"
-        self.assertIn(next_clause, " ".join(register.split()))
-        self.assertIn(next_clause, " ".join(legacy.split()))
         self.assertIn(
             "`agent.run.composition_preset.sequential_trusted_host.v4` | "
             "Reserved legacy preset family",

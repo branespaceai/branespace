@@ -7,6 +7,8 @@ from branespace.data_layer.relevance.vectors.records import SPACE_COLUMNS
 
 
 class SQLiteMemoryCorpusStore(SelectedMemoryCorpusStore):
+    _wording_bind = '?'
+    _wording_equals = 'r.proposition_text = {} COLLATE BINARY'
     _snapshot_binds = ("?", "?")
     _observation_binds = ("?", "?")
     _encode = staticmethod(bytes)

@@ -24,6 +24,7 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
 )
 
 ARTIFACT_APPROVAL_SCHEMA_ID = "agent.run.computer_artifact_approval.v1"
+FOLDER_READ_APPROVAL_SCHEMA_ID = "agent.run.computer_artifact_folder_read_approval.v1"
 ARTIFACT_APPROVAL_BRANE_TYPE = "core.agent.computer_artifact_approval"
 ARTIFACT_APPROVAL_EVENT_TYPE = "kernel.agent.computer_artifact.approval.transitioned"
 ARTIFACT_APPROVAL_EVENT_SOURCE = "kernel.agent"
@@ -95,10 +96,12 @@ class ComputerArtifactApproval:
     def __post_init__(self):
         try:
             value = bounded_json_value(self.payload, maximum_bytes=16_384)
+            derived = isinstance(value, Mapping) and value.get("schema_id") == FOLDER_READ_APPROVAL_SCHEMA_ID
             if (
                 not isinstance(value, Mapping)
-                or set(value) != _FIELDS
-                or value["schema_id"] != ARTIFACT_APPROVAL_SCHEMA_ID
+                or set(value) != (_FIELDS | {"folder_consent_event_id"} if derived else _FIELDS)
+                or value["schema_id"]
+                not in (ARTIFACT_APPROVAL_SCHEMA_ID, FOLDER_READ_APPROVAL_SCHEMA_ID)
                 or type(value["schema_version"]) is not int
                 or value["schema_version"] != 1
                 or value["stage"] not in {"read", "disclose"}
@@ -125,13 +128,17 @@ class ComputerArtifactApproval:
                 "trusted_rendering_digest",
             ):
                 require_digest(value[key])
+            if derived:
+                require_correlation_id(value["folder_consent_event_id"])
+                if value["stage"] != "read" or value["state"] == "denied":
+                    _invalid()
             proof = value["presenter_decision_proof_digest"]
             if proof is not None:
                 require_digest(proof)
             proof_required = (
                 value["state"] in {"approved", "consumed", "denied"} or value["revision"] == 3
             )
-            if proof_required != (proof is not None):
+            if (proof_required and not derived) != (proof is not None):
                 _invalid()
             lifetime = (
                 tool_timestamp(value["deadline"]) - tool_timestamp(value["issued_at"])
@@ -144,7 +151,7 @@ class ComputerArtifactApproval:
 
     @property
     def digest(self):
-        return tool_value_digest(ARTIFACT_APPROVAL_SCHEMA_ID, self.payload)
+        return tool_value_digest(self.payload["schema_id"], self.payload)
 
     def transition(self, state, *, now, presenter_decision_proof_digest=None):
         value = dict(self.payload)
@@ -163,7 +170,8 @@ class ComputerArtifactApproval:
         if (
             after["state"] not in _TRANSITIONS.get(before["state"], ())
             or after["revision"] != before["revision"] + 1
-            or any(before[key] != after[key] for key in _FIELDS - mutable)
+            or set(before) != set(after)
+            or any(before[key] != after[key] for key in before.keys() - mutable)
             or before["presenter_decision_proof_digest"] is not None
             and before["presenter_decision_proof_digest"]
             != after["presenter_decision_proof_digest"]

@@ -6,6 +6,10 @@ from typing import Any, Protocol
 from .contracts import AgentSessionTurnSubmissionProjection
 
 
+class WorkspaceConversationUnavailable(RuntimeError):
+    pass
+
+
 class WorkspaceProfileUnavailable(RuntimeError):
     pass
 
@@ -39,6 +43,8 @@ class FunctionToolWebEndpoint(Protocol):
     def remembered_consents(self, **query) -> Mapping[str, Any]: ...
 
     def revoke_remembered_consent(self, **command) -> Mapping[str, Any]: ...
+
+    def open_workspace_conversation(self, **inputs) -> Mapping: ...
 
     def workspace_document(self, **inputs) -> Mapping: ...
 

@@ -20,7 +20,11 @@ facts and grants are neither migrated nor transferred to those selections.
 An opt-in workspace view binds the names `describe` and `propose` to two
 distinct contracts declared in its own plugin manifest. Their identities,
 schemas and semantics participate in release verification. There is no default
-app or model. Before a Run can expose either operation, trusted presentation
+app or model. A presenter opens a conversation using the verified mount, release
+and document epoch. Core supplies the new private conversation identity. Reopening
+the pane for that same live document returns its chat. Document review and
+signed acceptance require that exact ownership before recording any sharing fact.
+Before a Run can expose either operation, trusted presentation
 and current capability policy must admit the exact app release, mount, document,
 conversation, Profile, recipients and scopes. A Run rejoins these facts on every
 dispatch and result disclosure. Model-controlled fields cannot select the
@@ -7432,6 +7436,13 @@ have a `profile_id` for the Profile permissions index. Request receipts remain
 inspectable through their source Run.
 A new turn, Run or presenter does not acquire a prior request's consent.
 
+The additional signed `request_connection` choice covers only the selected MCP
+bindings enumerated in the original host rendering. It identifies each name,
+effect and the connection. The receipt commits each binding, tool identity and
+its Agent and leaf authority. A derived call must match one member, the original
+live request and connection authority. New selections and changed authorization
+require a fresh choice. Existing `request` signatures retain their single-tool scope.
+
 #### Explicit remembered MCP consent (amended 2026-09-09)
 
 The owner-approved choices are **Allow once**, **Always allow for this conversation**,
@@ -8504,6 +8515,12 @@ normalized declared type, not a claim that the document is harmless or decodable
 The alternative `outcome: unavailable` carries only a closed reason code.
 Partial reads cannot be acquired. Provider code owns native interpretation and
 read behavior; Core never opens the request path or infers content from stdout.
+
+The 2026-11-25 folder amendment permits a derived local read only for a
+provider release that explicitly registers directory-relative no-follow reads.
+Its `agent.run.computer_artifact_folder_read_approval.v1` records the consumed
+folder choice event and a new exact path commitment. It can never authorize a
+disclosure. The Shell continues to show the acquired file and its model recipient.
 
 Two distinct reviews use `agent.run.computer_artifact_approval.v1` with
 `stage: read|disclose`. A prepared record can become approved, denied, expired or

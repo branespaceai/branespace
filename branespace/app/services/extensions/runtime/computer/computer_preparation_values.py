@@ -33,7 +33,7 @@ def _new_prepared_computer_resource(
     proxy: ComputerProviderSupervisorProxy,
     purpose: str,
 ) -> PreparedComputerResource:
-    if purpose not in {"challenge", "operation", "inspection"}:
+    if purpose not in {"challenge", "operation", "inspection", "profile"}:
         raise MountedComputerResourcesUnavailable(MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON)
     preparation = object.__new__(PreparedComputerResource)
     object.__setattr__(preparation, "_catalog_token", catalog_token)
@@ -44,10 +44,43 @@ def _new_prepared_computer_resource(
     object.__setattr__(preparation, "_policy", resource.policy)
     object.__setattr__(preparation, "_binding", resource.binding)
     object.__setattr__(preparation, "_purpose", purpose)
-    object.__setattr__(preparation, "_proxy", None if purpose == "inspection" else proxy)
+    object.__setattr__(preparation, "_proxy", None if purpose in ("inspection", "profile") else proxy)
     object.__setattr__(preparation, "_state", "observed" if purpose == "inspection" else "ready")
     return preparation
 
+
+def _revoke_prepared_resource(
+    catalog,
+    preparation: PreparedComputerResource,
+    *,
+    challenge_only: bool,
+) -> None:
+    try:
+        if (
+            type(preparation) is not PreparedComputerResource
+            or object.__getattribute__(preparation, "_catalog_token") is not catalog._catalog_token
+            or (
+                challenge_only
+                and object.__getattribute__(preparation, "_purpose") not in ("challenge", "profile")
+            )
+        ):
+            raise ValueError
+        with catalog._lock:
+            state = object.__getattribute__(preparation, "_state")
+            current = catalog._preparations.get(id(preparation))
+            if state == "ready":
+                if current is not preparation:
+                    raise ValueError
+                object.__setattr__(preparation, "_state", "invalidated")
+                catalog._preparations.pop(id(preparation), None)
+                return
+            if state in {"consumed", "invalidated", "observed"} and current is None:
+                return
+            raise ValueError
+    except Exception:
+        raise MountedComputerResourcesUnavailable(
+            MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+        ) from None
 
 def _preparation_identity(value: object) -> ComputerResourcePreparationIdentity:
     if type(value) is not ComputerResourcePreparationIdentity:

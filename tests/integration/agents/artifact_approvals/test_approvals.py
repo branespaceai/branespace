@@ -329,6 +329,25 @@ class ArtifactApprovalTests(unittest.TestCase):
                 phase.scope, self.metadata, approved.payload["approval_id"], phase=phase
             )
 
+    def test_folder_derived_local_read_requires_fresh_source_and_separate_disclosure(self):
+        from unittest.mock import Mock
+
+        self.owner.folder_presenter = Mock()
+        consent = SimpleNamespace(event=SimpleNamespace(id=str(uuid4())))
+        self.owner.folder_presenter.folder_read_consent.return_value = consent
+        approval_id = self.owner.review_read(operation_id=self.operation_id, path=self.path)
+        record = self.read_approval(approval_id)
+        self.assertEqual(record.payload["folder_consent_event_id"], consent.event.id)
+        self.assertIsNone(record.payload["presenter_decision_proof_digest"])
+        self.assertEqual(self.consume_read(record).payload["state"], "consumed")
+        self.assertEqual(self.owner.folder_presenter.require_folder_read.call_count, 2)
+        with (
+            self.run_storage.write("fixture.disclose") as phase,
+            self.assertRaises(ComputerArtifactApprovalUnavailable),
+        ):
+            self.owner.require_disclosure(phase.scope, self.metadata, approval_id, phase=phase)
+        self.assertIsNone(self.owner._pending)
+
     def test_changed_path_cannot_consume_exact_read(self):
         approved = self.approve()
         with self.assertRaises(ComputerArtifactApprovalUnavailable):

@@ -487,7 +487,11 @@ describe("conversation navigation to exact tool profile details", () => {
     expect(changed.checked).toBe(false);
     expect(current.host.querySelector<HTMLInputElement>('input[aria-label="Select tool Tool 2"]')!.checked).toBe(true);
     expect(current.host.querySelector<HTMLInputElement>('input[aria-label="Select tool Tool 3"]')!.checked).toBe(true);
-    changed.click();
+    const updated = selected[0]!.querySelector<HTMLButtonElement>('button[aria-label="Use updated Tool 1"]')!;
+    expect(updated.disabled).toBe(false);
+    expect(selected[1]!.querySelector('button[aria-label^="Use updated"]')).toBeNull();
+    updated.click();
+    expect(changed.checked).toBe(true);
     expect(current.host.querySelectorAll(".function-tool-selected-details .function-tool-selected > li")).toHaveLength(3);
     expect(current.host.textContent).not.toContain("Needs review");
     expect(current.operations.replaceFunctionToolProfile).not.toHaveBeenCalled();

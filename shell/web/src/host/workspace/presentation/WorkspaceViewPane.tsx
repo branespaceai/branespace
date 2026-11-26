@@ -2,6 +2,8 @@ import { Show, createEffect, onCleanup } from "solid-js";
 import type { FrontendViewSnapshot } from "../../../composition/contracts";
 import type { FrontendViewManager } from "../../../composition/viewManager";
 import { UiLoadingIndicator } from "../../ui/UiPrimitives";
+import { ConversationWindowChrome } from "../appAgent/ConversationWindowChrome";
+import { conversationTitleId } from "../appAgent/conversationDock";
 
 interface WorkspaceViewPaneProps {
   readonly viewId: string;
@@ -9,6 +11,8 @@ interface WorkspaceViewPaneProps {
   readonly active?: boolean;
   readonly interactive: boolean;
   readonly views: FrontendViewManager;
+  readonly placementKey?: string;
+  readonly closeWindow?: () => void;
 }
 
 export function WorkspaceViewPane(props: WorkspaceViewPaneProps) {
@@ -36,11 +40,17 @@ export function WorkspaceViewPane(props: WorkspaceViewPaneProps) {
     <section
       id={`workspace-panel-${props.viewId}`}
       class="workspace-pane"
-      role="tabpanel"
-      aria-labelledby={`workspace-tab-${props.viewId}`}
+      classList={{ "workspace-conversation-window": !!props.placementKey }}
+      role={props.placementKey ? "dialog" : "tabpanel"}
+      aria-modal={props.placementKey ? "false" : undefined}
+      aria-labelledby={props.placementKey ? conversationTitleId(props.viewId) : `workspace-tab-${props.viewId}`}
       hidden={(props.active ?? props.snapshot?.active) !== true}
       aria-busy={viewStateIsLoading(props.snapshot)}
     >
+      <Show when={props.placementKey} keyed>{key =>
+        <ConversationWindowChrome titleId={conversationTitleId(props.viewId)} title={props.snapshot?.instance.title ?? "Conversation"}
+          placementKey={key} close={() => props.closeWindow?.()} />
+      }</Show>
       <Show when={props.snapshot?.state !== "mounted"}>
         <Show
           when={!viewStateIsLoading(props.snapshot)}

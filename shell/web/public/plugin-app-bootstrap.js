@@ -27,6 +27,10 @@
   var terminateWorker = NativeWorker && NativeWorker.prototype.terminate;
   var createObjectURL = URL.createObjectURL.bind(URL);
   var revokeObjectURL = URL.revokeObjectURL.bind(URL);
+  // Read this frame's browser-owned activation through its original getter.
+  var activation = navigator.userActivation;
+  var activeProperty = activation && Object.getOwnPropertyDescriptor(Object.getPrototypeOf(activation), "isActive");
+  var frameHasActivation = activeProperty && activeProperty.get ? activeProperty.get.bind(activation) : function () { return false; };
   var controlPort = null;
   var sendControl = null;
   var closeControl = null;
@@ -120,6 +124,15 @@
       ready.then(function () {
         if (!retired && epoch === documentEpoch) post({ protocol: protocol, kind: "agent_document", mount_nonce: configuration.mount_nonce,
           epoch: epoch, label: agentDocument ? agentDocument.label : null });
+      }).catch(function () {});
+    }
+    function openConversation() {
+      if (retired || !agentDocument || !frameHasActivation()) return;
+      var epoch = documentEpoch;
+      ready.then(function () {
+        if (!retired && agentDocument && documentEpoch === epoch && frameHasActivation()) {
+          post({ protocol: protocol, kind: "agent_conversation", mount_nonce: configuration.mount_nonce, epoch: epoch });
+        }
       }).catch(function () {});
     }
     function openDocument(handlers) {
@@ -298,7 +311,7 @@
       }
     }
     var api = Object.freeze({
-      ...(protocol === AGENT_PROTOCOL ? { agent: Object.freeze({ openDocument: openDocument }) } : {}),
+      ...(protocol === AGENT_PROTOCOL ? { agent: Object.freeze({ openDocument: openDocument, openConversation: openConversation }) } : {}),
       ready: ready,
       viewTypeId: configuration.view_type_id,
       fileAccess: Object.freeze(configuration.file_access.slice()),

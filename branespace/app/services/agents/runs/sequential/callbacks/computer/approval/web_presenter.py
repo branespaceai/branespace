@@ -57,7 +57,13 @@ from .approval import (
     SequentialComputerOperationApprovalUnavailable,
     _SequentialComputerOperationApprovalClassificationRequired,
 )
+from .folder_listing import reviewed_listing_folder
+from .inspection import (
+    _INSPECTION_ATTESTATION_GUARD,
+    _SequentialWebComputerOperationInspectionAttestation,
+)
 from .request_consent import (
+    FOLDER_TARGET,
     REQUEST_TARGET,
     RequestCommandConsents,
     append_command_consent,
@@ -77,103 +83,6 @@ class _PresenterWake(StrEnum):
 @dataclass(frozen=True, slots=True, repr=False)
 class _PendingApproval:
     packet: SequentialComputerOperationApprovalPacket = field(repr=False)
-
-
-_INSPECTION_ATTESTATION_GUARD = object()
-
-
-class _SequentialWebComputerOperationInspectionAttestation:
-    __slots__ = (
-        "_guard",
-        "approval_id",
-        "approval_state",
-        "challenge_id",
-        "delegation_id",
-        "invocation_id",
-        "job_id",
-        "presenter_session_id",
-        "prior_effect_or_commit_uncertainty_recorded",
-        "run_id",
-        "worker_generation_id",
-    )
-
-    def __init__(
-        self,
-        *,
-        challenge_id: str,
-        invocation_id: str,
-        job_id: str,
-        run_id: str,
-        delegation_id: str,
-        approval_id: str | None,
-        approval_state: str | None,
-        worker_generation_id: str,
-        presenter_session_id: str,
-        prior_effect_or_commit_uncertainty_recorded: bool,
-        _guard: object,
-    ) -> None:
-        if _guard is not _INSPECTION_ATTESTATION_GUARD:
-            raise TypeError("Web computer operation inspection attestation is invalid.")
-        for field_name, value in (
-            ("_guard", _guard),
-            ("challenge_id", challenge_id),
-            ("invocation_id", invocation_id),
-            ("job_id", job_id),
-            ("run_id", run_id),
-            ("delegation_id", delegation_id),
-            ("approval_id", approval_id),
-            ("approval_state", approval_state),
-            ("worker_generation_id", worker_generation_id),
-            ("presenter_session_id", presenter_session_id),
-            (
-                "prior_effect_or_commit_uncertainty_recorded",
-                prior_effect_or_commit_uncertainty_recorded,
-            ),
-        ):
-            object.__setattr__(self, field_name, value)
-        self._revalidate()
-
-    def _revalidate(self) -> _SequentialWebComputerOperationInspectionAttestation:
-        if self._guard is not _INSPECTION_ATTESTATION_GUARD:
-            raise TypeError("Web computer operation inspection attestation is invalid.")
-        for field_name in (
-            "challenge_id",
-            "invocation_id",
-            "job_id",
-            "run_id",
-            "delegation_id",
-            "worker_generation_id",
-            "presenter_session_id",
-        ):
-            require_uuid(field_name, getattr(self, field_name))
-        if type(self.prior_effect_or_commit_uncertainty_recorded) is not bool:
-            raise TypeError("Web computer operation inspection attestation is invalid.")
-        if self.prior_effect_or_commit_uncertainty_recorded:
-            if self.approval_id is not None or self.approval_state is not None:
-                raise TypeError("Web computer operation inspection attestation is invalid.")
-        else:
-            require_uuid("approval_id", self.approval_id)
-            if self.approval_state not in {"prepared", "approved"}:
-                raise TypeError("Web computer operation inspection attestation is invalid.")
-        return self
-
-    def __setattr__(self, _name: str, _value: object) -> NoReturn:
-        raise TypeError("Web computer operation inspection attestation is immutable.")
-
-    def __repr__(self) -> str:
-        return "<Web computer operation inspection attestation content-free>"
-
-    def __copy__(self) -> NoReturn:
-        raise TypeError("Web computer operation inspection attestation is noncopyable.")
-
-    def __deepcopy__(self, _memo: object) -> NoReturn:
-        raise TypeError("Web computer operation inspection attestation is noncopyable.")
-
-    def __reduce__(self) -> NoReturn:
-        raise TypeError("Web computer operation inspection attestation is nonserializable.")
-
-    def __reduce_ex__(self, _protocol: int) -> NoReturn:
-        raise TypeError("Web computer operation inspection attestation is nonserializable.")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -228,6 +137,7 @@ class SequentialWebComputerOperationApprovalPresenter:
         "_pending",
         "_settled",
         "_command_consents",
+        "_folder_source",
         "_timestamp_now",
         "_utc_now",
         "_wake",
@@ -265,6 +175,7 @@ class SequentialWebComputerOperationApprovalPresenter:
         self._condition = Condition()
         self._pending: _PendingApproval | None = None
         self._command_consents = RequestCommandConsents()
+        self._folder_source = None
         self._settled: dict[str, _SettledApproval] = {}
         self._wake = _PresenterWake.WAITING
         self._inspection_uncertainty_recorded = False
@@ -289,6 +200,56 @@ class SequentialWebComputerOperationApprovalPresenter:
     @property
     def presenter_session_id(self) -> str:
         return self._context.session.presenter_session_id
+
+    def bind_folder_source(self, source):
+        if self._folder_source is not None or self._closed or get_ident() != self._owner_thread_id:
+            raise ValueError("Folder source is unavailable.")
+        self._folder_source = source
+
+    def folder_read_consent(self, path, source):
+        with self._condition:
+            if (
+                self._closed
+                or self._inspection_uncertainty_recorded
+                or source != self._folder_source
+            ):
+                return None
+            choice = self._command_consents.folder_for(path, presenter=self._context.session)
+        if choice is not None and choice.folder != path and self._current_session() == choice.presenter:
+            return choice
+        return None
+
+    def require_folder_read(
+        self, storage, path, *, consent, source, run_id, job_id, worker_generation
+    ):
+        if self.folder_read_consent(path, source) != consent or consent is None:
+            raise ValueError("Folder authorization changed.")
+        event = consent.event
+        record = storage.sequential_computer_approvals.get_by_id(event.payload["approval_id"])
+        if (
+            event.payload.get("target_kind") != FOLDER_TARGET
+            or event.payload["decision"] != "remember"
+            or storage.events.get_event(event.id) != event
+            or record is None
+            or record.state is not SequentialComputerOperationApprovalState.CONSUMED
+            or record.payload["approval_plan_commitment"]
+            != event.payload["approval_plan_commitment"]
+            or (
+                record.payload["job_id"],
+                record.payload["run_id"],
+                record.payload["worker_generation_id"],
+                record.payload["presenter_session_id"],
+                record.payload["delegation_id"],
+            )
+            != (
+                job_id,
+                run_id,
+                worker_generation,
+                consent.presenter.presenter_session_id,
+                self.delegation_id,
+            )
+        ):
+            raise ValueError("The folder approval could not be confirmed.")
 
     def present(self, packet: SequentialComputerOperationApprovalPacket) -> bool:
         """Publish only to the bound session and park the sole owner callback."""
@@ -414,6 +375,7 @@ class SequentialWebComputerOperationApprovalPresenter:
                 state=SequentialHttpOperationApprovalQueryState.PENDING,
                 approval_id=packet.plan.payload["approval_id"],
                 packet=packet,
+                folder=(reviewed_listing_folder(packet.plan.payload["request"]) if self._folder_source else None),
             )
 
     def _inspection_attestation(
@@ -497,6 +459,13 @@ class SequentialWebComputerOperationApprovalPresenter:
                         command.approval_id,
                         SequentialHttpOperationApprovalDecisionState.UNAVAILABLE,
                     )
+                if command.presenter_proof.target_kind == FOLDER_TARGET and (
+                    self._folder_source is None
+                    or reviewed_listing_folder(packet.plan.payload["request"]) is None
+                ):
+                    return _decision_result(
+                        command.approval_id, SequentialHttpOperationApprovalDecisionState.UNAVAILABLE
+                    )
                 target = _target_from_packet(
                     packet,
                     session=current_session,
@@ -508,7 +477,10 @@ class SequentialWebComputerOperationApprovalPresenter:
                     self._decide_pending,
                     packet,
                     command.decision,
-                    presenter=current_session if target.target_kind == REQUEST_TARGET else None,
+                    presenter=current_session
+                    if target.target_kind in (REQUEST_TARGET, FOLDER_TARGET)
+                    else None,
+                    target_kind=target.target_kind,
                 )
             elif settled is not None and (
                 settled.approval.payload["approval_plan_commitment"]
@@ -647,6 +619,7 @@ class SequentialWebComputerOperationApprovalPresenter:
         *,
         presenter=None,
         source=None,
+        target_kind=REQUEST_TARGET,
     ) -> _DurableDecision:
         approval_id = packet.plan.payload["approval_id"]
         event = None
@@ -704,7 +677,7 @@ class SequentialWebComputerOperationApprovalPresenter:
                         raise RuntimeError("operation approval decision CAS is uncertain.")
                     if presenter is not None:
                         event = append_command_consent(
-                            storage, scope, packet, presenter=presenter, source=source
+                            storage, scope, packet, presenter=presenter, source=source, target_kind=target_kind
                         )
                     transitioned = True
                 else:

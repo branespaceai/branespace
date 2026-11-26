@@ -6,6 +6,7 @@ import { profile, routing } from "../../../modules/agentic/interactionFixtures/r
 import { testSessionOperations } from "../../../modules/agentic/interactionFixtures/workspace.test.fixture";
 import { COMPOSER_PROFILE_STORAGE_KEY } from "../../../modules/agentic/profiles/preference";
 import { routingSelectionValue } from "../../../modules/agentic/routing/profiles";
+import { AgentSessionSummaryBroker } from "../sessions/agentSessionSummaryBroker";
 import {
   agenticHost, agenticViewOperationsForSessions, bindAgenticView, deferred, numberedAgentSession,
   renderWorkspace, sessionWorkspace, setupWorkspaceFixtures, waitFor, waitForElement,
@@ -35,6 +36,19 @@ async function sendPrompt(tab: HTMLButtonElement, text: string) {
 describe("conversation tab progress", () => {
   setupWorkspaceFixtures();
   afterEach(() => localStorage.removeItem(COMPOSER_PROFILE_STORAGE_KEY));
+
+  test("a restored tab receives the latest catalog summary for its own conversation", () => {
+    const catalog = new AgentSessionSummaryBroker();
+    const first = numberedAgentSession(1).summary;
+    const second = numberedAgentSession(2).summary;
+    const notify = vi.fn();
+    catalog.publish([first, second]);
+    const subscription = catalog.subscribe(second.sessionId, notify);
+    expect(notify).toHaveBeenCalledExactlyOnceWith(second);
+    catalog.publish([{ ...first, revision: first.revision + 1 }, second]);
+    expect(notify).toHaveBeenCalledOnce();
+    subscription.dispose();
+  });
 
   test("three routed prompts show progress immediately and settle independently across tab switches", async () => {
     const chats = [1, 2, 3, 4].map(index => ({

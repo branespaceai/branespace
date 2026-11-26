@@ -105,7 +105,7 @@ export function SystemProfilesPanel(
     get requestMode() { return props.setupProfileRequest?.family === "profile.routing.preset.v1" ? props.setupProfileRequest.mode : undefined; },
     onNavigationClose: () => props.setupProfileRequest?.family === "profile.routing.preset.v1" ? props.onSetupProfileClose?.() : props.onProfileDetailsClose?.(), onChanged: props.onRunProfilesChanged,
     onOpenModuleSettings: props.onOpenModuleSettings,
-    onOpenDestination: (candidate, onAccessReview) => setDestinationRequest({ id: ++routingRequestId, candidate, onAccessReview }),
+    onOpenDestination: (candidate, onAccessReview, initialStep) => setDestinationRequest({ id: ++routingRequestId, candidate, onAccessReview, initialStep }),
     onSelectFamily: (family, name) => setRoutingCreateRequest({ id: ++routingRequestId, family, name }),
   });
   createEffect(() => { if (props.routingDetailsRequest) controller.setAgenda("run"); });

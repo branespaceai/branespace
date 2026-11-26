@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import suppress
+from select import select
 from time import monotonic_ns
 
 from branespace.kernel.domain.computer.resources.artifact_acquisition import (
@@ -26,6 +27,8 @@ from .protocol import (
 from .wire import (
     _COMPUTER_SUPERVISOR_ACQUISITION_RESPONSE_MAX_FRAME_BYTES,
     _COMPUTER_SUPERVISOR_EXECUTION_REQUEST_MAX_FRAME_BYTES,
+    _COMPUTER_SUPERVISOR_FRAME_MAX_WAIT_NS,
+    _COMPUTER_SUPERVISOR_POLL_QUANTUM_NS,
     _decode_canonical_object,
     _receive_envelope,
     _receive_frame_bytes,
@@ -83,12 +86,15 @@ def acquisition_request_body(
     }
 
 
-def receive_computer_operation(stream, *, identity, limits, recipe, deadline_monotonic_ns):
+def receive_computer_operation(stream, *, identity, limits, recipe):
+    # The parent-liveness monitor shuts down this socket if the parent goes away.
+    # Start the frame deadline on input so an idle, frozen worker can serve its operation.
+    select((stream,), (), ())
     envelope = _decode_canonical_object(
         _receive_frame_bytes(
             stream,
             maximum_frame_bytes=_COMPUTER_SUPERVISOR_EXECUTION_REQUEST_MAX_FRAME_BYTES,
-            deadline_monotonic_ns=deadline_monotonic_ns,
+            deadline_monotonic_ns=monotonic_ns() + _COMPUTER_SUPERVISOR_FRAME_MAX_WAIT_NS,
         )
     )
     _require_exact_fields(envelope, frozenset({"kind", "body"}))
@@ -198,9 +204,18 @@ def invoke_acquisition(
                 raise ComputerProviderSupervisorUnavailableError()
             object.__setattr__(proxy, "_state", "dispatched")
 
-        def closing():
-            if cancellation_requested is not None and cancellation_requested():
-                lease.request_cancellation(lease._operation_id)
+        next_turn_check_ns = 0
+
+        def closing(*, final=False):
+            nonlocal next_turn_check_ns
+            if proxy._close_requested.is_set():
+                return True
+            # An artifact frame may arrive in hundreds of small socket reads.
+            # Poll the durable turn on the transport clock and at completion.
+            if cancellation_requested is not None and (final or monotonic_ns() >= next_turn_check_ns):
+                if cancellation_requested():
+                    lease.request_cancellation(lease._operation_id)
+                next_turn_check_ns = monotonic_ns() + _COMPUTER_SUPERVISOR_POLL_QUANTUM_NS
             return proxy._close_requested.is_set()
 
         _send_envelope(
@@ -225,7 +240,7 @@ def invoke_acquisition(
             acquisition_provider_id=selected,
             maximum_bytes=maximum_bytes,
         )
-        if not proxy._verify_clean_response_completion():
+        if closing(final=True) or not proxy._verify_clean_response_completion():
             raise ComputerProviderSupervisorOutcomeUnknownError()
     except BaseException:
         failed = True

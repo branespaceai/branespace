@@ -7,11 +7,13 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from branespace.app.server.features.agents.agent_sessions.composition import AppAgentSessionEndpoint
 from branespace.app.server.features.agents.agent_sessions.routing import AppRoutingSessionEndpoint
 from branespace.app.services.agents.routing.invocation import RoutingInvocationResult
+from branespace.app.services.agents.routing.request import routing_digest
+from branespace.app.services.agents.routing.storage import routing_session
 from branespace.app.services.extensions.management.lifecycle.activity import (
     selected_agent_activity_reader,
 )
@@ -32,8 +34,10 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpointConflict,
     FunctionToolWebEndpointOutcomeUnknown,
+    FunctionToolWebEndpointToolsChanged,
 )
 from branespace.surfaces.http.features.agents.agent_sessions.routing_contracts import (
+    RoutingSubmissionNotFound,
     RoutingSubmissionRejected,
     RoutingSubmissionUnavailable,
 )
@@ -240,7 +244,7 @@ class RoutingSubmissionTests(unittest.TestCase):
         self.assertIn({"active": True}, visited)
 
     def test_forged_original_key_cannot_suppress_a_reserved_parent(self):
-        from branespace.app.services.agents.routing.request import routed_parent_id, routing_digest
+        from branespace.app.services.agents.routing.request import routed_parent_id
         from branespace.kernel.domain.agents.routing.attempts import RoutingAttemptConflict
 
         identity = self.surface["presenter_session_id"]
@@ -259,7 +263,8 @@ class RoutingSubmissionTests(unittest.TestCase):
         hold = self.gate.try_pause_for_update()
         with self.assertRaises(RoutingSubmissionUnavailable):
             self.owner.submit(**self.command)
-        self.assertIsNone(self.owner._by_key("routed-request"))
+        with self.assertRaises(RoutingSubmissionNotFound):
+            self.owner.read_submission(session_id=self.session, idempotency_key="routed-request", **self.surface)
         self.assertEqual(self.calls, [])
         self.gate.resume_after_update(hold)
         self.owner.submit(**self.command)
@@ -272,7 +277,7 @@ class RoutingSubmissionTests(unittest.TestCase):
             self.assertRaises(RoutingSubmissionUnavailable),
         ):
             self.owner.submit(**self.command)
-        self.assertEqual(self.owner._by_key("routed-request").state, "failed")
+        self.assertEqual(self.wait()["state"], "failed")
         hold = self.gate.try_pause_for_update()
         self.assertIsNotNone(hold)
         self.gate.resume_after_update(hold)
@@ -561,6 +566,33 @@ class RoutingSubmissionTests(unittest.TestCase):
         )
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.service.get_session(session_id=self.session).turns, ())
+
+    def test_changed_tools_at_destination_handoff_keep_the_review_reason_without_replay(self):
+        with (
+            self.function_tool_target(FUNCTION_TOOLS_PROFILE),
+            patch.object(self.owner, "_prepare_catalogs"),
+            patch.object(self.owner, "_dispatch", side_effect=FunctionToolWebEndpointToolsChanged()) as dispatch,
+        ):
+            self.owner.submit(**self.command)
+            self.assertTrue(self.started.wait(5))
+            final = self.wait()
+            duplicate = self.owner.submit(**self.command)
+        self.assertEqual((final["state"], final["reason_code"]), ("failed", "routing_catalog_tools_changed"))
+        self.assertEqual(duplicate["attempt_id"], final["attempt_id"])
+        self.assertEqual(len(self.calls), 1)
+        dispatch.assert_called_once()
+        self.assertEqual(self.service.get_session(session_id=self.session).turns, ())
+
+    def test_late_target_receipt_can_prove_tools_changed_without_a_second_submission(self):
+        self.tools.read_submission = Mock(side_effect=FunctionToolWebEndpointToolsChanged())
+        with patch.object(self.owner, "_dispatch", side_effect=FunctionToolWebEndpointOutcomeUnknown()) as dispatch:
+            self.owner.submit(**self.command)
+            self.assertTrue(self.started.wait(5))
+            final = self.wait()
+        self.assertEqual((final["state"], final["reason_code"]), ("failed", "routing_catalog_tools_changed"))
+        self.assertIsNone(final["submission"])
+        dispatch.assert_called_once()
+        self.tools.read_submission.assert_called_once()
 
     def test_generic_target_unavailable_stays_unknown_without_replay(self):
         self.owner.submit(**self.command)
@@ -895,9 +927,9 @@ class QueuedRoutingAcceptanceTests(unittest.TestCase):
         queue._dispatch(queue.service.claim(host.session))
         self.assertTrue(host.started.wait(5))
 
-    def receipt(self, host, queue, item):
+    def receipt(self, queue, item):
         # A direct canonical read cannot repair a missing acceptance link.
-        digest = host.owner._by_key("pending-input-" + item.input_id).request_key_digest
+        digest = routing_digest("pending-input-" + item.input_id)
         with queue.service.transaction(readonly=True) as store:
             current = store.get(item.input_id)
             route = store.route_by_request(digest)
@@ -919,7 +951,7 @@ class QueuedRoutingAcceptanceTests(unittest.TestCase):
                                  side_effect=AssertionError("queue inventory")),
                 ):
                     fixture.settle(host)
-                current, route = self.receipt(host, queue, item)
+                current, route = self.receipt(queue, item)
                 self.assertEqual((current.state, route.state), ("running", "submitted"))
                 self.assertEqual(current.turn_id, route.turn_id)
                 self.assertEqual(host.service.get_session(session_id=host.session).summary.turn_count, 1)
@@ -940,7 +972,8 @@ class QueuedRoutingAcceptanceTests(unittest.TestCase):
                         self.dispatch(host, queue)
                         fixture.damage_input(host, item, fact=fact, foreign=foreign)
                         fixture.settle(host)
-                        route = host.owner._by_key("pending-input-" + item.input_id)
+                        with routing_session(host.owner._execution, readonly=True) as (store, _):
+                            route = store.by_request(routing_digest("pending-input-" + item.input_id))
                         self.assertNotEqual(route.state, "submitted")
                         self.assertIsNone(route.turn_id)
                         self.assertEqual(host.service.get_session(session_id=host.session).turns, ())
@@ -967,7 +1000,7 @@ class QueuedRoutingAcceptanceTests(unittest.TestCase):
 
                 with patch.object(SQLitePersonalPendingInputStore, "advance", fail_link):
                     fixture.settle(host)
-                current, route = self.receipt(host, queue, item)
+                current, route = self.receipt(queue, item)
                 self.assertEqual(len(linked), 1)
                 self.assertEqual(current.state, "dispatching")
                 self.assertIsNone(current.turn_id)
@@ -989,7 +1022,7 @@ class QueuedRoutingAcceptanceTests(unittest.TestCase):
 
                 with patch.object(host.sessions, "submit_turn", side_effect=lose_reply):
                     fixture.settle(host)
-                current, route = self.receipt(host, queue, item)
+                current, route = self.receipt(queue, item)
                 self.assertEqual((current.state, route.state), ("running", "submitted"))
                 self.assertEqual(current.turn_id, route.turn_id)
                 queue._settle_routing(host.session)

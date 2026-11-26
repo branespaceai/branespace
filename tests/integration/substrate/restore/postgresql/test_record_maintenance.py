@@ -21,19 +21,17 @@ from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavaila
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from tests.integration.domain_records import test_domain_record_commands as records
-from tests.integration.substrate.restore.custody.test_personal_backup import (
-    PostgreSQLPersonalBackupTests,
-)
+from tests.integration.substrate.restore.custody import test_personal_backup
 
 
 @unittest.skipUnless(
     os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "Disposable PostgreSQL required."
 )
 class PostgreSQLRecordMaintenanceTests(unittest.TestCase):
-    remove_native_fixture = PostgreSQLPersonalBackupTests.remove_native_fixture
+    remove_native_fixture = test_personal_backup.PostgreSQLPersonalBackupTests.remove_native_fixture
 
     def setUp(self):
-        PostgreSQLPersonalBackupTests.setUp(self)
+        test_personal_backup.PostgreSQLPersonalBackupTests.setUp(self)
         self.addCleanup(self.selected.close)
 
     def test_portable_final_profile_failure_reconciles_without_new_events(self):

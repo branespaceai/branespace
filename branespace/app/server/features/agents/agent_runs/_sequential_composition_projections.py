@@ -268,6 +268,7 @@ def _operation_query_projection_from_result(
         approval_id=result.approval_id,
         packet_payload=result.packet.payload,
         computer_contract_id=result.packet.plan.contract_id,
+        folder=result.folder,
     )
 
 

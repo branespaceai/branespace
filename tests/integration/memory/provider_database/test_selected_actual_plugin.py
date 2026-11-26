@@ -300,6 +300,18 @@ class InstalledMemoryContract:
         self.assertEqual(recalled.response.payload["items"], [])
         self.assert_no_sidecar()
 
+    def test_repeated_observation_settles_without_a_second_manager_item(self):
+        self.initialize_plugin()
+        for disposition in ("retained", "declined"):
+            participant = self.materialize("observe")
+            self.grant(participant, "observe")
+            result, _ = self.invoke(participant, "observe")
+            self.assertEqual(result.invocation_state, "succeeded", result)
+            self.assertEqual(result.response.payload["disposition"], disposition)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            items = session.memory_corpus.query_items(plugin_id=PLUGIN_ID)
+            self.assertEqual([i.proposition for i in items], [PROPOSITION])
+
     def test_installed_plugin_requires_memory_authority_before_retaining(self):
         self.initialize_plugin()
         participant = self.materialize("observe")

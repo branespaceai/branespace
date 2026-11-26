@@ -59,10 +59,13 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
 
     def setUp(self):
         self.runtime = self.harness()
+        self.storage = sqlite_storage_provider(self.runtime.home)
+        self.open_shell()
+
+    def open_shell(self):
         self.registry, unused_reviews, _, request = self.web_review(self.runtime)
         unused_reviews.close()
         self.request = request
-        self.storage = sqlite_storage_provider(self.runtime.home)
         self.function_tools = AppFunctionToolPresetEndpoint(
             app_home=self.runtime.home,
             storage_provider=self.storage,
@@ -91,6 +94,7 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
                     status_service=StaticStatusService(KernelStatus(checks=())),
                     local_http_command_authority_verifier=self.verifier,
                     update_setup_endpoint=self.endpoint,
+                    function_tool_preset_endpoint=self.function_tools,
                 )
             )
         )
@@ -145,6 +149,16 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
     def assert_no_effects(self):
         self.assertEqual(self.runtime.requests(), [])
         self.assertFalse(self.runtime.computer_calls.exists())
+
+    def test_readiness_is_opt_in_and_uses_the_permission_reviews_existing_inspection(self):
+        self.assertNotIn("setup_complete", self.review())
+        self.headers["Prefer"] = "include-setup-readiness"
+        inspection = self.endpoint._inspection
+        with patch.object(inspection, "inspect", wraps=inspection.inspect) as inspect:
+            review = self.review()
+        inspect.assert_called_once()
+        self.assertFalse(review["setup_complete"])
+        self.assert_no_effects()
 
     def test_expired_tool_catalog_identifies_the_saved_profile_for_renewal(self):
         with patch.object(

@@ -33,6 +33,9 @@ function fixture(options: { workers?: boolean; files?: string[]; script?: string
   });
   cleanups.push(() => dom.window.close());
   const window = dom.window;
+  const activation = { isActive: false };
+  class BrowserActivation { get isActive() { return activation.isActive; } }
+  Object.defineProperty(window.navigator, "userActivation", { value: new BrowserActivation() });
   const workers: WorkerStub[] = [];
   class WorkerStub {
     terminated = false;
@@ -67,7 +70,7 @@ function fixture(options: { workers?: boolean; files?: string[]; script?: string
     application.receive({ protocol: BRIDGE, kind: "response", mount_nonce: NONCE,
       request_id: request.request_id, method: request.method, outcome: "completed", result });
   }
-  return { window, control, application, config, api, respond, workers, createObjectURL, revokeObjectURL };
+  return { window, control, application, config, api, respond, workers, createObjectURL, revokeObjectURL, activation };
 }
 
 describe("live document SDK and private Shell transport", () => {
@@ -76,7 +79,7 @@ describe("live document SDK and private Shell transport", () => {
     const port = { postMessage: (message: unknown, ports: MessagePort[] = []) =>
       app.application.receive(message, ports as unknown as Port[]) } as MessagePort;
     const revalidate = vi.fn(async () => {});
-    const document = new LiveAppDocument(view, label, 1, NONCE, port, revalidate);
+    const document = new LiveAppDocument(view, label, 1, crypto.randomUUID(), NONCE, port, revalidate);
     const authority = new AbortController();
     function call(operation: AppToolCall["operation"], payload: unknown, base: string | null = null, replaces: string | null = null) {
       const id = crypto.randomUUID();
@@ -106,6 +109,24 @@ describe("live document SDK and private Shell transport", () => {
     return { ...fixtureApp, ...transport(fixtureApp, handlers.label), handlers, handle, previews, cards,
       edit: () => { revision++; }, complete: () => pending?.() };
   }
+
+  test("only a user action for the current live document requests its conversation", async () => {
+    const b = board();
+    const agent = b.api().agent;
+    const requests = () => b.application.sent.filter(message => message.kind === "agent_conversation");
+    agent.openConversation();
+    b.activation.isActive = true;
+    await Promise.resolve();
+    expect(requests()).toHaveLength(0);
+    agent.openConversation();
+    await Promise.resolve();
+    expect(requests()).toEqual([{ protocol: "branespace.sandbox_view.bridge.v6", kind: "agent_conversation", mount_nonce: NONCE, epoch: 1 }]);
+    agent.openConversation();
+    b.handle.close();
+    agent.openConversation();
+    await Promise.resolve();
+    expect(requests()).toHaveLength(1);
+  });
 
   test("the published board example can discard, apply and undo a proposed card", async () => {
     const app = fixture({ agent: true });

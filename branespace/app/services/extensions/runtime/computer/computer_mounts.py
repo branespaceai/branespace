@@ -59,6 +59,7 @@ from .computer_preparation_values import (
     _preparation_identity,
     _quarantine_snapshot,
     _resource_reference,
+    _revoke_prepared_resource,
 )
 from .computer_stop_evidence import (
     _MountedComputerResourceCatalogStopOwner,
@@ -470,8 +471,9 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
         *,
         resource_reference: str,
         durable_quarantined_physical_resource_lock_ids: Iterable[str],
+        profile_only: bool = False,
     ) -> PreparedComputerResource:
-        """Prepare one current resource without accepting durable identity input."""
+        """Check the current resource. A profile check retains its binding without a worker lease."""
         exact_resource_reference = _resource_reference(resource_reference)
         durable_quarantine_ids = _quarantine_snapshot(
             durable_quarantined_physical_resource_lock_ids
@@ -484,6 +486,7 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
                     durable_quarantine_ids=durable_quarantine_ids,
                     publication=publication,
                     publication_handoff=None,
+                    profile_only=profile_only,
                 ),
                 publication=publication,
             )
@@ -532,7 +535,7 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
         mounted resource.
         """
 
-        self._revoke_prepared_resource(preparation, required_purpose="challenge")
+        _revoke_prepared_resource(self, preparation, challenge_only=True)
 
     def revoke_prepared_resource(
         self,
@@ -540,7 +543,7 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
     ) -> None:
         """Release one exact unconsumed inspection or operation preparation."""
 
-        self._revoke_prepared_resource(preparation, required_purpose=None)
+        _revoke_prepared_resource(self, preparation, challenge_only=False)
 
     def freeze_prepared_resource(
         self,
@@ -749,6 +752,7 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
         durable_quarantine_ids: frozenset[str],
         publication: _OperationPublicationMarker,
         publication_handoff: _PreparedComputerResourceChallengeHandoff | None,
+        profile_only: bool = False,
     ) -> PreparedComputerResource:
         with self._lock:
             self._ensure_running_locked()
@@ -782,7 +786,7 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
                 declaration=declaration,
                 identity=identity,
                 proxy=proxy,
-                purpose="challenge",
+                purpose="profile" if profile_only else "challenge",
             )
             publication.mark_crossed()
             self._replace_preparation_locked(preparation)
@@ -805,39 +809,6 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
                 )
             return preparation
 
-    def _revoke_prepared_resource(
-        self,
-        preparation: PreparedComputerResource,
-        *,
-        required_purpose: str | None,
-    ) -> None:
-        try:
-            if (
-                type(preparation) is not PreparedComputerResource
-                or object.__getattribute__(preparation, "_catalog_token") is not self._catalog_token
-                or (
-                    required_purpose is not None
-                    and object.__getattribute__(preparation, "_purpose") != required_purpose
-                )
-            ):
-                raise ValueError
-            with self._lock:
-                state = object.__getattribute__(preparation, "_state")
-                current = self._preparations.get(id(preparation))
-                if state == "ready":
-                    if current is not preparation:
-                        raise ValueError
-                    object.__setattr__(preparation, "_state", "invalidated")
-                    self._preparations.pop(id(preparation), None)
-                    return
-                if state in {"consumed", "invalidated", "observed"} and current is None:
-                    return
-                raise ValueError
-        except Exception:
-            raise MountedComputerResourcesUnavailable(
-                MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
-            ) from None
-
     def _freeze_prepared_resource(
         self,
         *,
@@ -851,6 +822,8 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
         with self._lock:
             self._ensure_running_locked()
             resource = self._require_live_preparation_locked(preparation)
+            if preparation._purpose == "profile":
+                raise MountedComputerResourcesUnavailable(MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON)
             identity = object.__getattribute__(preparation, "_identity")
             self._raise_if_preparation_identity_drift_locked(
                 resource=resource,

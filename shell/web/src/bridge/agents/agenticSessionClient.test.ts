@@ -28,6 +28,7 @@ import {
   sessionTurnResponse,
 } from "./agenticClient.test.fixture";
 import {
+  createPendingInputOperations,
   deleteAgentSessionPermanently,
   getAgentSession,
   getAgentSessionArtifactContent,
@@ -35,6 +36,17 @@ import {
 } from "./agentSessionClient";
 
 describe("Agentic Core HTTP adapter", () => {
+  test("an app prompt cannot enter background dispatch even if the composer has stale state", async () => {
+    const post = vi.fn<TrustedRouteClient["post"]>();
+    const get = vi.fn<TrustedRouteClient["get"]>();
+    const lifetime = new AbortController();
+    const ops = createPendingInputOperations(routeClient(get, post),
+      () => currentPresenterAuthority().currentMetadata(), () => lifetime.signal);
+    await expect(ops.enqueue({ sessionId: SESSION_ID, command: {
+      input_id: TURN_ID, mode: "queue", family: "routing", submission: { text: "Make the chairs wooden" },
+    } })).rejects.toThrow("Wait for the current app reply");
+    expect(post).not.toHaveBeenCalled();
+  });
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();

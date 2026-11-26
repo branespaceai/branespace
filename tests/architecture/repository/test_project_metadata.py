@@ -15,13 +15,13 @@ from tests.support.architecture.adr_corpus import (
     ADR_BASELINE_TAG,
     ADR_COMPANION_DECLARATION_PATTERN,
     ADR_COMPANION_DIRECTORY,
+    ADR_CONSOLIDATION_COMMIT,
     ADR_DIRECTORY,
     ADR_LEGACY_MAP,
     ADR_REFERENCE_PATTERN,
     ADR_TITLE_PATTERN,
     COMPANION_CLAIM_PATTERN,
     COMPANION_STATUS_PATTERN,
-    CURRENT_ADR_NUMBERS,
     adr_declared_amendment_targets,
     adr_records,
     adr_status,
@@ -225,19 +225,26 @@ class ProjectMetadataTests(unittest.TestCase):
 
     def test_current_and_legacy_adr_identities_are_complete_and_reserved(self) -> None:
         current_numbers = {number for number, _, _ in adr_records()}
-        legacy = legacy_records()
-        legacy_numbers = [number for number, _, _, _ in legacy]
-        expected_reserved_numbers = {f"{number:03}" for number in range(1, 177)}
+        register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
         legacy_map = ADR_LEGACY_MAP.read_text(encoding="utf-8")
+        legacy = legacy_records(legacy_map)
+        legacy_numbers = {number for number, _, _, _ in legacy}
+        reserved = current_numbers | legacy_numbers
+        next_number = max(map(int, reserved)) + 1
 
-        self.assertEqual(current_numbers, CURRENT_ADR_NUMBERS)
-        self.assertEqual(len(legacy_numbers), 87)
-        self.assertEqual(len(legacy_numbers), len(set(legacy_numbers)))
-        self.assertEqual(current_numbers & set(legacy_numbers), set())
-        self.assertEqual(current_numbers | set(legacy_numbers), expected_reserved_numbers)
+        self.assertEqual(len(legacy), len(legacy_numbers), "Duplicate ADR in the legacy map")
+        self.assertEqual(current_numbers & legacy_numbers, set(), "Retired ADR number reused")
+        self.assertEqual(reserved, {f"{number:03}" for number in range(1, next_number)})
         self.assertIn(ADR_BASELINE_TAG, legacy_map)
         self.assertIn(ADR_BASELINE_COMMIT, legacy_map)
-        self.assertIn("The next eligible\nnumber is `177`", legacy_map)
+        for document, contents, heading in (
+            ("README.md", register, "Legacy Baseline And Identity Preservation"),
+            ("LEGACY-MAP.md", legacy_map, "Numbering"),
+        ):
+            with self.subTest(document=document):
+                section = " ".join(markdown_section(contents, heading).split())
+                declared = re.findall(r"The next eligible number is `([^`]*)`", section)
+                self.assertEqual(declared, [str(next_number)], "Expected one current declaration")
 
         for number, title, disposition, anchors in legacy:
             self.assertTrue(title.strip(), number)
@@ -265,8 +272,12 @@ class ProjectMetadataTests(unittest.TestCase):
 
         self.assertEqual(len(title_matches), 119)
         self.assertEqual(set(baseline_titles), expected_numbers)
-        for number, title, _, _ in legacy_records():
-            self.assertEqual(title, baseline_titles[number], number)
+        original_map = git_output("show", f"{ADR_CONSOLIDATION_COMMIT}:docs/adr/LEGACY-MAP.md")
+        originally_retired = {number for number, _, _, _ in legacy_records(original_map)}
+        current_legacy = legacy_records(ADR_LEGACY_MAP.read_text(encoding="utf-8"))
+        self.assertLessEqual(originally_retired, {number for number, _, _, _ in current_legacy})
+        for number, title, _, _ in current_legacy:
+            self.assertEqual(baseline_titles.get(number), title, f"Archived title for ADR-{number}")
 
     def test_adrs_have_valid_dates_core_sections_and_statuses(self) -> None:
         for _, path, contents in adr_records():
@@ -719,14 +730,11 @@ class AcceptedBrowserShellBindingAdrTests(unittest.TestCase):
         self.assertNotIn("HMAC fallback", companion)
         self.assertNotIn("canonical JSON signing", companion)
 
-    def test_browser_binding_register_numbering_and_security_are_current(self) -> None:
+    def test_browser_binding_register_and_security_are_current(self) -> None:
         register = self.normalized(ADR_DIRECTORY / "README.md")
-        legacy = self.normalized(ADR_DIRECTORY / "LEGACY-MAP.md")
         security = self.normalized(PROJECT_ROOT / ".github" / "SECURITY.md")
 
         self.assertIn("ADR-153 -> ADR-154 -> ADR-162", register)
-        self.assertIn("The next eligible number is `177`", register)
-        self.assertIn("The next eligible number is `177`", legacy)
         self.assertIn("Later renewal needs no old bearer", security)
         self.assertIn("Ordinary open never mints authority", security)
         self.assertIn("does not authenticate an absent Core", security)
@@ -892,15 +900,12 @@ class AcceptedControlledRuntimeRolloverAdrTests(unittest.TestCase):
             self.assertIn(full_restart_discriminator, document)
             self.assertIn(page_reload_fence, document)
 
-    def test_rollover_register_numbering_and_security_are_current(self) -> None:
+    def test_rollover_register_and_security_are_current(self) -> None:
         register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
-        legacy = " ".join((ADR_DIRECTORY / "LEGACY-MAP.md").read_text().split())
         security = " ".join((PROJECT_ROOT / ".github" / "SECURITY.md").read_text().split())
 
         self.assertIn("ADR-162 -> ADR-164", register)
         self.assertIn("ADR-008 -> ADR-016 -> ADR-164", register)
-        self.assertIn("The next eligible number is `177`", register)
-        self.assertIn("The next eligible number is `177`", legacy)
         for clause in (
             "only after an authenticated plugin lifecycle command has durably succeeded",
             "request is one-shot and occurs only after durable lifecycle success",

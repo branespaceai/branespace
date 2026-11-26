@@ -6,6 +6,10 @@ from threading import RLock
 from time import monotonic
 from uuid import uuid4
 
+from branespace.app.services.agents.sessions.context.app_conversation import (
+    AppConversationOwner,
+    WorkspaceConversationMismatch,
+)
 from branespace.app.services.agents.sessions.context.app_history import (
     digest,
     function_recipients,
@@ -13,11 +17,15 @@ from branespace.app.services.agents.sessions.context.app_history import (
     missing_recipients,
     record_review,
 )
+from branespace.app.services.agents.sessions.lifecycle.command_support import (
+    _require_source_contract,
+)
 from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     FunctionToolRunRolesUnavailable,
     prepare_function_tool_web_roles,
 )
 from branespace.app.services.extensions.views.agent_tools import prepare_app_document_tools
+from branespace.app.services.extensions.views.catalog import resolve_activated_plugin_view_type
 from branespace.app.services.extensions.views.live_document import LiveDocumentGrant
 from branespace.kernel.domain.tools.agent.authority.scopes import UNIFIED_FUNCTION_TOOLS_PROFILE
 
@@ -29,6 +37,7 @@ class WorkspaceDocuments:
         self.owner, self.provider = endpoint, provider
         self.lock = RLock()
         self.reviews, self.grants = {}, {}
+        self.windows = {}
 
     def _expire(self):
         now = monotonic()
@@ -39,6 +48,65 @@ class WorkspaceDocuments:
             except ValueError:
                 grant.close()
                 del self.grants[k]
+
+    def open_conversation(self, *, document, **surface):
+        surface = self.owner.require_surface(**surface)
+        c = self.owner._configuration
+        view = resolve_activated_plugin_view_type(
+            app_home=c["home"],
+            plugin_source_roots=c["plugin_source_roots"],
+            storage_provider=self.provider,
+            **document["coordinate"],
+        )
+        if view.bridge_version != 6 or view.agent_access is None:
+            raise WorkspaceConversationMismatch()
+        _require_source_contract(plugin_source_roots=c["plugin_source_roots"])
+        owner = AppConversationOwner.for_document(surface, document)
+        with self.lock:
+            registry = self.owner._presenters
+            with registry._lock:
+                now = registry._utc_snapshot()
+                for key, (_, expired_session, presenter) in tuple(self.windows.items()):
+                    if registry._live_record(presenter, now=now) is None:
+                        self._discard(expired_session)
+                        del self.windows[key]
+            current = self.windows.get(owner.window)
+            replacing = current is not None and current[0] != owner
+            if replacing and current[0].epoch >= owner.epoch:
+                raise WorkspaceConversationMismatch()
+            with self.provider.session() as session, session.transaction() as scope:
+                if replacing:
+                    current[0].retire(session, scope, current[1])
+                result = owner.open(
+                    session,
+                    scope,
+                    authority_scope=surface["authority_scope"],
+                    app=view.title,
+                    label=document["label"],
+                )
+            if replacing:
+                self._discard(current[1])
+            self.windows[owner.window] = (
+                owner,
+                result["session_id"],
+                surface["presenter_session_id"],
+            )
+            return result
+
+    def _require_window(self, owner, conversation):
+        with self.lock:
+            current = self.windows.get(owner.window)
+            if current is None or current[:2] != (owner, conversation):
+                raise WorkspaceConversationMismatch()
+
+    def _discard(self, conversation):
+        for key, (_, identity, *_) in tuple(self.reviews.items()):
+            if identity[0] == conversation:
+                del self.reviews[key]
+        for key, (identity, grant) in tuple(self.grants.items()):
+            if identity[0] == conversation:
+                grant.close()
+                del self.grants[key]
 
     def _tools(self, coordinate):
         c = self.owner._configuration
@@ -112,8 +180,21 @@ class WorkspaceDocuments:
             surface["authority_scope"],
             surface["shell_origin"],
         )
+        if action == "retire":
+            owner = AppConversationOwner.for_document(surface, data["document"])
+            with self.lock:
+                with self.provider.session() as session, session.transaction() as scope:
+                    owner.retire(session, scope, session_id)
+                current = self.windows.get(owner.window)
+                if current is not None and current[:2] == (owner, session_id):
+                    del self.windows[owner.window]
+                self._discard(session_id)
+            return {}
         if action == "review":
             window = data.get("document")
+            owner = AppConversationOwner.for_document(surface, window) if window else None
+            if owner is not None:
+                self._require_window(owner, session_id)
             if window is None:
                 with self._history_snapshot() as session:
                     if not is_protected(session, session_id):
@@ -150,6 +231,8 @@ class WorkspaceDocuments:
                 self._expire()
                 if len(self.reviews) >= 64:
                     raise ValueError("Close unused review windows.")
+                if owner is not None:
+                    self._require_window(owner, session_id)
                 self.reviews[review_id] = (
                     monotonic() + 120,
                     identity,
@@ -164,8 +247,10 @@ class WorkspaceDocuments:
             with self.lock:
                 self._expire()
                 item = self.reviews.get(data["review_id"])
-                if item is None or item[1] != identity:
+                if item is None:
                     raise ValueError("Review expired.")
+                if item[1] != identity:
+                    raise WorkspaceConversationMismatch()
                 _, _, selection, rendering, fingerprint, recipients, tools = item
                 registry = self.owner._presenters
                 with registry._lock:
@@ -183,41 +268,44 @@ class WorkspaceDocuments:
                         raise ValueError("Review signature is invalid.")
                 del self.reviews[data["review_id"]]
             window = rendering["document"]
-            if window:
+            owner = AppConversationOwner.for_document(surface, window) if window else None
+            if owner is not None:
+                self._require_window(owner, session_id)
                 self._tools(window["coordinate"])
-            with (
-                self._roles(surface, selection) as roles,
-                self.provider.session() as session,
-                session.transaction() as scope,
-            ):
-                if (
-                    function_recipients(session, roles.binding, roles.memory, roles.profile)
-                    != recipients
-                ):
-                    raise ValueError("Recipients changed. Review the new recipients.")
-                record_review(session, scope, session_id, recipients, attach=window is not None)
-            if window is None:
-                return {"grant": None}
+            with self._roles(surface, selection) as roles, self.lock:
+                if owner is not None:
+                    self._require_window(owner, session_id)
+                    self._expire()
+                    if len(self.grants) >= 32 and not any(
+                        i == identity for i, _ in self.grants.values()
+                    ):
+                        raise ValueError("Too many attached documents.")
+                with self.provider.session() as session, session.transaction() as scope:
+                    if (
+                        function_recipients(session, roles.binding, roles.memory, roles.profile)
+                        != recipients
+                    ):
+                        raise ValueError("Recipients changed. Review the new recipients.")
+                    record_review(session, scope, session_id, recipients, owner=owner)
+                if window is None:
+                    return {"grant": None}
 
-            def revalidate():
-                self.owner.require_surface(**surface)
-                return self._tools(window["coordinate"])
+                def revalidate():
+                    self.owner.require_surface(**surface)
+                    self._require_window(owner, session_id)
+                    return self._tools(window["coordinate"])
 
-            grant = LiveDocumentGrant(
-                review={**rendering, "recipients": tuple(r.identity for r in recipients)},
-                tools=tools,
-                revalidate=revalidate,
-            )
-            with self.lock:
-                self._expire()
-                if len(self.grants) >= 32:
-                    raise ValueError("Too many attached documents.")
-                for k, (scope, previous) in tuple(self.grants.items()):
-                    if identity == scope:
+                grant = LiveDocumentGrant(
+                    review={**rendering, "recipients": tuple(r.identity for r in recipients)},
+                    tools=tools,
+                    revalidate=revalidate,
+                )
+                for k, (previous_identity, previous) in tuple(self.grants.items()):
+                    if identity == previous_identity:
                         previous.close()
                         del self.grants[k]
                 self.grants[grant.id] = (identity, grant)
-            return {"grant": grant.id}
+                return {"grant": grant.id}
         grant = self.get(data["grant"], identity)
         if action == "poll":
             return {"call": grant.poll()}
@@ -243,3 +331,4 @@ class WorkspaceDocuments:
                 grant.close()
             self.grants.clear()
             self.reviews.clear()
+            self.windows.clear()

@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import fields, replace
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -259,18 +259,16 @@ class SelectedProfileConfigurationContract(fixture.ProfileFixture):
 
         def run(*arguments):
             output, errors = io.StringIO(), io.StringIO()
+            selected = SimpleNamespace(conversation_storage=lambda: provider, close=Mock())
             with (
-                patch.object(
-                    cli,
-                    "select_core_storage",
-                    return_value=SimpleNamespace(conversation_storage=lambda: provider),
-                ),
+                patch.object(cli, "select_core_storage", return_value=selected),
                 patch("sys.stdout", output),
                 patch("sys.stderr", errors),
             ):
                 code = cli.main(
                     ["agent-runs", "function-tool-presets", *arguments, "--home", str(self.home)]
                 )
+            selected.close.assert_called_once_with()
             self.assertEqual((code, errors.getvalue()), (0, ""))
             self.assertNotIn("arguments_schema_canonical_json", output.getvalue())
             return json.loads(output.getvalue())
@@ -341,7 +339,7 @@ class PostgreSQLProfileConfigurationTests(SelectedProfileConfigurationContract, 
     reopen = test_profile.PostgreSQLProfileTests.reopen
 
 
-@unittest.skipUnless(ORACLE_AVAILABLE or ORACLE_REQUIRED, "Native Oracle fixture not configured.")
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
 class OracleSequentialProfileTests(unittest.TestCase):
     """Real profile owners and acceptance facts; no model or worker authority is simulated."""
 

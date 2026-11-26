@@ -38,6 +38,7 @@ from branespace.kernel.domain.substrate.json_values import freeze_json_like
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.domain.tools.agent.values.primitives import (
+    MAX_PROPOSALS,
     SIGNED_64_MAX,
     require_correlation_id,
 )
@@ -113,7 +114,7 @@ def read_function_tool_run_rows_in_storage(
 def _inspect_rows(rows):
     root = rows.receipts
     metadata, job, run, delegation = root.job.payload, root.job, root.run, root.delegation
-    receipts = _receipt_page_from_rows(root)
+    receipts = _receipt_page_from_rows(root, page_limit=MAX_PROPOSALS)
     _validate_state_events(
         rows.job_state_events,
         event_type=JOB_STATE_CHANGED_EVENT_TYPE,

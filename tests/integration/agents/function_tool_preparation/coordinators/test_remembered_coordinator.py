@@ -194,6 +194,23 @@ class RememberedWebCoordinatorTests(unittest.TestCase):
         )
         self.assertEqual(standing["approvals"], [])
 
+    def test_connection_choice_uses_one_signed_review_for_both_selected_tools(self):
+        bindings = self.f.prepared.profile.record.document.function_tool_bindings.bindings
+        other = deepcopy(self.responses[0])
+        other["proposal"]["tool_alias"] = bindings[1].definition.payload["tool_alias"]
+        self.responses.insert(1, other)
+        result, seen, receipt = self.execute(remember_scope="request_connection")
+        self.assertEqual(result.state.value, "completed", result.reason_code)
+        self.assertEqual(receipt.state, "approved")
+        self.assertEqual(len(seen), 2)
+        (consent,) = [
+            e.payload["record"]
+            for e in self.h.events.list_events()
+            if e.event_type == REMEMBERED_TOOL_APPROVAL_EVENT
+        ]
+        self.assertEqual(set(consent["members"]), {item.digest for item in bindings})
+        self.assertEqual(consent["scope"], "request")
+
     def test_second_tool_on_same_mcp_connection_gets_its_own_review(self):
         bindings = self.f.prepared.profile.record.document.function_tool_bindings.bindings
         other = deepcopy(self.responses[0])

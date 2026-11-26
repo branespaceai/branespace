@@ -14,7 +14,7 @@ export function heldFeedback(item: PendingInput): { label: string; explanation: 
     case "routing_target_file_required": return { label: "File required",
       explanation: "The selected profile needs a file with this prompt. Attach a file or choose a profile that accepts text alone." };
     case "routing_catalog_tools_changed": return { label: "Tool review needed",
-      explanation: "The selected destination profile’s saved tool definitions could not be verified against the current tool list. No chat request was sent to that profile. Open Settings → Profiles, review and save that destination’s tools, then review its permissions." };
+      explanation: "The selected profile needs an updated tool selection. No chat request was sent to that profile. In Settings → Profiles, review and save the updated tools, then review the profile’s permissions." };
     case "routing_catalog_authorization_required": return { label: "Tool permission needed",
       explanation: "The selected destination profile needs permission to refresh its connection’s tool list. No chat request was sent to that profile. Review the connection’s Tools setup in Settings → Profiles." };
     case "routing_catalog_unavailable": return { label: "Tool list unavailable",

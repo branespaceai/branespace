@@ -37,14 +37,12 @@ from tests.integration.agents.function_tool_preparation.storage import test_prof
 from tests.integration.agents.function_tools.native_storage import (
     test_cancellation as cancellation_fixture,
 )
+from tests.integration.agents.function_tools.storage import test_launch
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
 from tests.integration.agents.function_tools.storage.test_currentness_facts import (
     _NativeFactsFixture,
 )
-from tests.integration.agents.function_tools.storage.test_launch import (
-    PostgreSQLLaunchTests,
-    SelectedLaunchContract,
-)
+from tests.integration.agents.function_tools.storage.test_launch import SelectedLaunchContract
 from tests.integration.agents.function_tools.storage.test_model import existing
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
@@ -770,7 +768,7 @@ class PostgreSQLWebSearchTests(SelectedWebSearchContract, unittest.TestCase):
         self._selected_launch_provider = None
         self.setup_search(test_profile.PostgreSQLProfileTests.setUp)
 
-    reopen = PostgreSQLLaunchTests.reopen
+    reopen = test_launch.PostgreSQLLaunchTests.reopen
 
     def test_changed_history_between_intent_and_effect_prevents_dispatch(self):
         currentness = FunctionToolRunCurrentness.native_tool_effect_currentness

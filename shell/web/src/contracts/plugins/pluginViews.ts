@@ -112,7 +112,7 @@ export interface PluginToolResultOffer {
 /** Narrow trusted-host facade for the ADR-153 catalog and exact asset read. */
 export interface PluginViewOperations {
   listPluginViewToolResults?(options: { readonly conversationId: string; readonly signal?: AbortSignal }): Promise<readonly PluginToolResultOffer[]>;
-  readPluginViewToolResult?(options: { readonly offer: PluginToolResultOffer; readonly signal?: AbortSignal }): Promise<Readonly<Record<string, JsonValue>>>;
+  readPluginViewToolResult?(options: { readonly offer: PluginToolResultOffer; readonly signal?: AbortSignal; readonly includeRecordLabels?: true }): Promise<Readonly<Record<string, JsonValue>>>;
   invokePluginViewOperation?(options: {
     readonly view: PluginViewTypeDescriptor;
     readonly operationId: string;

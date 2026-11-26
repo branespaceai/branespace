@@ -16,6 +16,7 @@ import type {
   AgenticViewOperations,
 } from "../../../contracts/agents/agentic";
 import type { PluginViewOperations } from "../../../contracts/plugins/pluginViews";
+import { LiveAppDocument } from "../appAgent/liveAppDocument";
 import { SandboxedPluginViewController } from "../../pluginViews/sandboxedPluginView";
 import { ShellCompositionWorkspace, WorkspaceViewPane } from "./ShellCompositionWorkspace";
 import {
@@ -203,7 +204,7 @@ describe("Shell contribution workspace", () => {
     expect(pluginViews.readPluginViewAsset).not.toHaveBeenCalled();
   });
 
-  test("an opted-in app opens and hides the same conversation beside its mounted document", async () => {
+  test("an app command opens and focuses its own modeless chat without remounting either pane", async () => {
     const view = {
       ...installedViewDescriptor(), bridgeVersion: 6 as const, placement: "workspace" as const,
       recordAccess: [], agentAccess: { describe: "board.inspect.v1", propose: "board.preview.v1" },
@@ -212,11 +213,15 @@ describe("Shell contribution workspace", () => {
       listPluginViewTypes: vi.fn(async () => ({ schemaVersion: 1 as const, viewTypes: [view] })),
       readPluginViewAsset: vi.fn<PluginViewOperations["readPluginViewAsset"]>(),
     };
+    const doc = new LiveAppDocument(view, "Board", 1, "window", "nonce", {} as MessagePort, vi.fn());
+    const dedicated = numberedAgentSession(7);
+    const chat = { sessionId: dedicated.summary.sessionId, title: "Example records · Board" };
+    const openWorkspaceConversation = vi.fn(async () => chat);
     const mount = vi.spyOn(SandboxedPluginViewController.prototype, "mount").mockResolvedValue();
     const host = document.createElement("div");
     document.body.append(host);
     const dispose = render(() => <ShellCompositionWorkspace
-      agenticHost={agenticHost()} domainRecords={emptyDomainRecordOperations()} pluginViews={pluginViews}
+      agenticHost={{ ...agenticHost(), openWorkspaceConversation }} domainRecords={emptyDomainRecordOperations()} pluginViews={pluginViews}
     />, host);
     try {
       const conversation = await waitForElement<HTMLElement>(host, ".agentic-workspace");
@@ -225,14 +230,33 @@ describe("Shell contribution workspace", () => {
         .some(choice => choice.textContent === view.title));
       chooseViewType(host, view.title);
       queryButton(host, "Authorize exact release and open")!.click();
-      await waitFor(() => !!queryButton(host, "Open conversation"));
-      queryButton(host, "Open conversation")!.click();
+      await waitFor(() => mount.mock.instances.length === 1 && !host.querySelector(".workspace-plugin-pane__loading"));
+      const controller = mount.mock.instances[0] as unknown as SandboxedPluginViewController;
+      controller.options.onAgentDocument?.(doc);
+      expect(queryButton(host, "Open conversation")).toBeUndefined();
+      controller.options.onAgentConversation?.(doc);
       const panes = () => host.querySelectorAll(".workspace-pane:not([hidden])").length;
       await waitFor(() => panes() === 2);
-      expect(host.querySelector(".agentic-workspace")).toBe(conversation);
+      const dialog = host.querySelector<HTMLElement>('[role="dialog"][aria-modal="false"]')!;
+      expect(dialog.querySelector("h2")?.textContent).toBe(chat.title);
+      expect(host.ownerDocument.activeElement).toBe(dialog.querySelector("h2"));
+      expect(conversation.closest(".workspace-pane")?.hasAttribute("hidden")).toBe(true);
+      const target = dialog.querySelector(".workspace-pane__mount");
+      const result = document.createElement("iframe");
+      target!.append(result);
+      const navigation = result.contentWindow;
+      controller.options.onAgentConversation?.(doc);
+      await Promise.resolve();
+      expect(openWorkspaceConversation).toHaveBeenCalledTimes(1);
+      expect(dialog.querySelectorAll("[data-edge]")).toHaveLength(8);
       expect(sessionWorkspace.createAgentSession).not.toHaveBeenCalled();
-      queryButton(host, "Hide conversation")!.click();
+      dialog.querySelector<HTMLButtonElement>('button[aria-label="Close conversation"]')!.click();
       expect(panes()).toBe(1);
+      controller.options.onAgentConversation?.(doc);
+      await waitFor(() => panes() === 2);
+      expect(host.querySelector('[role="dialog"]')).toBe(dialog);
+      expect(dialog.querySelector(".workspace-pane__mount")).toBe(target);
+      expect(result.contentWindow).toBe(navigation);
       expect(mount).toHaveBeenCalledOnce();
     } finally { dispose(); host.remove(); mount.mockRestore(); }
   });

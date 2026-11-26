@@ -326,11 +326,11 @@ class SQLiteHistoricalForeignKeyTests(unittest.TestCase):
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
         self.layout = compile_record_layout(PLUGIN, report_declaration())
-        with self.fixture.storage.session() as session:
+        with self.fixture.operator_connection() as connection:
             for obj in record_schema_objects(
                 self.layout, declarations=(self.fixture.target, self.layout)
             ):
-                session._connection.execute(obj.sql)
+                connection.execute(obj.sql)
         self.target = self.fixture.publish({"label": "Target"}, layout=self.fixture.target)
 
     def publish(self, record_id, revision):
@@ -371,12 +371,12 @@ class SQLiteHistoricalForeignKeyTests(unittest.TestCase):
         self.publish(self.target.record_id, 1)
         from branespace.data_layer.sqlite.extensions.domain_records.field_schema import identifier
 
-        with self.fixture.storage.session() as session, session.transaction():
-            session._connection.execute(
+        with self.fixture.operator_connection() as connection:
+            connection.execute(
                 "DROP TRIGGER " + identifier(self.fixture.target.root.name + "_d")
             )
             with self.assertRaises(sqlite3.IntegrityError):
-                session._connection.execute(
+                connection.execute(
                     "DELETE FROM "
                     + identifier(self.fixture.target.root.name)
                     + " WHERE version_id=?",

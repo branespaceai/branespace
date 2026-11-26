@@ -23,10 +23,10 @@ from branespace.kernel.ports.substrate.transactions import (
 from tests.integration.extensions.authorization.costs.portable_driver_calls import (
     PortableDriverCalls,
 )
-from tests.integration.models.context.test_agent_runtime import AgentContextRuntimeTests
+from tests.integration.models.context import test_agent_runtime
 
 
-class ModelClaimInputTests(AgentContextRuntimeTests):
+class ModelClaimInputTests(test_agent_runtime.AgentContextRuntimeTests):
     @contextmanager
     def claim_calls(self):
         observed = []

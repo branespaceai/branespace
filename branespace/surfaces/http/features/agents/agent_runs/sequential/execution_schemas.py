@@ -161,6 +161,9 @@ class SequentialComputerOperationApprovalQueryResponse(StrictSchema):
     state: Literal["pending", "none", "unavailable", "outcome_unknown"]
     approval_id: CanonicalUuid | None
     packet: SequentialComputerOperationApprovalPacketResponse | None
+    folder_for_request: str | None = Field(
+        default=None, min_length=1, max_length=4096, exclude_if=lambda value: value is None
+    )
     can_remember_for_request: Literal[True] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -176,6 +179,7 @@ class SequentialComputerOperationApprovalQueryResponse(StrictSchema):
             self.approval_id is not None
             or self.packet is not None
             or self.can_remember_for_request is not None
+            or self.folder_for_request is not None
         ):
             raise ValueError("operation approval query nullable fields are inconsistent.")
         if pending and self.packet is not None and self.packet.plan.approval_id != self.approval_id:
@@ -188,6 +192,7 @@ class SequentialComputerOperationApprovalQueryResponse(StrictSchema):
         projection: SequentialComputerOperationApprovalQueryProjection,
         *,
         request_scope: bool = False,
+        folder_scope: bool = False,
     ) -> SequentialComputerOperationApprovalQueryResponse:
         if type(projection) is not SequentialComputerOperationApprovalQueryProjection:
             raise TypeError("operation approval query result is unavailable.")
@@ -210,6 +215,7 @@ class SequentialComputerOperationApprovalQueryResponse(StrictSchema):
                 "state": projection.state.value,
                 "approval_id": projection.approval_id,
                 "packet": packet_payload,
+                **({"folder_for_request": projection.folder} if folder_scope and projection.folder else {}),
                 **(
                     {"can_remember_for_request": True}
                     if request_scope and domain_packet is not None
@@ -243,8 +249,14 @@ class SequentialComputerOperationApprovalDecisionSchema(StrictSchema):
     ) -> SequentialComputerOperationApprovalDecisionSchema:
         proof = self.presenter_proof
         if proof is not None and (
-            proof.target_kind not in ("computer_operation", "computer_operation_for_request")
-            or proof.target_kind == "computer_operation_for_request"
+            proof.target_kind
+            not in (
+                "computer_operation",
+                "computer_operation_for_request",
+                "computer_folder_for_request",
+            )
+            or proof.target_kind
+            in ("computer_operation_for_request", "computer_folder_for_request")
             and proof.decision != "approve"
             or proof.target_id != self.approval_id
             or proof.target_commitment != self.approval_plan_commitment

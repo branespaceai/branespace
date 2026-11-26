@@ -8,6 +8,7 @@ import type {
 } from "../../contracts/plugins/pluginViews";
 import { DomainRecordPresentationHost } from "../recordPresentations/domainRecordPresentationHost";
 import type { PluginWorkspaceViewInstance } from "./PluginWorkspaceView";
+import type { LiveAppDocument } from "../workspace/appAgent/liveAppDocument";
 import { PluginOperationHost } from "./pluginOperationHost";
 import {
   SandboxedPluginViewController,
@@ -20,6 +21,7 @@ interface InstalledViewLifecycleOptions {
   readonly pluginName?: (pluginId: string) => string | undefined;
   readonly safeMode: () => boolean;
   readonly onRecordsChanged: () => void;
+  readonly onAgentConversation?: (instanceId: string, document: LiveAppDocument) => void;
 }
 
 export type InstalledViewOpenResult =
@@ -220,6 +222,9 @@ export function createInstalledViewLifecycle(options: InstalledViewLifecycleOpti
       operations: operationHost.forView(instance.view),
       onAgentDocument: (document) => {
         if (pluginViewControllers.get(instanceId) === controller) updatePluginViewInstance(instanceId, { document });
+      },
+      onAgentConversation: document => {
+        if (pluginViewControllers.get(instanceId) === controller) options.onAgentConversation?.(instanceId, document);
       },
       onTerminated: (message) => failPluginView(instanceId, message),
     });

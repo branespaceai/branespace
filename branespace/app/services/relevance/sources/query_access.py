@@ -18,13 +18,21 @@ from branespace.kernel.domain.substrate.message_content import message_content_p
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 
-from ..query.focus import read_completed_relevance_focus
+from ..query.focus import RelevanceCompletedFocusEmpty, read_completed_relevance_focus
 from ..query.response_validation import RelevanceQueryOperationAuthority
 from .storage import (
     relevance_source_read,
     require_relevance_storage_provider,
     runtime_relevance_storage_binding,
 )
+
+
+class _ArchivedFocusRead(BaseException):
+    """Host cancellation crosses ordinary provider error handlers to close the read."""
+
+    def __init__(self, key: object):
+        super().__init__()
+        self.key = key
 
 
 class RelevanceQuerySourceAccess:
@@ -39,6 +47,7 @@ class RelevanceQuerySourceAccess:
         storage_provider,
         expected_history=None,
         mounted_runtime=None,
+        archive_stop: object | None = None,
     ) -> None:
         if mounted_runtime is not None:
             storage_provider, expected_history = runtime_relevance_storage_binding(
@@ -51,6 +60,7 @@ class RelevanceQuerySourceAccess:
         self._focus = dict(focus)
         self._query = dict(query)
         self._require_authority = require_authority
+        self._archive_stop = archive_stop
         self._target_authority_id = target_authority_id
         self._storage_provider = require_relevance_storage_provider(storage_provider)
         if type(expected_history) is CoreHistoryAdmission:
@@ -75,10 +85,13 @@ class RelevanceQuerySourceAccess:
         if not self._require_authority():
             return False
         with self._storage() as owner, owner.snapshot():
-            conversation = owner.conversations.get_private_session(
-                self._focus["conversation_brane_id"], owner.principal
-            )
-            return conversation is not None and conversation.archived
+            return self._archived_in(owner)
+
+    def _archived_in(self, owner) -> bool:
+        conversation = owner.conversations.get_private_session(
+            self._focus["conversation_brane_id"], owner.principal
+        )
+        return conversation is not None and conversation.archived
 
     def _require_current(self, owner=None) -> None:
         if owner is None and type(self._require_authority) is RelevanceQueryOperationAuthority:
@@ -93,11 +106,18 @@ class RelevanceQuerySourceAccess:
                              else self._require_authority())
         if not current_authority:
             raise ValueError("relevance source authority expired")
-        current = read_completed_relevance_focus(
-            focus_session_id=self._focus["conversation_brane_id"],
-            focus_turn_id=None, storage_provider=self._storage_provider,
-            expected_history=self._history, source_storage=owner,
-        )
+        try:
+            current = read_completed_relevance_focus(
+                focus_session_id=self._focus["conversation_brane_id"],
+                focus_turn_id=None, storage_provider=self._storage_provider,
+                expected_history=self._history, source_storage=owner,
+            )
+        except RelevanceCompletedFocusEmpty:
+            if self._archive_stop is not None and (
+                self._archived_in(owner) if owner is not None else self.focus_is_archived()
+            ):
+                raise _ArchivedFocusRead(self._archive_stop) from None
+            raise
         if current.context_focus != self._focus or current.authority_query != self._query:
             raise ValueError("relevance focus changed")
 

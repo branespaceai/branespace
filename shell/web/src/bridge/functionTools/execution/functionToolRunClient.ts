@@ -1,5 +1,5 @@
 import { createWorkspaceDocumentConnection } from "./workspaceDocument";
-import type { WorkspaceDocument } from "../../../contracts/plugins/workspaceDocument";
+import type { WorkspaceConversation, WorkspaceDocument } from "../../../contracts/plugins/workspaceDocument";
 import type { ScheduledPresentationVault } from "./scheduledPresentation";
 import type { AgenticViewAttribution } from "../../../contracts/agents/agentic";
 import type { RoutingConversationOperations } from "../../../contracts/routing/routingRuns";
@@ -44,7 +44,7 @@ import {
 import type { TrustedRouteClient } from "../../transport/trustedRouteClient";
 import { createComputerArtifactApprovalOperations, createComputerArtifactApprovalState, type ComputerArtifactApprovalState } from "./computerArtifactApprovalClient";
 import { createFunctionToolReceiptOperations } from "./functionToolReceiptClient";
-import { readQueuedFunctionToolTurn } from "./queuedFunctionToolTurn";
+import { readQueuedFunctionToolTurn, waitForSubmissionResponse } from "./queuedFunctionToolTurn";
 
 /** Internal construction seam. None of these operations is exposed to a view. */
 export interface FunctionToolRunAuthority {
@@ -59,7 +59,8 @@ export interface FunctionToolRunAuthority {
   deriveKey(descriptor: ToolPresenterDescriptor): Promise<CryptoKey>;
 }
 export interface FunctionToolConversationHost {
-  setWorkspaceDocument?(session?: string, document?: WorkspaceDocument): void;
+  openWorkspaceConversation?(document: WorkspaceDocument): Promise<WorkspaceConversation>;
+  workspaceDocumentLifetime?(sessionId: string): AbortSignal | undefined;
   requireStandaloneChat?(sessionId: string): void;
   bindView(
     attribution: AgenticViewAttribution,
@@ -256,6 +257,10 @@ export function createFunctionToolConversationHost(
         if (turns.has(uuid(options.turnId))) return turnFor(options);
         const { generation, metadata: { presenterSessionId } } = current();
         const attempt = { signal: options.signal };
+        const readSignal = () => {
+          const timeout = AbortSignal.timeout(30_000);
+          return options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+        };
         const requireCurrent = () => {
           requireView();
           const next = current();
@@ -271,7 +276,7 @@ export function createFunctionToolConversationHost(
         attaching = attempt;
         try {
           if (scheduled) {
-            const scheduledTurn = await scheduled.claim(options.sessionId, options.turnId, options.signal);
+            const scheduledTurn = await scheduled.claim(options.sessionId, options.turnId, readSignal());
             requireCurrent();
             if (scheduledTurn === "pending") return null;
             if (scheduledTurn) { adopt(scheduledTurn.submitted, scheduledTurn.selection); return turnFor(options); }
@@ -279,7 +284,7 @@ export function createFunctionToolConversationHost(
           const base = `/api/v1/agent-sessions/${uuid(options.sessionId)}`;
           const read = async (path: string, key?: string) => {
             requireCurrent();
-            const value = await client.get(base + path, { signal: options.signal, maxResponseBytes: 4_194_304,
+            const value = await client.get(base + path, { signal: readSignal(), maxResponseBytes: 4_194_304,
               headers: { ...headers(), ...(key ? { "Idempotency-Key": key } : {}) } });
             requireCurrent();
             return value;
@@ -639,7 +644,7 @@ export function createFunctionToolConversationHost(
               `&tool_presenter_session_id=${descriptor.presenter_session_id}`;
             const value = await client.get(toolPath(turn) + query, {
               signal: options.signal,
-              headers: { ...headers(), Accept: "application/json; profile=request-approval" },
+              headers: { ...headers(), Accept: "application/json; profile=request-domain-approval" },
               maxResponseBytes: 524_288,
             });
             stillCurrent(turn);
@@ -703,7 +708,7 @@ export function createFunctionToolConversationHost(
               options.rememberScope === undefined ? { ...material.unsigned, decision } : {
                 ...material.unsigned, decision,
                 schema_id: "agent.run.web_shell_tool_operation_presenter_proof.v2",
-                remember_scope: oneOf(options.rememberScope, ["request", "conversation", "profile"] as const),
+                remember_scope: oneOf(options.rememberScope, ["request", "request_connection", "conversation", "profile"] as const),
               },
               key,
             );
@@ -814,7 +819,8 @@ export function createFunctionToolConversationHost(
       return Object.freeze({ functionTools: Object.freeze(operations), routing });
   }
   return {
-    setWorkspaceDocument: workspace.select,
+    openWorkspaceConversation: workspace.open,
+    workspaceDocumentLifetime: workspace.lifetime,
     requireStandaloneChat: workspace.requireStandaloneChat,
     bindView(attribution) { return bindView(attribution).functionTools; },
     bindRoutingView: bindView,
@@ -826,24 +832,6 @@ export function createFunctionToolConversationHost(
       pendingSubmissions.clear();
     },
   };
-}
-
-// A transport may ignore cancellation. Retire this wait without using its late
-// response; the original nonce remains available for a separate receipt read.
-function waitForSubmissionResponse<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (signal === undefined) return pending;
-  return new Promise<T>((resolve, reject) => {
-    const abort = () => {
-      signal.removeEventListener("abort", abort);
-      reject(new ApiClientError("Function-tool submission check was cancelled.", "aborted"));
-    };
-    pending.then(
-      value => { signal.removeEventListener("abort", abort); resolve(value); },
-      error => { signal.removeEventListener("abort", abort); reject(error); },
-    );
-    if (signal.aborted) abort();
-    else signal.addEventListener("abort", abort, { once: true });
-  });
 }
 
 function decisionFailure(

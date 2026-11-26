@@ -92,7 +92,8 @@ class SelectedManagerTests(unittest.TestCase):
         with patch.object(pins, "_write_memory_provider", side_effect=writer):
             self.fixture = pins._build_fixture(root)
         self.addCleanup(lambda: asyncio.run(self.fixture.mounted_runtime.stop()))
-        self.provider = select_core_storage(self.fixture.app_home).conversation_storage()
+        storage = self.enterContext(select_core_storage(self.fixture.app_home))
+        self.provider = storage.conversation_storage()
         self.owner = MemoryCorpusOwner(pins.MEMORY_PLUGIN_ID, "manager.scope")
         self.private = (
             self.fixture.app_home / "data" / "plugins" / pins.MEMORY_PLUGIN_ID / "plugin.sqlite3"

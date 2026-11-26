@@ -54,7 +54,7 @@ def create_personal_session_summary(
     actor_id: str | None,
     origin: str,
 ):
-    _POLICY.require_allowed(CommandRequest(AGENT_SESSION_CREATE_COMMAND, origin, actor_id=actor_id))
+    require_personal_session_creation(origin=origin, actor_id=actor_id)
     with provider.session() as session, session.transaction() as transaction_scope:
         principal_scope = require_personal_scope(session)
         record, duplicate = create_owned_conversation_in_transaction(
@@ -68,6 +68,10 @@ def create_personal_session_summary(
             origin=origin,
         )
         return _summary(session, record), duplicate
+
+
+def require_personal_session_creation(*, origin: str, actor_id: str | None) -> None:
+    _POLICY.require_allowed(CommandRequest(AGENT_SESSION_CREATE_COMMAND, origin, actor_id=actor_id))
 
 
 def require_private_turn_in_session(storage, record):

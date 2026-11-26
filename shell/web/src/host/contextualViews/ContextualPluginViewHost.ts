@@ -90,6 +90,7 @@ export class ContextualPluginViewHost implements Disposable {
   refreshToolResults(): void { this.#toolResults.invalidateResults(); }
 
   refreshFeedbackVisibility(): void { this.#toolResults.refreshFeedbackVisibility(); }
+  refreshResultAssessments(): void { this.#toolResults.refreshAssessments(); }
 
   setConversation(conversationId: string | undefined): void {
     if (this.#conversation === conversationId) { this.#toolResults.setConversation(conversationId); return; }

@@ -119,6 +119,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "candidates.py",
                 "commands.py",
                 "errors.py",
+                "renewal.py",
                 "reviews.py",
                 "service.py",
             },
@@ -171,6 +172,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/feedback"): {"__init__.py", "commands.py"},
             Path("app/services/extensions/views"): {
                 "tool_results.py",
+                "result_renderers.py",
+                "record_labels.py",
                 "__init__.py",
                 "agent_tools.py",
                 "assets.py",
@@ -195,6 +198,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             Path("app/services/extensions/management/lifecycle"): {"admission.py"},
             Path("app/services/operational_failures"): {
+                "archived_queries.py",
                 "reporting.py",
                 "native_cleanup.py",
                 "storage.py",
@@ -762,6 +766,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             "context": {
                 "__init__.py",
+                "app_conversation.py",
                 "app_history.py",
                 "artifact_authority.py",
                 "history.py",

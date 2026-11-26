@@ -28,6 +28,7 @@ from branespace.app.services.governance.local_access.web_shell_presenter.tool_op
 from branespace.kernel.domain.computer.resources.artifact_approvals import (
     ARTIFACT_APPROVAL_LIFETIME_SECONDS,
     ARTIFACT_APPROVAL_SCHEMA_ID,
+    FOLDER_READ_APPROVAL_SCHEMA_ID,
     ComputerArtifactApproval,
     computer_artifact_read_digest,
 )
@@ -88,6 +89,7 @@ class ComputerArtifactApprovalOwner:
         source_binding_digest,
         computer_label,
         destination_model,
+        folder_presenter=None,
         utc_now=None,
         monotonic_now=time.monotonic,
     ):
@@ -151,6 +153,8 @@ class ComputerArtifactApprovalOwner:
         self._uncertain = False
         self._created = 0
         self._delivery = None
+        self.folder_presenter = folder_presenter
+        self._folder_reads = {}
 
     def review_read(self, *, operation_id, path):
         digest = computer_artifact_read_digest(operation_id, self._source_binding_digest, path)
@@ -161,6 +165,17 @@ class ComputerArtifactApprovalOwner:
             "This reads a single file snapshot into Branespace. It does not authorize sending "
             "the file to a model. A separate review will identify the acquired bytes and model."
         )
+        if self.folder_presenter is not None:
+            consent = self.folder_presenter.folder_read_consent(path, self._source_binding_digest)
+            if consent is not None:
+                review = self.prepare(
+                    stage="read",
+                    operation_id=operation_id,
+                    request_digest=digest,
+                    rendering=rendering,
+                    folder_read=(path, consent),
+                )
+                return review.approval.payload["approval_id"]
         return self._review("read", operation_id, digest, rendering)
 
     def review_disclosure(self, metadata):
@@ -192,7 +207,20 @@ class ComputerArtifactApprovalOwner:
 
     def consume_read(self, scope, *, phase, approval_id, operation_id, path):
         digest = computer_artifact_read_digest(operation_id, self._source_binding_digest, path)
+        if approval_id in self._folder_reads:
+            self._require_folder_read(phase, path, self._folder_reads[approval_id])
         return self._consume(phase, scope, approval_id, "read", operation_id, digest, repeat=False)
+
+    def _require_folder_read(self, phase, path, consent):
+        self.folder_presenter.require_folder_read(
+            phase.session,
+            path,
+            source=self._source_binding_digest,
+            consent=consent,
+            run_id=self._run_id,
+            job_id=self._job_id,
+            worker_generation=self._worker_generation,
+        )
 
     def require_disclosure(self, scope, metadata, approval_id, *, phase):
         return self._consume(
@@ -263,7 +291,7 @@ class ComputerArtifactApprovalOwner:
             actor_id=self._presenter.actor_id,
         )
 
-    def prepare(self, *, stage, operation_id, request_digest, rendering):
+    def prepare(self, *, stage, operation_id, request_digest, rendering, folder_read=None):
         self._check()
         if self._pending is not None or self._created >= 64:
             self._unavailable()
@@ -277,7 +305,10 @@ class ComputerArtifactApprovalOwner:
             self._unavailable()
         record = ComputerArtifactApproval(
             {
-                "schema_id": ARTIFACT_APPROVAL_SCHEMA_ID,
+                "schema_id": FOLDER_READ_APPROVAL_SCHEMA_ID
+                if folder_read
+                else ARTIFACT_APPROVAL_SCHEMA_ID,
+                **({"folder_consent_event_id": folder_read[1].event.id} if folder_read else {}),
                 "schema_version": 1,
                 "approval_id": str(uuid4()),
                 "challenge_id": self._challenge_id,
@@ -309,6 +340,15 @@ class ComputerArtifactApprovalOwner:
                 store.create_prepared(
                     scope=scope, approval=record, actor_id=self._presenter.actor_id
                 )
+                if folder_read:
+                    self._require_folder_read(phase, *folder_read)
+                    record = store.compare_and_set(
+                        scope=scope,
+                        expected=record,
+                        replacement=record.transition("approved", now=now),
+                        now=now,
+                        actor_id=self._presenter.actor_id,
+                    )
         except TransactionOutcomeUnknownError:
             self._uncertain = True
             self._closed.set()
@@ -316,7 +356,11 @@ class ComputerArtifactApprovalOwner:
                 "computer_artifact_approval_outcome_unknown"
             ) from None
         self._created += 1
-        self._pending = record
+        if folder_read:
+            self._acknowledged[record.payload["approval_id"]] = record
+            self._folder_reads[record.payload["approval_id"]] = folder_read[1]
+        else:
+            self._pending = record
         self._deadline_monotonic = (
             self._monotonic_now() + (deadline - tool_timestamp(now)).total_seconds()
         )

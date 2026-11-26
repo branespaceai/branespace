@@ -38,7 +38,7 @@ from branespace.kernel.domain.substrate.storage import CoreStoreIdentity
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from tests.support.models import context_begin, context_progress, context_publication
 
-from . import test_cache_candidates
+from . import cache_candidates
 
 
 class ContextJournalTests(unittest.TestCase):
@@ -76,10 +76,10 @@ class ContextJournalTests(unittest.TestCase):
         context_publication.reject_corrupt_generation(self, {"removed": ["unknown-unit"]})
 
     def test_summary_candidates_preserve_membership_and_bound_plain_growth(self):
-        test_cache_candidates.summary_membership_and_growth(self)
+        cache_candidates.summary_membership_and_growth(self)
 
     def test_summary_candidates_skip_plain_generations(self):
-        test_cache_candidates.summary_selector_preserves_absence(self)
+        cache_candidates.summary_selector_preserves_absence(self)
 
     def test_publication_chained_summaries_use_prepared_graph(self):
         context_publication.chained_summaries_use_prepared_graph(self)
@@ -1013,7 +1013,7 @@ class SQLiteContextLookupWorkTests(unittest.TestCase):
     _reusable_summary = ContextJournalTests._reusable_summary
 
     def test_nonmatching_operation_growth_keeps_lookup_reads_and_work_bounded(self):
-        test_cache_candidates.lookup_work_stays_bounded(self)
+        cache_candidates.lookup_work_stays_bounded(self)
 
 
 

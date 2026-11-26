@@ -3,6 +3,7 @@ import {
   For,
   Show,
   createEffect,
+  createMemo,
   createSignal,
   onCleanup,
   onMount,
@@ -52,10 +53,11 @@ export function ProfileWizard(props: {
     );
   const current = () => props.steps[index()]!;
   const last = () => index() === props.steps.length - 1;
+  const canFinish = createMemo(() => last() && props.canFinish);
   const issue = () => {
     if (!attemptedAdvance() && !current().issueAction) return undefined;
     if (current().issue) return current().issue;
-    if (last() && !props.canFinish) return props.finishIssue ?? "Complete the required choices before saving.";
+    if (last() && !canFinish()) return props.finishIssue ?? "Complete the required choices before saving.";
   };
   let heading: HTMLHeadingElement | undefined;
   let disposed = false;
@@ -94,7 +96,7 @@ export function ProfileWizard(props: {
       setAttemptedAdvance(true);
       return;
     }
-    if (props.canFinish) props.onFinish();
+    if (canFinish()) props.onFinish();
     else setAttemptedAdvance(true);
   }
   return (
@@ -135,7 +137,7 @@ export function ProfileWizard(props: {
             {message()}
           </UiAlert>}
         </Show>
-        <Show when={last() && !props.canFinish && !props.busy && props.finishIssue !== null}>
+        <Show when={last() && !canFinish() && !props.busy && props.finishIssue !== null}>
           <UiAlert severity="warning" role="status">
             {props.steps.find((item) => item.issue)?.issue ??
               props.finishIssue ??
@@ -183,7 +185,7 @@ export function ProfileWizard(props: {
           type="submit"
           class="system-action ui-async-button"
           aria-busy={props.busy ?? false}
-          disabled={props.busy || (last() && !props.canFinish)}
+          disabled={props.busy || (last() && !canFinish())}
         >
           {last() ? props.finishLabel ?? "Finish" : current().nextAction?.label ?? "Next"}
           <span class="ui-async-button__spinner" aria-hidden="true" hidden={!props.busy || !last()} />

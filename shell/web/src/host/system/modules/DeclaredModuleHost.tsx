@@ -9,7 +9,7 @@ import type { ChannelModule, ChannelSetupCatalog, ChannelSetupOperations } from 
 import { ChannelSetupPanel } from "../channels/ChannelSetupPanel";
 import type { DomainRecordOperations } from "../../../contracts/records/domainRecords";
 import { createInstalledViewLifecycle } from "../../pluginViews/installedViewLifecycle";
-import { PluginWorkspaceViewPane } from "../../pluginViews/PluginWorkspaceView";
+import { PluginModuleViewDialog } from "../../pluginViews/PluginWorkspaceView";
 import type { ActivatedSettingsCatalog, PluginInventory, PluginLifecycleProjection } from "../../../contracts/plugins/pluginSystem";
 import { ModuleSettingsDialog } from "./ModuleSettingsDialog";
 import type { CapabilityModelOptionsOperations } from "../../ui/CapabilityModelSelector";
@@ -186,6 +186,9 @@ export function DeclaredModuleHost(props: {
     <Show when={opened()} keyed>{(selected) => {
       const schema = () => catalog()?.schemas.find((item) => item.pluginId === selected.plugin.pluginId && hasSettings(item.schema));
       const connections = () => catalog()?.connectionTypes.filter((item) => item.pluginId === selected.plugin.pluginId) ?? [];
+      const views = createMemo(() => new Map(installedViews.catalog()
+        .filter(view => view.declaringPluginId === selected.plugin.pluginId && view.placement === "system.module")
+        .map(view => [view.viewTypeId, view])));
       return <ModuleSettingsDialog title={selected.plugin.name} pluginId={selected.plugin.pluginId}
         activeManifestDigest={props.inventory?.activatedRuntimeIdentities.find(item => item.pluginId === selected.plugin.pluginId)?.manifestDigest}
         schema={schema()?.schema} connections={connections()} settings={props.settings} credentials={props.credentials}
@@ -200,15 +203,16 @@ export function DeclaredModuleHost(props: {
             {props.indexing?.forOwner(selected.plugin.pluginId).some(item => item.needsReindex) ? "Reindexing needed" : "Reindex"}
           </Button>
         </Show>
-        <For each={installedViews.catalog().filter((view) => view.declaringPluginId === selected.plugin.pluginId && view.placement === "system.module")}>
-          {(view) => <Button variant="secondary" class="ui-action" type="button" onClick={() => {
-            installedViews.closeAll(); installedViews.openConsent(view);
-          }}>Open {view.title}</Button>}
+        <For each={[...views().keys()]}>
+          {viewId => <Button variant="secondary" class="ui-action" type="button" onClick={() => {
+            const view = views().get(viewId);
+            if (view) { installedViews.closeAll(); installedViews.openConsent(view); }
+          }}>Open {views().get(viewId)?.title}</Button>}
         </For>
         <For each={[...installedViews.instances().keys()]}>{(id) => {
           const instance = () => installedViews.instances().get(id)!;
-          return <PluginWorkspaceViewPane
-            instance={instance()} active={true} pending={installedViews.pending(instance().view)}
+          return <PluginModuleViewDialog
+            instance={instance()} pending={installedViews.pending(instance().view)}
             onRetry={(key) => void installedViews.retry(id, key)}
             onAuthorize={() => void installedViews.authorize(id)}
             onClose={() => installedViews.close(id)}

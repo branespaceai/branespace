@@ -137,7 +137,8 @@ class UpdateSetupPermissions:
             }
             self.reviews[review.identity] = review
         return dict(
-            review_id=review.identity, expires_in_seconds=_REVIEW_LIFETIME_SECONDS, entries=rows
+            review_id=review.identity, expires_in_seconds=_REVIEW_LIFETIME_SECONDS, entries=rows,
+            setup_complete=snapshot.complete,
         )
 
     def authorize(self, *, surface, review_id, owner_key, idempotency_key, renewed_destinations=()):

@@ -86,7 +86,7 @@ test.each(["before", "after"])("Run binding %s an interrupted setup read recover
   expect(operations.observeOperation).not.toHaveBeenCalled();
   read.reject(new Error("setup read timed out"));
   if (order === "after") {
-    await vi.waitFor(() => expect(controls.root.textContent).toContain("setup check interrupted"));
+    await vi.waitFor(() => expect(controls.root.textContent).toContain("Approval status unavailable"));
     controls.reconcile(boundRunView());
   }
   await vi.waitFor(() => expect(button("Allow once").hidden).toBe(false));
@@ -103,7 +103,7 @@ test("an unsuccessful setup recovery stops after one read despite repeated Run p
   controls.start("turn");
   controls.reconcile(boundRunView());
   await vi.waitFor(() => expect(operations.observeInitial).toHaveBeenCalledTimes(2));
-  await vi.waitFor(() => expect(controls.root.textContent).toContain("setup check interrupted"));
+  await vi.waitFor(() => expect(controls.root.textContent).toContain("Approval status unavailable"));
   controls.reconcile(boundRunView()); controls.reconcile(boundRunView());
   expect(operations.observeInitial).toHaveBeenCalledTimes(2);
   expect(operations.observeOperation).not.toHaveBeenCalled();
@@ -120,7 +120,7 @@ test("Run binding cannot replay an uncertain initial decision or replace its out
   await vi.waitFor(() => expect(operations.observeInitial).toHaveBeenCalledTimes(2));
   button("Approve").click();
   read.reject(new Error("setup unavailable"));
-  await vi.waitFor(() => expect(controls.root.textContent).toContain("setup check interrupted"));
+  await vi.waitFor(() => expect(controls.root.textContent).toContain("Approval status unavailable"));
   controls.reconcile(boundRunView());
   expect(operations.observeInitial).toHaveBeenCalledTimes(2);
   decision.resolve("outcome_unknown");
@@ -128,6 +128,22 @@ test("Run binding cannot replay an uncertain initial decision or replace its out
   controls.reconcile(boundRunView());
   expect(operations.observeInitial).toHaveBeenCalledTimes(2);
   expect(operations.decideInitial).toHaveBeenCalledTimes(1);
+});
+
+test("a timed-out setup read catches up quietly and hands off the next approval", async () => {
+  const { operations, controls, button } = render();
+  const retry = deferred<FunctionToolInitialObservation>();
+  operations.observeInitial.mockRejectedValueOnce(new ApiClientError("timeout", "aborted"))
+    .mockReturnValueOnce(retry.promise);
+  operations.observeOperation.mockResolvedValueOnce({ revision: 1, state: "pending", review: toolReview("current") });
+  controls.start("turn");
+  await vi.waitFor(() => expect(operations.observeInitial).toHaveBeenCalledTimes(2));
+  expect(controls.root.hidden).toBe(true);
+  expect(operations.observeInitial).toHaveBeenLastCalledWith(expect.objectContaining({ waitMilliseconds: 0 }));
+  retry.resolve(running());
+  await vi.waitFor(() => expect(button("Allow once").hidden).toBe(false));
+  expect(operations.decideInitial).not.toHaveBeenCalled();
+  expect(operations.decideOperation).not.toHaveBeenCalled();
 });
 
 test("Run setup observation ends after verified handoff to tool approval", async () => {
@@ -199,6 +215,21 @@ test("a failed approval observation offers recovery without claiming a pending d
   expect(button("Approve").hidden).toBe(true);
   expect(attention).not.toHaveBeenCalledWith(true);
   expect(operations.decideOperation).not.toHaveBeenCalled();
+});
+
+test("connection approval shows the host-reviewed tools and signs the broader choice only on click", async () => {
+  const { operations, controls, button } = render();
+  operations.observeInitial.mockResolvedValueOnce(running());
+  operations.observeOperation.mockResolvedValueOnce({ revision: 1, state: "pending", review: {
+    ...toolReview("mcp"), rendering: '"search" (read-only)\n"execute" (may make changes)',
+    rememberScopes: ["request", "request_connection", "conversation", "profile"],
+  } });
+  controls.start("turn");
+  await vi.waitFor(() => expect(button("Allow all for this request").hidden).toBe(false));
+  expect(controls.root.textContent).toContain('"execute" (may make changes)');
+  expect(operations.decideOperation).not.toHaveBeenCalled();
+  button("Allow all for this request").click();
+  expect(operations.decideOperation).toHaveBeenCalledWith(expect.objectContaining({ rememberScope: "request_connection" }));
 });
 
 test.each([
@@ -580,11 +611,11 @@ test.each(["pending", "initialized"] as const)("a late initial %s receipt preser
   await vi.waitFor(() => expect(controls.root.hidden).toBe(false));
   button("Approve").click();
   observing.reject(new Error("Status read timed out."));
-  await vi.waitFor(() => expect(controls.root.textContent).toContain("Initial approval status could not be confirmed"));
+  await vi.waitFor(() => expect(controls.root.textContent).toContain("The latest approval status could not be read"));
   deciding.resolve(state);
   await Promise.resolve(); await Promise.resolve();
   expect(controls.root.hidden).toBe(false);
-  expect(controls.root.textContent).toContain("Initial approval status could not be confirmed");
+  expect(controls.root.textContent).toContain("The latest approval status could not be read");
   expect(button("Refresh status").hidden).toBe(false);
   operations.observeInitial.mockResolvedValueOnce({ ...running(), toolPresenterReady: false });
   button("Refresh status").click();

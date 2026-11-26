@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from branespace.app.services.agents.runs.function_tools.inspection.receipts import (
     FunctionToolReceiptsUnavailable,
-    _receipt_page_from_rows,
+    receipt_window,
 )
 from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     _inspect_rows,
@@ -78,17 +78,20 @@ def read_function_tool_turn_receipts(
 
 
 def _turn_receipt_page(turn, run_rows, *, session_id, turn_id, after_sequence, page_limit):
-    page, classification = None, None
+    classification = next_after = None
+    known = unsuccessful = 0
+    items = ()
     if run_rows is not None:
         inspected = _inspect_rows(run_rows)
         classification = inspected["classification"]
-        page = _receipt_page_from_rows(
-            run_rows.receipts,
-            after_sequence=after_sequence,
-            page_limit=page_limit,
-        )
-    known = 0 if page is None else page.known_attempt_count
-    unsuccessful = 0 if page is None else page.known_unsuccessful_count
+        record = inspected["record"]
+        known = record["known_attempt_count"]
+        unsuccessful = record["known_unsuccessful_count"]
+        # Run inspection already validated every receipt, including those outside this page.
+        receipts = record["receipts"]["items"]
+        if len(receipts) != known:
+            raise ValueError("function_tool_turn_receipts_incomplete")
+        items, next_after = receipt_window(receipts, after_sequence, page_limit)
     return freeze_json_like(
         {
             "schema_id": "conversation.turn.tool_receipt_page.v1",
@@ -108,8 +111,8 @@ def _turn_receipt_page(turn, run_rows, *, session_id, turn_id, after_sequence, p
             and classification == "completed"
             and unsuccessful > 0,
             "native_tool_activity": [] if run_rows is None else native_tool_activity(run_rows),
-            "items": [] if page is None else list(page.items),
-            "next_after_sequence": None if page is None else page.next_after_sequence,
+            "items": list(items),
+            "next_after_sequence": next_after,
         }
     )
 

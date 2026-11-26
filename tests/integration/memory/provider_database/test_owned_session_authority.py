@@ -23,11 +23,9 @@ from branespace.app.services.memory.provider_databases.dtos import (
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
+from tests.integration.memory.provider_database import test_selected_callbacks
 from tests.integration.memory.provider_database.test_selected_actual_plugin import (
     InstalledMemoryContract,
-)
-from tests.integration.memory.provider_database.test_selected_callbacks import (
-    SQLiteSelectedCallbackTests,
 )
 from tests.integration.relevance.storage.fixture import (
     MySQLVectorFixture,
@@ -443,7 +441,7 @@ class SQLiteOwnedSessionAuthorityTests(
 
     def test_foreign_provider_and_session_are_rejected(self):
         prepared, authority = self.prepare()
-        foreign = SQLiteSelectedCallbackTests("runTest")
+        foreign = test_selected_callbacks.SQLiteSelectedCallbackTests("runTest")
         self.addCleanup(foreign.doCleanups)
         foreign.setUp()
         with self.controller(prepared, authority, provider=foreign.provider) as operation:

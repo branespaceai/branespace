@@ -109,12 +109,6 @@ def resolve_query_binding(
                 storage=storage,
             )
 
-        def revalidate_combined_authority(validate) -> None:
-            with reads.snapshot() as storage:
-                revalidate_selected_storage_authority(storage)
-                if validate(storage) is not True:
-                    raise RelevanceHostLocalExecutionUnavailable("query authority changed")
-
         def revalidate_operation_authority() -> None:
             if uses_original_projection_reader(resolver._storage):
                 record = reads.grant_record(resolver._storage, maintenance_scope.grant)
@@ -259,9 +253,9 @@ def resolve_query_binding(
                 vector_space=selected.binding.vector_space,
             ),
             revalidate_selected_storage_authority=revalidate_selected_storage_authority,
+            open_authority_snapshot=reads.snapshot,
             revalidate_release_currentness=revalidate_release_currentness,
             revalidate_selected_currentness=revalidate_selected_currentness,
-            revalidate_combined_authority=revalidate_combined_authority,
             revalidate_recovery_currentness=revalidate_local_dependencies,
             invocation_read_scope=reads.scope,
             _mounted_runtime=resolver._mounted_runtime,

@@ -179,6 +179,7 @@ class SequentialComputerOperationApprovalQueryProjection:
     approval_id: str | None
     packet_payload: Mapping[str, Any] | None
     computer_contract_id: str | None = None
+    folder: str | None = None
 
     def __post_init__(self) -> None:
         if type(self.state) is not SequentialComputerOperationApprovalQueryState:
@@ -192,7 +193,7 @@ class SequentialComputerOperationApprovalQueryProjection:
             raise ValueError("computer-operation approval query projection is invalid.")
         if not pending and any(
             value is not None
-            for value in (self.approval_id, self.packet_payload, self.computer_contract_id)
+            for value in (self.approval_id, self.packet_payload, self.computer_contract_id, self.folder)
         ):
             raise ValueError("non-pending approval query exposes packet material.")
 

@@ -56,6 +56,7 @@ async def inspect_setup(
     pairs = list(request.query_params.multi_items())
     allowed = {
         "updated_plugin_id",
+        "affected_profile_id",
         "computer_allowance",
         "delegation_lifetime_seconds",
         "focus_session_id",
@@ -63,7 +64,7 @@ async def inspect_setup(
     }
     if await request.body() or set(request.query_params) - allowed:
         raise_http_error(422, "Update setup query is invalid.")
-    for key in allowed - {"updated_plugin_id"}:
+    for key in allowed - {"updated_plugin_id", "affected_profile_id"}:
         if len(request.query_params.getlist(key)) > 1:
             raise_http_error(422, "Update setup query is invalid.")
     ids = request.query_params.getlist("updated_plugin_id")
@@ -73,6 +74,9 @@ async def inspect_setup(
         raise_http_error(422, "Update setup plugin selection is invalid.")
     values = dict(pairs)
     try:
+        profiles = PermissionReviewRequest(
+            updated_plugin_ids=ids, affected_profile_ids=request.query_params.getlist("affected_profile_id")
+        ).affected_profile_ids
         allowance = (
             None if "computer_allowance" not in values else int(values["computer_allowance"])
         )
@@ -91,6 +95,7 @@ async def inspect_setup(
             endpoint.inspect,
             **surface,
             updated_plugin_ids=tuple(ids),
+            **({"affected_profile_ids": tuple(profiles)} if profiles else {}),
             computer_allowance=allowance,
             delegation_lifetime_seconds=lifetime,
             focus_session_id=values.get("focus_session_id"),
@@ -157,13 +162,14 @@ async def _permission_request(request, services, schema, response_schema, method
             "Permission result could not be confirmed. Inspect current permissions before continuing; "
             "no command was retried.",
         )
+    exclude = {}
+    if response_schema is PermissionReview:
+        if not routing_updates:
+            exclude["entries"] = {"__all__": {"routing_destinations"}}
+        if request.headers.get("prefer") != "include-setup-readiness":
+            exclude["setup_complete"] = True
     try:
-        result = response_schema.model_validate(result).model_dump(
-            mode="json",
-            exclude={"entries": {"__all__": {"routing_destinations"}}}
-            if response_schema is PermissionReview and not routing_updates
-            else None,
-        )
+        result = response_schema.model_validate(result).model_dump(mode="json", exclude=exclude)
     except ValueError:
         raise_http_error(
             503,

@@ -12,6 +12,7 @@ import {
 
 export interface RetainedComputerOperationApproval {
   readonly canRememberForRequest?: true;
+  readonly folderForRequest?: string;
   readonly sessionId: string;
   readonly turnId: string;
   readonly challengeId: string;
@@ -36,8 +37,10 @@ export function parseComputerOperationApprovalQuery(
   material?: RetainedComputerOperationApproval;
 } {
   const hasScope = Object.hasOwn(requireRecord(value, "Computer approval"), "can_remember_for_request");
+  const hasFolder = Object.hasOwn(requireRecord(value, "Computer approval"), "folder_for_request");
   const record = requireExactRecord(value, [
     ...(hasScope ? ["can_remember_for_request"] : []),
+    ...(hasFolder ? ["folder_for_request"] : []),
     "schema_id",
     "schema_version",
     "state",
@@ -47,6 +50,7 @@ export function parseComputerOperationApprovalQuery(
   if (
     record.schema_id !== "agent.run.computer_operation_approval_query_result.v1" ||
     record.schema_version !== 1 ||
+    (hasFolder && !hasScope) ||
     (hasScope && (record.state !== "pending" || record.can_remember_for_request !== true))
   ) {
     throw new TypeError("Computer-operation approval query is invalid.");
@@ -172,7 +176,13 @@ export function parseComputerOperationApprovalQuery(
   if (argumentsValue.length > 128) {
     throw new TypeError("Computer execution argument count is invalid.");
   }
+  const folder = hasFolder ? requireComputerRequestText(record.folder_for_request, 1, 4096, "Reviewed folder") : undefined;
+  if (folder && (folder !== argumentsValue.at(-1) || !folder.startsWith("/") ||
+    folder.slice(1).split("/").some(part => !part || part === "." || part === ".."))) {
+    throw new TypeError("The reviewed folder does not match the operation.");
+  }
   const material: RetainedComputerOperationApproval = {
+    ...(folder ? { folderForRequest: folder } : {}),
     ...owner,
     ...(hasScope ? { canRememberForRequest: true as const } : {}),
     approvalId,

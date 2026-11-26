@@ -45,6 +45,7 @@ from .function_tool_contracts import (
     FunctionToolWebEndpointOutcomeUnknown,
     FunctionToolWebEndpointToolsChanged,
     FunctionToolWebEndpointUnavailable,
+    WorkspaceConversationUnavailable,
     WorkspaceProfileUnavailable,
 )
 from .function_tool_schemas import (
@@ -94,6 +95,16 @@ async def _controls(
 
 
 type Controls = Annotated[tuple, Depends(_controls)]
+
+
+@router.post("/api/v1/workspace-documents/conversation")
+async def open_workspace_conversation(request: Request, controls: Controls):
+    from .app_document_schemas import Window
+
+    _, endpoint, surface = controls
+    body = await _body(request, Window, maximum=4096)
+    result = await _call(endpoint.open_workspace_conversation, document=body.document.model_dump(), **surface)
+    return JSONResponse(result, headers=NO_STORE_HEADERS)
 
 
 @router.post("/api/v1/agent-sessions/{session_id}/workspace-document/{action}")
@@ -349,9 +360,13 @@ async def function_tool_operation_approval(job_id: str, request: Request, contro
         or response.presenter_session_id != query.tool_presenter_session_id
     ):
         _response_unavailable()
-    if request.headers.get("accept") != "application/json; profile=request-approval":
+    accept = request.headers.get("accept")
+    if accept != "application/json; profile=request-domain-approval":
+        hidden = {"request_connection"}
+        if accept != "application/json; profile=request-approval":
+            hidden.add("request")
         response = response.model_copy(update={
-            "remember_scopes": [scope for scope in response.remember_scopes if scope != "request"]
+            "remember_scopes": [scope for scope in response.remember_scopes if scope not in hidden]
         })
     return _json(response)
 
@@ -532,6 +547,8 @@ async def _wait_for_disconnect(request):
 async def _call(operation, **inputs):
     try:
         return await run_in_threadpool(operation, **inputs)
+    except WorkspaceConversationUnavailable:
+        raise_http_error(409, "workspace_conversation_unavailable")
     except WorkspaceProfileUnavailable:
         raise_http_error(409, "workspace_profile_unavailable")
     except AppHistoryReviewNeeded:

@@ -1,3 +1,4 @@
+import type { WorkspaceConversation, WorkspaceDocument } from "../plugins/workspaceDocument";
 import type { SpatialSemanticNeighborhood } from "../relevance/spatial";
 import type { NativeToolOption, NativeToolSelection, SequentialCompositionPresetList } from "../onboarding/onboarding";
 import type { FunctionToolConversationOperations } from "../functionTools/functionToolRuns";
@@ -500,6 +501,7 @@ export interface AgentSessionTurnCancellationOutcome {
 
 export interface AgentSessionComputerOperationApproval {
   readonly canRememberForRequest?: true;
+  readonly folderForRequest?: string;
   readonly approvalId: string;
   readonly executable: string;
   readonly arguments: readonly string[];
@@ -737,6 +739,7 @@ export interface AgenticViewOperations {
     approvalId: string;
     decision: "approve" | "deny";
     rememberForRequest?: true;
+    allowFolderForRequest?: true;
     signal?: AbortSignal;
   }): Promise<AgentSessionComputerOperationDecisionOutcome>;
   renameAgentSession?(options: {
@@ -774,7 +777,8 @@ export interface AgenticViewOperations {
 }
 
 export interface AgenticHostOperations {
-  setWorkspaceDocument?(session?:string, document?:import("../plugins/workspaceDocument").WorkspaceDocument):void;
+  openWorkspaceConversation?(document: WorkspaceDocument): Promise<WorkspaceConversation>;
+  workspaceDocumentLifetime?(sessionId: string): AbortSignal | undefined;
   readonly sessionWorkspace: AgentSessionWorkspaceOperations;
   bindAgenticView(attribution: AgenticViewAttribution): AgenticViewOperations;
 }
