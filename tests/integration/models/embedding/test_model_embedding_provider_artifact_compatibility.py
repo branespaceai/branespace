@@ -676,17 +676,18 @@ def _replace_provider_release(
             runtime_path.read_text(encoding="utf-8") + "\nEMBEDDING_RELEASE = 'included-change'\n",
             encoding="utf-8",
         )
-    provider = select_core_storage(fixture.app_home).conversation_storage()
-    for operation in (install_plugin, enable_plugin, activate_plugin):
-        arguments = dict(
-            home=fixture.app_home,
-            plugin_id=FIXTURE_PROVIDER_PLUGIN_ID,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            storage_provider=provider,
-        )
-        if operation is not enable_plugin:
-            arguments["plugin_source_roots"] = (fixture.plugin_source_root,)
-        operation(**arguments)
+    with select_core_storage(fixture.app_home) as selected:
+        provider = selected.conversation_storage()
+        for operation in (install_plugin, enable_plugin, activate_plugin):
+            arguments = dict(
+                home=fixture.app_home,
+                plugin_id=FIXTURE_PROVIDER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=provider,
+            )
+            if operation is not enable_plugin:
+                arguments["plugin_source_roots"] = (fixture.plugin_source_root,)
+            operation(**arguments)
 
 
 def _load_runtime(fixture: ModelEmbeddingProviderFixture) -> PluginRuntimeLoadingResult:
