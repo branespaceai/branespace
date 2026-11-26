@@ -595,6 +595,7 @@ jobs:
         run: >-
           python -B -m unittest -v
           tests.integration.substrate.restore.windows.test_sqlserver_media
+          tests.unit.substrate.storage.recovery.test_sqlserver_media.SQLServerWindowsSharedMediaTests
           tests.integration.substrate.restore.windows.test_database_files
           tests.integration.substrate.restore.windows.test_archive
 

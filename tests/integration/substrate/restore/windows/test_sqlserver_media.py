@@ -66,11 +66,11 @@ class WindowsSQLServerMediaTests(unittest.TestCase):
                 self.peer(path, b"must not be written")
             media.prepare_server_write()
             with self.assertRaises(OSError):
-                path.rename(self.directory / "redirected.bak")
-            with self.assertRaises(OSError):
                 self.directory.rename(self.root / "redirected-directory")
             self.peer(path, piece * 9)
             media.seal()
+            with self.assertRaises(OSError):
+                path.rename(self.directory / "redirected.bak")
             for _ in range(9):
                 self.assertEqual(media.stream.read(len(piece)), piece)
             self.assertEqual(media.stream.read(1), b"")

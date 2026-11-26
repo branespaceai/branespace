@@ -210,7 +210,12 @@ try:
                     result.returncode,
                     channel_diagnostics,
                 )
-                assert not result.stdout and not result.stderr
+                assert not result.stdout and not result.stderr, (
+                    scenario,
+                    len(result.stdout),
+                    len(result.stderr),
+                    channel_diagnostics,
+                )
             finally:
                 if scenario == "busy":
                     write_bytes(paths.state, before_state, replace=True)
