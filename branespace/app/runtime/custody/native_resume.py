@@ -238,6 +238,7 @@ def main() -> int:
 
 
 _WINDOWS_RESUME_SCHEMA = "branespace.windows_service_resume.v1"
+WINDOWS_PACKAGE_COMPLETION_SECONDS = 100
 
 
 def _windows_selected(paths, *, request=None):
@@ -817,7 +818,7 @@ class WindowsPackageRepair(_WindowsPackagePreparation):
         self._require("published")
         self.pending.snapshot.require_current()
         self._phase("completing")
-        deadline = time.monotonic() + 100
+        deadline = time.monotonic() + WINDOWS_PACKAGE_COMPLETION_SECONDS
         for plan in self.pending.plans:
             self.preparation.complete(plan, deadline=deadline)
         self._phase("completed")

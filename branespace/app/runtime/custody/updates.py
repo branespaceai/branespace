@@ -429,7 +429,10 @@ class _WindowsPackagePreparation:
 
     def complete(self):
         """Finish stopped registrations and resume only previously running ones."""
-        from .native_resume import restart_windows_registered_consumer
+        from .native_resume import (
+            WINDOWS_PACKAGE_COMPLETION_SECONDS,
+            restart_windows_registered_consumer,
+        )
         from .registration_update import complete_windows_stopped_registration_update
 
         self._require("published")
@@ -441,7 +444,7 @@ class _WindowsPackagePreparation:
         ):
             raise DesktopServiceError("update_incomplete")
         self._phase("completing")
-        deadline = time.monotonic() + 100
+        deadline = time.monotonic() + WINDOWS_PACKAGE_COMPLETION_SECONDS
         for plan in preparation.plans:
             home = plan.after.spec.app_home
             if plan.was_running:

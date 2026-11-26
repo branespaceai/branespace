@@ -88,7 +88,7 @@ static int inspect(const BwConsumerSnapshot *snapshot, BwVerifiedCandidate *cand
         bw_owner_launch_prepare(application, owner, identity);
     if (!launch || !(channel = bw_owner_listen(owner_sid, request_id))) goto done;
     ULONGLONG until = GetTickCount64() + 120000;
-    if (!bw_owner_launch_start(launch)) goto done;
+    if (!bw_owner_launch_start(launch, until)) goto done;
     DWORD budget = remaining(until, 10000);
     if (!budget || !bw_owner_accept(channel, budget)) goto done;
     budget = remaining(until, 10000);

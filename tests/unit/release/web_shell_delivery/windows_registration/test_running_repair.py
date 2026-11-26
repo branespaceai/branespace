@@ -164,7 +164,9 @@ class WindowsRecoveredResumeNativeTests(resume_tests.WindowsRunningResumeNativeT
     def invoke(self, mode="core"):
         custody = self.recovery()
         self.agent.start.side_effect = lambda: self.start(mode)
-        return custody.complete(self.plan, deadline=time.monotonic() + 45)
+        return custody.complete(
+            self.plan, deadline=time.monotonic() + native_resume.WINDOWS_PACKAGE_COMPLETION_SECONDS
+        )
 
     def test_live_saved_origin_refuses_recovery_before_starting_a_task(self):
         with self.assertRaises(OSError):

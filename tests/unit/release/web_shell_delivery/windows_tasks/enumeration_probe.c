@@ -8,6 +8,7 @@ static HRESULT service_result, item_result, path_result;
 static LONG fixture_count;
 static const wchar_t *fixture_path;
 static unsigned collection_releases, task_releases;
+static int first_path_exited;
 static IRunningTask fixture_task;
 static IRunningTaskCollection fixture_collection;
 
@@ -28,6 +29,9 @@ static HRESULT STDMETHODCALLTYPE get_item(IRunningTaskCollection *self, VARIANT 
 }
 static HRESULT STDMETHODCALLTYPE get_path(IRunningTask *self, BSTR *path) {
     (void)self;
+    if (first_path_exited && !collection_releases) {
+        *path = NULL; return SCHED_E_TASK_NOT_RUNNING;
+    }
     *path = SUCCEEDED(path_result) && fixture_path ? SysAllocString(fixture_path) : NULL;
     return path_result;
 }
@@ -43,13 +47,14 @@ static IRunningTaskCollectionVtbl collection_methods = {
 static IRunningTaskVtbl task_methods = {.Release = release_task, .get_Path = get_path};
 static ITaskServiceVtbl service_methods = {.GetRunningTasks = get_tasks};
 
-static void check(const char *name, int want, unsigned collections, unsigned tasks) {
+static void check_snapshot(const char *name, int want, unsigned collections, unsigned tasks,
+                           int wait_for_snapshot, ULONGLONG until) {
     ITaskService service = {&service_methods};
     BwOwnerLaunch launch = {0};
     launch.service = &service;
     launch.path = SysAllocString(L"\\exact-fixture");
     collection_releases = task_releases = 0;
-    int actual = instances(&launch);
+    int actual = wait_for_snapshot ? observed_instances(&launch, until) : instances(&launch);
     SysFreeString(launch.path);
     if (actual != want || collection_releases != collections || task_releases != tasks) {
         fprintf(stderr, "%s: observation=%d, collection releases=%u, task releases=%u\n",
@@ -57,6 +62,9 @@ static void check(const char *name, int want, unsigned collections, unsigned tas
         exit(1);
     }
     printf("PASS %s\n", name);
+}
+static void check(const char *name, int want, unsigned collections, unsigned tasks) {
+    check_snapshot(name, want, collections, tasks, 0, 0);
 }
 int main(void) {
     wchar_t first[160], second[160], same[160];
@@ -96,5 +104,16 @@ int main(void) {
     check("unreadable-item-is-failure", -1, 1, 0);
     item_result = S_OK; service_result = E_ACCESSDENIED;
     check("unavailable-service-is-failure", -1, 0, 0);
+    /* The launch boundary can re-observe a vanished instance but must never
+     * turn that first snapshot into permission to dispatch. */
+    service_result = path_result = S_OK;
+    first_path_exited = 1;
+    fixture_path = L"\\other-fixture";
+    check_snapshot("launch-after-fresh-empty-match", 0, 2, 2, 1, GetTickCount64() + 10000);
+    fixture_path = L"\\exact-fixture";
+    check_snapshot("launch-detects-fresh-occupied-match", 1, 2, 2, 1, GetTickCount64() + 10000);
+    path_result = E_ACCESSDENIED;
+    check_snapshot("launch-refuses-unavailable-readback", -1, 2, 2, 1, GetTickCount64() + 10000);
+    check_snapshot("expired-launch-makes-no-observation", INSTANCES_CHANGED, 0, 0, 1, GetTickCount64());
     return 0;
 }

@@ -81,9 +81,10 @@ static int controller(int argc, wchar_t **argv) {
     HANDLE event = live && channel ? release_event(argv[4], argv[3]) : NULL;
     int code = 3; const char *stage = "register";
     /* Neither public cleanup entry may treat an unstarted participant as done. */
+    ULONGLONG until = GetTickCount64() + 10000;
     if (!launch || (live && (!channel || !event)) || bw_owner_launch_finish(launch, 100) ||
         bw_owner_launch_complete_update(launch, BW_OWNER_UPDATE_CANCELLED, 100) ||
-        !bw_owner_launch_start(launch) || bw_owner_launch_start(launch)) goto done;
+        !bw_owner_launch_start(launch, until) || bw_owner_launch_start(launch, until)) goto done;
     puts("task-registered"); fflush(stdout);
     if (!live) {
         if (!instruction("release\n") || bw_owner_launch_finish(launch, 100) ||

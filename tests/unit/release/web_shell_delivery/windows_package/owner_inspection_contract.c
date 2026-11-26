@@ -94,8 +94,9 @@ BwOwnerChannel *bw_owner_listen(const char *sid, const char *id) {
     require(!strcmp(sid, owner) && !strcmp(id, request_id), "channel binding changed");
     ++listens; return faults & LISTEN ? NULL : &channel;
 }
-int bw_owner_launch_start(BwOwnerLaunch *l) {
-    require(l == &task && listens == 1 && !(faults & LISTEN), "launch before listener");
+int bw_owner_launch_start(BwOwnerLaunch *l, ULONGLONG until) {
+    require(l == &task && listens == 1 && !(faults & LISTEN) && until > GetTickCount64(),
+        "launch before listener or after expiry");
     require(++starts == 1, "launch retried"); return !(faults & START);
 }
 int bw_owner_accept(BwOwnerChannel *c, DWORD timeout) {

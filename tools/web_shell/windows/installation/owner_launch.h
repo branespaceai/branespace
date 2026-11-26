@@ -33,7 +33,7 @@ BwOwnerLaunch *bw_owner_launch_removal(const wchar_t *application,
 /* Exactly one create/run attempt. Success means only that Windows accepted the
  * request. Only the independently verified owner-channel response proves that
  * inspection occurred. Missing interactive login is never update readiness. */
-int bw_owner_launch_start(BwOwnerLaunch *launch);
+int bw_owner_launch_start(BwOwnerLaunch *launch, ULONGLONG until);
 /* Stops/removes only this exact freshly created read-only task. Never targets
  * an instance startup task or Core. Changed/uncertain tasks remain untouched.
  * No trigger or restart is installed; the read-only action has a 2-minute limit.

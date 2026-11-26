@@ -851,7 +851,7 @@ class WindowsServiceResumeNativeFixture(unittest.TestCase):
             self.plan,
             self.receipt,
             b"fixture-public-request",
-            deadline=time.monotonic() + 30,
+            deadline=time.monotonic() + native_resume.WINDOWS_PACKAGE_COMPLETION_SECONDS,
         )
 
 

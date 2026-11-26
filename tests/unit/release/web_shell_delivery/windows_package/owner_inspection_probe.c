@@ -43,13 +43,14 @@ static int launch_control(const wchar_t *app, const wchar_t *sid,
         if (!launch) { puts("control-verified");return 0; }
         bw_owner_launch_release(launch);return 1;
     }
-    if (!launch || !bw_owner_launch_start(launch)) goto done;
+    ULONGLONG until = GetTickCount64() + 10000;
+    if (!launch || !bw_owner_launch_start(launch, until)) goto done;
     puts("started");fflush(stdout);
     if (!wcscmp(scenario,L"repeat")) {
-        if (bw_owner_launch_start(launch)) goto done;
+        if (bw_owner_launch_start(launch, until)) goto done;
     } else if (!wcscmp(scenario,L"collision")) {
         collision=bw_owner_launch_prepare(app,sid,id);
-        if (!collision || bw_owner_launch_start(collision) || bw_owner_launch_finish(collision,1000)) goto done;
+        if (!collision || bw_owner_launch_start(collision, until) || bw_owner_launch_finish(collision,1000)) goto done;
     } else if (!wcscmp(scenario,L"changed") || !wcscmp(scenario,L"missing")) {
         char instruction[32];
         if (!fgets(instruction,sizeof(instruction),stdin) || strcmp(instruction,"finish\n")) goto done;
@@ -79,7 +80,7 @@ static int launch_native(const wchar_t *app, const wchar_t *owner, const wchar_t
     int code=5;
     if (!launch || !channel) goto done;
     puts("ready");fflush(stdout);
-    if (!bw_owner_launch_start(launch)) goto done;
+    if (!bw_owner_launch_start(launch, GetTickCount64() + 10000)) goto done;
     code=4;
     if (!bw_owner_accept(channel,10000)) goto done;
     code=7;
@@ -422,7 +423,7 @@ int wmain(int argc,wchar_t **argv) {
     puts("ready");fflush(stdout);
     if (schedule) {
         launch=bw_owner_launch_prepare(argv[2],argv[3],argv[4]);
-        if (!launch || !bw_owner_launch_start(launch)) { code=5;goto done; }
+        if (!launch || !bw_owner_launch_start(launch, GetTickCount64() + 10000)) { code=5;goto done; }
     }
     char response[128];size_t length=0;
     if (!bw_owner_accept(channel,10000) || !bw_owner_send(channel,request,used,10000) ||

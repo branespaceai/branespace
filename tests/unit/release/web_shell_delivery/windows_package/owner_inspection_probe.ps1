@@ -229,9 +229,19 @@ try {
         # dispatch and package admission. They do not use the native installer
         # fixture's unrelated signed app, registry or startup-task publication.
         CreateOrdinaryAccount
-        $code = "import sys,unittest;sys.path.insert(0,sys.argv[1]);from tests.unit.release.web_shell_delivery.windows_tasks import test_service_resume as fixture;result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(fixture.SelectedResumeAuthorityTests));assert result.wasSuccessful();fixture.exercise_native_resume();fixture.exercise_native_resume(running=True);from tests.unit.release.web_shell_delivery.windows_registration.test_running_repair import exercise_native_recovery;exercise_native_recovery();print('ordinary-process-service-resume-checks-passed',flush=True)"
+        $code = @(
+            "import sys,unittest;sys.path.insert(0,sys.argv[1])"
+            "from tests.unit.release.web_shell_delivery.windows_tasks import test_service_resume as fixture"
+            "result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(fixture.SelectedResumeAuthorityTests))"
+            "assert result.wasSuccessful();fixture.exercise_native_resume();print('service-authority-and-custody-passed',flush=True)"
+            "fixture.exercise_native_resume(running=True);print('installed-service-resume-passed',flush=True)"
+            "from tests.unit.release.web_shell_delivery.windows_registration.test_running_repair import exercise_native_recovery"
+            "exercise_native_recovery();print('ordinary-process-service-resume-checks-passed',flush=True)"
+        ) -join ';'
         $arguments = '-I -B -c "{0}" "{1}"' -f $code,(Get-Location).Path
         $client = StartChild (Join-Path $env:pythonLocation 'python.exe') $arguments $true 'ordinary-continuation'
+        Line $client 'service-authority-and-custody-passed' 120000
+        Line $client 'installed-service-resume-passed' 120000
         Line $client 'ordinary-process-service-resume-checks-passed' 120000
         Finished $client
         Write-Host $client.Errors.Result

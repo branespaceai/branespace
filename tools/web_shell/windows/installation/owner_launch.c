@@ -321,14 +321,33 @@ failed:
     RELEASE(tasks); return failure;
 }
 
-int bw_owner_launch_start(BwOwnerLaunch *l) {
+static void wait_for_next_observation(ULONGLONG until) {
+    ULONGLONG now = GetTickCount64();
+    if (now < until) {
+        ULONGLONG remaining = until - now;
+        Sleep((DWORD)(remaining < 25 ? remaining : 25));
+    }
+}
+
+/* Other tasks can finish during enumeration. Only a fresh complete snapshot
+ * can establish an idle task, within the caller's original exchange deadline. */
+static int observed_instances(BwOwnerLaunch *l, ULONGLONG until) {
+    while (GetTickCount64() < until) {
+        int count = instances(l);
+        if (count != INSTANCES_CHANGED) return count;
+        wait_for_next_observation(until);
+    }
+    return INSTANCES_CHANGED;
+}
+
+int bw_owner_launch_start(BwOwnerLaunch *l, ULONGLONG until) {
     IRegisteredTask *task = NULL, *checked = NULL;
     IRunningTask *running = NULL;
     TASK_STATE state = TASK_STATE_UNKNOWN;
     VARIANT owner = {0}, empty = {0}, security = {0};
     VariantInit(&owner); VariantInit(&empty); VariantInit(&security);
     int ok = 0;
-    REQUIRE(authorized(l) && !l->attempted);
+    REQUIRE(authorized(l) && !l->attempted && GetTickCount64() < until);
     l->attempted = 1; /* Never retry registration or Run after an uncertain result. */
     V_VT(&owner) = VT_BSTR; V_BSTR(&owner) = l->owner;
     V_VT(&security) = VT_BSTR; V_BSTR(&security) = SysAllocString(task_security);
@@ -336,9 +355,10 @@ int bw_owner_launch_start(BwOwnerLaunch *l) {
     CALL_OK(ITaskFolder_RegisterTaskDefinition(l->folder, l->path, l->definition,
         TASK_CREATE | TASK_DONT_ADD_PRINCIPAL_ACE, owner, empty, TASK_LOGON_INTERACTIVE_TOKEN, security, &task));
     l->registered = 1;
+    REQUIRE(observed_instances(l, until) == 0);
     REQUIRE((checked = current(l)));
     CALL_OK(IRegisteredTask_get_State(checked, &state));
-    REQUIRE(state == TASK_STATE_READY && instances(l) == 0);
+    REQUIRE(state == TASK_STATE_READY && GetTickCount64() < until);
     CALL_OK(IRegisteredTask_Run(checked, empty, &running));
     ok = 1; /* No claim that a process has actually run or inspected anything. */
 done:
@@ -375,7 +395,7 @@ static int settle(BwOwnerLaunch *l, DWORD timeout_ms, int stop_read_only) {
             REQUIRE(missing == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND));
             l->removed = 1; ok = 1; break;
         }
-        Sleep(25);
+        wait_for_next_observation(until);
     }
 done:
     RELEASE(task);

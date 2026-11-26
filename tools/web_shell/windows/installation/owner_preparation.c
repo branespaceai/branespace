@@ -148,7 +148,7 @@ static BwOwnerPreparation *open_owner(const BwConsumerSnapshot *snapshot,
     if (!current(owner) || !request(snapshot, candidate, sid, id, body, &length, owner->digest, owner->selection) ||
         !(owner->launch = recovery ? bw_owner_launch_recovery(application, account, identity) :
             bw_owner_launch_update(application, account, identity)) ||
-        !(owner->channel = bw_owner_listen(sid, recovery ? recovery : id)) || !bw_owner_launch_start(owner->launch) ||
+        !(owner->channel = bw_owner_listen(sid, recovery ? recovery : id)) || !bw_owner_launch_start(owner->launch, until) ||
         !bw_owner_accept(owner->channel, remaining(until, 10000)) || !bw_owner_send(owner->channel, body, length, remaining(until, 10000)) ||
         !received(owner, "inspected", until) || !current(owner)) goto done;
     owner->state = 1; ok = 1;
@@ -392,7 +392,7 @@ BwOwnerRemoval *bw_owner_removal_open(const BwConsumerSnapshot *snapshot,
     }
     if (!own || !sha256_text(body, used, owner->digest) || !removal_current(owner, 0) ||
         !(owner->launch = bw_owner_launch_removal(app, account, identity)) ||
-        !(owner->channel = bw_owner_listen(sid, id)) || !bw_owner_launch_start(owner->launch) ||
+        !(owner->channel = bw_owner_listen(sid, id)) || !bw_owner_launch_start(owner->launch, until) ||
         !bw_owner_accept(owner->channel, remaining(until, 10000)) ||
         !(owner->peer = bw_owner_peer_exit_handle(owner->channel)) ||
         !bw_owner_send(owner->channel, body, used, remaining(until, 10000)) ||
