@@ -153,7 +153,9 @@ jobs:
     if: ${{ needs.change-scope.outputs.runtime_checks == 'true' && (inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-download' || inputs.focused_check == 'windows-runtime' || inputs.focused_check == 'windows-startup') }}
     name: Windows / native application delivery (unqualified)
     runs-on: windows-2025
-    timeout-minutes: 8
+    # Four sequential native checks have 16 minutes of step budgets in total.
+    # Allow time for checkout, Python setup and cleanup as well.
+    timeout-minutes: 20
     steps:
       - name: Check out the exact revision
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
