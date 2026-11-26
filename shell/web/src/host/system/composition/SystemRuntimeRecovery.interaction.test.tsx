@@ -98,6 +98,10 @@ describe("SystemSurface Core projection boundary", () => {
     });
     setAvailableOperations(undefined);
     await Promise.resolve();
+    expect(host.querySelector("#system-panel-plugins [role=alert]")).toBeNull();
+    expect(host.querySelector("#system-panel-plugins .ui-loading-indicator")?.textContent)
+      .toBe("Installing Example plugin…");
+    expect(buttonByLabel(host, "Refresh system settings").disabled).toBe(true);
     setAvailableOperations(operations);
     reconciliationPending.resolve({
       result: installResult,
@@ -105,6 +109,7 @@ describe("SystemSurface Core projection boundary", () => {
       resolution: "verified",
     });
     await waitFor(() => host.textContent?.includes("Install completed"));
+    expect(host.querySelector("#system-panel-plugins [data-tone=success]")?.textContent).toContain("Install completed");
     expect(installPlugin).toHaveBeenCalledTimes(1);
     expect(reconcile).toHaveBeenCalledOnce();
   });
@@ -383,6 +388,7 @@ describe("SystemSurface Core projection boundary", () => {
       ),
     );
     expect(host.textContent).toContain("Review the current plugin state");
+    expect(host.querySelector("#system-panel-plugins [data-tone=info]")?.textContent).toContain(FULL_RESTART_RECOVERY_MESSAGE);
     expect(host.textContent).not.toContain(
       "verified the requested runtime state",
     );
@@ -796,13 +802,26 @@ describe("plugin database preparation handoff", () => {
     mount(lifecycleOperations({ activatePlugin }), reconcile, onVerified, onSettled);
     await confirmActivation();
     await waitFor(() => activatePlugin.mock.calls.length === 1);
-    expect(document.body.textContent).toContain("Applying activate");
+    expect(document.querySelector("#system-panel-plugins [role=alert]")).toBeNull();
+    expect(document.querySelector(".plugin-detail-dialog .ui-loading-indicator")?.textContent)
+      .toBe("Activating Example plugin…");
+    if (!retryVerification) {
+      clickButton(document, "Close plugin details");
+      await waitFor(() => document.querySelector(".plugin-detail-dialog") === null);
+      expect(document.querySelector("#system-panel-plugins .ui-loading-indicator")?.textContent)
+        .toBe("Activating Example plugin…");
+    }
     expect(document.body.textContent).not.toContain("Activate completed");
     expect(onVerified).not.toHaveBeenCalled();
     expect(onSettled).not.toHaveBeenCalled();
     gate.resolve();
     if (retryVerification) {
       await waitFor(() => document.body.textContent?.includes("workspace remains locked"));
+      clickButton(document, "Close plugin details");
+      await waitFor(() => document.querySelector(".plugin-detail-dialog") === null);
+      const alerts = document.querySelectorAll("#system-panel-plugins [role=alert]");
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]?.textContent).toContain("retry verification");
       expect(onVerified).not.toHaveBeenCalled();
       expect(onSettled).not.toHaveBeenCalled();
       expect(document.body.textContent).not.toContain("Activate completed");

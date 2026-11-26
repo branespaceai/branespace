@@ -3,7 +3,7 @@ import { For, Show, createSignal, createUniqueId, type JSX } from "solid-js";
 
 import type { PluginLifecycleOperation } from "../../../../contracts/plugins/pluginLifecycle";
 import type { PluginInventory, PluginLifecycleProjection } from "../../../../contracts/plugins/pluginSystem";
-import { UiAlert } from "../../../ui/UiPrimitives";
+import { UiAlert, UiLoadingIndicator } from "../../../ui/UiPrimitives";
 import { hasLocalPluginReleaseDifference } from "./pluginReleasePresentation";
 import { pluginRuntimeReconciliationVerified } from "./pluginRuntimeReconciliation";
 
@@ -370,6 +370,18 @@ export function lifecycleOperationLabel(
   }
   if (operation === "activate" && plugin.activated) return "Reload activated release";
   return operation[0]?.toUpperCase() + operation.slice(1);
+}
+
+export interface PluginLifecycleNotice {
+  readonly kind: "progress" | "success" | "info";
+  readonly message: string;
+}
+
+export function PluginLifecycleStatus(props: { notice: PluginLifecycleNotice }) {
+  const tone = () => props.notice.kind === "progress" ? undefined : props.notice.kind;
+  return <Show when={tone()} fallback={<UiLoadingIndicator label={props.notice.message} />}>
+    {(severity) => <UiAlert severity={severity()} role="status">{props.notice.message}</UiAlert>}
+  </Show>;
 }
 
 export function SystemError(props: { message: string }) {

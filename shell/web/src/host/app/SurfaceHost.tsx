@@ -792,6 +792,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           coreConfigurationRevision={coreConfigurationRevision()}
           onClose={closeSystemSettings}
           pluginLifecycle={props.pluginLifecycle}
+          commandsReconnecting={props.workspaceAuthorityState === "locked"}
           onPluginChangesSettled={openUpdateSetup}
           onPluginChangeVerified={(pluginId) => updateSetup.rememberUpdate([pluginId])}
           pendingUpdateSetup={updateSetup.hasPendingUpdate()}

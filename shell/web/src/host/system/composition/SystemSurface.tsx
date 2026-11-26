@@ -81,7 +81,7 @@ import { UiCloseIcon as CloseIcon, UiRefreshIcon as RefreshIcon, UiTooltip } fro
 import {
   pluginRuntimeInventoryMatchesCandidate,
 } from "../plugins/manager/pluginRuntimeReconciliation";
-import { pluginActivationRepair } from "../plugins/manager/pluginLifecyclePresentation";
+import { type PluginLifecycleNotice, pluginActivationRepair } from "../plugins/manager/pluginLifecyclePresentation";
 import { PluginUpdateBatchDialog } from "../plugins/manager/PluginUpdateCheckPanel";
 import { createPluginUpdateBatch, localPluginUpdates } from "./pluginUpdateBatch";
 
@@ -121,6 +121,7 @@ interface SystemSurfaceProps {
   embedded?: boolean;
   headerActionsMount?: HTMLElement;
   pluginLifecycle: PluginLifecycleOperations | undefined;
+  commandsReconnecting?: boolean;
   reconcileManagedRuntime?: ManagedRuntimeReconciler;
   pluginSettings: PluginSettingsOperations | undefined;
   memoryRebuilds?: MemoryRebuildOperations;
@@ -176,7 +177,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
   const [lifecycleBusyPluginId, setLifecycleBusyPluginId] =
     createSignal<string>();
   const [lifecycleError, setLifecycleError] = createSignal<string>();
-  const [lifecycleStatus, setLifecycleStatus] = createSignal<string>();
+  const [lifecycleStatus, setLifecycleStatus] = createSignal<PluginLifecycleNotice>();
   const [lifecycleFeedbackPluginId, setLifecycleFeedbackPluginId] =
     createSignal<string>();
   const [managedRuntimeReconciliationPending, setManagedRuntimeReconciliationPending] =
@@ -471,9 +472,11 @@ export function SystemSurface(props: SystemSurfaceProps) {
       if (shouldCoordinate && reconcile !== undefined) {
         enterManagedRuntimeReconciliation();
         setLifecycleFeedbackPluginId(plugin.pluginId);
-        setLifecycleStatus(
-          `Applying ${lifecycleOperationLabel(operation, plugin).toLowerCase()} for ${plugin.pluginId}…`,
-        );
+        const action = {
+          install: "Installing", enable: "Enabling", disable: "Disabling", uninstall: "Uninstalling",
+          activate: plugin.activated ? "Reloading" : "Activating",
+        }[operation];
+        setLifecycleStatus({ kind: "progress", message: `${action} ${plugin.name}…` });
         const outcome = await reconcile({
           kind: "mutation",
           operation,
@@ -497,13 +500,11 @@ export function SystemSurface(props: SystemSurfaceProps) {
           throw new Error("Full restart recovery notice is unavailable.");
         }
         setLifecycleFeedbackPluginId(plugin.pluginId);
-        setLifecycleStatus(recoveryNoticeMessage);
+        setLifecycleStatus({ kind: "info", message: recoveryNoticeMessage });
         await refreshSystem();
       } else if (responseLost) {
         setLifecycleFeedbackPluginId(plugin.pluginId);
-        setLifecycleStatus(
-          "Branespace reconnected and verified the requested runtime state.",
-        );
+        setLifecycleStatus({ kind: "success", message: "Branespace reconnected and verified the requested runtime state." });
         await refreshSystem();
       } else if (result === undefined) {
         throw new Error("Plugin lifecycle result is unavailable.");
@@ -516,6 +517,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
         );
         return;
       } else if (result.failureCode !== null || result.activated === false) {
+        setLifecycleStatus(undefined);
         await refreshSystem();
         setLifecycleFeedbackPluginId(plugin.pluginId);
         const repair = result.failureCode === "activation_runtime_artifact_drift"
@@ -527,9 +529,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
         return;
       } else if (result.runtimeReconciliation === "managed_reconnect") {
         setLifecycleFeedbackPluginId(plugin.pluginId);
-        setLifecycleStatus(
-          `${completionMessage} Branespace reconnected with the verified runtime.`,
-        );
+        setLifecycleStatus({ kind: "success", message: `${completionMessage} Branespace reconnected with the verified runtime.` });
         await refreshSystem();
       } else {
         await refreshSystem();
@@ -538,9 +538,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
             ? " Restart Branespace to apply this plugin change."
             : "";
         setLifecycleFeedbackPluginId(plugin.pluginId);
-        setLifecycleStatus(
-          `${completionMessage}${restart}`,
-        );
+        setLifecycleStatus({ kind: "success", message: `${completionMessage}${restart}` });
       }
       if (runtimeResolution === "full_restart_recovered" || result?.runtimeReconciliation === "manual_development_restart") return;
       const current = verifiedInventory ?? inventory();
@@ -575,9 +573,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           retryManagedRuntimeVerification = async () => {
             setLifecycleBusyPluginId(plugin.pluginId);
             setLifecycleError(undefined);
-            setLifecycleStatus(
-              `Verifying the replacement runtime for ${plugin.pluginId}…`,
-            );
+            setLifecycleStatus({ kind: "progress", message: `Verifying ${plugin.name}…` });
             try {
               const outcome = await reconcile({
                 kind: "verification",
@@ -591,15 +587,11 @@ export function SystemSurface(props: SystemSurfaceProps) {
               setManagedRuntimeReconciliationPending(false);
               if (reviewedBatch) updateBatch.settle();
               if (outcome.resolution === "full_restart_recovered") {
-                setLifecycleStatus(outcome.recoveryNotice.message);
+                setLifecycleStatus({ kind: "info", message: outcome.recoveryNotice.message });
               } else if (outcome.responseLost) {
-                setLifecycleStatus(
-                  "Branespace reconnected and verified the requested runtime state.",
-                );
+                setLifecycleStatus({ kind: "success", message: "Branespace reconnected and verified the requested runtime state." });
               } else {
-                setLifecycleStatus(
-                  `${completionMessage} Branespace reconnected with the verified runtime.`,
-                );
+                setLifecycleStatus({ kind: "success", message: `${completionMessage} Branespace reconnected with the verified runtime.` });
               }
               await refreshSystem();
               if (outcome.resolution === "verified" && verifiedInventory && !reviewedBatch && operation !== "disable" && operation !== "uninstall") {
@@ -755,7 +747,8 @@ export function SystemSurface(props: SystemSurfaceProps) {
           }</Show>}>
           <SystemPluginsPanel
             detailsRequest={props.visible !== false && section() === "plugins" ? pluginDetailsRequest() : undefined}
-            authorityAvailable={props.pluginLifecycle !== undefined && !managedRuntimeReconciliationPending()}
+            authorityAvailable={props.pluginLifecycle !== undefined}
+            runtimeReconciliationPending={managedRuntimeReconciliationPending() || props.commandsReconnecting}
             registryOperations={props.pluginRegistries}
             previewOperations={props.pluginPreviews}
             settingsCatalog={settingsCatalog()}
@@ -788,7 +781,8 @@ export function SystemSurface(props: SystemSurfaceProps) {
               void retryManagedRuntimeVerification?.();
             }}
             onDismissLifecycleFeedback={(pluginId) => {
-              if (lifecycleFeedbackPluginId() !== pluginId) return;
+              if (lifecycleFeedbackPluginId() !== pluginId || lifecycleBusyPluginId() === pluginId
+                || managedRuntimeReconciliationPending()) return;
               setLifecycleFeedbackPluginId(undefined);
               setLifecycleError(undefined);
               setLifecycleStatus(undefined);
@@ -916,7 +910,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
       <Show when={updateBatch.state()}>{(batch) => <PluginUpdateBatchDialog
         state={batch()} onConfirm={() => void updateBatch.start()} onClose={updateBatch.close}
         lifecycleError={batchFeedbackCurrent() ? lifecycleError() : undefined}
-        lifecycleStatus={batchFeedbackCurrent() && lifecycleBusyPluginId() !== undefined ? lifecycleStatus() : undefined}
+        lifecycleStatus={batchFeedbackCurrent() && lifecycleBusyPluginId() !== undefined ? lifecycleStatus()?.message : undefined}
         verificationAvailable={batchFeedbackCurrent() && managedRuntimeRetryAvailable()}
         verificationBusy={batchFeedbackCurrent() && lifecycleBusyPluginId() !== undefined}
         onVerify={() => { void retryManagedRuntimeVerification?.(); }}

@@ -11,6 +11,7 @@ import type {
   PluginRegistrySource,
 } from "../../../../contracts/plugins/pluginRegistry";
 import { SystemPluginsPanel } from "./SystemPluginsPanel";
+import type { PluginLifecycleNotice } from "./pluginLifecyclePresentation";
 import {
   button, buttonByAriaLabel, catalogPage, deferred, disposers, filterInput, inventory, openMenu, plugin,
   registryOperations, registrySource, renderPanel, selectMenuItem, selectedFilter, setInput, choosePluginOption,
@@ -601,7 +602,7 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     const host = document.createElement("div");
     document.body.append(host);
     const [lifecycleError, setLifecycleError] = createSignal<string>();
-    const [lifecycleStatus, setLifecycleStatus] = createSignal<string>();
+    const [lifecycleStatus, setLifecycleStatus] = createSignal<PluginLifecycleNotice>();
     const [lifecycleFeedbackPluginId, setLifecycleFeedbackPluginId] =
       createSignal<string>();
     const dismissLifecycleFeedback = vi.fn((pluginId: string) => {
@@ -657,7 +658,7 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     expect(details?.contains(matchingErrors[0]!)).toBe(true);
 
     setLifecycleError(undefined);
-    setLifecycleStatus("Plugin enabled.");
+    setLifecycleStatus({ kind: "success", message: "Plugin enabled." });
     await Promise.resolve();
     const matchingStatuses = Array.from(
       document.body.querySelectorAll<HTMLElement>('[role="status"]'),

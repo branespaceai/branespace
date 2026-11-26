@@ -550,7 +550,7 @@ describe("SystemSurface Core projection boundary", () => {
     }
     buttonByLabel(details!, "Close plugin details").click();
     await Promise.resolve();
-    expect(document.body.textContent).toContain("Command authority is unavailable");
+    expect(document.body.textContent).toContain("Open the Shell from Branespace Core to manage plugins");
 
     clickButton(host, "Profiles");
     const category = profileCategoryTabs(host);
@@ -914,10 +914,12 @@ describe("SystemSurface Core projection boundary", () => {
     const operations = lifecycleOperations({});
     const [availableOperations, setAvailableOperations] =
       createSignal<PluginLifecycleOperations | undefined>(operations);
+    const [reconnecting, setReconnecting] = createSignal(false);
     const disposeSolid = render(
       () => (
         <SystemSurface
           pluginLifecycle={availableOperations()}
+          commandsReconnecting={reconnecting()}
           pluginSettings={undefined}
         />
       ),
@@ -931,13 +933,19 @@ describe("SystemSurface Core projection boundary", () => {
     clickButton(host, "Plugins");
     await waitFor(() => document.body.textContent?.includes("Example plugin"));
     const initialFetchCount = fetchMock.mock.calls.length;
+    setReconnecting(true);
     setAvailableOperations(undefined);
     await Promise.resolve();
+    const plugins = host.querySelector<HTMLElement>("#system-panel-plugins")!;
+    expect(plugins.querySelector("[role=alert]")).toBeNull();
+    setReconnecting(false);
+    expect(plugins.querySelector("[role=alert]")?.textContent).toContain("Open the Shell from Branespace Core");
     fetchMock.mockImplementation(async (input) =>
       jsonResponse(readProjection(String(input), { updatePending: true })),
     );
 
     setAvailableOperations(operations);
+    expect(plugins.querySelector("[role=alert]")).toBeNull();
 
     await waitFor(() => fetchMock.mock.calls.length === initialFetchCount + 5);
     await waitFor(() => document.querySelector(".plugin-card .plugin-status")?.textContent === "Local source v1.1.0");

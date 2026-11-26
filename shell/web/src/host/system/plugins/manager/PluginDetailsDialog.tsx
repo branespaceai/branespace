@@ -14,6 +14,8 @@ import type {
 import { UiAlert, UiKeyValueTable, UiLoadingIndicator } from "../../../ui/UiPrimitives";
 import {
   PluginIcon,
+  type PluginLifecycleNotice,
+  PluginLifecycleStatus,
   lifecycleOperationLabel,
   pluginActivationLabel,
   pluginActivationRepair,
@@ -56,7 +58,7 @@ interface PluginDetailsDialogProps {
   readonly inventoryError?: string;
   readonly busyPluginId?: string;
   readonly lifecycleError?: string;
-  readonly lifecycleStatus?: string;
+  readonly lifecycleStatus?: PluginLifecycleNotice;
   readonly activationConfirmation?: string;
   readonly contributions?: PluginContributions;
   readonly onOpenModuleSettings?: () => void;
@@ -139,11 +141,7 @@ export function PluginDetailsDialog(props: PluginDetailsDialogProps) {
             {(message) => <SystemError message={message()} />}
           </Show>
           <Show when={props.lifecycleStatus}>
-            {(message) => (
-              <UiAlert severity="success" role="status">
-                {message()}
-              </UiAlert>
-            )}
+            {(notice) => <PluginLifecycleStatus notice={notice()} />}
           </Show>
           <Show
             when={!props.plugin.sourceOnly && props.activationConfirmation === props.plugin.pluginId}

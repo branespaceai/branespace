@@ -14,6 +14,8 @@ import { type PluginCatalogDetail, type PluginContributions, PluginDetailsDialog
 import {
   InfoIcon,
   PluginCard,
+  type PluginLifecycleNotice,
+  PluginLifecycleStatus,
   PluginStatusLine,
   SystemError,
   comparePluginNames,
@@ -66,6 +68,7 @@ const GROUP_ORDER: readonly PluginGroup["id"][] = ["release", "attention", "rest
 interface SystemPluginsPanelProps {
   detailsRequest?: { readonly id: number; readonly pluginId: string };
   authorityAvailable: boolean;
+  runtimeReconciliationPending?: boolean;
   inventory: PluginInventory | undefined;
   error: string | undefined;
   loading: boolean;
@@ -78,7 +81,7 @@ interface SystemPluginsPanelProps {
   onCheckAllSetup?: () => void;
   onReviewPluginUpdateSetup?: (pluginId: string) => void;
   lifecycleError: string | undefined;
-  lifecycleStatus: string | undefined;
+  lifecycleStatus: PluginLifecycleNotice | undefined;
   runtimeVerificationRetryAvailable: boolean;
   lifecycleFeedbackPluginId: string | undefined;
   activationConfirmation: string | undefined;
@@ -101,6 +104,7 @@ interface SystemPluginsPanelProps {
 }
 
 export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
+  const lifecycleControlsDisabled = () => !props.authorityAvailable || props.runtimeReconciliationPending === true;
   const [query, setQuery] = createSignal("");
   const [selectedView, setSelectedView] =
     createSignal<PluginCatalogView>();
@@ -530,8 +534,8 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
 
   return (
     <>
-      <Show when={!props.authorityAvailable}>
-        <SystemError message="Command authority is unavailable. Plugin lifecycle controls remain disabled until the Shell is launched from Core." />
+      <Show when={!props.authorityAvailable && !props.runtimeReconciliationPending}>
+        <SystemError message="Open the Shell from Branespace Core to manage plugins." />
       </Show>
       <Show
         when={
@@ -559,11 +563,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
             : props.lifecycleStatus
         }
       >
-        {(message) => (
-          <UiAlert severity="success" role="status">
-            {message()}
-          </UiAlert>
-        )}
+        {(notice) => <PluginLifecycleStatus notice={notice()} />}
       </Show>
       <Show when={props.error}>
         {(message) => <SystemError message={message()} />}
@@ -655,12 +655,12 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
             </span>
           </div>
           <Show when={props.onUpdateAll && (props.localUpdateCount ?? 0) > 0}>
-            <Button variant="primary" type="button" disabled={!props.authorityAvailable || props.loading
+            <Button variant="primary" type="button" disabled={lifecycleControlsDisabled() || props.loading
               || props.error !== undefined || props.busyPluginId !== undefined || props.updateBatchRunning}
               onClick={props.onUpdateAll}>Update all ({props.localUpdateCount})</Button>
           </Show>
           <Show when={props.pendingUpdateSetup && props.onResumeUpdateSetup}>
-            <Button variant="quiet" type="button" disabled={!props.authorityAvailable || props.updateBatchRunning
+            <Button variant="quiet" type="button" disabled={lifecycleControlsDisabled() || props.updateBatchRunning
               || props.busyPluginId !== undefined} onClick={props.onResumeUpdateSetup}>Resume update setup</Button>
           </Show>
           <div class="plugin-toolbar-pair">
@@ -680,7 +680,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
                     </div>
                   </DropdownMenu.Item>
                   <Show when={props.onCheckAllSetup}>
-                    <DropdownMenu.Item class="br-menu-item" disabled={!props.authorityAvailable || props.updateBatchRunning
+                    <DropdownMenu.Item class="br-menu-item" disabled={lifecycleControlsDisabled() || props.updateBatchRunning
                       || props.busyPluginId !== undefined} onSelect={() => props.onCheckAllSetup?.()}>
                       <div>
                         <DropdownMenu.ItemLabel>Check all setup</DropdownMenu.ItemLabel>
@@ -748,7 +748,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
                 <div class="plugin-grid">
                   <For each={group().plugins}>{(plugin) => {
                     const status = () => pluginCardStatus(plugin, props.inventory);
-                    const lifecycleUnavailable = () => !props.authorityAvailable || props.loading || props.error !== undefined
+                    const lifecycleUnavailable = () => lifecycleControlsDisabled() || props.loading || props.error !== undefined
                       || props.busyPluginId !== undefined || props.updateBatchRunning === true;
                     return <PluginCard pluginId={plugin.pluginId} name={plugin.name} summary={plugin.summary ?? ""}
                       release={<>
@@ -824,7 +824,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
           closeLabel="Cancel uninstall" onClose={() => setUninstallTarget(undefined)}
           footer={<div class="plugin-uninstall-actions">
             <Button onClick={() => setUninstallTarget(undefined)}>Cancel</Button>
-            <Button variant="danger" disabled={!props.authorityAvailable || props.loading || props.error !== undefined ||
+            <Button variant="danger" disabled={lifecycleControlsDisabled() || props.loading || props.error !== undefined ||
               props.busyPluginId !== undefined || props.updateBatchRunning === true}
               onClick={() => {
                 const plugin = target;
@@ -846,7 +846,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
             catalogDetail={catalogDetail()}
             catalogLoading={catalogDetailLoading()}
             catalogError={catalogDetailError()}
-            authorityAvailable={props.authorityAvailable && !props.updateBatchRunning}
+            authorityAvailable={!lifecycleControlsDisabled() && !props.updateBatchRunning}
             loading={props.loading}
             inventoryError={props.error}
             busyPluginId={props.busyPluginId}
