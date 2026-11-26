@@ -155,6 +155,8 @@ describe("plugin catalog order, status lines and toolbar", () => {
 
     expect(card(confirming, "Ready plugin").querySelector(".plugin-card__action")?.textContent).toBe("Confirm activation");
     expect(card(confirming, "Ready plugin").textContent).toContain("Select Confirm activation to proceed");
+    // The notice sits above the footer, so the footer stays on the card's bottom edge.
+    expect(card(confirming, "Ready plugin").lastElementChild?.classList.contains("plugin-card__status")).toBe(true);
     expect(status(confirming, "Pending plugin")).toEqual(["Reload to apply", "accent"]);
     expect(card(confirming, "Pending plugin").querySelector(".plugin-card__action")?.textContent).toBe("Reload");
     const busy = card(working, "Pending plugin").querySelector<HTMLButtonElement>(".plugin-card__action");

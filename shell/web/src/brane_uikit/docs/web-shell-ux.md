@@ -317,9 +317,12 @@ Browsers, Data Authority, Permissions, Profiles, and module settings.
   availability filters. Keep plugin cards compact; the whole card opens details
   with an accessible equivalent, and the title is a regular label. The card's
   ellipsis menu remains a separate action and does not accidentally open details.
-- A card Core verified stays quiet. A card that needs the owner shows one status
-  line in its tone and, where the lifecycle allows, its next step as a small
-  button that the menu also offers. Unknown is never quiet; a failed runtime
+- A card Core verified stays quiet. Any other card shows its status as one
+  toned badge, without a dot, in a footer on its bottom edge and, where the
+  lifecycle allows, its next step as a small button on the right that the menu
+  also offers, so badges and buttons line up along a row. A coloured status also
+  tints the card's border evenly; a disabled card reads as switched off (dashed
+  and flat, grey icon, neutral badge). Unknown is never quiet; a failed runtime
   load reads “Failed to load”. Release differences keep exact versions and
   **Replace release**; never call them updates. Their card step is **Review**,
   which opens details, because replacing a release can leave the plugin disabled.

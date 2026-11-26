@@ -26,15 +26,15 @@ describe("SystemPluginsPanel dense inventory projection", () => {
   });
 
   test.each([
-    ["enabled", { installed: true, enabled: true }, null, "Ready to activate", "accent", "Ready to activate"],
-    ["disabled", { installed: true, enabled: false }, null, "Disabled", "muted", "Disabled"],
-    ["blocked", { installed: true, enabled: true, preflightState: "blocked" }, null, "Can't activate yet", "warning", "Can't activate yet"],
-    ["activated without runtime", { installed: true, activated: true }, null, "Waiting for reconnect", "warning", "Waiting for reconnect"],
-    ["unreadable activation", { installed: true }, "Unavailable", "Activation unknown", "muted", "Activation unknown"],
-    ["unknown installation", { installed: null }, null, "Status unknown", "muted", "Status unknown"],
-    ["source definitions", { installed: true, sourceOnly: true }, null, null, null, "Shared contracts"],
-    ["not installed", { installed: false }, null, null, null, "Not installed"],
-  ] as const)("shows a truthful status for %s without running actions", (_name, changes, activationError, label, tone, chip) => {
+    ["enabled", { installed: true, enabled: true }, null, "Ready to activate", "accent", "attention", "Ready to activate"],
+    ["disabled", { installed: true, enabled: false }, null, "Disabled", "muted", "rest", "Disabled"],
+    ["blocked", { installed: true, enabled: true, preflightState: "blocked" }, null, "Can't activate yet", "warning", "attention", "Can't activate yet"],
+    ["activated without runtime", { installed: true, activated: true }, null, "Waiting for reconnect", "warning", "attention", "Waiting for reconnect"],
+    ["unreadable activation", { installed: true }, "Unavailable", "Activation unknown", "muted", "attention", "Activation unknown"],
+    ["unknown installation", { installed: null }, null, "Status unknown", "muted", "attention", "Status unknown"],
+    ["source definitions", { installed: true, sourceOnly: true }, null, null, null, null, "Shared contracts"],
+    ["not installed", { installed: false }, null, null, null, null, "Not installed"],
+  ] as const)("shows a truthful status for %s without running actions", (_name, changes, activationError, label, tone, group, chip) => {
     const host = document.createElement("div");
     document.body.append(host);
     const onAction = vi.fn();
@@ -43,10 +43,14 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     const status = host.querySelector(".plugin-card .plugin-status");
     expect(status?.textContent ?? null).toBe(label);
     expect(status?.getAttribute("data-tone") ?? null).toBe(tone);
+    // The group styles Disabled apart from the other muted statuses, on the card and in details.
+    expect(status?.getAttribute("data-group") ?? null).toBe(group);
     const open = buttonByAriaLabel(host, "Open details for Plugin 0");
     expect(open.getAttribute("aria-describedby")?.split(" ").some((id) => document.getElementById(id)?.contains(status ?? null))).toBe(label !== null);
     open.click();
-    expect(document.body.querySelector(".plugin-detail-dialog .plugin-status-chip")?.textContent).toBe(chip);
+    const statusChip = document.body.querySelector(".plugin-detail-dialog .plugin-status-chip");
+    expect(statusChip?.textContent).toBe(chip);
+    expect(statusChip?.getAttribute("data-group") ?? null).toBe(group);
     expect(onAction).not.toHaveBeenCalled();
   });
 

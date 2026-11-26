@@ -313,6 +313,8 @@
 
 .plugin-card {
   position: relative;
+  display: flex;
+  flex-direction: column;
   min-height: 0;
   isolation: isolate;
   transition: border-color 130ms ease, background 130ms ease;
@@ -362,6 +364,9 @@
   background: transparent;
   cursor: pointer;
 }
+
+/* content-visibility clips the card's paint, so the focus ring is drawn inside it, as tabs do. */
+.plugin-card__open:focus-visible { outline-offset: -2px; }
 
 .plugin-card h4 { font-size: .78rem; font-weight: 550; line-height: 1.35; }
 .plugin-card__header { align-items: center; }
@@ -449,20 +454,72 @@
   width: min(300px, calc(100vw - 48px));
 }
 
-/* A card is quiet when healthy; a status line appears only when it needs the owner. */
+/* A card is quiet when healthy. Otherwise its footer holds the status badge on the left and the
+   next step, when there is one, on the right. The footer sits on the card's bottom edge, and the
+   badge's margins make its line as tall as the small button (1.875rem), so badges and buttons line
+   up along a row of cards. When the pair cannot share a line, the button wraps above the badge,
+   which keeps the badge on the row's line. */
 .plugin-card__status {
   display: flex;
+  flex-wrap: wrap-reverse;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  min-height: 26px;
-  margin-top: 8px;
+  gap: 6px 8px;
+  margin-top: auto;
+  padding-top: 10px;
 }
 
-.plugin-status { color: var(--br-text-muted); font-size: .7rem; font-weight: 550; }
-.plugin-status[data-tone="accent"] { color: var(--br-accent); }
-.plugin-status[data-tone="warning"] { color: var(--br-warning); }
-.plugin-status[data-tone="danger"] { color: var(--br-danger); }
+/* Status badges (card footer and details header): tone text on a tint of the same tone. */
+.plugin-status,
+.plugin-status-chip {
+  --plugin-tone: var(--br-text-secondary);
+  border: 1px solid color-mix(in srgb, var(--plugin-tone) 40%, var(--br-border));
+  border-radius: 99rem;
+  background: color-mix(in srgb, var(--plugin-tone) 14%, var(--br-surface));
+  color: var(--plugin-tone);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.plugin-status {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  margin-block: calc((1.875rem - 20px) / 2);
+  padding: 1px 9px;
+  font-size: .66rem;
+  line-height: 1.2;
+}
+:is(.plugin-status, .plugin-status-chip)[data-tone="success"] { --plugin-tone: var(--br-success); }
+:is(.plugin-status, .plugin-status-chip)[data-tone="accent"] { --plugin-tone: var(--br-accent); }
+:is(.plugin-status, .plugin-status-chip)[data-tone="warning"] { --plugin-tone: var(--br-warning); }
+:is(.plugin-status, .plugin-status-chip)[data-tone="danger"] { --plugin-tone: var(--br-danger); }
+/* Disabled is an off switch, not a fault: strong neutral text on a raised fill. */
+:is(.plugin-status, .plugin-status-chip)[data-group="rest"] { --plugin-tone: var(--br-text); background: var(--br-raised); }
+
+/* A card that needs the owner takes its badge's tone in an even border... */
+.plugin-card:has(.plugin-status[data-tone="accent"]) { --plugin-tone: var(--br-accent); }
+.plugin-card:has(.plugin-status[data-tone="warning"]) { --plugin-tone: var(--br-warning); }
+.plugin-card:has(.plugin-status[data-tone="danger"]) { --plugin-tone: var(--br-danger); }
+.plugin-card:has(.plugin-status:is([data-tone="accent"], [data-tone="warning"], [data-tone="danger"])) {
+  border-color: color-mix(in srgb, var(--plugin-tone) 45%, var(--br-border));
+}
+/* Hover strengthens the border, as it does on a healthy card. */
+.plugin-card:has(.plugin-status:is([data-tone="accent"], [data-tone="warning"], [data-tone="danger"])):hover {
+  border-color: color-mix(in srgb, var(--plugin-tone) 75%, var(--br-border-strong));
+}
+/* ...and a disabled plugin reads as switched off: flat and dashed, grey icon, softer name. */
+.plugin-card:has(.plugin-status[data-group="rest"]) {
+  border-style: dashed;
+  border-color: var(--br-border-strong);
+  background: color-mix(in srgb, var(--br-surface) 55%, var(--br-canvas));
+}
+.plugin-card:has(.plugin-status[data-group="rest"]) .plugin-icon { filter: grayscale(1); opacity: .55; }
+.plugin-card:has(.plugin-status[data-group="rest"]) h4 { color: var(--br-text-secondary); }
+/* Its hover strengthens the border too. */
+.plugin-card:has(.plugin-status[data-group="rest"]):hover {
+  border-color: var(--br-text-muted);
+  background: color-mix(in srgb, var(--br-surface) 92%, var(--br-accent) 8%);
+}
 /* UIKit badges have no danger tone; the plugin manager's own chips and badges add it here. */
 .plugin-card .br-badge[data-tone="danger"],
 .plugin-detail-dialog .br-badge[data-tone="danger"],
@@ -471,8 +528,8 @@
   color: var(--br-danger);
 }
 
-/* The card's next step sits above the card-wide open button, like its menu. */
-.plugin-card__action { position: relative; z-index: 2; flex: none; }
+/* The card's next step sits above the card-wide open button, like its menu, and stays on the right. */
+.plugin-card__action { position: relative; z-index: 2; flex: none; margin-left: auto; }
 .plugin-card__summary {
   display: -webkit-box;
   margin: 7px 0 0;

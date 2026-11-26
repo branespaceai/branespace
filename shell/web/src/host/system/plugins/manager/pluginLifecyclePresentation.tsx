@@ -22,7 +22,7 @@ export function PluginCard(props: {
   readonly icon?: JSX.Element;
   readonly actions?: readonly PluginCardAction[];
   readonly actionNote?: string;
-  /** A status line under the summary, for a card that needs the owner. */
+  /** A status line on the card's bottom edge, below any notice, for a card that needs the owner. */
   readonly status?: JSX.Element;
   readonly children?: JSX.Element;
   readonly onOpen: (origin: HTMLButtonElement) => void;
@@ -83,12 +83,13 @@ export function PluginCard(props: {
       </Show>
     </header>
     <Show when={props.summary}><p id={summaryId} class="plugin-card__summary">{props.summary}</p></Show>
-    <Show when={props.status}><div id={statusId} class="plugin-card__status">{props.status}</div></Show>
     {props.children}
+    <Show when={props.status}><div id={statusId} class="plugin-card__status">{props.status}</div></Show>
   </article>;
 }
 
-/** A card's status line: its label in tone, and the obvious next step as a quiet button. */
+/** A card's status line: its label as a toned badge, and the obvious next step as a quiet button.
+ *  The group marks Disabled, the one status outside the attention groups. */
 export function PluginStatusLine(props: {
   readonly status: PluginCardStatus;
   /** The plugin's name, so a list of buttons reads "Activate Example", not just "Activate". */
@@ -98,7 +99,7 @@ export function PluginStatusLine(props: {
   readonly onAction?: (origin: HTMLButtonElement) => void;
 }) {
   return <>
-    <span class="plugin-status" data-tone={props.status.tone}>{props.status.label}</span>
+    <span class="plugin-status" data-tone={props.status.tone} data-group={props.status.group}>{props.status.label}</span>
     <Show when={props.actionLabel && props.onAction}>
       <Button variant="secondary" size="small" type="button" class="plugin-card__action"
         aria-label={`${props.actionLabel} ${props.subject}`} disabled={props.actionDisabled}

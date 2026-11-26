@@ -265,7 +265,7 @@ function PluginArtwork(props: {
 function PluginStatusChip(props: { plugin: PluginLifecycleProjection; inventory?: PluginInventory }) {
   const chip = () => pluginStatusChip(props.plugin, props.inventory);
   return <Badge class="br-badge plugin-status-chip" data-tone={chip().tone}
-    aria-label={`Status: ${chip().label}`}>{chip().label}</Badge>;
+    data-group={pluginCardStatus(props.plugin, props.inventory)?.group} aria-label={`Status: ${chip().label}`}>{chip().label}</Badge>;
 }
 
 export function RegistryPluginDetailsDialog(props: { detail: PluginCatalogDetail; onClose: () => void;
