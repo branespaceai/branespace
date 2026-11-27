@@ -55,6 +55,11 @@ def private_visit(session, request):
     if config is None or not private_session_readers_current(store, config):
         return None
     dialect = session._fact_components.dialect
+    if dialect == "oracle" and request.queue == "claim":
+        # A claim can join its command, worker and plugin history into one
+        # expensive Oracle plan. Its ordinary readers use bounded queries in
+        # the same transaction and still validate ownership before dispatch.
+        return None
     selector = getattr(
         metadata,
         {"sqlite": "_PRIVATE_SESSION_SELECT", "postgresql": "_PRIVATE_SELECT"}.get(

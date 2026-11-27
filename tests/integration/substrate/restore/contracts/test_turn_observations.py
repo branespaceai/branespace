@@ -727,25 +727,35 @@ class OracleTurnObservationTests(TurnObservationContract, OracleRestoreFixture):
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             history = session.admitted_history
         execution = PersonalExecutionStorage(self.storage, expected_history=history)
-        private = PersonalConversationRead(turn.conversation_id, queue="claim")
         with personal_turn_session(execution, readonly=True) as initial:
             self.assertEqual(initial.principal_scope, self.principal)
-        for readonly in (True, False):
+        for readonly, observe_work in ((True, False), (False, False), (False, True)):
+            if observe_work:
+                self.addCleanup(self.storage.local_changes.track_prompt_history())
+                self.addCleanup(self.storage.local_changes.subscribe_agent_work(lambda: None))
             with (
-                self.subTest(readonly=readonly),
+                self.subTest(readonly=readonly, observe_work=observe_work),
                 personal_turn_session(
                     execution,
                     readonly=readonly,
                     admitted_writer=True,
                     atomic=True,
                     wait_for_locks=False,
-                    private_read=private,
-                    worker_read=True,
+                    private_read=PersonalConversationRead(
+                        turn.conversation_id, queue="inventory" if readonly else "claim"
+                    ),
+                    worker_read=not observe_work,
                 ) as current,
             ):
                 entry = current.session.transactions._storage_phase.observation
                 self.assertEqual(entry.worker_candidates is not None, readonly)
                 self.assertEqual(entry.private_session is not None, readonly)
+                if observe_work:
+                    queue = current.session.personal_inputs.bound(self.principal, current.scope)
+                    self.assertEqual(
+                        queue.snapshot_for_claim(turn.conversation_id).session.active_turn_id,
+                        turn.turn_id,
+                    )
                 self.assertEqual(
                     current.session.personal_turns.active_for_conversation(
                         turn.conversation_id, **self.args(current.scope)
