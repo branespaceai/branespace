@@ -224,37 +224,31 @@ class ContentBatchContract:
     def test_each_probe_is_bounded_and_custom_batch_absence_keeps_scalar_equivalence(self):
         request, raw = self.publish()
         selectors = ((request.brane_id, request.object_id.value),) * 33
+
+        def read_all(store):
+            with message_content_batch(store, selectors) as selected:
+                return tuple(
+                    MessageContentReader(selected, request.brane_id).get_bounded(
+                        request.object_id, max_bytes=1_048_576
+                    )
+                    for _ in selectors
+                )
+
         with self.provider.session(readonly=True) as session, session.read_snapshot():
-            store, calls = session.structured_content, []
-            original = store.read_batch
-
-            def bounded(requests, *, max_bytes):
-                calls.append((len(requests), max_bytes))
-                return original(requests, max_bytes=max_bytes)
-
-            with (
-                patch.object(store, "read_batch", bounded),
-                message_content_batch(store, selectors) as selected,
-            ):
-                values = tuple(
-                    MessageContentReader(selected, request.brane_id).get_bounded(
-                        request.object_id, max_bytes=1_048_576
-                    )
-                    for _ in selectors
-                )
-            self.assertEqual(values, (raw,) * 33)
-            self.assertEqual(calls, [(16, 65_536), (16, 65_536)])
-            with (
-                patch.object(store, "read_batch", None),
-                message_content_batch(store, selectors) as selected,
-            ):
-                scalar = tuple(
-                    MessageContentReader(selected, request.brane_id).get_bounded(
-                        request.object_id, max_bytes=1_048_576
-                    )
-                    for _ in selectors
-                )
-            self.assertEqual(scalar, values)
+            store = session.structured_content
+            expected = (raw,) * len(selectors)
+            with patch.object(store, "read_set", wraps=store.read_set) as read_set:
+                self.assertEqual(read_all(store), expected)
+                read_set.assert_called_once_with((request,) * 33, max_bytes=65_536)
+            with patch.object(store, "read_set", None):
+                with patch.object(store, "read_batch", wraps=store.read_batch) as read_batch:
+                    self.assertEqual(read_all(store), expected)
+                    self.assertEqual(read_batch.call_count, 2)
+                    for call in read_batch.call_args_list:
+                        self.assertEqual(call.args, ((request,) * 16,))
+                        self.assertEqual(call.kwargs, {"max_bytes": 65_536})
+                with patch.object(store, "read_batch", None):
+                    self.assertEqual(read_all(store), expected)
 
     def test_batch_refuses_writer_and_invalid_bounds_without_changing_scalar_api(self):
         request, raw = self.publish()
