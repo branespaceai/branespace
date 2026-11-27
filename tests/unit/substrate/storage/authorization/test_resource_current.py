@@ -5,7 +5,6 @@ import sqlite3
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.data_layer.common.authorization_journal.resource.current_projection import (
@@ -65,8 +64,16 @@ class ResourceCurrentTests(unittest.TestCase):
         migrations = Path("branespace/data_layer/sqlite/migrations/oauth")
         self.db.executescript((migrations / "0015_oauth_recipient_index.sql").read_text())
         self.db.executescript((migrations / "0021_oauth_resource_current.sql").read_text())
+        command = migrations.parent / "commands/0072_oauth_resource_projection.sql"
+        self.db.executescript(command.read_text())
         complete_projection(self.db, dialect="sqlite")
         self.events = SQLiteEventStore(self.db)
+
+    def prevent_frontier_advance(self):
+        self.db.execute(
+            "CREATE TEMP TRIGGER refuse_frontier BEFORE UPDATE ON oauth_resource_use_global "
+            "WHEN NEW.last_sequence > 0 BEGIN SELECT RAISE(IGNORE); END"
+        )
 
     def idle(self, *, binding=DIGEST, replacement=False):
         value = current_idle_facts(self.db, binding, dialect="sqlite")
@@ -357,15 +364,11 @@ class ResourceCurrentTests(unittest.TestCase):
         self.idle()
 
     def test_failed_projection_append_rolls_back_event_and_all_derived_rows(self):
-        with (
-            patch(
-                "branespace.data_layer.common.authorization_journal.resource.current_projection._advance",
-                side_effect=OAuthResourceUseUnavailable,
-            ),
-            self.assertRaises(OAuthResourceUseUnavailable),
-        ):
+        self.prevent_frontier_advance()
+        before = tuple(self.db.iterdump())
+        with self.assertRaises(OAuthResourceUseUnavailable):
             self.catalog()
-        self.assertEqual(self.db.execute("SELECT count(*) FROM events").fetchone()[0], 0)
+        self.assertEqual(tuple(self.db.iterdump()), before)
         self.idle()
 
     def test_completed_history_does_not_expand_idle_query_work(self):
@@ -415,13 +418,8 @@ class ResourceCurrentTests(unittest.TestCase):
         before = tuple(
             tuple(row) for row in self.db.execute("SELECT * FROM oauth_resource_use_current")
         )
-        with (
-            patch(
-                "branespace.data_layer.common.authorization_journal.resource.current_projection._advance",
-                side_effect=OAuthResourceUseUnavailable,
-            ),
-            self.assertRaises(OAuthResourceUseUnavailable),
-        ):
+        self.prevent_frontier_advance()
+        with self.assertRaises(OAuthResourceUseUnavailable):
             complete_projection(self.db, dialect="sqlite")
         self.assertEqual(
             tuple(
