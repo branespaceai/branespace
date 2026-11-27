@@ -148,7 +148,8 @@ describe("Core-owned prompt queue", () => {
     ["computer_operation_approval_expired", "Approval expired", "before this computer action started"],
     ["function_tool_initial_approval_expired", "Approval expired", "before the request started"],
     ["computer_operation_approval_denied", "Approval declined", "You declined this computer action"],
-  ])("explains why an approval held the queue for %s", async (reason, label, explanation) => {
+    ["computer_resource_unavailable", "Computer unavailable", "That action did not start"],
+  ])("explains why the queue is held for %s", async (reason, label, explanation) => {
     const { ops } = setup({ revision: 3, paused: true, steeringTurnId: null,
       items: [{ ...item, state: "held", reason }] });
     await tick();

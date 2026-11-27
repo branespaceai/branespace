@@ -268,6 +268,7 @@ class FunctionToolNativeRoles:
             if exc.failure_code in {
                 "computer_operation_approval_denied",
                 "computer_operation_approval_expired",
+                "computer_resource_unavailable",
             }:
                 self._callbacks._failure_kind = exc.failure_code
                 raise _HostCallbackStopped from exc

@@ -24,7 +24,7 @@ from branespace.app.services.agents.sessions.context.operation_workspace import 
     AgentSessionOperationWorkspaceError,
     merge_agent_session_output_drafts,
 )
-from branespace.app.services.agents.sessions.contracts.errors import COMPUTER_APPROVAL_STOP_REASONS
+from branespace.app.services.agents.sessions.contracts.errors import COMPUTER_OPERATION_STOP_REASONS
 from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
     AgentSessionSequentialContextUnavailable,
     AgentSessionSequentialRunner,
@@ -84,7 +84,7 @@ _SAFE_SEQUENTIAL_AGENT_RUN_FAILURE_REASONS: Mapping[str, str] = {
         "The Agent Run completed, but its selected response filters could not release "
         "the answer. The unfiltered answer was withheld. Inspect the Run before retrying."
     ),
-    **COMPUTER_APPROVAL_STOP_REASONS,
+    **COMPUTER_OPERATION_STOP_REASONS,
     "web_operation_presenter_unavailable": (
         "The browser approval session is unavailable or has expired. Restart Branespace "
         "and reopen it, then review the conversation before submitting a new turn."

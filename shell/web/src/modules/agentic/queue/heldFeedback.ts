@@ -1,11 +1,11 @@
 import type { PendingInput } from "../../../contracts/agents/pendingInputs";
 import { routerFailureFeedback } from "../routing/failureFeedback";
-import { approvalInterruption } from "../workspace/feedback";
+import { turnInterruption } from "../workspace/feedback";
 
 /** Closed presentation of Core's hold reasons; a hold is not an approval request. */
 export function heldFeedback(item: PendingInput): { label: string; explanation: string } {
-  const approval = approvalInterruption(item.reason);
-  if (approval) return approval;
+  const interruption = turnInterruption(item.reason);
+  if (interruption) return interruption;
   const routing = routerFailureFeedback(item.reason);
   if (routing) return routing;
   switch (item.reason) {

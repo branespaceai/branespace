@@ -27,6 +27,10 @@ from branespace.app.services.agents.sessions.runtime.function_tool_execution imp
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
+from branespace.app.services.computer_executions.custody.primitives import (
+    PhysicalResourceGateAcquireState,
+    PhysicalResourceGateOperationHandoff,
+)
 from branespace.app.services.governance.computer_delegation_policy import (
     inspect_computer_delegation_policy,
     replace_computer_delegation_policy,
@@ -125,6 +129,28 @@ class SelectedComputerWorkerContract(SelectedWorkerFixture):
 
     def test_actual_worker_completes_one_selected_computer_operation(self):
         self.assert_completed(self.launch())
+
+    def test_busy_computer_reports_why_the_next_action_did_not_start(self):
+        custody = self.consume()
+        other = PhysicalResourceGateOperationHandoff()
+        acquired = self.gates.try_acquire_physical_resource(
+            physical_resource_lock_id=self.computer.physical_resource_lock_id,
+            operation_id=str(uuid4()),
+            handoff=other,
+        )
+        self.assertIs(acquired.state, PhysicalResourceGateAcquireState.ACQUIRED)
+        other.claim()
+        self.addCleanup(other.close_proven_pre_t1)
+        with self.assertNoLogs("branespace.app.runtime.agent_worker.diagnostics", level="WARNING"):
+            turn = execute_function_tool_cli_turn(custody, computer_process_gates=self.gates)
+        self.assertEqual(
+            (turn.state.value, turn.reason_code), ("failed", "computer_resource_unavailable")
+        )
+        self.assertIn("did not start", turn.reason)
+        self.assertFalse(self.source.computer_calls.exists())
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(reader.runtime.list_moves_for_run(turn.run_id), ())
+            self.assertEqual(reader.events.list_events_by_type(event_types=(INTENT, TERMINAL)), ())
 
     def test_policy_change_during_resource_resolution_blocks_the_effect(self):
         custody = self.consume()

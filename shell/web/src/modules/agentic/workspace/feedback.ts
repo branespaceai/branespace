@@ -4,7 +4,7 @@ import type { AgentSessionTurn } from "../../../contracts/agents/agentic";
 import { feedbackNotice } from "../../../host/ui/feedbackNotice";
 import { clearNode, element } from "./view";
 
-export function approvalInterruption(reason: string | null) {
+export function turnInterruption(reason: string | null) {
   switch (reason) {
     case "function_tool_initial_approval_expired":
       return { label: "Approval expired", explanation: "The approval expired before the request started. Send it again when you’re ready to approve." };
@@ -12,6 +12,8 @@ export function approvalInterruption(reason: string | null) {
       return { label: "Approval expired", explanation: "The approval expired before this computer action started. That action did not run. Check the activity for earlier steps before trying again." };
     case "computer_operation_approval_denied":
       return { label: "Approval declined", explanation: "You declined this computer action. The action did not run. Earlier steps are in the activity." };
+    case "computer_resource_unavailable":
+      return { label: "Computer unavailable", explanation: "The selected computer was unavailable for the next action. That action did not start. Review the activity for earlier steps before trying again." };
   }
 }
 
@@ -22,7 +24,7 @@ export function approvalDeadline(expiresAt: string): string {
 
 export function canReuseStoppedPrompt(turn: AgentSessionTurn): boolean {
   return turn.state === "failed" && !turn.submittedContentError && turn.submittedTextBlocks.some(text => text.trim()) &&
-    (approvalInterruption(turn.reasonCode) !== undefined || turn.reasonCode === "function_tool_run_failed");
+    (turnInterruption(turn.reasonCode) !== undefined || turn.reasonCode === "function_tool_run_failed");
 }
 
 export function appendTechnicalFact(

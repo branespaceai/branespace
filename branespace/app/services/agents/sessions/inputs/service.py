@@ -7,7 +7,7 @@ from dataclasses import replace
 from uuid import UUID
 
 from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
-from branespace.app.services.agents.sessions.contracts.errors import COMPUTER_APPROVAL_STOP_REASONS
+from branespace.app.services.agents.sessions.contracts.errors import COMPUTER_OPERATION_STOP_REASONS
 from branespace.app.services.agents.sessions.personal.storage import (
     personal_turn_session,
     select_personal_execution_storage,
@@ -221,7 +221,7 @@ class PendingInputs:
             and turn.conversation_id == record.session_id
             and turn.state == "failed"
             and (
-                turn.reason_code in COMPUTER_APPROVAL_STOP_REASONS
+                turn.reason_code in COMPUTER_OPERATION_STOP_REASONS
                 or turn.reason_code == "function_tool_initial_approval_expired"
             )
         ):

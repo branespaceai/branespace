@@ -816,6 +816,7 @@ def _execute(
                 "memory_recall_failed": "memory_recall_failed",
                 "computer_operation_approval_denied": "computer_operation_approval_denied",
                 "computer_operation_approval_expired": "computer_operation_approval_expired",
+                "computer_resource_unavailable": "computer_resource_unavailable",
             }.get(host.failure_kind, "worker_failed")
         finally:
             try:

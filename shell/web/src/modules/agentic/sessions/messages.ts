@@ -9,7 +9,7 @@ import { artifactPreviewKind, attachmentTypeLabel, humanFileSize } from "../arti
 import type { AgentSessionActivityDisclosureState } from "./presentation";
 import type { FunctionToolActivityElements } from "../functionTools/functionToolReceipts";
 import { failedNativeTools, toolNames } from "../profiles/nativeToolRecovery";
-import { approvalInterruption, canReuseStoppedPrompt, outcomeClass } from "../workspace/feedback";
+import { turnInterruption, canReuseStoppedPrompt, outcomeClass } from "../workspace/feedback";
 import { spatialMessageSummary } from "../semantic/projection/items";
 
 
@@ -149,8 +149,8 @@ export function renderSessionMessage(
     !isUser &&
     (turn.state === "failed" || turn.state === "outcome_unknown")
   ) {
-    const approval = turn.state === "failed" && approvalInterruption(turn.reasonCode);
-    const notice = feedbackNotice(fallback, approval ? "warning" : "error", "historical");
+    const interruption = turn.state === "failed" && turnInterruption(turn.reasonCode);
+    const notice = feedbackNotice(fallback, interruption ? "warning" : "error", "historical");
     if (turn.reasonCode === "function_tool_run_failed") {
       notice.querySelector(".agentic-notice__message")?.setAttribute("data-tool-failure-message", "");
     }
@@ -289,7 +289,7 @@ function renderLiveActivity(
   const duration = turnDuration(turn);
   const stateLabels = {
     queued: "Queued", running: "Working…", cancellation_requested: "Stopping…",
-    cancelled: "Stopped", failed: approvalInterruption(turn.reasonCode)?.label ?? "Failed", outcome_unknown: "Outcome unknown",
+    cancelled: "Stopped", failed: turnInterruption(turn.reasonCode)?.label ?? "Failed", outcome_unknown: "Outcome unknown",
     completed: duration === undefined ? "View activity" : `Worked for ${duration}`,
   };
   turnState.append(element("span", "agentic-session-turn-state__value", stateLabels[turn.state]));
@@ -703,8 +703,8 @@ function assistantFallback(turn: AgentSessionTurn, activity?: FunctionToolActivi
     }
   }
   const failedTools = failedNativeTools(turn, activity?.failedNativeTools);
-  const approval = turn.state === "failed" && approvalInterruption(turn.reasonCode);
-  if (approval) return approval.explanation;
+  const interruption = turn.state === "failed" && turnInterruption(turn.reasonCode);
+  if (interruption) return interruption.explanation;
   if (failedTools.length) {
     return `“${turn.selection.presetDisplayName}” couldn’t complete ${toolNames(failedTools)} on this attempt.`;
   }

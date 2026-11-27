@@ -26,7 +26,7 @@ from branespace.app.services.agents.sessions.context.operation_workspace import 
     merge_agent_session_output_drafts,
 )
 from branespace.app.services.agents.sessions.contracts.errors import (
-    COMPUTER_APPROVAL_STOP_REASONS,
+    COMPUTER_OPERATION_STOP_REASONS,
     AgentSessionError,
     AgentSessionOutcomeUnknown,
 )
@@ -345,9 +345,9 @@ def _execute_turn(
         reason_code = f"function_tool_run_{result.state}"
         if result.state == "cancelled":
             reason = "The function-tool Run was cancelled."
-        elif inspection["reason_code"] in COMPUTER_APPROVAL_STOP_REASONS:
+        elif inspection["reason_code"] in COMPUTER_OPERATION_STOP_REASONS:
             reason_code = inspection["reason_code"]
-            reason = COMPUTER_APPROVAL_STOP_REASONS[reason_code]
+            reason = COMPUTER_OPERATION_STOP_REASONS[reason_code]
         elif inspection["reason_code"] == "memory_recall_failed":
             reason = "The Run failed while reading its selected Memory."
         else:

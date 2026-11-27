@@ -11,7 +11,7 @@ import { defaultSequentialCatalog, SEQUENTIAL_PRESET_ID } from "../interactionFi
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic, disposeRenderedAgenticViews } = createWorkspaceFixture();
 
-  test.each(["computer_operation_approval_expired", "function_tool_run_failed"])(
+  test.each(["computer_operation_approval_expired", "computer_resource_unavailable", "function_tool_run_failed"])(
     "restores a stopped prompt for editing without replaying it (%s)", async reasonCode => {
       const turn = { ...functionToolSessionTurn("failed"), reasonCode,
         submittedTextBlocks: ["Please list the files.", "Use the Desktop."] };
