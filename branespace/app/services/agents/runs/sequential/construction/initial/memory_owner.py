@@ -39,7 +39,7 @@ from branespace.app.services.memory.operation_coordination.profiles.pair_current
     _MemoryProfileCoordinationCurrentnessPhase,
     _MemoryProfileCoordinationPairCurrentnessSeal,
 )
-from branespace.data_layer.memory_corpus.coordination import (
+from branespace.data_layer.common.memory_corpus.coordination import (
     MemoryActiveGenerationFenceCustody,
 )
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_custody import (

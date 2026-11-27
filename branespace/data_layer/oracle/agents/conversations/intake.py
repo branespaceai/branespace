@@ -2,7 +2,7 @@
 
 import json
 
-from branespace.data_layer.agent_custody.inputs.intake_candidates import read_current_intake
+from branespace.data_layer.common.agent_custody.inputs.intake_candidates import read_current_intake
 from branespace.data_layer.oracle.agents.inputs.managed import OraclePendingInputStore
 from branespace.data_layer.oracle.agents.routing.attempts import OracleRoutingAttemptStore
 from branespace.data_layer.oracle.agents.scheduling.store import OracleScheduleStore

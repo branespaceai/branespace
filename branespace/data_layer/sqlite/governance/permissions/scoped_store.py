@@ -6,6 +6,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
+from branespace.data_layer.common.transactions.observations import prompt_history_command
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.data_layer.sqlite.serialization.json_codec import (
     JsonCodecError,
@@ -13,7 +14,6 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
     encode_canonical_json,
 )
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.data_layer.transactions.observations import prompt_history_command
 from branespace.kernel.domain.governance.permissions import (
     PermissionValidationError,
     RiskClass,
@@ -112,7 +112,9 @@ class SQLiteScopedPermissionGrantStore:
             raise ScopedPermissionGrantReadError(SCOPED_PERMISSION_GRANT_INVALID_REASON) from None
 
     def get_projection_set(self, *, grants):
-        from branespace.data_layer.transactions.admission_rows import read_projected_grant_set
+        from branespace.data_layer.common.transactions.admission_rows import (
+            read_projected_grant_set,
+        )
 
         native = (
             type(self) is SQLiteScopedPermissionGrantStore
@@ -126,7 +128,7 @@ class SQLiteScopedPermissionGrantStore:
         )
 
     def get_current_set_with_event_revisions(self, *, grants):
-        from branespace.data_layer.transactions.admission_rows import read_current_grant_set
+        from branespace.data_layer.common.transactions.admission_rows import read_current_grant_set
 
         if type(grants) is tuple and not grants:
             return ()
@@ -173,7 +175,7 @@ class SQLiteScopedPermissionGrantStore:
             authority_scope_schema_id,
             authority_scope_digest,
         )
-        from branespace.data_layer.transactions.fact_readers import read_retained_grant
+        from branespace.data_layer.common.transactions.fact_readers import read_retained_grant
 
         try:
             return read_retained_grant(self, grant, read=lambda: self._read_current_grant(grant))

@@ -3,7 +3,9 @@
 from contextlib import closing
 from itertools import islice
 
-from branespace.data_layer.agent_custody.routing_profiles.current import RoutingCurrentProjection
+from branespace.data_layer.common.agent_custody.routing_profiles.current import (
+    RoutingCurrentProjection,
+)
 from branespace.data_layer.oracle.agents.profiles.routing_fields import RoutingProfileFields
 from branespace.data_layer.oracle.database.event_queries import identity_match
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot, decode

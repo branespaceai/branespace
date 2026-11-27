@@ -5,6 +5,18 @@ from uuid import UUID, uuid5
 
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.common.transactions.admission import (
+    CurrentAdmissionEvidence,
+    StorageReceiptEvidence,
+    require_physical_schema,
+    validate_current_admission,
+)
+from branespace.data_layer.common.transactions.phase import observed_current_history
+from branespace.data_layer.common.transactions.schema_current import (
+    compiled_manifest,
+    installed_schema,
+    require_schema_current,
+)
 from branespace.data_layer.postgresql.database.schema import (
     _IDENTITY_OBSERVATION_COLUMNS,
     _identity_from_observation,
@@ -19,18 +31,6 @@ from branespace.data_layer.postgresql.substrate.graph import (
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
-)
-from branespace.data_layer.transactions.admission import (
-    CurrentAdmissionEvidence,
-    StorageReceiptEvidence,
-    require_physical_schema,
-    validate_current_admission,
-)
-from branespace.data_layer.transactions.phase import observed_current_history
-from branespace.data_layer.transactions.schema_current import (
-    compiled_manifest,
-    installed_schema,
-    require_schema_current,
 )
 from branespace.kernel.domain.extensions.preparation_changes import preparation_event_filter
 from branespace.kernel.domain.substrate.branes import (
@@ -346,7 +346,7 @@ def _read_current_admission(
     include_visit_heads=False,
 ):
     """Complete single-statement evidence for owned snapshots and fixed host reads."""
-    from branespace.data_layer.transactions.admission_rows import (
+    from branespace.data_layer.common.transactions.admission_rows import (
         include_visit_parts,
         with_visit_heads,
     )
@@ -502,7 +502,7 @@ class PostgreSQLHistoryReader:
             self._transactions.require_active_for_connection(scope, connection=self._connection)
         with history_snapshot(self._connection):
             current = self.current(scope=scope)
-            from branespace.data_layer.transactions.admission_rows import history_interval
+            from branespace.data_layer.common.transactions.admission_rows import history_interval
 
             crossed = history_interval(self._connection, event_sequence, end, dialect="postgresql")
             if current.transition_sequence is None or event_sequence >= current.transition_sequence:
@@ -715,7 +715,9 @@ class PostgreSQLHistoryStore:
             (receipt_id, kind, event.id, storage_payload_digest(value.to_payload())),
         )
         if type(value) is CoreHistoryTransition and value.recovery is not None:
-            from branespace.data_layer.transactions.schema_current.maintenance import complete
+            from branespace.data_layer.common.transactions.schema_current.maintenance import (
+                complete,
+            )
 
             complete(
                 self._connection,

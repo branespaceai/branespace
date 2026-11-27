@@ -37,8 +37,8 @@ class ContextFactsContract(ContextHistoryReadContract, SelectedWorkerFixture):
     def test_model_metadata_uses_bounded_queries_and_preserves_grant_chunking(self):
         from importlib import import_module
 
-        from branespace.data_layer.agent_custody.currentness.grants import acquire_grants
-        from branespace.data_layer.agent_custody.currentness.read import _read_model_facts
+        from branespace.data_layer.common.agent_custody.currentness.grants import acquire_grants
+        from branespace.data_layer.common.agent_custody.currentness.read import _read_model_facts
 
         request = CurrentnessFactsContract.request_facts(self)
         request = replace(
@@ -82,7 +82,9 @@ class ContextFactsContract(ContextHistoryReadContract, SelectedWorkerFixture):
             and not call["fixture"]
             and not call["driver_internal"]
             and any(
-                site.startswith("branespace/data_layer/agent_custody/currentness/parents.py:")
+                site.startswith(
+                    "branespace/data_layer/common/agent_custody/currentness/parents.py:"
+                )
                 and site.endswith(":_read")
                 for site in call["sites"]
             )
@@ -154,7 +156,7 @@ class ContextFactsContract(ContextHistoryReadContract, SelectedWorkerFixture):
         model_context_keeps_family_filter(self)
 
     def test_model_and_context_facts_share_one_fresh_acquisition(self):
-        from branespace.data_layer.agent_custody.currentness import read
+        from branespace.data_layer.common.agent_custody.currentness import read
 
         model_request = CurrentnessFactsContract.request_facts(self)
         owner, context_request = self.context_request(model_request)
@@ -220,7 +222,7 @@ class ContextFactsContract(ContextHistoryReadContract, SelectedWorkerFixture):
             self.assertEqual(meter.report()["windows"]["after_revocation"]["product"]["execute"], 1)
 
     def test_composed_context_selectors_cannot_alias_retained_facts(self):
-        from branespace.data_layer.agent_custody.currentness import read
+        from branespace.data_layer.common.agent_custody.currentness import read
 
         model_request = CurrentnessFactsContract.request_facts(self)
         owner, context_request = self.context_request(model_request)
@@ -259,7 +261,7 @@ class ContextFactsContract(ContextHistoryReadContract, SelectedWorkerFixture):
                 replace(request, context=invalid)
 
     def test_composed_facts_fail_together_after_cleanup_or_projection_change(self):
-        from branespace.data_layer.agent_custody.currentness import read
+        from branespace.data_layer.common.agent_custody.currentness import read
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
         from tests.integration.substrate.restore.contracts.test_ownership_observations import (
             OwnershipObservationContract,
@@ -354,7 +356,7 @@ class ContextFactsContract(ContextHistoryReadContract, SelectedWorkerFixture):
         )
 
     def test_projection_only_change_and_failed_cleanup_cannot_reuse_context(self):
-        from branespace.data_layer.agent_custody.context_currentness import read
+        from branespace.data_layer.common.agent_custody.context_currentness import read
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
         from tests.integration.substrate.restore.contracts.test_ownership_observations import (
             OwnershipObservationContract,

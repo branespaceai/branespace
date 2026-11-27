@@ -4,6 +4,7 @@ import hashlib
 from contextlib import closing, contextmanager
 from uuid import UUID, uuid5
 
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.postgresql.agents.inputs.commands import PersonalCommandContentStore
 from branespace.data_layer.postgresql.agents.routing.attempts import PostgreSQLRoutingAttemptStore
 from branespace.data_layer.postgresql.governance.composition.reads import authority_snapshot
@@ -12,7 +13,6 @@ from branespace.data_layer.postgresql.substrate.graph import (
     PostgreSQLBraneStore,
     PostgreSQLRelationStore,
 )
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.scheduling.contract import utc_time
 from branespace.kernel.domain.agents.scheduling.records import (
     MAX_SCHEDULES,
@@ -94,17 +94,17 @@ class PostgreSQLScheduleStore:
         return event
 
     def read_claim_facts(self, request, *, scope):
-        from branespace.data_layer.agent_custody.scheduling.claim_reads import read_claim
+        from branespace.data_layer.common.agent_custody.scheduling.claim_reads import read_claim
 
         return read_claim(self, request, scope=scope, engine="postgresql")
 
     def apply_claim(self, facts, plan, *, scope):
-        from branespace.data_layer.agent_custody.scheduling.claim_writes import apply_claim
+        from branespace.data_layer.common.agent_custody.scheduling.claim_writes import apply_claim
 
         return apply_claim(self, facts, plan, scope=scope, engine="postgresql")
 
     def read_collection(self, request):
-        from branespace.data_layer.agent_custody.scheduling.collection import read_collection
+        from branespace.data_layer.common.agent_custody.scheduling.collection import read_collection
 
         with self._snapshot():
             return read_collection(self, request, "postgresql")

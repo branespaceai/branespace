@@ -5,10 +5,11 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime
 
-from branespace.data_layer.agent_custody.graph_sets.challenge_preparation import (
+from branespace.data_layer.common.agent_custody.graph_sets.challenge_preparation import (
     preparation_program,
     prepare_unopposed,
 )
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlite.agents.challenges import records as _preparation_records
 from branespace.data_layer.sqlite.agents.challenges.records import (
     CHALLENGE_COLUMNS_SQL,
@@ -28,7 +29,6 @@ from branespace.data_layer.sqlite.computer_executions.store import (
     SQLiteComputerExecutionStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallenge,
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,

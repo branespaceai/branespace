@@ -848,7 +848,7 @@ class ToolInvocationJournalTests(unittest.TestCase):
         approved = self.approve()
         reads, checked = self._prompt_domain_facts()
         before = checked()
-        from branespace.data_layer.agent_custody.tool_invocations import commands
+        from branespace.data_layer.common.agent_custody.tool_invocations import commands
 
         apply = commands._apply
 

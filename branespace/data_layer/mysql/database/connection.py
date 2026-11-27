@@ -16,9 +16,9 @@ from pathlib import Path
 import pymysql
 from pymysql.constants import CLIENT
 
+from branespace.data_layer.common.transactions.connections import ConnectionOpenCleanupError
+from branespace.data_layer.common.transport.security import certificate_bytes
 from branespace.data_layer.mysql.database.statements import execute, row, rows
-from branespace.data_layer.transactions.connections import ConnectionOpenCleanupError
-from branespace.data_layer.transport.security import certificate_bytes
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
 _RECORD_FIELD_TABLES = frozenset(

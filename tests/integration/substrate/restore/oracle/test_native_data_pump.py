@@ -758,7 +758,7 @@ class OracleSchemaRecoveryTests(unittest.TestCase):
         from branespace.app.services.governance.identity.local import (
             initialize_local_identity_in_session,
         )
-        from branespace.data_layer.domain_record_fields.layout import compile_record_layout
+        from branespace.data_layer.common.domain_record_fields.layout import compile_record_layout
         from branespace.data_layer.oracle.extensions.record_preparation import (
             OracleRecordSchemaMaintenance,
         )

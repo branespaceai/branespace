@@ -7,26 +7,32 @@ from contextlib import closing, nullcontext
 from pathlib import Path
 from typing import Any
 
-from branespace.data_layer.agent_custody.routing_profiles.current import (
+from branespace.data_layer.common.agent_custody.routing_profiles.current import (
     project_event as project_routing_event,
 )
-from branespace.data_layer.authorization_journal.resource.current_facts import (
+from branespace.data_layer.common.authorization_journal.resource.current_facts import (
     RESOURCE_EVENT_TYPES,
     resource_event_candidate,
 )
-from branespace.data_layer.authorization_journal.resource.current_projection import (
+from branespace.data_layer.common.authorization_journal.resource.current_projection import (
     direct_projection_command,
     require_direct_projection_witness,
 )
-from branespace.data_layer.authorization_journal.resource.current_projection import (
+from branespace.data_layer.common.authorization_journal.resource.current_projection import (
     project_event as project_resource_event,
 )
-from branespace.data_layer.authorization_journal.resource.resource_custody import (
+from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
     RECIPIENT_REJECTION_EVENT_TYPES,
     recipient_rejection_binding,
     recipient_rejection_candidate,
     recipient_rejection_parent,
 )
+from branespace.data_layer.common.transactions.canonical_commands.event_commands import (
+    ObservedEventCommands,
+    capture_event_implementations,
+    read_stored_event,
+)
+from branespace.data_layer.common.transactions.fact_retention import retain_event_read
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.data_layer.sqlite.extensions.plugins.store import project_activation_event
 from branespace.data_layer.sqlite.serialization.json_codec import (
@@ -35,12 +41,6 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
     encode_canonical_json,
 )
 from branespace.data_layer.sqlite.substrate.events.projection import event_projection_boundary
-from branespace.data_layer.transactions.canonical_commands.event_commands import (
-    ObservedEventCommands,
-    capture_event_implementations,
-    read_stored_event,
-)
-from branespace.data_layer.transactions.fact_retention import retain_event_read
 from branespace.kernel.domain.agents.presets.routing_presets import ROUTING_PROFILE_EVENT_SOURCE
 from branespace.kernel.domain.extensions.runtime_artifacts import validate_runtime_artifact_digest
 from branespace.kernel.domain.substrate.events import (
@@ -74,7 +74,9 @@ class SQLiteEventStore(ObservedEventCommands):
         self._transactions = transactions
 
     def read_context_record_window(self, *, namespace, event_type, before_sequence=None):
-        from branespace.data_layer.agent_custody.context_journal.records import read_record_window
+        from branespace.data_layer.common.agent_custody.context_journal.records import (
+            read_record_window,
+        )
 
         return read_record_window(
             self._connection,
@@ -297,14 +299,18 @@ class SQLiteEventStore(ObservedEventCommands):
         return tuple(_decode_event_row(row) for row in rows)
 
     def read_agent_relation_events(self, targets):
-        from branespace.data_layer.agent_custody.graph_sets.events import read_agent_relation_events
+        from branespace.data_layer.common.agent_custody.graph_sets.events import (
+            read_agent_relation_events,
+        )
 
         return read_agent_relation_events(
             self._connection, targets, dialect="sqlite", decode=_decode_event_row
         )
 
     def read_model_run_candidates(self, runtime, roots, child_types, *, relations, move_id):
-        from branespace.data_layer.agent_custody.terminal.run_events import model_run_candidates
+        from branespace.data_layer.common.agent_custody.terminal.run_events import (
+            model_run_candidates,
+        )
 
         if type(self) is not SQLiteEventStore or not all(
             getattr(getattr(self, name), "__func__", None) is original
@@ -323,7 +329,7 @@ class SQLiteEventStore(ObservedEventCommands):
         )
 
     def read_event_windows(self, windows):
-        from branespace.data_layer.agent_custody.graph_sets.events import read_event_windows
+        from branespace.data_layer.common.agent_custody.graph_sets.events import read_event_windows
 
         return read_event_windows(
             self._connection, windows, dialect="sqlite", decode=_decode_event_row
@@ -331,7 +337,7 @@ class SQLiteEventStore(ObservedEventCommands):
 
     @retain_event_read
     def get_events(self, event_ids):
-        from branespace.data_layer.agent_custody.graph_sets.read import read_exact_events
+        from branespace.data_layer.common.agent_custody.graph_sets.read import read_exact_events
 
         return read_exact_events(
             self._connection, event_ids, dialect="sqlite", decode=_decode_event_row

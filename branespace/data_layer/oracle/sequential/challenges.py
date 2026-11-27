@@ -6,10 +6,11 @@ from datetime import datetime
 
 from oracledb import Connection, Error
 
-from branespace.data_layer.agent_custody.graph_sets.challenge_preparation import (
+from branespace.data_layer.common.agent_custody.graph_sets.challenge_preparation import (
     preparation_program,
     prepare_unopposed,
 )
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.oracle.computer.challenge_coordination import (
     OracleDirectChallengeParticipant,
 )
@@ -25,7 +26,6 @@ from branespace.data_layer.oracle.sequential.challenge_records import (
     revalidate_challenge,
 )
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallenge,
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,

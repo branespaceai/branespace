@@ -5,7 +5,7 @@ import re
 from hashlib import sha256
 from types import SimpleNamespace
 
-from branespace.data_layer.native_files import resources
+from branespace.data_layer.common.native_files import resources
 from branespace.data_layer.oracle.agents.memory.initial_layout import InitialMemoryLayoutJournal
 from branespace.data_layer.oracle.agents.memory.native_journal import MemoryLayoutJournal
 from branespace.data_layer.oracle.agents.memory.native_layout import generation_definition
@@ -875,12 +875,12 @@ def read_native_objects(connection, *, transactions=None, captured_grants=None):
     try:
         upgraded = set()
         if row(connection, "SELECT 1 FROM user_tables WHERE table_name='MESSAGE_EMBEDDING_SPACES'"):
+            from branespace.data_layer.common.relevance.vectors.records import space_from_row
             from branespace.data_layer.oracle.models.embedding_space_setup import (
                 check_event,
                 inspect_space,
                 setup_facts,
             )
-            from branespace.data_layer.relevance.vectors.records import space_from_row
 
             events = OracleEventStore(connection, transactions)
             for saved in rows(

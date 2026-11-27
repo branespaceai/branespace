@@ -22,7 +22,7 @@ from branespace.kernel.domain.governance.identity import (
 
 class ClosedCursorRecordsTests(unittest.TestCase):
     def test_owner_cannot_replace_the_closed_acquisition_bound(self):
-        from branespace.data_layer.transactions.query_parts import statement
+        from branespace.data_layer.common.transactions.query_parts import statement
 
         part = (
             ["fixture AS (SELECT 1 AS id FROM dual)"],
@@ -35,7 +35,7 @@ class ClosedCursorRecordsTests(unittest.TestCase):
             statement((part,), dialect="oracle", maximum_rows=1)
 
     def test_wide_rows_preserve_values_for_sequence_and_mapping_drivers(self):
-        from branespace.data_layer.transactions.query_parts import cursor_records
+        from branespace.data_layer.common.transactions.query_parts import cursor_records
 
         names = tuple(f"field_{index}" for index in range(256))
         values = (None, "unicode \u03bb", 7, 1.5, b"binary") * 51 + ("last",)
@@ -52,7 +52,7 @@ class ClosedCursorRecordsTests(unittest.TestCase):
                     self.assertEqual(cursor_records(cursor, 2), (expected,))
 
     def test_bounded_conversion_leaves_overflow_for_the_caller(self):
-        from branespace.data_layer.transactions.query_parts import cursor_records
+        from branespace.data_layer.common.transactions.query_parts import cursor_records
 
         with closing(sqlite3.connect(":memory:")) as connection:
             connection.row_factory = sqlite3.Row
@@ -63,7 +63,7 @@ class ClosedCursorRecordsTests(unittest.TestCase):
                 self.assertEqual(cursor_records(cursor, 2), ({"ordinal": 3},))
 
     def test_ambiguous_columns_are_rejected_instead_of_silently_overwritten(self):
-        from branespace.data_layer.transactions.query_parts import cursor_records
+        from branespace.data_layer.common.transactions.query_parts import cursor_records
 
         with (
             closing(sqlite3.connect(":memory:")) as connection,
@@ -243,7 +243,7 @@ class NativeIdentityQueryPartsTests(unittest.TestCase):
     def test_private_scope_reuse_requires_exact_identity_connection_and_transactions(self):
         from types import SimpleNamespace
 
-        from branespace.data_layer.transactions.fact_readers import (
+        from branespace.data_layer.common.transactions.fact_readers import (
             local_identity_proves_private_scope,
         )
         from branespace.kernel.domain.governance.identity import PrincipalScope
@@ -271,7 +271,7 @@ class NativeIdentityQueryPartsTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import Mock
 
-        from branespace.data_layer.transactions.fact_readers import (
+        from branespace.data_layer.common.transactions.fact_readers import (
             local_identity_proves_private_scope,
         )
         from branespace.kernel.domain.governance.identity import PrincipalScope

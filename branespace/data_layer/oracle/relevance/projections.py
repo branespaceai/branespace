@@ -3,6 +3,7 @@ from contextlib import closing
 
 from oracledb import Connection, IntegrityError
 
+from branespace.data_layer.common.relevance.commands import automatic_recovery as recovery
 from branespace.data_layer.oracle.database.mutations import mutate_returning
 from branespace.data_layer.oracle.database.statements import execute as native_execute
 from branespace.data_layer.oracle.database.statements import iter_rows
@@ -35,7 +36,6 @@ from branespace.data_layer.oracle.relevance.projection_writes import (
 )
 from branespace.data_layer.oracle.relevance.source_settings import read_source_settings_at_job
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.data_layer.relevance.commands import automatic_recovery as recovery
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     MAX_RELEVANCE_HOST_PROJECTION_REVISION,

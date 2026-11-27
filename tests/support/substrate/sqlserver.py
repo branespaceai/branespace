@@ -89,7 +89,7 @@ def initialize_fixture(test, *, initialize=True):
         )
     media = None
     if {"client_media_root", "server_media_root"} <= ready.keys():
-        from branespace.data_layer.native_files.sqlserver import SQLServerMediaLocation
+        from branespace.data_layer.common.native_files.sqlserver import SQLServerMediaLocation
 
         media = SQLServerMediaLocation(
             Path(ready["client_media_root"]), ready["server_media_root"], "10001", "10002"
@@ -145,7 +145,7 @@ def private_archive_directory(test):
     root = Path(test.enterContext(TemporaryDirectory())).resolve()
     if os.name != "nt":
         return root
-    from branespace.data_layer.native_files.windows_api import WindowsDatabaseApi
+    from branespace.data_layer.common.native_files.windows_api import WindowsDatabaseApi
 
     api = WindowsDatabaseApi()
     directory = root / "private"

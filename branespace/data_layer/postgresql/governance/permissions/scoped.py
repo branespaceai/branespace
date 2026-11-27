@@ -117,7 +117,9 @@ class PostgreSQLScopedPermissionGrantStore:
             ) from None
 
     def get_projection_set(self, *, grants):
-        from branespace.data_layer.transactions.admission_rows import read_projected_grant_set
+        from branespace.data_layer.common.transactions.admission_rows import (
+            read_projected_grant_set,
+        )
 
         native = (
             type(self) is PostgreSQLScopedPermissionGrantStore
@@ -133,7 +135,7 @@ class PostgreSQLScopedPermissionGrantStore:
         )
 
     def get_current_set_with_event_revisions(self, *, grants):
-        from branespace.data_layer.transactions.admission_rows import read_current_grant_set
+        from branespace.data_layer.common.transactions.admission_rows import read_current_grant_set
 
         if type(grants) is tuple and not grants:
             return ()
@@ -156,7 +158,7 @@ class PostgreSQLScopedPermissionGrantStore:
             ) from None
 
     def get_current_with_event_revision(self, **key_fields):
-        from branespace.data_layer.transactions.fact_readers import read_retained_grant
+        from branespace.data_layer.common.transactions.fact_readers import read_retained_grant
 
         key = ScopedPermissionGrant(**key_fields)
         try:

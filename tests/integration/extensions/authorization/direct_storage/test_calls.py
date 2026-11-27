@@ -20,10 +20,10 @@ from branespace.app.services.governance.capabilities.invocation_traces.commands 
     trace_capability_provider_invocation_result,
 )
 from branespace.app.services.governance.connections.lifecycle import storage as selection
-from branespace.data_layer.authorization_journal.resource.direct_invocations import (
+from branespace.data_layer.common.authorization_journal.resource.direct_invocations import (
     DirectResourceInvocationJournal,
 )
-from branespace.data_layer.authorization_journal.resource.resource_custody import (
+from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
     OAuthResourceUseUnavailable,
 )
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (

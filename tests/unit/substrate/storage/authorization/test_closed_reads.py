@@ -8,21 +8,21 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from branespace.data_layer.authorization_journal.phase.acquisition import (
+from branespace.data_layer.common.authorization_journal.phase.acquisition import (
     RefreshPhaseConfirmation,
     RefreshPhaseReader,
 )
-from branespace.data_layer.authorization_journal.phase.components import components
-from branespace.data_layer.authorization_journal.phase.ownership import (
+from branespace.data_layer.common.authorization_journal.phase.components import components
+from branespace.data_layer.common.authorization_journal.phase.ownership import (
     LogicalRefreshSession,
     pinned_provider,
 )
+from branespace.data_layer.common.transactions.phase import DeferredStorageSession
 from branespace.data_layer.oracle.extensions.preparation_changes import (
     OracleProfilePreparationChangeReader,
 )
 from branespace.data_layer.oracle.transactions import fixed_reads, refresh_reads
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.data_layer.transactions.phase import DeferredStorageSession
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangesUnavailable,
 )
@@ -91,7 +91,7 @@ class AdapterVisitCheckpointTests(unittest.TestCase):
                 phase.require_unchanged(self.scope, before)
 
     def test_known_fragments_invalidate_records_without_interval_or_acknowledgment(self):
-        from branespace.data_layer.transactions.observations import prompt_domain_command
+        from branespace.data_layer.common.transactions.observations import prompt_domain_command
 
         for failed in (False, True):
             with (
@@ -117,8 +117,10 @@ class AdapterVisitCheckpointTests(unittest.TestCase):
                 self.assertGreater(phase._write_epoch, 0)
 
     def test_failed_local_mutation_stamp_cannot_revive_cached_checkpoint(self):
+        from branespace.data_layer.common.transactions.admission_rows import (
+            refresh_local_checkpoint,
+        )
         from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-        from branespace.data_layer.transactions.admission_rows import refresh_local_checkpoint
 
         transactions = object.__new__(SQLiteUnitOfWork)
         transactions._phase_guard = object()
@@ -138,8 +140,10 @@ class AdapterVisitCheckpointTests(unittest.TestCase):
         phase._observe.assert_not_called()
 
     def test_open_writer_uses_native_memo_while_exact_fixed_reader_keeps_its_loan(self):
-        from branespace.data_layer.transactions.admission_rows import phase_record_observations
-        from branespace.data_layer.transactions.observations import TransactionObservations
+        from branespace.data_layer.common.transactions.admission_rows import (
+            phase_record_observations,
+        )
+        from branespace.data_layer.common.transactions.observations import TransactionObservations
 
         class Owner:
             changed, calls = False, 0
@@ -161,10 +165,11 @@ class AdapterVisitCheckpointTests(unittest.TestCase):
         owner._scope = phase.scope
         with (
             patch(
-                "branespace.data_layer.transactions.phase._active_command_owner", return_value=None
+                "branespace.data_layer.common.transactions.phase._active_command_owner",
+                return_value=None,
             ),
             patch(
-                "branespace.data_layer.transactions.observations.fixed_writer_reads_excluded",
+                "branespace.data_layer.common.transactions.observations.fixed_writer_reads_excluded",
                 return_value=True,
             ) as excluded,
         ):
@@ -198,8 +203,8 @@ class AdapterVisitCheckpointTests(unittest.TestCase):
             phase.read_checkpoint(self.scope)
 
     def test_fixed_fragment_hands_each_fresh_witness_to_the_next_owner_once(self):
-        from branespace.data_layer.transactions.admission_rows import repository_write
-        from branespace.data_layer.transactions.observations import _PromptWriteInterval
+        from branespace.data_layer.common.transactions.admission_rows import repository_write
+        from branespace.data_layer.common.transactions.observations import _PromptWriteInterval
 
         for substitute in (False, True):
             with self.subTest(substitute=substitute), self.phase():
@@ -241,8 +246,8 @@ class AdapterVisitCheckpointTests(unittest.TestCase):
             self.transactions._prompt_write_interval = None
 
     def test_failed_fragment_does_not_acknowledge_its_returned_write_witness(self):
-        from branespace.data_layer.transactions.admission_rows import repository_write
-        from branespace.data_layer.transactions.observations import _PromptWriteInterval
+        from branespace.data_layer.common.transactions.admission_rows import repository_write
+        from branespace.data_layer.common.transactions.observations import _PromptWriteInterval
 
         with self.assertRaises(TransactionScopeError), self.phase():
             phase = self.transactions._storage_phase
@@ -759,7 +764,7 @@ class OracleClosedConfirmationTests(unittest.TestCase):
     def test_closed_admission_reads_fresh_facts_and_releases_only_after_cleanup(self):
         from importlib import import_module
 
-        from branespace.data_layer.transactions.admission import CurrentStorageObservation
+        from branespace.data_layer.common.transactions.admission import CurrentStorageObservation
         from branespace.kernel.domain.extensions.preparation_changes import (
             ProfilePreparationChangeCursor,
         )
@@ -803,7 +808,7 @@ class OracleClosedConfirmationTests(unittest.TestCase):
     def test_closed_admission_failure_discards_transport_without_retry_or_result(self):
         from importlib import import_module
 
-        from branespace.data_layer.transactions.admission import CurrentStorageObservation
+        from branespace.data_layer.common.transactions.admission import CurrentStorageObservation
         from branespace.kernel.domain.extensions.preparation_changes import (
             ProfilePreparationChangeCursor,
         )
@@ -896,13 +901,13 @@ class OracleClosedConfirmationTests(unittest.TestCase):
             request.options["live"] = True
 
     def test_source_confirmation_cannot_be_forged_or_replaced_with_a_callback(self):
-        from branespace.data_layer.authorization_journal.phase.source_confirmation import (
+        from branespace.data_layer.common.authorization_journal.phase.source_confirmation import (
             SourcePhaseConfirmation,
         )
-        from branespace.data_layer.authorization_journal.phase.source_observation import (
+        from branespace.data_layer.common.authorization_journal.phase.source_observation import (
             SourcePhaseReader,
         )
-        from branespace.data_layer.authorization_journal.source.inputs import InputRoots
+        from branespace.data_layer.common.authorization_journal.source.inputs import InputRoots
         from branespace.kernel.domain.extensions.preparation_changes import (
             ProfilePreparationChangeCursor,
         )

@@ -173,7 +173,7 @@ class PendingSnapshotTests(unittest.TestCase):
 
 class AcquiredInputFactsTests(unittest.TestCase):
     def test_ten_detached_projections_decode_their_own_history_and_edges(self):
-        from branespace.data_layer.agent_custody.inputs.personal_facts import (
+        from branespace.data_layer.common.agent_custody.inputs.personal_facts import (
             decode_input,
             relation_fields,
         )

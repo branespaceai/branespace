@@ -115,7 +115,7 @@ class SelectedRemoteContract(fixture.RemoteExecutionFixture):
             )
 
     def test_static_credential_release_is_after_marker_and_outside_any_transaction(self):
-        from branespace.data_layer.transactions.connections import ConnectionOwner
+        from branespace.data_layer.common.transactions.connections import ConnectionOwner
 
         self.arrange(static=True)
         self.prepare_execution()

@@ -5,11 +5,13 @@ from __future__ import annotations
 import sqlite3
 from contextlib import contextmanager, nullcontext
 
-from branespace.data_layer.agent_custody.tool_invocations.rejections import (
+from branespace.data_layer.common.agent_custody.tool_invocations.rejections import (
     read_rejection_ledger,
     rejection_root,
     replay_rejections,
 )
+from branespace.data_layer.common.transactions.observations import graph_reader_implementations
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlite.agents.delegations.tool_operation_approvals import (
     SQLiteToolOperationApprovalStore,
 )
@@ -19,8 +21,6 @@ from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snap
 from branespace.data_layer.sqlite.transactions.unit_of_work import (
     is_sqlite_unit_of_work,
 )
-from branespace.data_layer.transactions.observations import graph_reader_implementations
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     validate_sequential_agent_run_job_metadata,
 )

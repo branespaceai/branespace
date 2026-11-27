@@ -9,6 +9,7 @@ from dataclasses import asdict
 from psycopg import Error
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.postgresql.governance.connections.store import PostgreSQLConnectionStore
 from branespace.data_layer.postgresql.governance.permissions.scoped import (
     PostgreSQLScopedPermissionGrantStore,
@@ -22,7 +23,6 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
 )
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_EVENT_SOURCE,
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,

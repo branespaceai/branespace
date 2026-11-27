@@ -8,8 +8,8 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
-from branespace.data_layer.agent_custody.availability.read import AvailabilityNative
-from branespace.data_layer.transactions import fact_readers
+from branespace.data_layer.common.agent_custody.availability.read import AvailabilityNative
+from branespace.data_layer.common.transactions import fact_readers
 from branespace.kernel.domain.agents.sessions.pending_inputs import INPUT_EVENT
 from branespace.kernel.domain.agents.sessions.personal_turns import TURN_EVENT_TYPES
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable

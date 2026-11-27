@@ -25,7 +25,7 @@ from branespace.app.services.governance.authorizations.registration.sources impo
 from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
     ConnectionContractResolutionError,
 )
-from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+from branespace.data_layer.common.transactions.observations import fixed_writer_reads_excluded
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleValidationError
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.extensions.authorization.registration_storage.fixture import runtime, storage
@@ -183,7 +183,7 @@ class ActivationObservationContract(SelectionFixture):
         self.assert_mutation_refuses(foreign=False)
 
     def test_invocation_activation_query_uses_only_selected_keys_and_original_reader(self):
-        from branespace.data_layer.authorization_journal.phase import activation
+        from branespace.data_layer.common.authorization_journal.phase import activation
 
         def bind(key):
             return ":" + key if self.dialect in ("sqlite", "oracle") else "%(" + key + ")s"
@@ -424,7 +424,7 @@ class ActivationObservationContract(SelectionFixture):
 
 class ActivationEventReaderSelectionTests(unittest.TestCase):
     def test_unknown_engine_cannot_be_used_as_a_runtime_import_path(self):
-        from branespace.data_layer.authorization_journal.source.provenance import (
+        from branespace.data_layer.common.authorization_journal.source.provenance import (
             _activation_event_readers,
         )
 

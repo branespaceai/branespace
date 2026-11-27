@@ -14,8 +14,8 @@ from dataclasses import dataclass, replace
 
 import pyodbc
 
-from branespace.data_layer.native_files.archive import private_archive as _archive
-from branespace.data_layer.native_files.sqlserver import shared_media
+from branespace.data_layer.common.native_files.archive import private_archive as _archive
+from branespace.data_layer.common.native_files.sqlserver import shared_media
 from branespace.data_layer.sqlserver.database.catalog import (
     catalog_profile,
     identifier,

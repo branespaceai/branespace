@@ -34,7 +34,7 @@ class QueuePromptDomainChecks:
         assert_owned_queue_stage_acquires_input_graph_once_until_write(self)
 
     def test_owned_queue_route_uses_one_graph_and_keeps_replacement_reader(self):
-        from branespace.data_layer.agent_custody.inputs import routing_reads
+        from branespace.data_layer.common.agent_custody.inputs import routing_reads
         from branespace.kernel.domain.agents.routing.attempts import RoutingAttempt
 
         conversation = self.conversation()
@@ -318,7 +318,7 @@ class QueuePromptDomainChecks:
             PendingInputCancellation,
             PreparationObservations,
         )
-        from branespace.data_layer.agent_custody.inputs import routing_reads
+        from branespace.data_layer.common.agent_custody.inputs import routing_reads
         from branespace.kernel.domain.agents.routing.attempts import RoutingAttempt
 
         record = self.record()
@@ -426,7 +426,9 @@ class QueuePromptDomainChecks:
         )
 
     def test_command_receipts_preserve_existing_owner_reads_in_the_same_writer(self):
-        from branespace.data_layer.agent_custody.turns.private_owner import read_private_session
+        from branespace.data_layer.common.agent_custody.turns.private_owner import (
+            read_private_session,
+        )
         from branespace.kernel.domain.governance.command_idempotency import CommandIdempotencyScope
         from tests.support.agents.performance.timer import StageTimer
 
@@ -542,7 +544,9 @@ class QueuePromptDomainChecks:
         self.assert_preserved(reorder)
 
     def test_enqueue_reads_normalized_command_fields_with_the_publication_receipt(self):
-        from branespace.data_layer.agent_custody.inputs.command_rowsets import acquire_command_rows
+        from branespace.data_layer.common.agent_custody.inputs.command_rowsets import (
+            acquire_command_rows,
+        )
         from tests.support.agents.performance.timer import StageTimer
 
         inputs = PendingInputs(
@@ -628,7 +632,9 @@ class QueuePromptDomainChecks:
         self.assertEqual(reads, {"catalog": 1, "authorization": 1})
 
     def test_fifo_claim_loads_the_first_command_with_its_validated_input(self):
-        from branespace.data_layer.agent_custody.inputs.command_rowsets import acquire_command_rows
+        from branespace.data_layer.common.agent_custody.inputs.command_rowsets import (
+            acquire_command_rows,
+        )
         from tests.support.agents.performance.timer import StageTimer
 
         record = self.record()

@@ -10,7 +10,7 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Protocol
 
-from branespace.data_layer.native_files import resources
+from branespace.data_layer.common.native_files import resources
 from branespace.data_layer.sqlite.transactions.write_queue import (
     SQLiteWriterAdmissionReentry,
     SQLiteWriterAdmissionTimeout,
@@ -456,7 +456,7 @@ def run_migrations(connection: sqlite3.Connection, migrations: Iterable[Migratio
 
     applied_count = 0
     if any(item.version not in applied_by_version for item in ordered_migrations):
-        from branespace.data_layer.transactions.schema_current.maintenance import invalidate
+        from branespace.data_layer.common.transactions.schema_current.maintenance import invalidate
 
         invalidate(connection, "sqlite")
     for migration in ordered_migrations:
@@ -472,19 +472,19 @@ def run_migrations(connection: sqlite3.Connection, migrations: Iterable[Migratio
 
         complete_activation_projection(connection)
     if any(item.name.endswith("oauth_ceremony_current") for item in ordered_migrations):
-        from branespace.data_layer.authorization_journal.ceremony.projection.backfill import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.backfill import (
             complete_projection,
         )
 
         complete_projection(connection, dialect="sqlite")
     if any(item.name.endswith("oauth_resource_current") for item in ordered_migrations):
-        from branespace.data_layer.authorization_journal.resource.current_projection import (
+        from branespace.data_layer.common.authorization_journal.resource.current_projection import (
             complete_projection as complete_resource_projection,
         )
 
         complete_resource_projection(connection, dialect="sqlite")
     if any(item.name.endswith("routing_profile_current") for item in ordered_migrations):
-        from branespace.data_layer.agent_custody.routing_profiles.maintenance import (
+        from branespace.data_layer.common.agent_custody.routing_profiles.maintenance import (
             complete_projection as complete_routing_projection,
         )
 

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.data_layer.transactions.phase import DeferredStorageSession
+from branespace.data_layer.common.transactions.phase import DeferredStorageSession
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScopeError,
@@ -38,7 +38,7 @@ class ClosedDirectCommandTests(unittest.TestCase):
                 side_effect=AssertionError("Fixed write used callback admission"),
             ),
             patch(
-                "branespace.data_layer.authorization_journal.resource.projection_query."
+                "branespace.data_layer.common.authorization_journal.resource.projection_query."
                 "resource_projection_inputs",
                 side_effect=AssertionError("Repeated projection read"),
             ),
@@ -109,8 +109,8 @@ class ClosedDirectCommandTests(unittest.TestCase):
         self.assertEqual(self.logical_owner.read_current(self.read_request).invocation, reserved)
 
     def test_changed_resource_frontier_rolls_back_all_three_projections_and_event(self):
-        from branespace.data_layer.authorization_journal.resource import projection_batch
-        from branespace.data_layer.authorization_journal.resource.resource_custody import (
+        from branespace.data_layer.common.authorization_journal.resource import projection_batch
+        from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
             OAuthResourceUseUnavailable,
         )
 
@@ -173,10 +173,10 @@ class ClosedDirectCommandTests(unittest.TestCase):
         self.assertEqual(len(current.events), 1)
 
     def test_projection_corruption_is_rejected_before_append(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.access import (
             ProjectionAccess,
         )
-        from branespace.data_layer.authorization_journal.resource.resource_custody import (
+        from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
             OAuthResourceUseUnavailable,
         )
 
@@ -213,8 +213,8 @@ class ClosedDirectCommandTests(unittest.TestCase):
             )
 
     def test_projection_witness_is_one_use_and_failed_reuse_rolls_back_append(self):
-        from branespace.data_layer.authorization_journal.resource import current_projection
-        from branespace.data_layer.authorization_journal.resource.resource_custody import (
+        from branespace.data_layer.common.authorization_journal.resource import current_projection
+        from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
             OAuthResourceUseUnavailable,
         )
         from branespace.data_layer.sqlite.substrate.events import store
@@ -240,10 +240,10 @@ class ClosedDirectCommandTests(unittest.TestCase):
             )
 
     def test_existing_binding_requires_its_canonical_first_event_and_valid_counts(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.access import (
             ProjectionAccess,
         )
-        from branespace.data_layer.authorization_journal.resource.resource_custody import (
+        from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
             OAuthResourceUseUnavailable,
         )
 
@@ -279,7 +279,7 @@ class ClosedDirectCommandTests(unittest.TestCase):
             )
 
     def test_missing_projection_consumption_cannot_commit_canonical_event(self):
-        from branespace.data_layer.authorization_journal.resource.resource_custody import (
+        from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
             OAuthResourceUseUnavailable,
         )
         from branespace.data_layer.sqlite.substrate.events import store
@@ -295,12 +295,14 @@ class ClosedDirectCommandTests(unittest.TestCase):
             )
 
     def test_fixed_append_omits_savepoints_and_caught_failure_cannot_commit(self):
-        from branespace.data_layer.authorization_journal.resource import current_projection
+        from branespace.data_layer.common.authorization_journal.resource import current_projection
+        from branespace.data_layer.common.transactions.connections.leased_handles import (
+            LeaseConnection,
+        )
         from branespace.data_layer.sqlite.governance.authorizations.direct_invocations import (
             SQLiteDirectResourceInvocationStore,
         )
         from branespace.data_layer.sqlite.substrate.events import store
-        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
         projected, statements = [], []
         append = SQLiteDirectResourceInvocationStore._append
@@ -375,7 +377,7 @@ class ClosedDirectCommandTests(unittest.TestCase):
         self.assertEqual(current.permissions, permissions)
 
     def test_fixed_resource_append_failure_invalidates_domains_and_rolls_back(self):
-        from branespace.data_layer.authorization_journal.resource.current_projection import (
+        from branespace.data_layer.common.authorization_journal.resource.current_projection import (
             _DirectProjectionWitness,
         )
 
@@ -451,7 +453,7 @@ class ClosedDirectCommandTests(unittest.TestCase):
         self.assertEqual(len(reads), 2)
 
     def test_substituted_journal_append_does_not_preserve_old_connection_facts(self):
-        from branespace.data_layer.authorization_journal.resource.direct_invocations import (
+        from branespace.data_layer.common.authorization_journal.resource.direct_invocations import (
             DirectResourceInvocationJournal,
         )
 

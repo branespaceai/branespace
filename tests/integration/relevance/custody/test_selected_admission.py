@@ -24,7 +24,7 @@ from branespace.app.services.relevance.query.coordinator import (
 )
 from branespace.app.services.relevance.query.preparation import ProductionRelevanceQueryService
 from branespace.app.services.relevance.sources.routes import resolve_relevance_route
-from branespace.data_layer.relevance.query import authority as query_authority
+from branespace.data_layer.common.relevance.query import authority as query_authority
 from branespace.kernel.domain.extensions.relevance_declarations import (
     RelevanceQueryMode,
     RelevanceRouteKind,

@@ -10,14 +10,14 @@ from threading import get_ident
 
 from oracledb import Connection
 
-from branespace.data_layer.oracle.database.locks import _lock_id, session_lock
-from branespace.data_layer.oracle.database.statements import execute, rows
-from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.data_layer.transactions.admission import (
+from branespace.data_layer.common.transactions.admission import (
     current_confirmation_inputs,
     require_current_confirmation,
 )
-from branespace.data_layer.transactions.schema_current.maintenance import decode_head
+from branespace.data_layer.common.transactions.schema_current.maintenance import decode_head
+from branespace.data_layer.oracle.database.locks import _lock_id, session_lock
+from branespace.data_layer.oracle.database.statements import execute, rows
+from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangesUnavailable,
 )
@@ -30,14 +30,14 @@ from branespace.kernel.ports.substrate.transactions import (
 
 def fixed_current_reader(session, reader):
     """Recognize the selected canonical SELECT before joining its native checks."""
+    from branespace.data_layer.common.transactions.canonical_commands import (
+        command_implementations_current,
+    )
+    from branespace.data_layer.common.transactions.connections.leased_handles import LeaseConnection
+    from branespace.data_layer.common.transactions.fact_readers import fixed_fact_program
     from branespace.data_layer.oracle.agents.composition.session import OracleConversationSession
     from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
     from branespace.data_layer.oracle.runtime import history
-    from branespace.data_layer.transactions.canonical_commands import (
-        command_implementations_current,
-    )
-    from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
-    from branespace.data_layer.transactions.fact_readers import fixed_fact_program
 
     if (
         type(session) is not OracleConversationSession
@@ -140,8 +140,8 @@ def acquire_currentness_probe(session, components):
 
 @contextmanager
 def _maintenance_pair(session, namespace, *, native):
+    from branespace.data_layer.common.transactions.connections.leased_handles import LeaseConnection
     from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
-    from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
     transactions, connection = session.transactions, session._connection
     owner = transactions._structural_profile_owner
@@ -220,12 +220,12 @@ def _currentness_entry(session, namespace, *, fixed):
 @contextmanager
 def currentness_snapshot(session, components):
     """Keep maintenance exclusion around one callback-free native read program."""
-    from branespace.data_layer.transactions.fact_readers import (
+    from branespace.data_layer.common.transactions.fact_readers import (
         _current_clock,
         _FixedReadEntry,
         fixed_fact_program,
     )
-    from branespace.data_layer.transactions.observations import retained_clock_profile
+    from branespace.data_layer.common.transactions.observations import retained_clock_profile
 
     transactions, connection = session.transactions, session._connection
     namespace = transactions._structural_profile_owner.destination.namespace
@@ -348,7 +348,7 @@ def confirm_admission(owner, *, cursor=None, frontier_runtime_only=None):
                 if frontier_runtime_only is None:
                     observation = _read_current_admission(owner._connection, **inputs)
                 else:
-                    from branespace.data_layer.transactions.admission_rows import (
+                    from branespace.data_layer.common.transactions.admission_rows import (
                         read_current_preparation_frontier,
                     )
 

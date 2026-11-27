@@ -184,7 +184,7 @@ class ModelStartChecks:
             self.assertEqual(len(reader.runtime.list_moves_for_run(commands[0].run_id)), 1)
 
     def test_closed_model_start_caught_fragment_failure_still_rolls_back(self):
-        from branespace.data_layer.agent_custody.model_start import command as native_command
+        from branespace.data_layer.common.agent_custody.model_start import command as native_command
         from branespace.kernel.domain.models.model_invocations import (
             MODEL_INVOCATION_STARTED_EVENT_TYPE,
         )
@@ -223,7 +223,7 @@ class ModelStartChecks:
             self.assertIsNone(reader.events.get_event(inserted[0].id))
 
     def test_closed_model_start_cannot_adopt_mutation_during_fact_acquisition(self):
-        from branespace.data_layer.agent_custody.model_start import command as native_command
+        from branespace.data_layer.common.agent_custody.model_start import command as native_command
 
         custody = self.consume()
         acquire = native_command._require_facts

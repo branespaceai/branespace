@@ -33,16 +33,16 @@ from tests.integration.agents.runs.sequential.execution.test_currentness import 
 class InvocationQueryShapeTests(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires optional Oracle driver")
     def test_oracle_move_prefix_bounds_reuse_one_complete_query_shape(self):
-        from branespace.data_layer.agent_custody.currentness.invocation_parts import (
+        from branespace.data_layer.common.agent_custody.currentness.invocation_parts import (
             MAXIMUM_ROWS,
             invocation_parts,
         )
+        from branespace.data_layer.common.transactions.query_parts import statement
         from branespace.data_layer.oracle.governance.identity.current import (
             current_identity_query_parts,
         )
         from branespace.data_layer.oracle.governance.identity.ownership import _FACT_COLUMNS
         from branespace.data_layer.oracle.sequential.challenge_records import CHALLENGE_COLUMNS
-        from branespace.data_layer.transactions.query_parts import statement
 
         request = SimpleNamespace(
             job_id="11111111-1111-4111-8111-111111111111",

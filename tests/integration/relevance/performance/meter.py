@@ -232,7 +232,7 @@ class SQLiteMeter:
                     and path.parts
                     and path.parts[0] == "branespace"
                     and path.as_posix()
-                    != "branespace/data_layer/transactions/connections/leased_handles.py"
+                    != "branespace/data_layer/common/transactions/connections/leased_handles.py"
                 ):
                     return f"{path.as_posix()}:{frame.f_code.co_name}:{frame.f_lineno}"
                 frame = frame.f_back

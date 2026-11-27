@@ -3,13 +3,13 @@
 import hashlib
 import json
 
-from branespace.data_layer.sqlserver.database.statements import execute, row, rows
-from branespace.data_layer.sqlserver.substrate.events import _event
-from branespace.data_layer.transactions.observations import (
+from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
     native_readers_match,
 )
-from branespace.data_layer.transactions.phase import read_observed_record
+from branespace.data_layer.common.transactions.phase import read_observed_record
+from branespace.data_layer.sqlserver.database.statements import execute, row, rows
+from branespace.data_layer.sqlserver.substrate.events import _event
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_DELETED_EVENT_TYPE,

@@ -205,7 +205,7 @@ class PostgreSQLOutcomeLifetimeTests(unittest.TestCase):
         self.assert_uncertainty_survives_caller_catch()
 
     def test_closed_acquisition_snapshot_keeps_rollback_uncertainty_on_its_owner(self):
-        from branespace.data_layer.transactions.phase import fixed_read_boundary
+        from branespace.data_layer.common.transactions.phase import fixed_read_boundary
 
         session = SimpleNamespace(_connection=self.connection, transactions=self.owner)
         self.rollback_error = OSError("Synthetic read rollback acknowledgement lost")

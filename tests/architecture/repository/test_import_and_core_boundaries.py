@@ -39,8 +39,8 @@ from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 class ImportReferenceTests(unittest.TestCase):
     def test_prompt_decode_composition_admits_only_exact_inert_helpers(self):
         source = (
-            "from branespace.data_layer.transactions.connections import PROMPT_DEPENDENCIES\n"
-            "from branespace.data_layer.transactions.canonical_commands.event_commands import "
+            "from branespace.data_layer.common.transactions.connections import PROMPT_DEPENDENCIES\n"
+            "from branespace.data_layer.common.transactions.canonical_commands.event_commands import "
             "StoredEventDecodeMemo, bind_stored_event_decoding\n"
         )
         imports = prompt_decode_composition_imports(source)
@@ -49,8 +49,8 @@ class ImportReferenceTests(unittest.TestCase):
         self.assertEqual(prompt_decode_composition_imports("".join(reversed(statements))), imports)
         disallowed_statements = (
             statements[0],
-            "from branespace.data_layer.transactions.phase import StorageObservationPhase",
-            "import branespace.data_layer.transactions.canonical_commands.event_commands",
+            "from branespace.data_layer.common.transactions.phase import StorageObservationPhase",
+            "import branespace.data_layer.common.transactions.canonical_commands.event_commands",
             "open('unexpected.db')",
             "query = 'SELECT * FROM events'",
             "cursor.execute(statement)",
@@ -804,7 +804,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         # These are local file locks, filesystem health markers and the
         # explicitly SQLite backup format. None selects or opens Core.
         separate_storage = {
-            "branespace.data_layer.memory_corpus.coordination",
+            "branespace.data_layer.common.memory_corpus.coordination",
             "branespace.data_layer.sqlite.operational_failures.reporting_health",
             "branespace.data_layer.sqlite.database.snapshot_inspection",
         }
@@ -831,8 +831,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 if name in composition_imports:
                     continue
                 if relative.as_posix() == "app/runtime/storage/package_manifest.py" and name in {
-                    "branespace.data_layer.native_files",
-                    "branespace.data_layer.native_files.resources",
+                    "branespace.data_layer.common.native_files",
+                    "branespace.data_layer.common.native_files.resources",
                 }:
                     continue  # Inert package resource addressing, not a Core database consumer.
                 if name.startswith("branespace.data_layer") and not any(

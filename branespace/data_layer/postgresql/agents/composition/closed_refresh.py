@@ -2,10 +2,11 @@
 
 from contextlib import contextmanager
 
-from branespace.data_layer.authorization_journal.phase.acquisition import (
+from branespace.data_layer.common.authorization_journal.phase.acquisition import (
     ClosedRefreshConfirmationReader,
 )
-from branespace.data_layer.authorization_journal.phase.components import components
+from branespace.data_layer.common.authorization_journal.phase.components import components
+from branespace.data_layer.common.transactions.phase import DeferredStorageSession
 from branespace.data_layer.postgresql.database.connection import (
     PostgreSQLCleanupReceipt,
     RefreshNamespacePin,
@@ -16,7 +17,6 @@ from branespace.data_layer.postgresql.extensions.preparation_changes import (
     PostgreSQLProfilePreparationSessionReader,
 )
 from branespace.data_layer.postgresql.transactions.unit_of_work import postgresql_read_snapshot
-from branespace.data_layer.transactions.phase import DeferredStorageSession
 from branespace.kernel.domain.substrate.storage import CoreStoreIdentity
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 

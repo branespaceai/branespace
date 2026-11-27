@@ -119,7 +119,7 @@ class CeremonyJournalTests(unittest.TestCase):
         self.fail_participant = None
         self.store = self.make_store(self.database, self.transactions)
         clock = patch(
-            "branespace.data_layer.authorization_journal.ceremony.commands.ceremonies.time.time_ns",
+            "branespace.data_layer.common.authorization_journal.ceremony.commands.ceremonies.time.time_ns",
             return_value=EPOCH * 1_000_000,
         )
         self.clock = clock.start()
@@ -204,7 +204,7 @@ class CeremonyJournalTests(unittest.TestCase):
         self.assertIsNone(self.store._reservation(str(uuid4())))
 
     def test_reservation_first_witness_requires_the_exact_envelope_and_identity(self):
-        from branespace.data_layer.authorization_journal.ceremony.commands.current import (
+        from branespace.data_layer.common.authorization_journal.ceremony.commands.current import (
             operation_reservation,
         )
 

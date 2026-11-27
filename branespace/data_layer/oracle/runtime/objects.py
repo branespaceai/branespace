@@ -3,9 +3,10 @@
 import json
 from contextlib import closing
 
-from branespace.data_layer.agent_custody.context_currentness.backup import (
+from branespace.data_layer.common.agent_custody.context_currentness.backup import (
     capture_context_content_relations,
 )
+from branespace.data_layer.common.tool_results.content import capture_tool_result_relations
 from branespace.data_layer.oracle.agents.scheduling.backup import capture_schedule_object_relations
 from branespace.data_layer.oracle.database.statements import iter_rows
 from branespace.data_layer.oracle.database.statements import row as native_row
@@ -19,7 +20,6 @@ from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
 from branespace.data_layer.oracle.substrate.content import OracleStructuredContentStore
 from branespace.data_layer.oracle.substrate.events import OracleEventStore, _event
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
-from branespace.data_layer.tool_results.content import capture_tool_result_relations
 from branespace.kernel.domain.agents.inputs.ordinary import OrdinaryCommand, command_kind
 from branespace.kernel.domain.agents.inputs.routing import RoutingCommand
 from branespace.kernel.domain.agents.inputs.tools import FunctionToolCommand

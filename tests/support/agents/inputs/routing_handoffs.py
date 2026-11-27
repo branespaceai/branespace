@@ -17,7 +17,9 @@ class RoutingHandoffChecks:
         return polling
 
     def test_completed_handoff_wake_reads_only_owned_settlement(self):
-        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
+        from branespace.data_layer.common.transactions.connections.leased_handles import (
+            LeaseConnection,
+        )
         from tests.support.agents.performance.budgets import statement_executions
         from tests.support.agents.performance.timer import StageTimer
 
@@ -45,7 +47,7 @@ class RoutingHandoffChecks:
             statement_executions(
                 counts,
                 source_sites=(
-                    "branespace.data_layer.agent_custody.inputs.personal_reads:recovery_sessions",
+                    "branespace.data_layer.common.agent_custody.inputs.personal_reads:recovery_sessions",
                 ),
             ),
             0,
@@ -240,7 +242,9 @@ class RoutingHandoffChecks:
         self.assertEqual(tuple(f.calls), ())
 
     def test_poll_joins_owned_settlement_and_inventory_after_acknowledgement(self):
-        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
+        from branespace.data_layer.common.transactions.connections.leased_handles import (
+            LeaseConnection,
+        )
         from tests.support.agents.performance.budgets import statement_executions
         from tests.support.agents.performance.timer import StageTimer
 

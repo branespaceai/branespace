@@ -44,7 +44,7 @@ from branespace.app.services.memory.provider_databases.queries import (
     _prepare_memory_profile_provider_database,
     _PreparedMemoryProfileProviderDatabase,
 )
-from branespace.data_layer.memory_corpus.coordination import (
+from branespace.data_layer.common.memory_corpus.coordination import (
     acquire_memory_active_generation_exclusive_scope_fence,
 )
 from branespace.kernel.domain.memory.memory_operations import (

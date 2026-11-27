@@ -4,6 +4,7 @@ from contextlib import contextmanager
 
 from pymysql import Error
 
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.mysql.computer.operation_rules import (
     require_live_parents,
     reservation_for,
@@ -15,7 +16,6 @@ from branespace.data_layer.mysql.computer.terminal_reads import (
     MySQLSequentialComputerOperationReader,
 )
 from branespace.data_layer.mysql.database.mutations import mutate_returning
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE,
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,

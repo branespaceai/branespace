@@ -5,8 +5,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from branespace.data_layer.common.transactions.connections import LocalStorageChanges
 from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
-from branespace.data_layer.transactions.connections import LocalStorageChanges
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.unit.substrate.storage.resources.fixture import Transports
@@ -16,7 +16,7 @@ class FixedReadEntryTests(unittest.TestCase):
     def fixture(self):
         from threading import get_ident
 
-        from branespace.data_layer.transactions.fact_readers import _FixedReadEntry
+        from branespace.data_layer.common.transactions.fact_readers import _FixedReadEntry
 
         connection = object()
         transactions = SimpleNamespace(
@@ -41,7 +41,7 @@ class FixedReadEntryTests(unittest.TestCase):
         return owner, _FixedReadEntry(transactions, components, witness, initial)
 
     def test_adjacent_entry_is_lent_once_but_callback_path_acquires_fresh(self):
-        from branespace.data_layer.transactions.observations import _currentness_fact_phase
+        from branespace.data_layer.common.transactions.observations import _currentness_fact_phase
 
         for callback in (None, object()):
             with self.subTest(callback=callback is not None):
@@ -56,7 +56,7 @@ class FixedReadEntryTests(unittest.TestCase):
                 self.assertIsNone(owner._session.transactions._read_token)
 
     def test_handoff_keeps_exit_refusal_and_cannot_change_its_owner(self):
-        from branespace.data_layer.transactions.observations import _currentness_fact_phase
+        from branespace.data_layer.common.transactions.observations import _currentness_fact_phase
 
         for changed in ("native", "rollback", "connection", "manager"):
             with self.subTest(changed=changed):
@@ -88,7 +88,7 @@ class FixedReadEntryTests(unittest.TestCase):
 
 class PhysicalStructureLifetimeTests(unittest.TestCase):
     def test_interval_consumes_adjacent_fresh_entry_and_returns_fresh_leave_witness(self):
-        from branespace.data_layer.transactions.observations import _PromptWriteInterval
+        from branespace.data_layer.common.transactions.observations import _PromptWriteInterval
 
         interval = object.__new__(_PromptWriteInterval)
         interval.depth, interval.safe, interval.entry_pending, interval.last = (
@@ -109,7 +109,7 @@ class PhysicalStructureLifetimeTests(unittest.TestCase):
         self.assertFalse(interval.preserved)
 
     def test_interval_without_adjacent_witness_keeps_native_mutation_detection(self):
-        from branespace.data_layer.transactions.observations import _PromptWriteInterval
+        from branespace.data_layer.common.transactions.observations import _PromptWriteInterval
 
         interval = object.__new__(_PromptWriteInterval)
         interval.depth, interval.safe, interval.entry_pending, interval.last = (
@@ -226,13 +226,13 @@ class SealedPromptWriterExitTests(unittest.TestCase):
     """Actual Oracle owner and compiled readers over an inert cursor, never a DB."""
 
     def fixture(self, *, cached=False, sealed=True):
+        from branespace.data_layer.common.transactions.fact_readers import FactComponents
+        from branespace.data_layer.common.transactions.observations import _PromptWriteInterval
+        from branespace.data_layer.common.transactions.phase import _ClosedWriterExit
         from branespace.data_layer.oracle.transactions.unit_of_work import (
             OracleUnitOfWork,
             _OracleScope,
         )
-        from branespace.data_layer.transactions.fact_readers import FactComponents
-        from branespace.data_layer.transactions.observations import _PromptWriteInterval
-        from branespace.data_layer.transactions.phase import _ClosedWriterExit
 
         class Cursor:
             description = tuple(
@@ -289,10 +289,10 @@ class SealedPromptWriterExitTests(unittest.TestCase):
         return interval, native
 
     def test_exact_adjacent_exit_reuses_witness_without_consuming_uow_receipt(self):
-        from branespace.data_layer.transactions.canonical_commands import (
+        from branespace.data_layer.common.transactions.canonical_commands import (
             settle_prompt_write_interval,
         )
-        from branespace.data_layer.transactions.phase import consume_closed_writer_exit
+        from branespace.data_layer.common.transactions.phase import consume_closed_writer_exit
 
         for cached in (False, True):
             with self.subTest(cached=cached):
@@ -314,7 +314,7 @@ class SealedPromptWriterExitTests(unittest.TestCase):
     def test_changed_owner_rollback_and_forged_receipt_cannot_borrow(self):
         from dataclasses import replace
 
-        from branespace.data_layer.transactions.canonical_commands import (
+        from branespace.data_layer.common.transactions.canonical_commands import (
             settle_prompt_write_interval,
         )
 
@@ -361,7 +361,7 @@ class SealedPromptWriterExitTests(unittest.TestCase):
     def test_substituted_finish_keeps_fresh_brackets_before_and_after_callback(self):
         from unittest.mock import patch
 
-        from branespace.data_layer.transactions.canonical_commands import (
+        from branespace.data_layer.common.transactions.canonical_commands import (
             settle_prompt_write_interval,
         )
 
@@ -389,7 +389,7 @@ class SealedPromptWriterExitTests(unittest.TestCase):
     def test_substituted_clock_reader_cannot_write_or_commit_after_the_seal(self):
         from unittest.mock import patch
 
-        from branespace.data_layer.transactions.canonical_commands import (
+        from branespace.data_layer.common.transactions.canonical_commands import (
             settle_prompt_write_interval,
         )
 
@@ -417,8 +417,8 @@ class SealedPromptWriterExitTests(unittest.TestCase):
     def test_finalizer_does_not_call_replaceable_helpers_after_borrowing_seal(self):
         from unittest.mock import patch
 
-        from branespace.data_layer.transactions import observations
-        from branespace.data_layer.transactions.canonical_commands import (
+        from branespace.data_layer.common.transactions import observations
+        from branespace.data_layer.common.transactions.canonical_commands import (
             settle_prompt_write_interval,
         )
 
@@ -446,10 +446,10 @@ class SealedPromptWriterExitTests(unittest.TestCase):
 
 class OtherPromptWriterExitTests(unittest.TestCase):
     def test_other_engines_keep_their_fresh_path_without_oracle_connection_properties(self):
-        from branespace.data_layer.transactions.canonical_commands import (
+        from branespace.data_layer.common.transactions.canonical_commands import (
             settle_prompt_write_interval,
         )
-        from branespace.data_layer.transactions.observations import _PromptWriteInterval
+        from branespace.data_layer.common.transactions.observations import _PromptWriteInterval
 
         for dialect in ("sqlite", "postgresql", "mysql", "sqlserver"):
             with self.subTest(dialect=dialect):

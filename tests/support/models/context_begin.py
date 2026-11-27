@@ -7,7 +7,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.models.context.journal import ContextJournal
-from branespace.data_layer.agent_custody.context_journal import begin, graph
+from branespace.data_layer.common.agent_custody.context_journal import begin, graph
 from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceAuthorityError
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError
 from branespace.kernel.domain.model_context.persistence import CONTEXT_OPERATION_STARTED
@@ -273,8 +273,10 @@ def bounded_event_groups_rollback(case):
     """Exercise the real ordered writer and scalar tail on the selected backend."""
     import sys
 
-    from branespace.data_layer.agent_custody.context_journal.event_sets import append_context_events
-    from branespace.data_layer.agent_custody.graph_sets import events as ordered_events
+    from branespace.data_layer.common.agent_custody.context_journal.event_sets import (
+        append_context_events,
+    )
+    from branespace.data_layer.common.agent_custody.graph_sets import events as ordered_events
     from branespace.kernel.domain.substrate.branes import BRANE_EVENT_SOURCE
 
     class RollBack(Exception):

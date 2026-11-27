@@ -5,15 +5,9 @@ These bounded storage methods have no model, ranking, promotion or grant logic.
 
 from contextlib import contextmanager
 
-from branespace.data_layer.postgresql.models.artifacts import PostgreSQLVectorArtifacts
-from branespace.data_layer.postgresql.models.native_vector_catalog import extension_profile
-from branespace.data_layer.postgresql.models.native_vector_layout import INDEX_CAPABILITY
-from branespace.data_layer.postgresql.models.native_vector_publication import publish_layout
-from branespace.data_layer.postgresql.models.native_vector_query import search_candidates
-from branespace.data_layer.postgresql.runtime.personal import _require_personal_namespace
-from branespace.data_layer.relevance.vectors.commands import vector_publication
-from branespace.data_layer.relevance.vectors.generation_records import record_from_row
-from branespace.data_layer.relevance.vectors.records import (
+from branespace.data_layer.common.relevance.vectors.commands import vector_publication
+from branespace.data_layer.common.relevance.vectors.generation_records import record_from_row
+from branespace.data_layer.common.relevance.vectors.records import (
     candidate_vectors_from_rows,
     lexical_document_from_row,
     lexical_terms_from_rows,
@@ -25,6 +19,12 @@ from branespace.data_layer.relevance.vectors.records import (
     require_publication,
     space_from_row,
 )
+from branespace.data_layer.postgresql.models.artifacts import PostgreSQLVectorArtifacts
+from branespace.data_layer.postgresql.models.native_vector_catalog import extension_profile
+from branespace.data_layer.postgresql.models.native_vector_layout import INDEX_CAPABILITY
+from branespace.data_layer.postgresql.models.native_vector_publication import publish_layout
+from branespace.data_layer.postgresql.models.native_vector_query import search_candidates
+from branespace.data_layer.postgresql.runtime.personal import _require_personal_namespace
 from branespace.kernel.ports.relevance.message_vectors import (
     MessageVectorSearch,
     MessageVectorStorageError,

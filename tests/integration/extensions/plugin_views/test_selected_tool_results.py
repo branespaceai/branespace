@@ -547,11 +547,17 @@ class CapturedToolResultContract(ToolResultFixture):
             service._require_current(session)
             for forged in (
                 replace(event, actor_id="foreign.actor"),
+                replace(event, payload=dict(event.payload) | {"conversation_id": str(uuid4())}),
                 replace(event, payload=dict(event.payload) | {"settlement_event_id": str(uuid4())}),
                 replace(event, payload=dict(event.payload) | {"turn_id": str(uuid4())}),
             ):
                 with self.assertRaises(ValueError):
-                    service._eligible(session, forged, service._result_renderers(session))
+                    service._eligible(
+                        session,
+                        forged,
+                        service._result_renderers(session),
+                        self.result_turn.conversation_id,
+                    )
         disable_plugin(
             home=self.home,
             plugin_id=offer["view"]["declaring_plugin_id"],

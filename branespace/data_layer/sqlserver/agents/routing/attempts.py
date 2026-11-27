@@ -2,8 +2,9 @@
 
 from uuid import UUID, uuid5
 
-from branespace.data_layer.agent_custody.inputs.routing_reads import RoutingReadAdapter
-from branespace.data_layer.agent_custody.inputs.routing_writes import publish_route
+from branespace.data_layer.common.agent_custody.inputs.routing_reads import RoutingReadAdapter
+from branespace.data_layer.common.agent_custody.inputs.routing_writes import publish_route
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlserver.database.event_queries import identity_facts, identity_key
 from branespace.data_layer.sqlserver.database.snapshots import authority_snapshot, decode
 from branespace.data_layer.sqlserver.database.statements import (
@@ -18,7 +19,6 @@ from branespace.data_layer.sqlserver.database.statements import (
 from branespace.data_layer.sqlserver.substrate.branes import SQLServerBraneStore
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore
 from branespace.data_layer.sqlserver.substrate.relations import SQLServerRelationStore
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.routing.attempts import (
     ROUTING_ACTIVE_STATES,
     ROUTING_ATTEMPT_BRANE,
@@ -179,7 +179,9 @@ class SQLServerRoutingAttemptStore:
 
     def active_for_conversation(self, session_id):
         require_correlation_id(session_id)
-        from branespace.data_layer.agent_custody.inputs.routing_reads import observed_active_route
+        from branespace.data_layer.common.agent_custody.inputs.routing_reads import (
+            observed_active_route,
+        )
 
         if _ROUTING_READS.eligible(self):
             record = observed_active_route(

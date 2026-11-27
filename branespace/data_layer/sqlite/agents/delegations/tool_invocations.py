@@ -8,22 +8,26 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from typing import Any
 
-from branespace.data_layer.agent_custody.tool_invocations.pending_history import (
+from branespace.data_layer.common.agent_custody.tool_invocations.pending_history import (
     capture_history_readers,
     pending_history_inputs,
     read_budget_parents,
 )
-from branespace.data_layer.agent_custody.tool_invocations.readback import (
+from branespace.data_layer.common.agent_custody.tool_invocations.readback import (
     read_invocation_dependencies,
     read_invocation_rows,
 )
-from branespace.data_layer.agent_custody.tool_invocations.readback_set import (
+from branespace.data_layer.common.agent_custody.tool_invocations.readback_set import (
     final_invocation_record,
     read_invocation_history,
     read_invocations,
     require_unused_reservation,
     transition_prefix,
 )
+from branespace.data_layer.common.transactions.canonical_commands import (
+    capture_command_implementations,
+)
+from branespace.data_layer.common.transactions.observations import graph_reader_implementations
 from branespace.data_layer.sqlite.agents.delegations.remembered_approvals import (
     SQLiteRememberedToolApprovalStore,
 )
@@ -39,8 +43,6 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
-from branespace.data_layer.transactions.observations import graph_reader_implementations
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.tools.agent.execution.operations import (
@@ -96,7 +98,7 @@ class SQLiteToolInvocationStore:
         self._approvals = SQLiteToolOperationApprovalStore(connection, transactions=transactions)
 
     def apply_command(self, command, *, scope):
-        from branespace.data_layer.agent_custody.tool_invocations.commands import (
+        from branespace.data_layer.common.agent_custody.tool_invocations.commands import (
             apply_invocation_command,
         )
 
@@ -352,7 +354,7 @@ class SQLiteToolInvocationStore:
             require_unused_reservation(
                 self, exact, dialect="sqlite", implementations=_READBACK_READERS
             )
-            from branespace.data_layer.agent_custody.tool_invocations.commands import (
+            from branespace.data_layer.common.agent_custody.tool_invocations.commands import (
                 confirmed_reservation_prefix,
             )
 
@@ -366,7 +368,7 @@ class SQLiteToolInvocationStore:
                 )
             if approved.remembered:
                 self._approvals._remembered.require_operation(approved, current=True)
-            from branespace.data_layer.agent_custody.tool_invocations.reservation import (
+            from branespace.data_layer.common.agent_custody.tool_invocations.reservation import (
                 publish_consumed_reservation,
             )
 
@@ -844,10 +846,10 @@ class SQLiteToolInvocationStore:
     @contextmanager
     def _mutation(self, scope: TransactionScope) -> Iterator[None]:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
-        from branespace.data_layer.agent_custody.tool_invocations.commands import (
+        from branespace.data_layer.common.agent_custody.tool_invocations.commands import (
             invocation_fragment_owner,
         )
-        from branespace.data_layer.transactions.phase import poison_failed_fragment
+        from branespace.data_layer.common.transactions.phase import poison_failed_fragment
 
         phase = invocation_fragment_owner(self, scope)
         if phase is not None:

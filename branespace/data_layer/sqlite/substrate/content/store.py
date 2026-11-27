@@ -2,10 +2,13 @@
 
 from threading import get_ident
 
-from branespace.data_layer.transactions.canonical_commands import (
+from branespace.data_layer.common.transactions.canonical_commands import (
     capture_command_implementations,
 )
-from branespace.data_layer.transactions.phase import StorageObservationPhase, repository_write
+from branespace.data_layer.common.transactions.phase import (
+    StorageObservationPhase,
+    repository_write,
+)
 from branespace.kernel.domain.substrate.objects import (
     ObjectNotFoundError,
     ObjectStoreIntegrityError,
@@ -73,7 +76,9 @@ class SQLiteStructuredContentStore:
         self._require_readable()
         require_structured_content_reference(brane_id, schema_id)
         require_content_read_limit(max_bytes)
-        from branespace.data_layer.transactions.query_parts.message_rows import observed_message
+        from branespace.data_layer.common.transactions.query_parts.message_rows import (
+            observed_message,
+        )
 
         acquired = observed_message(self, brane_id, schema_id, object_id, max_bytes)
         if acquired is not NotImplemented:

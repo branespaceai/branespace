@@ -9,7 +9,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from branespace.data_layer.transactions.phase import fixed_read_boundary
+from branespace.data_layer.common.transactions.phase import fixed_read_boundary
 from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_DISABLED_EVENT_TYPE,
     PLUGIN_EVENT_SOURCE,
@@ -30,7 +30,7 @@ class FixedProbeContract:
             return SimpleNamespace(history=session.history.current())
 
     def test_fixed_probe_avoids_generic_snapshot_witnesses(self):
-        from branespace.data_layer.transactions.fact_readers import probe_currentness
+        from branespace.data_layer.common.transactions.fact_readers import probe_currentness
         from tests.integration.extensions.authorization.costs.portable_driver_calls import (
             PortableDriverCalls,
         )
@@ -241,7 +241,7 @@ class PreparationHeadContract:
 
 class RetainedProfileContract:
     def test_fixed_probe_reaudits_a_changed_structural_generation(self):
-        from branespace.data_layer.transactions.fact_readers import (
+        from branespace.data_layer.common.transactions.fact_readers import (
             FactComponents,
             probe_currentness,
         )
@@ -268,7 +268,7 @@ class RetainedProfileContract:
             self.assertNotEqual(owner._structural_profile, profile)
 
     def test_fixed_probe_withholds_result_after_lost_rollback_acknowledgement(self):
-        from branespace.data_layer.transactions.fact_readers import probe_currentness
+        from branespace.data_layer.common.transactions.fact_readers import probe_currentness
         from branespace.kernel.ports.substrate.transactions import (
             TransactionRollbackOutcomeUnknownError,
         )
@@ -384,10 +384,10 @@ class RetainedProfileContract:
         self.assertIsNone(owner._structural_profile)
 
     def test_composed_clock_matches_native_revision_under_original_read_witness(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.access import (
             ProjectionAccess,
         )
-        from branespace.data_layer.authorization_journal.phase import queries
+        from branespace.data_layer.common.authorization_journal.phase import queries
 
         provider, _ = self.selected()
         module = importlib.import_module(
@@ -414,10 +414,12 @@ class MySQLWriterProfileOrderingTests(MySQLRestoreFixture):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Event
 
+        from branespace.data_layer.common.transactions.connections.leased_handles import (
+            LeaseConnection,
+        )
         from branespace.data_layer.mysql.database import change_tracking
         from branespace.data_layer.mysql.transactions import unit_of_work
         from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
-        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
         with self.provider().session(readonly=True) as session, session.read_snapshot():
             history = session.history.current()
@@ -508,7 +510,7 @@ class MySQLProfileRetentionTests(
     dialect = "mysql"
 
     def test_fixed_probe_rejects_maintenance_hidden_by_its_snapshot(self):
-        from branespace.data_layer.transactions import fact_readers
+        from branespace.data_layer.common.transactions import fact_readers
 
         provider, owner = self.selected()
         request = self.probe_request(provider)
@@ -599,7 +601,7 @@ class OracleProfileRetentionTests(
     def test_permitted_enabled_roles_remain_admitted_and_bind_the_retained_profile(self):
         from uuid import uuid4
 
-        from branespace.data_layer.transactions.fact_readers import probe_currentness
+        from branespace.data_layer.common.transactions.fact_readers import probe_currentness
 
         role = "BRANE_P_" + uuid4().hex[:16].upper()
 
@@ -666,9 +668,9 @@ class SQLServerProfileRetentionTests(
             self.assertEqual(len(rows(connection, "SELECT 1 AS value UNION ALL SELECT 2")), 2)
 
     def test_fixed_probe_refuses_unowned_begin_without_speculative_rollback(self):
+        from branespace.data_layer.common.transactions.fact_readers import probe_currentness
         from branespace.data_layer.sqlserver.database.statements import row
         from branespace.data_layer.sqlserver.transactions import fixed_reads
-        from branespace.data_layer.transactions.fact_readers import probe_currentness
 
         provider, owner = self.selected()
         request = self.probe_request(provider)
@@ -719,9 +721,9 @@ class SQLServerProfileRetentionTests(
         self.assertIsNotNone(probe_currentness(provider, request, dialect=self.dialect)[2])
 
     def test_fixed_probe_refuses_maintenance_and_releases_partial_lock_acquisition(self):
+        from branespace.data_layer.common.transactions.fact_readers import probe_currentness
         from branespace.data_layer.sqlserver.database.connection import open_connection
         from branespace.data_layer.sqlserver.database.locks import session_lock
-        from branespace.data_layer.transactions.fact_readers import probe_currentness
 
         provider, owner = self.selected()
         request = self.probe_request(provider)
@@ -747,11 +749,11 @@ class SQLServerProfileRetentionTests(
         self.assertIsNotNone(probe_currentness(provider, request, dialect=self.dialect)[2])
 
     def test_fixed_probe_rejects_lost_maintenance_custody(self):
+        from branespace.data_layer.common.transactions import fact_readers
         from branespace.data_layer.sqlserver.database.statements import row
         from branespace.data_layer.sqlserver.transactions.fixed_reads import (
             _maintenance_controls,
         )
-        from branespace.data_layer.transactions import fact_readers
         from branespace.kernel.ports.substrate.transactions import (
             TransactionRollbackOutcomeUnknownError,
         )

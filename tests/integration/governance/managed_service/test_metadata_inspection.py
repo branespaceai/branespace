@@ -13,8 +13,8 @@ from branespace.app.services.agents.sessions.lifecycle.private_storage import (
     get_private_conversation_in_transaction,
 )
 from branespace.app.services.governance.identity.managed import registry_for_session
-from branespace.data_layer.agent_custody.managed import inspection
-from branespace.data_layer.agent_custody.managed.namespace import ManagedNamespaceAcquisition
+from branespace.data_layer.common.agent_custody.managed import inspection
+from branespace.data_layer.common.agent_custody.managed.namespace import ManagedNamespaceAcquisition
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnValidationError
 from branespace.kernel.domain.governance.managed_identity import (
     ExternalIdentityKey,
@@ -178,7 +178,7 @@ class ManagedMetadataInspectionContract:
         self.assertIs(refused.exception, primary)
 
     def test_managed_entry_preserves_acquisition_witness_and_postwait_authority(self):
-        from branespace.data_layer.agent_custody.managed import entry
+        from branespace.data_layer.common.agent_custody.managed import entry
 
         request = self.request()
         original = entry.inspect_metadata

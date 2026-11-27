@@ -42,7 +42,7 @@ class SQLitePluginSettingsStore:
         self._connection = connection
 
     def get(self, *, plugin_id: str) -> PluginSettingsSnapshot | None:
-        from branespace.data_layer.transactions.fact_readers import read_retained_settings
+        from branespace.data_layer.common.transactions.fact_readers import read_retained_settings
 
         normalized_plugin_id = _validate_plugin_id(plugin_id)
         return read_retained_settings(

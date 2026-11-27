@@ -1,5 +1,8 @@
 """One-use preallocated Job/Run identities on the selected native writer."""
 
+from branespace.data_layer.common.transactions.canonical_commands import (
+    capture_command_implementations,
+)
 from branespace.data_layer.oracle.database.mutations import mutate_returning
 from branespace.data_layer.oracle.extensions.runtime import (
     OracleRuntimeStore,
@@ -9,7 +12,6 @@ from branespace.data_layer.oracle.extensions.runtime import (
     _type_key,
 )
 from branespace.data_layer.oracle.sequential.delegations import _require_uuid
-from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
 from branespace.kernel.domain.extensions.runtime import (
     JobState,
     RunState,

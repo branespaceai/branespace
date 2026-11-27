@@ -8,7 +8,7 @@ from branespace.app.services.governance.authorizations.custody.credentials impor
     OAuthCredentialVault,
 )
 from branespace.app.services.governance.authorizations.lifecycle import refresh
-from branespace.data_layer.transactions.connections import ConnectionOwner
+from branespace.data_layer.common.transactions.connections import ConnectionOwner
 from tests.integration.agents.function_tools.execution import (
     test_oauth_remote_execution as oauth_execution,
 )

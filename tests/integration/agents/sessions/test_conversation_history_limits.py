@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from branespace.app.services.agents.sessions.context import history
 from branespace.app.services.agents.sessions.contracts.errors import AgentSessionUnavailable
-from branespace.data_layer.agent_custody.turns.candidates import conversation_candidate_query
+from branespace.data_layer.common.agent_custody.turns.candidates import conversation_candidate_query
 from branespace.data_layer.sqlite.agents.conversation_turns.history import (
     ConversationHistoryTurnCandidate,
     conversation_history_before,

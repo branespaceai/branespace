@@ -212,7 +212,7 @@ def require_historical_page_proof(case, *, exact_set=False):
 
 
 def require_record_set_proof(case):
-    from branespace.data_layer.domain_record_fields import page_graph, page_native
+    from branespace.data_layer.common.domain_record_fields import page_graph, page_native
     from branespace.kernel.domain.domain_records.pages import (
         RecordEvidenceBudgetExceeded,
         RecordSetRequest,

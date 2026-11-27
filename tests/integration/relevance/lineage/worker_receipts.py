@@ -104,7 +104,7 @@ class WorkerReceiptRecoveryContract:
         self.finish(service, authorization, calls=1)
 
     def test_incremental_receipt_waits_for_a_connection_to_recheck_the_provider_plan(self):
-        from branespace.data_layer.transactions.connections import ConnectionOwner
+        from branespace.data_layer.common.transactions.connections import ConnectionOwner
 
         service, authorization = self.start()
         self.finish(service, authorization)

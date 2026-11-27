@@ -224,11 +224,11 @@ class NativeRoutingCurrentProjectionTests(unittest.TestCase):
                 self.assertEqual(transactions.savepoints, 101)
 
     def test_context_read_returns_the_same_evidence_without_rescanning_the_key_set(self):
-        from branespace.data_layer.agent_custody.routing_profiles.queries import query
+        from branespace.data_layer.common.agent_custody.routing_profiles.queries import query
+        from branespace.data_layer.common.transactions.query_parts import statement
         from branespace.data_layer.sqlite.agents.routing_presets.store import (
             SQLiteRoutingProfileStore,
         )
-        from branespace.data_layer.transactions.query_parts import statement
 
         store = SQLiteRoutingProfileStore(self.database, transactions=self.transactions)
         created = self.mutate(store)

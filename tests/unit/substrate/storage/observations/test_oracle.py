@@ -9,8 +9,10 @@ from threading import get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from branespace.data_layer.authorization_journal.ceremony.projection.access import ProjectionAccess
-from branespace.data_layer.authorization_journal.phase import queries
+from branespace.data_layer.common.authorization_journal.ceremony.projection.access import (
+    ProjectionAccess,
+)
+from branespace.data_layer.common.authorization_journal.phase import queries
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
@@ -78,8 +80,8 @@ class OracleVisitContextWitnessTests(unittest.TestCase):
         self.cursor.execute.assert_not_called()
 
     def test_entry_check_uses_the_protected_clock_lock_witness(self):
+        from branespace.data_layer.common.transactions.observations import _PromptWriteInterval
         from branespace.data_layer.oracle.transactions.unit_of_work import _OracleScope
-        from branespace.data_layer.transactions.observations import _PromptWriteInterval
 
         manager = self.transactions
         manager._scope = _OracleScope(manager)
@@ -99,7 +101,7 @@ class OracleVisitContextWitnessTests(unittest.TestCase):
         self.cursor.execute.assert_not_called()
 
     def test_read_exit_receipt_is_one_use_and_refuses_a_replaced_owner(self):
-        from branespace.data_layer.transactions.phase import StorageObservationPhase
+        from branespace.data_layer.common.transactions.phase import StorageObservationPhase
 
         manager = self.transactions
         for replace_owner in (False, True):
@@ -423,10 +425,12 @@ class OracleFixedLoanSegmentTests(unittest.TestCase):
     setUp = test_oracle_read_reuse.OracleObservedReadTests.setUp
 
     def loan(self):
+        from branespace.data_layer.common.transactions.canonical_commands import (
+            FixedPromptObservation,
+        )
+        from branespace.data_layer.common.transactions.observations import _PromptWriteInterval
+        from branespace.data_layer.common.transactions.phase import _ClosedCommandPhase
         from branespace.data_layer.oracle.transactions.unit_of_work import _OracleScope
-        from branespace.data_layer.transactions.canonical_commands import FixedPromptObservation
-        from branespace.data_layer.transactions.observations import _PromptWriteInterval
-        from branespace.data_layer.transactions.phase import _ClosedCommandPhase
 
         self.connection.transaction_in_progress = True
         scope = self.owner._scope = _OracleScope(self.owner)

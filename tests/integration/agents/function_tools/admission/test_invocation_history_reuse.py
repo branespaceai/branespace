@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.data_layer.authorization_journal.resource.resource_custody import (
+from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
     OAuthResourceUseUnavailable,
 )
 from branespace.data_layer.sqlite.agents.delegations.remembered_approvals import (
@@ -39,7 +39,7 @@ class ScopedGrantReadbackContract:
     """Exercise the same protected grant reads on the selected native store."""
 
     def test_grant_pair_rechecks_retained_heads_after_projection_only_mutation(self):
-        from branespace.data_layer.transactions.fact_readers import FactComponents
+        from branespace.data_layer.common.transactions.fact_readers import FactComponents
         from branespace.kernel.domain.governance.permissions import RiskClass
         from branespace.kernel.domain.governance.scoped_permissions import (
             scoped_authority_scope_digest,
@@ -450,7 +450,7 @@ class SelectedInvocationReceiptTests(unittest.TestCase):
         self.assertEqual(len(reads), 1)
 
     def test_dispatch_reads_its_canonical_prefix_and_live_parents_together(self):
-        from branespace.data_layer.agent_custody.tool_invocations import readback_set
+        from branespace.data_layer.common.agent_custody.tool_invocations import readback_set
 
         reads = []
         acquire = readback_set._acquire_rows
@@ -785,8 +785,10 @@ class PendingReviewRawInputsTests(unittest.TestCase):
             inputs.require()
 
     def test_raw_runtime_keeps_original_canonical_command_ownership(self):
+        from branespace.data_layer.common.transactions.canonical_commands import (
+            ObservedRuntimeCommands,
+        )
         from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-        from branespace.data_layer.transactions.canonical_commands import ObservedRuntimeCommands
 
         with self.f.run_storage.write("fixture.raw_runtime") as phase:
             raw = SQLiteRuntimeStore(phase.session._connection)

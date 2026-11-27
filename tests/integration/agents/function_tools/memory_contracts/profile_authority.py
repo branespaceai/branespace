@@ -8,7 +8,7 @@ from unittest.mock import patch
 from branespace.app.services.memory.operation_coordination.active_generation import (
     profile_validation,
 )
-from branespace.data_layer.transactions.connections import ConnectionOwner
+from branespace.data_layer.common.transactions.connections import ConnectionOwner
 
 
 class MemoryProfileAuthorityChecks:

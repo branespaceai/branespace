@@ -2,10 +2,10 @@
 
 from oracledb import DB_TYPE_CLOB, DB_TYPE_VECTOR
 
-from branespace.data_layer.memory_corpus.store import SelectedMemoryCorpusStore
+from branespace.data_layer.common.memory_corpus.store import SelectedMemoryCorpusStore
+from branespace.data_layer.common.relevance.vectors.records import SPACE_COLUMNS
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.data_layer.oracle.models.native_vector_values import from_native, to_native
-from branespace.data_layer.relevance.vectors.records import SPACE_COLUMNS
 
 
 class OracleMemoryCorpusStore(SelectedMemoryCorpusStore):

@@ -6,9 +6,13 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
-from branespace.data_layer.agent_custody.routing_profiles.current import RoutingCurrentProjection
-from branespace.data_layer.agent_custody.routing_profiles.maintenance import rebuild_projection
-from branespace.data_layer.agent_custody.routing_profiles.queries import query
+from branespace.data_layer.common.agent_custody.routing_profiles.current import (
+    RoutingCurrentProjection,
+)
+from branespace.data_layer.common.agent_custody.routing_profiles.maintenance import (
+    rebuild_projection,
+)
+from branespace.data_layer.common.agent_custody.routing_profiles.queries import query
 from branespace.data_layer.sqlite.agents.routing_presets.fields import RoutingProfileFields
 from branespace.data_layer.sqlite.agents.routing_presets.store import SQLiteRoutingProfileStore
 from branespace.kernel.domain.agents.presets.composition_presets import new_preset_id

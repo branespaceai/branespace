@@ -171,6 +171,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             Path("app/services/feedback"): {"__init__.py", "commands.py"},
             Path("app/services/extensions/views"): {
+                "conversation_source.py",
+                "file_previews.py",
                 "tool_results.py",
                 "result_renderers.py",
                 "record_labels.py",

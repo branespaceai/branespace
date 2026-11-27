@@ -23,8 +23,8 @@ from branespace.app.services.agents.sessions.personal import submission_owner as
 from branespace.app.services.agents.tools.preparation import snapshot
 from branespace.app.services.governance.connections.lifecycle.commands import update_connection
 from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
-from branespace.data_layer.transactions.connections import ConnectionOwner
-from branespace.data_layer.transactions.phase import DeferredStorageSession
+from branespace.data_layer.common.transactions.connections import ConnectionOwner
+from branespace.data_layer.common.transactions.phase import DeferredStorageSession
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
     AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,

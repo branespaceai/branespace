@@ -15,6 +15,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 
+from branespace.data_layer.common.native_files.archive import private_archive as _archive
 from branespace.data_layer.mysql.database.catalog import (
     catalog_profile,
     identifier,
@@ -50,7 +51,6 @@ from branespace.data_layer.mysql.runtime.privileges import (
     require_runtime_privileges,
 )
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork, in_transaction
-from branespace.data_layer.native_files.archive import private_archive as _archive
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
@@ -623,7 +623,7 @@ def read_prepared_archive(*, archive_path, archive_digest, runtime, native_tool_
 
 
 def resources_profile():
-    from branespace.data_layer.native_files import resources
+    from branespace.data_layer.common.native_files import resources
 
     return (
         resources.files("branespace.data_layer.mysql.database")

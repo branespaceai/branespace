@@ -5,20 +5,21 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from branespace.data_layer.agent_custody.inputs.context_operations import (
+from branespace.data_layer.common.agent_custody.inputs.context_operations import (
     context_operation_parameters,
     summary_candidate_predicate,
 )
-from branespace.data_layer.agent_custody.turns.private_owner import (
+from branespace.data_layer.common.agent_custody.turns.private_owner import (
     private_session_reader_implementations,
     private_session_readers_current,
     private_session_with_turn,
     private_terminal_notice,
     read_private_session,
 )
-from branespace.data_layer.agent_custody.turns.submission_sources import (
+from branespace.data_layer.common.agent_custody.turns.submission_sources import (
     read_first_submission_content,
 )
+from branespace.data_layer.common.transactions.phase import read_observed_record
 from branespace.data_layer.sqlite.agents.conversation_turns.corpus_revision import (
     corpus_revision_watermarks,
 )
@@ -32,7 +33,6 @@ from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader, hi
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
 from branespace.data_layer.sqlite.substrate.identity.ownership import SQLiteResourceOwnershipStore
 from branespace.data_layer.sqlite.substrate.identity.store import SQLiteLocalIdentityStore
-from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionRecord,
     AgentSessionTurnValidationError,

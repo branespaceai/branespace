@@ -6,7 +6,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import NoReturn
 
-from branespace.data_layer.memory_corpus.coordination import (
+from branespace.data_layer.common.memory_corpus.coordination import (
     MemoryActiveGenerationFenceCustody,
     acquire_memory_active_generation_exclusive_scope_fence,
 )

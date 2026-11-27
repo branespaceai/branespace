@@ -8,12 +8,15 @@ from contextlib import closing
 from dataclasses import replace
 from unittest.mock import patch
 
-from branespace.data_layer.native_files import resources
+from branespace.data_layer.common.native_files import resources
+from branespace.data_layer.common.transactions.fact_readers import installed_fact_components
+from branespace.data_layer.common.transactions.fact_retention import SelectedFactRetention
+from branespace.data_layer.common.transactions.schema_current import (
+    compiled_manifest,
+    installed_schema,
+)
 from branespace.data_layer.sqlite.database.manager import load_migrations
 from branespace.data_layer.sqlite.runtime.schema import runtime_authorizer
-from branespace.data_layer.transactions.fact_readers import installed_fact_components
-from branespace.data_layer.transactions.fact_retention import SelectedFactRetention
-from branespace.data_layer.transactions.schema_current import compiled_manifest, installed_schema
 
 
 class InstalledStorageCodeTests(unittest.TestCase):

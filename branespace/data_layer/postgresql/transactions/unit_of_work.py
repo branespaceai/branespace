@@ -11,9 +11,9 @@ from psycopg import Connection, sql
 from psycopg.errors import LockNotAvailable
 from psycopg.pq import TransactionStatus
 
-from branespace.data_layer.transactions import AtomicCommands
-from branespace.data_layer.transactions.connections import publishes_storage_changes
-from branespace.data_layer.transactions.observations import TransactionObservations
+from branespace.data_layer.common.transactions import AtomicCommands
+from branespace.data_layer.common.transactions.connections import publishes_storage_changes
+from branespace.data_layer.common.transactions.observations import TransactionObservations
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionCommitOutcomeUnknownError,
@@ -53,8 +53,10 @@ class PostgreSQLUnitOfWork(AtomicCommands):
         self._next_savepoint = 0
 
     def _require_structure_revision(self, revision):
+        from branespace.data_layer.common.transactions.connections.leased_handles import (
+            LeaseConnection,
+        )
         from branespace.data_layer.postgresql.database.connection import PostgreSQLConnectionOwner
-        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
         connection = self._connection
         if type(connection) is LeaseConnection:
@@ -153,7 +155,9 @@ class PostgreSQLUnitOfWork(AtomicCommands):
         """Certify the original native owner before committing or rolling back."""
         try:
             if closed:
-                from branespace.data_layer.transactions.phase import consume_closed_writer_exit
+                from branespace.data_layer.common.transactions.phase import (
+                    consume_closed_writer_exit,
+                )
 
                 if consume_closed_writer_exit(self, scope):
                     return
@@ -422,7 +426,7 @@ class PostgreSQLUnitOfWork(AtomicCommands):
 
     def phase_checkpoint(self, scope):
         """Bind callback DML evidence to the exact live transaction owner."""
-        from branespace.data_layer.transactions.phase import owned_storage_phase
+        from branespace.data_layer.common.transactions.phase import owned_storage_phase
 
         phase = owned_storage_phase(self, scope)
         if phase is not None:
@@ -434,7 +438,7 @@ class PostgreSQLUnitOfWork(AtomicCommands):
         return self, scope, get_ident(), value
 
     def require_phase_unchanged(self, scope, checkpoint):
-        from branespace.data_layer.transactions.phase import owned_storage_phase
+        from branespace.data_layer.common.transactions.phase import owned_storage_phase
 
         phase = owned_storage_phase(self, scope)
         if phase is not None:

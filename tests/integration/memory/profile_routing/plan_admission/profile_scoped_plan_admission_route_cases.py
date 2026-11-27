@@ -72,8 +72,8 @@ class MemoryProfileScopedPlanAdmissionRouteCases:
         from branespace.app.services.agents.tools.preparation.observations import (
             PreparationObservations,
         )
+        from branespace.data_layer.common.transactions.connections import StorageVisitCounter
         from branespace.data_layer.sqlite.transactions import fixed_reads
-        from branespace.data_layer.transactions.connections import StorageVisitCounter
         from tests.integration.agents.runs.sequential.memory.test_outer_prebinding import (
             SequentialMemoryOuterPrebindingTests,
         )

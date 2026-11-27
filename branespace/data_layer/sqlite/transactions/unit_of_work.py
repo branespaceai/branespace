@@ -5,6 +5,9 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from threading import get_ident
 
+from branespace.data_layer.common.transactions import AtomicCommands
+from branespace.data_layer.common.transactions.connections import publishes_storage_changes
+from branespace.data_layer.common.transactions.observations import TransactionObservations
 from branespace.data_layer.sqlite.transactions.admission import unchanged_contention
 from branespace.data_layer.sqlite.transactions.native import (
     _SQLiteRuntimeLease,
@@ -15,9 +18,6 @@ from branespace.data_layer.sqlite.transactions.write_queue import (
     _WriterAdmission,
     queued_writer,
 )
-from branespace.data_layer.transactions import AtomicCommands
-from branespace.data_layer.transactions.connections import publishes_storage_changes
-from branespace.data_layer.transactions.observations import TransactionObservations
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionError,
@@ -557,7 +557,7 @@ class SQLiteUnitOfWork(AtomicCommands):
                 session._checked_writer_state = key
 
     def phase_checkpoint(self, scope):
-        from branespace.data_layer.transactions.phase import owned_storage_phase
+        from branespace.data_layer.common.transactions.phase import owned_storage_phase
 
         phase = owned_storage_phase(self, scope)
         if phase is not None:
@@ -571,7 +571,7 @@ class SQLiteUnitOfWork(AtomicCommands):
         return scope, *witness
 
     def require_phase_unchanged(self, scope, checkpoint):
-        from branespace.data_layer.transactions.phase import owned_storage_phase
+        from branespace.data_layer.common.transactions.phase import owned_storage_phase
 
         phase = owned_storage_phase(self, scope)
         if phase is not None:

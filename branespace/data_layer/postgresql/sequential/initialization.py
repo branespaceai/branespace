@@ -1,5 +1,8 @@
 """One-use preallocated Job/Run identities on the selected native writer."""
 
+from branespace.data_layer.common.transactions.canonical_commands import (
+    capture_command_implementations,
+)
 from branespace.data_layer.postgresql.extensions.runtime import (
     PostgreSQLRuntimeStore,
     _encode_payload,
@@ -7,7 +10,6 @@ from branespace.data_layer.postgresql.extensions.runtime import (
     _run,
 )
 from branespace.data_layer.postgresql.sequential.delegations import _require_uuid
-from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
 from branespace.kernel.domain.extensions.runtime import (
     JobState,
     RunState,

@@ -7,23 +7,28 @@ from functools import partial
 from itertools import groupby
 from threading import get_ident
 
-from branespace.data_layer.agent_custody.inputs.intake_candidates import (
+from branespace.data_layer.common.agent_custody.inputs.intake_candidates import (
     candidate_inputs as worker_candidates,
 )
-from branespace.data_layer.agent_custody.inputs.personal_facts import relation_fields
-from branespace.data_layer.agent_custody.inputs.personal_reads import (
+from branespace.data_layer.common.agent_custody.inputs.personal_facts import relation_fields
+from branespace.data_layer.common.agent_custody.inputs.personal_reads import (
     PersonalInputReadAdapter,
     PersonalInputReceiptReads,
 )
-from branespace.data_layer.agent_custody.inputs.personal_reads import (
+from branespace.data_layer.common.agent_custody.inputs.personal_reads import (
     native_operation as _native_operation,
 )
-from branespace.data_layer.agent_custody.inputs.recovery_lookup import locator as recovery_locator
-from branespace.data_layer.agent_custody.inputs.transitions import (
+from branespace.data_layer.common.agent_custody.inputs.recovery_lookup import (
+    locator as recovery_locator,
+)
+from branespace.data_layer.common.agent_custody.inputs.transitions import (
     acknowledge_state,
     prepare_state_write,
     write_state,
 )
+from branespace.data_layer.common.transactions import operation_fragment
+from branespace.data_layer.common.transactions.observations import prompt_domain_command
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlite.agents.conversation_turns.private_metadata import (
     SQLitePrivateConversationMetadataStore,
 )
@@ -38,9 +43,6 @@ from branespace.data_layer.sqlite.agents.pending_inputs.personal_queries import 
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.transactions import operation_fragment
-from branespace.data_layer.transactions.observations import prompt_domain_command
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.routing.attempts import (
     ROUTING_ATTEMPT_BRANE,
     ROUTING_ATTEMPT_EVENT,
@@ -258,7 +260,7 @@ class SQLitePersonalPendingInputStore(PersonalInputReceiptReads):
         self._transactions.require_active_for_connection(self._scope, connection=self._connection)
 
     def _history_pair(self, event_type, key, identity):
-        from branespace.data_layer.agent_custody.inputs.snapshot import read_history_pair
+        from branespace.data_layer.common.agent_custody.inputs.snapshot import read_history_pair
 
         return read_history_pair(
             self._connection, event_type, key, identity, dialect="sqlite", decode=event_from_row
@@ -392,7 +394,7 @@ class SQLitePersonalPendingInputStore(PersonalInputReceiptReads):
 
     @_native_operation
     def snapshot_facts(self, session_id):
-        from branespace.data_layer.agent_custody.inputs.snapshot import read_snapshot_facts
+        from branespace.data_layer.common.agent_custody.inputs.snapshot import read_snapshot_facts
 
         return read_snapshot_facts(self, session_id)
 
@@ -407,7 +409,9 @@ class SQLitePersonalPendingInputStore(PersonalInputReceiptReads):
 
     @_native_operation
     def list(self, session_id, *, active=True):
-        from branespace.data_layer.agent_custody.inputs.personal_reads import read_personal_list
+        from branespace.data_layer.common.agent_custody.inputs.personal_reads import (
+            read_personal_list,
+        )
 
         return read_personal_list(self, session_id, active=active, adapter=_INPUT_READS)
 
@@ -613,7 +617,9 @@ class SQLitePersonalPendingInputStore(PersonalInputReceiptReads):
                     content=content,
                 )
             phase = self._transactions._storage_phase
-            from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+            from branespace.data_layer.common.transactions.observations import (
+                fixed_writer_reads_excluded,
+            )
 
             verify_capture = input_written and fixed_writer_reads_excluded(phase.session)
             cut = phase.read_checkpoint(self._scope) if verify_capture else None
@@ -681,7 +687,9 @@ class SQLitePersonalPendingInputStore(PersonalInputReceiptReads):
             return self.get(record.input_id)
 
     def _latest_turn_facts(self, session_id):
-        from branespace.data_layer.agent_custody.inputs.snapshot import read_latest_turn_facts
+        from branespace.data_layer.common.agent_custody.inputs.snapshot import (
+            read_latest_turn_facts,
+        )
 
         return read_latest_turn_facts(
             self, session_id, history_floor=self._require().transition_sequence or 0
@@ -722,7 +730,9 @@ class SQLitePersonalPendingInputStore(PersonalInputReceiptReads):
     def turn_for_run(self, run_id):
         self._require()
         validate_uuid("run_id", run_id)
-        from branespace.data_layer.agent_custody.turns.run_binding import input_run_turn_query
+        from branespace.data_layer.common.agent_custody.turns.run_binding import (
+            input_run_turn_query,
+        )
 
         parameters = {"input_run": run_id, "input_turn_pattern": "kernel.conversation.turn.%"}
         rows = self._connection.execute(

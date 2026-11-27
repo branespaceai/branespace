@@ -4,7 +4,7 @@ The existing catalog/tool dispatch markers are the use records. Keeping a
 second mutable lease table would permit their lifetimes to diverge.
 """
 
-from branespace.data_layer.authorization_journal.resource.resource_custody import (
+from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
     TOOL_CUSTODY_CLOSED_EVENT,
     OAuthResourceUseUnavailable,
     require_idle_resource_uses,
@@ -13,7 +13,11 @@ from branespace.data_layer.authorization_journal.resource.resource_custody impor
     require_tool_custody_closure,
     tool_custody_closure_receipt,
 )
-from branespace.data_layer.authorization_journal.source.provenance import resource_binding
+from branespace.data_layer.common.authorization_journal.source.provenance import resource_binding
+from branespace.data_layer.common.transactions.canonical_commands import (
+    capture_command_implementations,
+    read_phase_authority,
+)
 from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
     SQLiteToolInvocationStore,
 )
@@ -24,10 +28,6 @@ from branespace.data_layer.sqlite.governance.connections.oauth_registration_sele
     SQLiteAuthorizationRegistrationSelectionStore,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
-from branespace.data_layer.transactions.canonical_commands import (
-    capture_command_implementations,
-    read_phase_authority,
-)
 from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_DISPATCH_EVENT,
     TOOL_INVOCATION_RESERVED_EVENT,
@@ -248,7 +248,7 @@ def close_tool_credential_custody(
 
 def require_no_active_resource_uses(database, transactions, binding_digest, *, replacement=False):
     """Read current custody facts; full resource history remains an explicit audit."""
-    from branespace.data_layer.authorization_journal.resource.current_query import (
+    from branespace.data_layer.common.authorization_journal.resource.current_query import (
         current_idle_facts,
     )
 
@@ -281,7 +281,9 @@ def audit_resource_uses_idle(database, transactions, binding_digest, *, replacem
 
 def _require_dispatch_before_disconnect(database, transactions, snapshot, value, kind):
     """Only a canonical dispatch preceding the intent may finish under its existing fence."""
-    from branespace.data_layer.authorization_journal.ceremony.commands.disconnect import REQUESTED
+    from branespace.data_layer.common.authorization_journal.ceremony.commands.disconnect import (
+        REQUESTED,
+    )
 
     key = "operation_id" if kind == "catalog" else "invocation_id"
     matched = next(

@@ -310,7 +310,9 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
         return fixture, endpoint, identity
 
     def test_acknowledged_enqueue_claims_in_one_current_writer(self):
-        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
+        from branespace.data_layer.common.transactions.connections.leased_handles import (
+            LeaseConnection,
+        )
         from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
         from tests.support.agents.performance.budgets import statement_executions
         from tests.support.agents.performance.timer import StageTimer
@@ -353,7 +355,7 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
             statement_executions(
                 timer.snapshot(),
                 source_sites=(
-                    "branespace.data_layer.agent_custody.inputs.command_rowsets:acquire_command_rows",
+                    "branespace.data_layer.common.agent_custody.inputs.command_rowsets:acquire_command_rows",
                 ),
             ),
             0,

@@ -11,12 +11,14 @@ class OracleConversationFixtureProvider:
 
     @contextmanager
     def session(self, *, readonly=False):
+        from branespace.data_layer.common.transactions.canonical_commands import (
+            ObservedBraneCommands,
+        )
         from branespace.data_layer.oracle.agents.conversations.metadata import (
             OracleConversationMetadataStore,
         )
         from branespace.data_layer.oracle.extensions.runtime import OracleRuntimeStore
         from branespace.data_layer.oracle.substrate.content import OracleStructuredContentStore
-        from branespace.data_layer.transactions.canonical_commands import ObservedBraneCommands
 
         with self.fixture.session() as session:
             connection, transactions = session.connection, session.transactions

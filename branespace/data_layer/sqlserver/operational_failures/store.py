@@ -6,6 +6,7 @@ import json
 
 import pyodbc
 
+from branespace.data_layer.common.transactions.phase import read_observed_record
 from branespace.data_layer.sqlserver.database.event_queries import (
     identity_match,
 )
@@ -23,7 +24,6 @@ from branespace.data_layer.sqlserver.database.statements import (
 from branespace.data_layer.sqlserver.substrate.branes import SQLServerBraneStore
 from branespace.data_layer.sqlserver.substrate.events import _correlation
 from branespace.data_layer.sqlserver.substrate.relations import SQLServerRelationStore
-from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from branespace.kernel.domain.substrate.operational_failures import (

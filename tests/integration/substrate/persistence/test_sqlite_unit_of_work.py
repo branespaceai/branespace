@@ -11,13 +11,13 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.data_layer.common.transactions.admission import CurrentStorageObservation
 from branespace.data_layer.sqlite.transactions.snapshots import (
     sqlite_observation_phase,
     sqlite_read_snapshot,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.data_layer.sqlite.transactions.write_queue import SQLiteWriterAdmissionTimeout
-from branespace.data_layer.transactions.admission import CurrentStorageObservation
 from branespace.kernel.domain.extensions.preparation_changes import ProfilePreparationChangeCursor
 from branespace.kernel.domain.extensions.runtime import RuntimeValidationError
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStoreIdentity
@@ -161,7 +161,9 @@ class SQLiteObservationConfirmationTests(unittest.TestCase):
         self.assertFalse(self.connection.in_transaction)
 
     def test_initial_read_proof_refuses_callback_dml_including_savepoint_rollback(self):
-        from branespace.data_layer.transactions.observations import observe_closed_prompt_reads
+        from branespace.data_layer.common.transactions.observations import (
+            observe_closed_prompt_reads,
+        )
 
         for rollback in (False, True):
             reached_proof = []

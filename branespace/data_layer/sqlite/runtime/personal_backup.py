@@ -67,7 +67,9 @@ class SQLitePersonalCoreBackup:
         self._path, self._revision, self._migrations = path, revision, migrations
 
     def enroll_anchor(self, enrollment):
-        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+        from branespace.data_layer.common.transactions.connections import (
+            fence_local_storage_mutation,
+        )
 
         with fence_local_storage_mutation(self._revision.identity):
             if (

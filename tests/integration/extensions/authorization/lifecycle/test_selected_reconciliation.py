@@ -15,7 +15,7 @@ from branespace.app.services.governance.authorizations.custody.credentials impor
     OAuthCredentialVault,
 )
 from branespace.app.services.governance.authorizations.lifecycle import reconciliation, refresh
-from branespace.data_layer.authorization_journal.ceremony.commands.ceremonies import (
+from branespace.data_layer.common.authorization_journal.ceremony.commands.ceremonies import (
     AuthorizationCeremonyJournal,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError

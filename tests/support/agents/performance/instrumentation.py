@@ -10,11 +10,11 @@ from importlib.util import find_spec
 from inspect import unwrap
 from threading import Condition
 
-from branespace.data_layer.transactions.connections.leased_handles import (
+from branespace.data_layer.common.transactions.connections.leased_handles import (
     LeaseConnection,
     LeaseCursor,
 )
-from branespace.data_layer.transactions.observations import ContentDecodeMemo
+from branespace.data_layer.common.transactions.observations import ContentDecodeMemo
 from tests.support.agents.performance.timer import StageTimer
 
 _STAGES = (
@@ -235,11 +235,11 @@ def _statement_checks(statement):
 
 
 def _oracle_checks(timer):
+    from branespace.data_layer.common.transactions.phase import StorageObservationPhase
     from branespace.data_layer.oracle.database.change_tracking import change_tracking_eligible
     from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
     from branespace.data_layer.oracle.transactions.fixed_reads import _snapshot
     from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-    from branespace.data_layer.transactions.phase import StorageObservationPhase
 
     timer.watch(OracleUnitOfWork._native_witness, kind="storage_check", label="native_witness")
     timer.watch(change_tracking_eligible, kind="storage_check", label="native_structure")
@@ -336,11 +336,15 @@ def create_timer(*, model_port, observe_statement=None, mcp_http=None, mode="ful
         ),
         ("branespace.kernel.domain.substrate.events", "Event.__post_init__", "event_validation"),
         (
-            "branespace.data_layer.transactions.canonical_commands.event_commands",
+            "branespace.data_layer.common.transactions.canonical_commands.event_commands",
             "_decode_stored_event",
             "stored_event_validation",
         ),
-        ("branespace.data_layer.transactions.phase", "read_observed_record", "fact_acquisition"),
+        (
+            "branespace.data_layer.common.transactions.phase",
+            "read_observed_record",
+            "fact_acquisition",
+        ),
         ("posixpath", "realpath", "path_resolution"),
     ):
         value = import_module(module)

@@ -3,8 +3,10 @@
 import json
 from contextlib import nullcontext
 
-from branespace.data_layer.agent_custody.routing_profiles.access import RoutingAccess
-from branespace.data_layer.agent_custody.routing_profiles.current import RoutingCurrentProjection
+from branespace.data_layer.common.agent_custody.routing_profiles.access import RoutingAccess
+from branespace.data_layer.common.agent_custody.routing_profiles.current import (
+    RoutingCurrentProjection,
+)
 from branespace.data_layer.sqlite.agents.routing_presets.fields import RoutingProfileFields
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agents.presets.composition_presets import (

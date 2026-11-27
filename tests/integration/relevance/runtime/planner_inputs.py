@@ -31,7 +31,7 @@ class PlannerStageInputsContract:
         import sys
 
         from branespace.app.services.relevance.maintenance import runtime
-        from branespace.data_layer.transactions.connections import ConnectionOwner
+        from branespace.data_layer.common.transactions.connections import ConnectionOwner
 
         self.prepare(text_only_source=True)
         authorization = self.authorize()

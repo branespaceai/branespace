@@ -398,7 +398,7 @@ class PromptDomainContract:
             self.assertEqual(session.history_graph_counts(required, selectors, expected), (2, 1))
 
     def test_prompt_domain_set_acquires_one_clock_and_matches_individual_proofs(self):
-        from branespace.data_layer.transactions import fact_readers, observations
+        from branespace.data_layer.common.transactions import fact_readers, observations
         from tests.support.agents.performance.timer import StageTimer
 
         self.read()
@@ -442,7 +442,7 @@ class PromptDomainContract:
                     self.assertEqual(calls.get(clock), 1)
 
     def test_prompt_domain_set_preserves_supplied_observer_dispatch(self):
-        from branespace.data_layer.transactions import observations
+        from branespace.data_layer.common.transactions import observations
 
         dependencies = ("history", "catalog", "authorization")
         with (
@@ -575,7 +575,7 @@ class PromptDomainContract:
         from branespace.app.services.agents.runs.function_tools.execution.persistence import (
             RunStorage,
         )
-        from branespace.data_layer.transactions.canonical_commands import event_commands
+        from branespace.data_layer.common.transactions.canonical_commands import event_commands
 
         with self.provider.session() as session, session.transaction():
             event = session.events.append(
@@ -854,10 +854,10 @@ class OraclePromptDomainTests(PromptDomainContract, OracleRestoreFixture):
     engine, fixture_type = "oracle", OracleRestoreFixture
 
     def test_exact_sealed_interval_finish_needs_no_additional_native_probe(self):
-        from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-        from branespace.data_layer.transactions.canonical_commands import (
+        from branespace.data_layer.common.transactions.canonical_commands import (
             finish_prompt_write_interval,
         )
+        from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
         from tests.support.agents.performance.timer import StageTimer
 
         self.read()
@@ -890,7 +890,7 @@ class OraclePromptDomainTests(PromptDomainContract, OracleRestoreFixture):
         self.assertEqual(self.read(), {"catalog": 1, "authorization": 1})
 
     def test_substituted_finish_cannot_write_or_commit_after_the_seal(self):
-        from branespace.data_layer.transactions.observations import _PromptWriteInterval
+        from branespace.data_layer.common.transactions.observations import _PromptWriteInterval
         from branespace.kernel.ports.substrate.transactions import TransactionError
 
         original = _PromptWriteInterval.finish

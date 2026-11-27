@@ -3,9 +3,9 @@
 from contextlib import closing
 from itertools import chain, groupby
 
+from branespace.data_layer.common.transactions.phase import observed_current_history
 from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
-from branespace.data_layer.transactions.phase import observed_current_history
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     INPUT_EVENT,
     INPUT_SOURCE,

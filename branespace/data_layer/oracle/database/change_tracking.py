@@ -203,8 +203,8 @@ def _guards_present(connection, namespace):
 
 
 def change_tracking_eligible(connection):
+    from branespace.data_layer.common.transactions.connections.leased_handles import LeaseConnection
     from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
-    from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
     if type(connection) is LeaseConnection:
         owner = getattr(connection._lease._owner, "_structural_profile_owner", None)
@@ -221,12 +221,15 @@ def change_tracking_eligible(connection):
 
 def physical_runtime_profile(connection, destination, revision, history):
     """Acquire namespace, grants, schema head and canonical admission in one cut."""
+    from branespace.data_layer.common.transactions.schema_current import COLUMNS, installed_schema
+    from branespace.data_layer.common.transactions.schema_current.maintenance import (
+        _head,
+        decode_head,
+    )
     from branespace.data_layer.oracle.runtime.history import (
         acquire_current_admission_records,
         decode_current_admission_records,
     )
-    from branespace.data_layer.transactions.schema_current import COLUMNS, installed_schema
-    from branespace.data_layer.transactions.schema_current.maintenance import _head, decode_head
     from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
     presence, parameters = _table_presence(_SUBSTRATE_TABLES, destination.namespace)
@@ -315,9 +318,9 @@ def writer_clock_eligible(transactions):
     schema generation. Ordinary DML cannot change those protected facts. The
     clock itself and the original rollback-sensitive guards remain fresh.
     """
+    from branespace.data_layer.common.transactions.connections.leased_handles import LeaseConnection
     from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
     from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-    from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
     connection, owner = transactions._connection, transactions._structural_profile_owner
     selected = (
@@ -399,8 +402,8 @@ def _writer_profile_dependencies(connection, keys):
     """
     from oracledb import DB_TYPE_CLOB
 
-    from branespace.data_layer.transactions.schema_current import COLUMNS
-    from branespace.data_layer.transactions.schema_current.maintenance import decode_head
+    from branespace.data_layer.common.transactions.schema_current import COLUMNS
+    from branespace.data_layer.common.transactions.schema_current.maintenance import decode_head
     from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
     with connection.cursor() as cursor:

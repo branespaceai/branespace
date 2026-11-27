@@ -20,7 +20,7 @@ from tests.unit.substrate.storage.authorization import test_closed_reads as orac
 
 class MySQLSingleMemoryProgramTests(unittest.TestCase):
     def setUp(self):
-        from branespace.data_layer.transactions.fact_readers import FactComponents
+        from branespace.data_layer.common.transactions.fact_readers import FactComponents
 
         self.components = FactComponents("mysql")
         self.connection = SimpleNamespace(thread_id=Mock(return_value=7))
@@ -92,8 +92,8 @@ class MySQLSingleMemoryProgramTests(unittest.TestCase):
             self.program().read(self.connection, "SELECT 1", {})
 
     def test_original_fact_bound_and_role_admission_remain_mandatory(self):
+        from branespace.data_layer.common.transactions.fact_readers import MAX_FACT_ROWS
         from branespace.data_layer.mysql.runtime.privileges import _grants
-        from branespace.data_layer.transactions.fact_readers import MAX_FACT_ROWS
         from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
         del self.components.read
@@ -135,7 +135,7 @@ class MySQLSingleMemoryProgramTests(unittest.TestCase):
         fallback = Mock(return_value="generic")
         with (
             patch(
-                "branespace.data_layer.agent_custody.memory_currentness.read."
+                "branespace.data_layer.common.agent_custody.memory_currentness.read."
                 "acquire_memory_participant_facts",
                 fallback,
             ),
@@ -172,8 +172,8 @@ class MySQLClosedConfirmationTests(oracle.OracleClosedConfirmationTests):
     dialect = "mysql"
 
     def test_closed_admission_failure_discards_transport_without_retry_or_result(self):
+        from branespace.data_layer.common.transactions.admission import CurrentStorageObservation
         from branespace.data_layer.mysql.runtime import history
-        from branespace.data_layer.transactions.admission import CurrentStorageObservation
         from branespace.kernel.domain.extensions.preparation_changes import (
             ProfilePreparationChangeCursor,
             ProfilePreparationChangesUnavailable,

@@ -11,16 +11,18 @@ from branespace.app.services.governance.authorizations.custody.credentials impor
 from branespace.app.services.governance.authorizations.lifecycle.refresh import (
     OAuthRefreshUnavailable,
 )
-from branespace.data_layer.authorization_journal.ceremony.commands import (
+from branespace.data_layer.common.authorization_journal.ceremony.commands import (
     completion_write,
     fixed_writes,
 )
-from branespace.data_layer.authorization_journal.ceremony.projection import schema
-from branespace.data_layer.authorization_journal.ceremony.projection.access import ProjectionAccess
-from branespace.data_layer.authorization_journal.ceremony.projection.owner import (
+from branespace.data_layer.common.authorization_journal.ceremony.projection import schema
+from branespace.data_layer.common.authorization_journal.ceremony.projection.access import (
+    ProjectionAccess,
+)
+from branespace.data_layer.common.authorization_journal.ceremony.projection.owner import (
     CurrentCeremonyProjection,
 )
-from branespace.data_layer.authorization_journal.phase.closed import closed_phase
+from branespace.data_layer.common.authorization_journal.phase.closed import closed_phase
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyConflict,
@@ -235,7 +237,7 @@ class ClosedProjectionWriteTests(scenario.OAuthDiscoveryScenario, unittest.TestC
             refresh,
             refresh_receipts,
         )
-        from branespace.data_layer.authorization_journal.phase import closed
+        from branespace.data_layer.common.authorization_journal.phase import closed
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
         previous, vault = self.initial()

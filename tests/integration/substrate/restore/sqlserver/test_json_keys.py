@@ -116,7 +116,9 @@ class SQLServerSessionTitlePageTests(SelectedSQLServerFixture):
         self._verify_ambiguous_source_candidates()
 
     def _verify_ambiguous_source_candidates(self):
-        from branespace.data_layer.agent_custody.turns.submission_sources import _acceptance_counts
+        from branespace.data_layer.common.agent_custody.turns.submission_sources import (
+            _acceptance_counts,
+        )
         from branespace.kernel.domain.substrate.events import EventValidationError
         from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
         from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError

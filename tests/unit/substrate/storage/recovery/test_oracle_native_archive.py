@@ -19,7 +19,7 @@ class OracleNotificationCatalogTests(unittest.TestCase):
     def test_compiled_backup_profile_tracks_current_migrations(self):
         import json
 
-        from branespace.data_layer.native_files import resources
+        from branespace.data_layer.common.native_files import resources
         from branespace.data_layer.oracle.database.migrations import manifest_digest
 
         profile = json.loads(

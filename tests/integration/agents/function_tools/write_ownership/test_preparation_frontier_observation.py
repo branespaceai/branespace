@@ -6,9 +6,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.data_layer.common.transactions.phase import observed_preparation_cursor
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.runtime import history
-from branespace.data_layer.transactions.phase import observed_preparation_cursor
 from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_DISABLED_EVENT_TYPE,
     PLUGIN_EVENT_SOURCE,
@@ -29,7 +29,7 @@ class SQLiteWriterFrontierTests(fixture.SelectedJournalFixture, unittest.TestCas
     reopen = fixture.SQLiteJournalTests.reopen
 
     def test_writer_clock_changes_after_owned_and_savepoint_rolled_back_writes(self):
-        from branespace.data_layer.transactions.observations import read_serialized_clock
+        from branespace.data_layer.common.transactions.observations import read_serialized_clock
 
         self.arrange_runtime()
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])

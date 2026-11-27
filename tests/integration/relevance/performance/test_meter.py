@@ -13,11 +13,13 @@ from .meter import InstrumentationError, SQLiteMeter
 
 class SQLiteMeterTests(unittest.TestCase):
     def test_lease_facade_preserves_repository_read_attribution(self):
+        from branespace.data_layer.common.transactions.connections import ConnectionOwner
+        from branespace.data_layer.common.transactions.connections.leased_handles import (
+            LeaseConnection,
+        )
         from branespace.data_layer.sqlite.relevance.projections.message_source import (
             SQLiteMessageRelevanceSource,
         )
-        from branespace.data_layer.transactions.connections import ConnectionOwner
-        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
         @contextmanager
         def open_connection(_profile, _binding):

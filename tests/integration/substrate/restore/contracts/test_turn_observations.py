@@ -9,7 +9,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
-from branespace.data_layer.agent_custody.turns import personal_reads
+from branespace.data_layer.common.agent_custody.turns import personal_reads
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnValidationError
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.ports.substrate.events import EventReadWindow

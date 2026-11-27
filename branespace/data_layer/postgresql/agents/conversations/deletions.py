@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import json
 
+from branespace.data_layer.common.tool_results.content import deletion_result_inventory
 from branespace.data_layer.postgresql.agents.inputs.managed import PostgreSQLPendingInputStore
 from branespace.data_layer.postgresql.runtime.exclusions import cleanup_cutoff
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore, _event
-from branespace.data_layer.tool_results.content import deletion_result_inventory
 from branespace.kernel.domain.agents.sessions.deletion import (
     TURN_DELETION_EVENT_TYPES,
     AgentSessionDeletionProjection,

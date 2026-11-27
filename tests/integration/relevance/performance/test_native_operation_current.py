@@ -236,6 +236,7 @@ class MySQLCurrentOperationTests(
     NativeCurrentContract, fixture.MySQLVectorFixture, unittest.TestCase
 ):
     def test_native_conditional_payloads_reuse_only_exact_unchanged_heads(self):
+        from branespace.data_layer.common.transactions.query_parts import statement
         from branespace.data_layer.mysql.database.statements import rows
         from branespace.data_layer.mysql.governance.identity.current import (
             current_identity_query_parts,
@@ -252,7 +253,6 @@ class MySQLCurrentOperationTests(
             current_operation_query_parts,
             decode_current_operation_records,
         )
-        from branespace.data_layer.transactions.query_parts import statement
         from branespace.kernel.domain.governance.scoped_permissions import (
             SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
         )
@@ -333,10 +333,10 @@ class OracleCurrentOperationTests(
     def test_exact_native_grant_bind_byte_boundaries_and_lob_discard(self):
         from dataclasses import replace
 
+        from branespace.data_layer.common.relevance.current.components import CurrentComponents
+        from branespace.data_layer.common.transactions.query_parts import statement
         from branespace.data_layer.oracle.governance.permissions.projection import coordinate_key
         from branespace.data_layer.oracle.relevance.projection_records import GRANT_KEY
-        from branespace.data_layer.relevance.current.components import CurrentComponents
-        from branespace.data_layer.transactions.query_parts import statement
 
         self.arrange_current()
         components = CurrentComponents("oracle")
@@ -398,8 +398,8 @@ class SQLServerRetainedOwnerTests(SQLServerRestoreFixture):
         from dataclasses import asdict
         from unittest.mock import patch
 
+        from branespace.data_layer.common.transactions.fact_readers import FactComponents
         from branespace.data_layer.sqlserver.database.statements import execute, row
-        from branespace.data_layer.transactions.fact_readers import FactComponents
         from branespace.kernel.domain.governance.scoped_permissions import (
             SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
         )
@@ -633,12 +633,12 @@ class OracleFrozenWorkTests(oracle_selected_fixture.OracleRestoreFixture):
         import json
         from unittest.mock import patch
 
+        from branespace.data_layer.common.transactions.fact_readers import FactComponents
+        from branespace.data_layer.common.transactions.query_parts import statement
         from branespace.data_layer.oracle.database.statements import row
         from branespace.data_layer.oracle.relevance.projection_records import (
             current_operation_query_parts,
         )
-        from branespace.data_layer.transactions.fact_readers import FactComponents
-        from branespace.data_layer.transactions.query_parts import statement
 
         components = FactComponents("oracle")
         sql, parameters = statement(
@@ -925,13 +925,13 @@ class SQLServerFrozenWorkTests(SQLServerRestoreFixture):
         from dataclasses import replace
         from unittest.mock import patch
 
+        from branespace.data_layer.common.transactions.fact_readers import FactComponents
+        from branespace.data_layer.common.transactions.query_parts import statement
         from branespace.data_layer.sqlserver.database.statements import row
         from branespace.data_layer.sqlserver.relevance.projection_records import (
             current_operation_query_parts,
             decode_current_operation_records,
         )
-        from branespace.data_layer.transactions.fact_readers import FactComponents
-        from branespace.data_layer.transactions.query_parts import statement
 
         # Isolate source/job lookup from canonical grant history. The complete
         # selected acquisition/confirmation still uses the original execute

@@ -47,7 +47,7 @@ class RetainedCurrentnessChecks:
         return provider
 
     def test_retained_facts_probe_fresh_clock_detach_and_reject_projection_only_deletion(self):
-        from branespace.data_layer.agent_custody.currentness import read
+        from branespace.data_layer.common.agent_custody.currentness import read
         from tests.integration.substrate.restore.contracts.test_ownership_observations import (
             OwnershipObservationContract,
         )
@@ -102,7 +102,7 @@ class RetainedCurrentnessChecks:
         self.assertEqual(cold.call_count, 1)
 
     def test_retained_facts_key_binds_complete_selectors_and_failed_probe_discards(self):
-        from branespace.data_layer.agent_custody.currentness import read
+        from branespace.data_layer.common.agent_custody.currentness import read
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
         request = self.request_facts()
@@ -126,7 +126,7 @@ class RetainedCurrentnessChecks:
             self.assertEqual(payload.call_count, 1)
 
     def test_retained_facts_cover_only_their_exact_returned_profile_head(self):
-        from branespace.data_layer.agent_custody.currentness import read
+        from branespace.data_layer.common.agent_custody.currentness import read
         from branespace.kernel.domain.extensions.preparation_changes import (
             ProfilePreparationChanges,
         )
@@ -195,7 +195,7 @@ class RetainedCurrentnessChecks:
                 self.assertTrue(rejected.profile_changes.invalidate_all)
 
     def test_returned_head_reuse_reloads_after_independent_grant_revocation(self):
-        from branespace.data_layer.agent_custody.currentness import read
+        from branespace.data_layer.common.agent_custody.currentness import read
 
         request = self.request_facts()
         with self.reopen().session() as writer, writer.transaction():
@@ -225,7 +225,7 @@ class RetainedCurrentnessChecks:
     def test_steering_inventory_is_retained_raw_and_observes_projection_only_deletion(self):
         from importlib import import_module
 
-        from branespace.data_layer.agent_custody.currentness import read
+        from branespace.data_layer.common.agent_custody.currentness import read
         from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInputConflict
 
         request = self.request_facts()
@@ -316,7 +316,7 @@ class RetainedCurrentnessChecks:
         from contextlib import contextmanager
         from types import SimpleNamespace
 
-        from branespace.data_layer.agent_custody.currentness import read, retention
+        from branespace.data_layer.common.agent_custody.currentness import read, retention
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
         request = self.request_facts()
@@ -362,7 +362,7 @@ class RetainedCurrentnessChecks:
             self.assertEqual(payload.call_count, 1)
 
     def test_retained_clock_regression_or_contradictory_event_head_denies_and_discards(self):
-        from branespace.data_layer.agent_custody.currentness import read
+        from branespace.data_layer.common.agent_custody.currentness import read
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
         request = self.request_facts()

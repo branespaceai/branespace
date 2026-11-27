@@ -8,12 +8,14 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.data_layer.authorization_journal.resource.current_projection import (
+from branespace.data_layer.common.authorization_journal.resource.current_projection import (
     complete_projection,
     rebuild_projection,
 )
-from branespace.data_layer.authorization_journal.resource.current_query import current_idle_facts
-from branespace.data_layer.authorization_journal.resource.resource_custody import (
+from branespace.data_layer.common.authorization_journal.resource.current_query import (
+    current_idle_facts,
+)
+from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
     OAuthResourceUseUnavailable,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -357,7 +359,7 @@ class ResourceCurrentTests(unittest.TestCase):
     def test_failed_projection_append_rolls_back_event_and_all_derived_rows(self):
         with (
             patch(
-                "branespace.data_layer.authorization_journal.resource.current_projection._advance",
+                "branespace.data_layer.common.authorization_journal.resource.current_projection._advance",
                 side_effect=OAuthResourceUseUnavailable,
             ),
             self.assertRaises(OAuthResourceUseUnavailable),
@@ -415,7 +417,7 @@ class ResourceCurrentTests(unittest.TestCase):
         )
         with (
             patch(
-                "branespace.data_layer.authorization_journal.resource.current_projection._advance",
+                "branespace.data_layer.common.authorization_journal.resource.current_projection._advance",
                 side_effect=OAuthResourceUseUnavailable,
             ),
             self.assertRaises(OAuthResourceUseUnavailable),

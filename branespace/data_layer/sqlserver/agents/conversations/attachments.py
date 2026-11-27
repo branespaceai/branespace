@@ -109,7 +109,7 @@ def read_attachments(connection, turn_id):
 
 
 def insert_attachments(connection, record, relation_ids):
-    from branespace.data_layer.agent_custody.turns.records import insert_turn_attachments
+    from branespace.data_layer.common.agent_custody.turns.records import insert_turn_attachments
 
     insert_turn_attachments(connection, record, relation_ids, dialect="sqlserver")
 

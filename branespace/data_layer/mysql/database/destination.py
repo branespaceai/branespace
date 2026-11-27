@@ -5,7 +5,7 @@ import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from branespace.data_layer.transport.security import native_host, validate_transport
+from branespace.data_layer.common.transport.security import native_host, validate_transport
 from branespace.kernel.domain.substrate.secrets import SecretRef
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.plugin_api.infrastructure.setup_fields_v1 import StorageSetupField
@@ -105,7 +105,7 @@ _CONNECTION_FIELDS = (
 
 
 def setup_fields(*, personal=False):
-    from branespace.data_layer.transport.security import setup_fields as security_fields
+    from branespace.data_layer.common.transport.security import setup_fields as security_fields
 
     return _CONNECTION_FIELDS + security_fields(personal=personal)
 

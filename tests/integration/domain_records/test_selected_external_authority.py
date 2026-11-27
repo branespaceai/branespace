@@ -484,7 +484,7 @@ class SelectedExternalAuthorityContract:
         self.assertEqual(self.vault.reads, [])
 
     def test_public_inspection_and_provider_dispatch_release_selected_native_leases(self):
-        from branespace.data_layer.transactions.connections import ConnectionOwner
+        from branespace.data_layer.common.transactions.connections import ConnectionOwner
 
         self.authorize()
         runtime = self.mounted.loading_result_for_host(

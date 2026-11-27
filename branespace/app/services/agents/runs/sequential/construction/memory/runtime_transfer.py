@@ -51,7 +51,7 @@ from branespace.app.services.memory.operation_coordination.profiles.pair_current
     _seal_memory_profile_coordination_pair_currentness,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.memory_corpus.coordination import (
+from branespace.data_layer.common.memory_corpus.coordination import (
     MemoryActiveGenerationFenceCustody,
 )
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (

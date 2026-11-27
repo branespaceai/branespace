@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
+from branespace.data_layer.common.transactions.fact_retention import retain_session_facts
 from branespace.data_layer.sqlserver.database.connection import (
     SQLServerCleanupReceipt,
     SQLServerDestination,
@@ -27,7 +28,6 @@ from branespace.data_layer.sqlserver.runtime.provider_selection import (
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore
 from branespace.data_layer.sqlserver.substrate.settings import SQLServerSettingsStore
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
-from branespace.data_layer.transactions.fact_retention import retain_session_facts
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
     CoreStorageRevision,

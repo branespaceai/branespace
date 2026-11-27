@@ -10,11 +10,11 @@ from unittest.mock import patch
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.tools.preparation.observations import PreparationObservations
 from branespace.app.services.governance.connections.catalog import saved_observations
+from branespace.data_layer.common.transactions.connections.leased_handles import LeaseConnection
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
     SQLiteCatalogOperationStore,
 )
-from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     static_mcp_recipient_acceptance_id,
 )
@@ -187,11 +187,9 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
         graph = (
             "branespace.data_layer.sqlite.governance.connections.remote_catalog:saved_observation_lineage"
             if generic
-            else "branespace.data_layer.agent_custody.graph_sets.catalogs:read_public_saved_binding_facts"
+            else "branespace.data_layer.common.agent_custody.graph_sets.catalogs:read_public_saved_binding_facts"
         )
-        guard = (
-            "branespace.data_layer.agent_custody.graph_sets.catalog_bindings:saved_binding_guard"
-        )
+        guard = "branespace.data_layer.common.agent_custody.graph_sets.catalog_bindings:saved_binding_guard"
         self.assertGreater(statement_executions(first, source_sites=(graph,)), 0)
         self.assertEqual(statement_executions(repeated, source_sites=(graph,)), 0)
         self.assertEqual(statement_executions(repeated, source_sites=(guard,)), 1)

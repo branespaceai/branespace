@@ -5,6 +5,10 @@ from typing import Any
 
 from pymysql import Connection
 
+from branespace.data_layer.common.relevance.current.abandonment import (
+    decode_promotion_parts,
+    promotion_query_parts,
+)
 from branespace.data_layer.mysql.database.statements import numbered_bindings as native_bindings
 from branespace.data_layer.mysql.database.statements import rows as native_rows
 from branespace.data_layer.mysql.extensions.runtime import _job as job_from_row
@@ -19,10 +23,6 @@ from branespace.data_layer.mysql.relevance.abandonments import (
     abandonment_from_rows,
 )
 from branespace.data_layer.mysql.substrate.events import _event as event_from_row
-from branespace.data_layer.relevance.current.abandonment import (
-    decode_promotion_parts,
-    promotion_query_parts,
-)
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantRecord,
 )

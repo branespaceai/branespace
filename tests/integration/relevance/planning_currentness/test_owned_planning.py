@@ -14,7 +14,7 @@ from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceHostProjectionMaintenanceUnavailable,
 )
 from branespace.app.services.relevance.persistence.projections import ProjectionStorageSession
-from branespace.data_layer.relevance.current.phase import CurrentOperationObservation
+from branespace.data_layer.common.relevance.current.phase import CurrentOperationObservation
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
@@ -141,7 +141,7 @@ class OwnedPlanningContract:
 
     @contextmanager
     def observed_preoperation(self, *, compare=False):
-        from branespace.data_layer.relevance.planning import read as planning_read
+        from branespace.data_layer.common.relevance.planning import read as planning_read
 
         acquire, fixed_read = (
             ProjectionStorageSession.acquire_planning_fixed,
@@ -255,7 +255,7 @@ class OwnedPlanningContract:
                     self.assertIs(storage.acquire_planning_fixed(request), NotImplemented)
 
     def test_history_only_planning_preserves_admission_pins_and_lifetime(self):
-        from branespace.data_layer.relevance.planning import read as planning_read
+        from branespace.data_layer.common.relevance.planning import read as planning_read
 
         service, authorization = self.start()
         with self.observed_preoperation() as observed:

@@ -359,12 +359,12 @@ def probe_initialization_credentials(operator, runtime):
 
 
 def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED_TABLES):
-    from branespace.data_layer.sqlserver.database.catalog import identifier
-    from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
-    from branespace.data_layer.transactions.schema_current.maintenance import (
+    from branespace.data_layer.common.transactions.schema_current.maintenance import (
         begin_profile_change,
         complete_profile_change,
     )
+    from branespace.data_layer.sqlserver.database.catalog import identifier
+    from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
 
     _require_operator(connection)
     if (

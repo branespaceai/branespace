@@ -2,16 +2,16 @@
 
 from uuid import UUID, uuid5
 
-from branespace.data_layer.authorization_journal.ceremony.projection.ceremony_graph_reads import (
+from branespace.data_layer.common.authorization_journal.ceremony.projection.ceremony_graph_reads import (
     ReplayGraph,
     invalidate_graph_batch,
     ordinary_graph,
     ordinary_registration_graph,
 )
-from branespace.data_layer.authorization_journal.ceremony.projection.ceremony_graph_reads import (
+from branespace.data_layer.common.authorization_journal.ceremony.projection.ceremony_graph_reads import (
     prefetch_graph as prefetch_native_graph,
 )
-from branespace.data_layer.authorization_journal.ceremony.projection.ceremony_graph_reads import (
+from branespace.data_layer.common.authorization_journal.ceremony.projection.ceremony_graph_reads import (
     read_registration_graph as read_native_registration_graph,
 )
 from branespace.data_layer.oracle.database.statements import execute as native_execute

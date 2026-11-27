@@ -737,7 +737,7 @@ class PostgreSQLNativeFieldTests(PostgreSQLRestoreFixture):
 
         from psycopg import IntegrityError
 
-        from branespace.data_layer.domain_record_fields.rows import (
+        from branespace.data_layer.common.domain_record_fields.rows import (
             content_identity,
             decompose_record,
         )

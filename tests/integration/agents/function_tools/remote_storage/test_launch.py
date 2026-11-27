@@ -194,7 +194,7 @@ class SelectedRemoteLaunchContract(fixture.RemoteExecutionFixture):
         from branespace.app.services.agents.tools.authority.operation_approval import (
             FunctionToolOperationApprovals,
         )
-        from branespace.data_layer.transactions.connections import ConnectionOwner
+        from branespace.data_layer.common.transactions.connections import ConnectionOwner
 
         render, lease = FunctionToolOperationApprovals._render, ConnectionOwner.lease
         observations, acquisitions = [], []
@@ -223,7 +223,7 @@ class SelectedRemoteLaunchContract(fixture.RemoteExecutionFixture):
 
     def test_initialization_owns_the_saved_leaf_observation(self):
         from branespace.app.services.agents.runs.function_tools.execution import coordinator
-        from branespace.data_layer.transactions.connections import ConnectionOwner
+        from branespace.data_layer.common.transactions.connections import ConnectionOwner
 
         initialize, lease = coordinator._callbacks, ConnectionOwner.lease
         acquisitions = []
@@ -613,7 +613,7 @@ with sqlite_storage_provider(Path(home)).session() as writer:
         from branespace.app.services.agents.tools.authority.operation_approval import (
             FunctionToolOperationApprovals,
         )
-        from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import (
+        from branespace.data_layer.common.agent_custody.tool_invocations.pending_inputs import (
             _PendingReviewInputs,
         )
         from branespace.data_layer.sqlite.agents.conversation_turns.composition import (

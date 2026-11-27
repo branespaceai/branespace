@@ -56,7 +56,7 @@ from tests.support.substrate.home import sqlite_storage_provider
 
 class PublishedModelProviderOptionsTests(unittest.TestCase):
     def test_connection_type_joins_callback_admission_and_settings_use_one_fresh_read(self):
-        from branespace.data_layer.transactions.connections import StorageVisitCounter
+        from branespace.data_layer.common.transactions.connections import StorageVisitCounter
 
         counter = StorageVisitCounter()
         with counter.capture():

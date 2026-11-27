@@ -7,7 +7,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 from uuid import uuid4
 
-from branespace.data_layer.domain_record_fields.layout import compile_record_layout
+from branespace.data_layer.common.domain_record_fields.layout import compile_record_layout
 from branespace.kernel.domain.domain_records.references import (
     DomainRecordVersionReferenceDeclaration,
     parse_reference,
@@ -108,7 +108,7 @@ class HistoricalReferenceDeclarationTests(unittest.TestCase):
                     self.assertEqual(recovered.objects, plan.objects)
 
     def test_equivalent_enum_order_preserves_all_native_definitions(self):
-        from branespace.data_layer.domain_record_fields.preparation import build_schema_plan
+        from branespace.data_layer.common.domain_record_fields.preparation import build_schema_plan
         from branespace.kernel.domain.extensions.domain_records import (
             domain_record_declaration_manifest_value,
         )
@@ -176,7 +176,9 @@ class HistoricalReferenceDeclarationTests(unittest.TestCase):
                 replace(declaration, record_schema=shape)
 
     def test_child_cycles_do_not_change_canonical_receipt_order(self):
-        from branespace.data_layer.domain_record_fields.preparation import materialization_layouts
+        from branespace.data_layer.common.domain_record_fields.preparation import (
+            materialization_layouts,
+        )
         from branespace.kernel.domain.extensions.domain_records import (
             domain_record_declaration_manifest_value,
         )
@@ -205,7 +207,7 @@ class HistoricalReferenceDeclarationTests(unittest.TestCase):
                 self.assertEqual(materialization_layouts(plan.layouts), plan.layouts)
 
     def test_root_dependencies_change_execution_order_only_and_reject_cycles(self):
-        from branespace.data_layer.domain_record_fields.preparation import (
+        from branespace.data_layer.common.domain_record_fields.preparation import (
             build_schema_plan,
             materialization_layouts,
         )

@@ -3,7 +3,13 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime
 
-from branespace.data_layer.agent_custody.graph_sets.observations import read_canonical_inventory
+from branespace.data_layer.common.agent_custody.graph_sets.observations import (
+    read_canonical_inventory,
+)
+from branespace.data_layer.common.transactions.canonical_commands import (
+    capture_command_implementations,
+)
+from branespace.data_layer.common.transactions.observations import graph_reader_implementations
 from branespace.data_layer.sqlite.computer_executions.challenge_coordination import (
     SQLiteSupervisedChallengeCoordinationError,
     active_sequential_challenge_for_tuple,
@@ -38,8 +44,6 @@ from branespace.data_layer.sqlite.computer_executions.records import (
     _timestamp_value,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
-from branespace.data_layer.transactions.observations import graph_reader_implementations
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SequentialRunComputerOperationRecord,
 )

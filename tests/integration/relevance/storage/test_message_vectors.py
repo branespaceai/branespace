@@ -13,11 +13,11 @@ from branespace.app.services.agents.conversations.messages.message_graph import 
     record_message_graph_in_current_transaction,
 )
 from branespace.app.services.agents.conversations.messages.storage import registry_for
-from branespace.data_layer.relevance.vectors.artifact_values import (
+from branespace.data_layer.common.relevance.vectors.artifact_values import (
     artifact_value,
     scope_coordinates,
 )
-from branespace.data_layer.relevance.vectors.records import (
+from branespace.data_layer.common.relevance.vectors.records import (
     SPACE_COLUMNS,
     space_from_row,
     space_values,

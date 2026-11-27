@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from branespace.data_layer.common.transactions.fact_retention import retain_session_facts
 from branespace.data_layer.sqlite.database.manager import (
     DatabaseSessionError,
 )
@@ -32,7 +33,6 @@ from branespace.data_layer.sqlite.transactions.resources import (
 )
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.transactions.fact_retention import retain_session_facts
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
     CoreStorageRevision,

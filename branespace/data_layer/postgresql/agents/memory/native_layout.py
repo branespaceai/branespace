@@ -5,7 +5,7 @@ from hashlib import sha256
 from psycopg import sql
 from psycopg.pq import TransactionStatus
 
-from branespace.data_layer.memory_corpus.store import SelectedMemoryCorpusStore
+from branespace.data_layer.common.memory_corpus.store import SelectedMemoryCorpusStore
 from branespace.data_layer.postgresql.agents.memory.native_indexes import recipe_identity
 from branespace.data_layer.postgresql.governance.composition.reads import decode
 from branespace.data_layer.postgresql.models.native_vector_catalog import inspect_definition

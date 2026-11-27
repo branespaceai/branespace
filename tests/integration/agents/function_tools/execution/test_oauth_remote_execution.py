@@ -36,12 +36,13 @@ from branespace.app.services.governance.connections.catalog.sources import (
     CustomRemoteSourceCommands,
 )
 from branespace.app.services.governance.connections.execution.tools import _InvokeContext
-from branespace.data_layer.authorization_journal.resource.resource_custody import (
+from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
     TOOL_CUSTODY_CLOSED_EVENT,
     TOOL_CUSTODY_CLOSURE_SCHEMA_ID,
     OAuthResourceUseUnavailable,
     tool_custody_closure_receipt,
 )
+from branespace.data_layer.common.transactions.connections.leased_handles import LeaseConnection
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
     close_tool_credential_custody,
@@ -51,7 +52,6 @@ from branespace.data_layer.sqlite.governance.authorizations.resource_use import 
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.governance.agent_run_policy import (

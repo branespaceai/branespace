@@ -182,7 +182,7 @@ class SQLiteToolDelegationStore:
     @contextmanager
     def _mutation(self, scope):
         self._transactions.require_active_for_connection(scope, connection=self._db)
-        from branespace.data_layer.transactions.phase import repository_write
+        from branespace.data_layer.common.transactions.phase import repository_write
 
         with repository_write(self, scope):
             self._db.execute("SAVEPOINT agent_tool_delegation")

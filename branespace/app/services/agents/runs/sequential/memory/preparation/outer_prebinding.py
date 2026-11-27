@@ -67,7 +67,7 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryRecallPlan,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.memory_corpus.coordination import (
+from branespace.data_layer.common.memory_corpus.coordination import (
     MemoryActiveGenerationFenceCustody,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (

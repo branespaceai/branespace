@@ -19,7 +19,7 @@ from branespace.app.services.agents.tools.preparation.configuration import (
     _PreparedFunctionToolConfiguration,
 )
 from branespace.app.services.governance.connections.lifecycle.commands import update_connection
-from branespace.data_layer.transactions.connections import ConnectionOwner
+from branespace.data_layer.common.transactions.connections import ConnectionOwner
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
 )

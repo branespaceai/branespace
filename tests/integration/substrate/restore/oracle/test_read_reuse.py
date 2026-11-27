@@ -393,7 +393,9 @@ class OracleReadReuseTests(OracleRestoreFixture):
         self.assertEqual(self.connection_owner.state().cleanup_failures, 0)
 
     def test_lost_commit_acknowledgement_preserves_event_and_discards_transport(self):
-        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
+        from branespace.data_layer.common.transactions.connections.leased_handles import (
+            LeaseConnection,
+        )
         from branespace.kernel.ports.substrate.transactions import (
             TransactionCommitOutcomeUnknownError,
             TransactionOutcomeUnknownError,

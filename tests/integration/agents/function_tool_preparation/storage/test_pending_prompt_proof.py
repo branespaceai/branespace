@@ -187,7 +187,7 @@ class PendingPromptProofContract(RemoteExecutionFixture):
             self.assertEqual(reader.turns.get(first.turn_id).state.value, "completed")
 
     def observe_refresh(self, run):
-        from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import (
+        from branespace.data_layer.common.agent_custody.tool_invocations.pending_inputs import (
             _PendingReviewInputs,
         )
 

@@ -8,13 +8,13 @@ from uuid import uuid4
 import pyodbc
 
 from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
+from branespace.data_layer.common.transactions.query_parts import statement
 from branespace.data_layer.sqlserver.database.connection import open_connection
 from branespace.data_layer.sqlserver.database.statements import execute, row, rows
 from branespace.data_layer.sqlserver.governance.permissions.fact_revisions import (
     fact_revision_query_parts,
 )
 from branespace.data_layer.sqlserver.governance.permissions.projection import coordinate_key
-from branespace.data_layer.transactions.query_parts import statement
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 

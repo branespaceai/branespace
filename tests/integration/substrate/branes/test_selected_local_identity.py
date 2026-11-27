@@ -416,8 +416,8 @@ class SQLiteSelectedIdentityTests(_SelectedIdentityCases, unittest.TestCase):
             current.require_private_scope(database, PrincipalScope(str(uuid4()), str(uuid4())))
 
     def test_closed_identity_query_matches_the_canonical_graph(self):
+        from branespace.data_layer.common.transactions.query_parts import statement
         from branespace.data_layer.sqlite.substrate.identity import current
-        from branespace.data_layer.transactions.query_parts import statement
 
         identity = self.initialize()
         database = self._detached_identity_facts()
@@ -437,8 +437,8 @@ class SQLiteSelectedIdentityTests(_SelectedIdentityCases, unittest.TestCase):
             current.decode_current_identity_records(database.execute(sql, parameters).fetchall())
 
     def test_closed_identity_rows_reject_missing_duplicate_and_foreign_evidence(self):
+        from branespace.data_layer.common.transactions.query_parts import statement
         from branespace.data_layer.sqlite.substrate.identity import current
-        from branespace.data_layer.transactions.query_parts import statement
 
         self.initialize()
         database = self._detached_identity_facts()

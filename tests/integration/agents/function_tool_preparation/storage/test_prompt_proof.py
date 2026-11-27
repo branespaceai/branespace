@@ -19,8 +19,8 @@ from branespace.app.services.agents.sessions.runtime.function_tool_run_binding i
     read_bound_function_tool_turn,
 )
 from branespace.app.services.agents.tools.preparation.observations import PreparationObservations
+from branespace.data_layer.common.transactions.canonical_commands import event_commands
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.transactions.canonical_commands import event_commands
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.memory import memory_operation_invocations as memory
 from branespace.kernel.domain.models import model_embedding_invocations as embedding
@@ -181,7 +181,9 @@ class SQLitePromptProofTests(fixture.ProfileFixture, unittest.TestCase):
         confirm_during_history_read(self, self.warm_consent, discard=True)
 
     def test_explicit_discard_during_quarantine_read_still_stops_preparation(self):
-        from branespace.data_layer.agent_custody.graph_sets import observations as inventories
+        from branespace.data_layer.common.agent_custody.graph_sets import (
+            observations as inventories,
+        )
 
         self.warm_consent()
         test_consent.ConsentContract.approve(self)
@@ -311,7 +313,7 @@ class SQLitePromptProofTests(fixture.ProfileFixture, unittest.TestCase):
 
 
 def consume_during_background_commit(case, warm):
-    from branespace.data_layer.agent_custody.graph_sets import observations as inventories
+    from branespace.data_layer.common.agent_custody.graph_sets import observations as inventories
 
     warm()
     test_consent.ConsentContract.approve(case)
@@ -472,7 +474,7 @@ class SQLitePromptDomainTests(unittest.TestCase):
         self.assertEqual(self.sql_reads, {"catalog": 2, "authorization": 2})
 
     def test_nested_unknown_command_cannot_inherit_outer_classification(self):
-        from branespace.data_layer.transactions.observations import prompt_domain_command
+        from branespace.data_layer.common.transactions.observations import prompt_domain_command
 
         self.read()
         with (
@@ -508,7 +510,9 @@ class SQLitePromptDomainTests(unittest.TestCase):
         self.assertEqual(self.sql_reads, {"catalog": 2, "authorization": 2})
 
     def test_each_read_phase_reads_one_clock_for_all_named_proofs(self):
-        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
+        from branespace.data_layer.common.transactions.connections.leased_handles import (
+            LeaseConnection,
+        )
 
         native, clocks = LeaseConnection._invoke_native, []
 

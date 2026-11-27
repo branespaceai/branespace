@@ -26,9 +26,9 @@ from branespace.app.services.agents.sessions.runtime.function_tool_preparation i
 from branespace.app.services.agents.tools.preparation.profile import (
     PreparedFunctionToolProfile,
 )
+from branespace.data_layer.common.transactions.phase import DeferredStorageSession
 from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.transactions.phase import DeferredStorageSession
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionCommittedCleanupError,

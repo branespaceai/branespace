@@ -10,32 +10,32 @@ from typing import Any
 
 from pymysql import Connection, Error
 
-from branespace.data_layer.agent_custody.routing_profiles.current import (
+from branespace.data_layer.common.agent_custody.routing_profiles.current import (
     project_event as project_routing_event,
 )
-from branespace.data_layer.authorization_journal.resource.current_facts import (
+from branespace.data_layer.common.authorization_journal.resource.current_facts import (
     resource_event_candidate,
 )
-from branespace.data_layer.authorization_journal.resource.current_projection import (
+from branespace.data_layer.common.authorization_journal.resource.current_projection import (
     project_event as project_resource_event,
 )
-from branespace.data_layer.authorization_journal.resource.current_projection import (
+from branespace.data_layer.common.authorization_journal.resource.current_projection import (
     require_direct_projection_witness,
 )
-from branespace.data_layer.authorization_journal.resource.resource_custody import (
+from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
     recipient_rejection_binding,
     recipient_rejection_candidate,
     recipient_rejection_parent,
 )
-from branespace.data_layer.mysql.database.statements import execute, row, rows
-from branespace.data_layer.mysql.extensions.plugins import project_activation_event
-from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
-from branespace.data_layer.transactions.canonical_commands.event_commands import (
+from branespace.data_layer.common.transactions.canonical_commands.event_commands import (
     ObservedEventCommands,
     capture_event_implementations,
     read_stored_event,
 )
-from branespace.data_layer.transactions.fact_retention import retain_event_read
+from branespace.data_layer.common.transactions.fact_retention import retain_event_read
+from branespace.data_layer.mysql.database.statements import execute, row, rows
+from branespace.data_layer.mysql.extensions.plugins import project_activation_event
+from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
 from branespace.kernel.domain.agents.presets.routing_presets import ROUTING_PROFILE_EVENT_SOURCE
 from branespace.kernel.domain.substrate.events import (
     Event,
@@ -61,7 +61,9 @@ class MySQLEventStore(ObservedEventCommands):
         self._transactions = transactions
 
     def read_context_record_window(self, *, namespace, event_type, before_sequence=None):
-        from branespace.data_layer.agent_custody.context_journal.records import read_record_window
+        from branespace.data_layer.common.agent_custody.context_journal.records import (
+            read_record_window,
+        )
 
         return read_record_window(
             self._connection,
@@ -170,12 +172,16 @@ class MySQLEventStore(ObservedEventCommands):
         )
 
     def read_agent_relation_events(self, targets):
-        from branespace.data_layer.agent_custody.graph_sets.events import read_agent_relation_events
+        from branespace.data_layer.common.agent_custody.graph_sets.events import (
+            read_agent_relation_events,
+        )
 
         return read_agent_relation_events(self._connection, targets, dialect="mysql", decode=_event)
 
     def read_model_run_candidates(self, runtime, roots, child_types, *, relations, move_id):
-        from branespace.data_layer.agent_custody.terminal.run_events import model_run_candidates
+        from branespace.data_layer.common.agent_custody.terminal.run_events import (
+            model_run_candidates,
+        )
 
         if type(self) is not MySQLEventStore or not all(
             getattr(getattr(self, name), "__func__", None) is original
@@ -195,7 +201,7 @@ class MySQLEventStore(ObservedEventCommands):
         )
 
     def read_event_windows(self, windows):
-        from branespace.data_layer.agent_custody.graph_sets.events import read_event_windows
+        from branespace.data_layer.common.agent_custody.graph_sets.events import read_event_windows
 
         if type(windows) is tuple and not windows:
             return ()
@@ -204,7 +210,7 @@ class MySQLEventStore(ObservedEventCommands):
 
     @retain_event_read
     def get_events(self, event_ids):
-        from branespace.data_layer.agent_custody.graph_sets.read import read_exact_events
+        from branespace.data_layer.common.agent_custody.graph_sets.read import read_exact_events
 
         self._transactions.require_readable(self._connection)
         return read_exact_events(self._connection, event_ids, dialect="mysql", decode=_event)

@@ -8,6 +8,7 @@ from dataclasses import asdict
 
 from oracledb import Error
 
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
 from branespace.data_layer.oracle.database.statements import execute as native_execute
 from branespace.data_layer.oracle.database.statements import iter_rows
@@ -19,7 +20,6 @@ from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
 from branespace.data_layer.oracle.substrate.events import OracleEventStore, _event
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_EVENT_SOURCE,
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,

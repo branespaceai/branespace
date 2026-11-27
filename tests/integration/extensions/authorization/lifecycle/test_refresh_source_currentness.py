@@ -12,7 +12,7 @@ from branespace.app.services.governance.authorizations.lifecycle import refresh 
 from branespace.app.services.governance.authorizations.lifecycle import refresh_receipts
 from branespace.app.services.governance.authorizations.registration import observation
 from branespace.app.services.governance.connections import update_connection
-from branespace.data_layer.authorization_journal.phase import acquisition
+from branespace.data_layer.common.authorization_journal.phase import acquisition
 from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
     SQLiteConversationSession,
 )

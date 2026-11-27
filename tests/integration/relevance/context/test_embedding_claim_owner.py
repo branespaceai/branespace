@@ -11,7 +11,7 @@ from branespace.app.services.extensions.management.settings.commands import repl
 from branespace.app.services.models.embedding.bound_operation import _BoundEmbeddingOperation
 from branespace.app.services.relevance.maintenance import worker_protocol
 from branespace.app.services.relevance.runtime import embedding_handoff
-from branespace.data_layer.transactions.connections import ConnectionOwner
+from branespace.data_layer.common.transactions.connections import ConnectionOwner
 from tests.integration.extensions.authorization.costs.portable_driver_calls import (
     PortableDriverCalls,
 )

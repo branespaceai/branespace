@@ -37,7 +37,7 @@ class SQLServerPluginSettingsStore:
         self._rows = _SettingRows(connection, transactions)
 
     def get(self, *, plugin_id: str) -> PluginSettingsSnapshot | None:
-        from branespace.data_layer.transactions.fact_readers import read_retained_settings
+        from branespace.data_layer.common.transactions.fact_readers import read_retained_settings
 
         coordinate = _coordinate(plugin_id)
         return read_retained_settings(

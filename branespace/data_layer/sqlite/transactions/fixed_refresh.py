@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from threading import get_ident
 
+from branespace.data_layer.common.transactions.phase import DeferredStorageSession
 from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
     SQLiteConversationSession,
 )
@@ -11,7 +12,6 @@ from branespace.data_layer.sqlite.transactions.fixed_reads import resource_phase
 from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.data_layer.sqlite.transactions.write_queue import _queued_fixed_writer
-from branespace.data_layer.transactions.phase import DeferredStorageSession
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
@@ -81,7 +81,7 @@ def refresh_session(provider, *, readonly=False, wait_for_locks=True):
 @contextmanager
 def resource_write_phase(provider, *, expected_history, wait_for_locks=True):
     """Concrete typed resource commands share the certified host writer profile."""
-    from branespace.data_layer.authorization_journal.phase.ownership import pinned_provider
+    from branespace.data_layer.common.authorization_journal.phase.ownership import pinned_provider
 
     selected = pinned_provider(provider, expected_history)
     with _writer_session(selected, wait_for_locks=wait_for_locks) as owner:

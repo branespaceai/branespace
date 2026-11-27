@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 class RelationSelectorBatchTests(unittest.TestCase):
     def test_batch_partition_does_not_compile_a_statement_for_each_selector(self):
-        from branespace.data_layer.agent_custody.graph_sets import read
+        from branespace.data_layer.common.agent_custody.graph_sets import read
         from branespace.kernel.domain.substrate.branes import RelationParticipant
         from branespace.kernel.ports.substrate.relations import RelationMatch, RelationTargetWindow
 
@@ -39,7 +39,7 @@ class RelationSelectorBatchTests(unittest.TestCase):
                     self.assertLessEqual(read._binding_count(sql, dialect), 900)
 
     def test_wide_window_batches_bound_actual_bindings_and_keep_oversized_order(self):
-        from branespace.data_layer.agent_custody.graph_sets import read
+        from branespace.data_layer.common.agent_custody.graph_sets import read
         from branespace.kernel.ports.substrate.relations import RelationTargetWindow
 
         selectors = tuple(
@@ -79,7 +79,7 @@ class EmptyGraphBatchParityTests(unittest.TestCase):
         )
 
     def batch(self, native, *, expected=()):
-        from branespace.data_layer.authorization_journal.ceremony.projection import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection import (
             ceremony_graph_reads,
         )
         from branespace.data_layer.sqlite.governance.authorizations import ceremony_graph
@@ -108,7 +108,7 @@ class EmptyGraphBatchParityTests(unittest.TestCase):
         )
 
     def test_complete_touching_inventory_crosses_selector_and_row_pages(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection import (
             ceremony_graph_reads,
         )
 
@@ -158,7 +158,7 @@ class EmptyGraphBatchParityTests(unittest.TestCase):
                 )
 
     def test_bounded_rowset_matches_full_paging_with_orphan_adjacency_and_duplicates(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection import (
             ceremony_graph_reads,
         )
 
@@ -529,7 +529,7 @@ class OracleAuthorizationReplayGraphTests(unittest.TestCase):
         self.assertIs(graph.for_replay(), graph)
 
     def test_healthy_repair_reads_share_the_complete_batch(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection.ceremony_graph_reads import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.ceremony_graph_reads import (
             _GraphReadBatch,
         )
 
@@ -541,7 +541,7 @@ class OracleAuthorizationReplayGraphTests(unittest.TestCase):
             graph.operation(record, event, self.authorization_event, repair=True)
 
     def test_large_inventories_cross_pages_and_closed_snapshots_reject(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection import (
             ceremony_graph_reads,
         )
 
@@ -569,8 +569,11 @@ class ContextSourceSetTests(unittest.TestCase):
         import sqlite3
         from types import SimpleNamespace
 
-        from branespace.data_layer.agent_custody.context_currentness.sources import (
+        from branespace.data_layer.common.agent_custody.context_currentness.sources import (
             read_source_graphs,
+        )
+        from branespace.data_layer.common.transactions.observations import (
+            graph_reader_implementations,
         )
         from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
         from branespace.data_layer.sqlite.substrate.events.store import (
@@ -578,7 +581,6 @@ class ContextSourceSetTests(unittest.TestCase):
             event_from_row,
         )
         from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-        from branespace.data_layer.transactions.observations import graph_reader_implementations
         from branespace.kernel.domain.model_context.compaction import ContextSourceSpan
 
         connection = sqlite3.connect(":memory:")

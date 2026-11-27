@@ -8,6 +8,7 @@ from dataclasses import asdict
 
 from pymysql import Error
 
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.mysql.database.snapshots import authority_snapshot
 from branespace.data_layer.mysql.database.statements import execute as native_execute
 from branespace.data_layer.mysql.database.statements import iter_rows
@@ -19,7 +20,6 @@ from branespace.data_layer.mysql.substrate.branes import MySQLBraneStore
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore, _event
 from branespace.data_layer.mysql.substrate.relations import MySQLRelationStore
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_EVENT_SOURCE,
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,

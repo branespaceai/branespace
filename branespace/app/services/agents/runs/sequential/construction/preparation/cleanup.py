@@ -27,7 +27,7 @@ def _require_exact_prepared_execution_memory_destination_attempt(
         _CLEANUP_UNAVAILABLE,
         _SequentialResponseConstructionPreparedExecutionOwner,
     )
-    from branespace.data_layer.memory_corpus.coordination import (
+    from branespace.data_layer.common.memory_corpus.coordination import (
         MemoryActiveGenerationFenceCustody,
     )
 
@@ -143,7 +143,7 @@ def _require_prepared_memory_fence_release_journal(
     from branespace.app.services.agents.runs.sequential.construction.production.cleanup import (
         _CLEANUP_UNAVAILABLE,
     )
-    from branespace.data_layer.memory_corpus.coordination import (
+    from branespace.data_layer.common.memory_corpus.coordination import (
         MemoryActiveGenerationFenceCustody,
     )
 
@@ -169,7 +169,7 @@ def _claim_prepared_execution_for_foreground_run(owner: object):
     from branespace.app.services.agents.runs.sequential.execution.coordinator.preparation import (
         _SequentialAgentRunExecutionCustody,
     )
-    from branespace.data_layer.memory_corpus.coordination import (
+    from branespace.data_layer.common.memory_corpus.coordination import (
         MemoryActiveGenerationFenceCustody,
     )
 

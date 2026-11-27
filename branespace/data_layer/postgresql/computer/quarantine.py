@@ -6,7 +6,13 @@ from collections.abc import Iterator
 
 from psycopg import Error
 
-from branespace.data_layer.agent_custody.graph_sets.observations import read_canonical_inventory
+from branespace.data_layer.common.agent_custody.graph_sets.observations import (
+    read_canonical_inventory,
+)
+from branespace.data_layer.common.transactions.canonical_commands import (
+    capture_command_implementations,
+)
+from branespace.data_layer.common.transactions.observations import graph_reader_implementations
 from branespace.data_layer.postgresql.computer.records import (
     _EVENT_COLUMNS_SQL,
     _OPERATION_COLUMNS_SQL,
@@ -19,8 +25,6 @@ from branespace.data_layer.postgresql.computer.records import (
     encode_canonical_json,
 )
 from branespace.data_layer.postgresql.governance.composition.reads import authority_snapshot
-from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
-from branespace.data_layer.transactions.observations import graph_reader_implementations
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
     SEQUENTIAL_RUN_COMPUTER_OPERATION_RECORD_SCHEMA_ID,

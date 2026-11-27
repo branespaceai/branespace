@@ -5,8 +5,8 @@ from contextlib import contextmanager
 
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.common.transactions.phase import require_read_observation
 from branespace.data_layer.postgresql.transactions.unit_of_work import postgresql_read_snapshot
-from branespace.data_layer.transactions.phase import require_read_observation
 from branespace.kernel.domain.substrate.json_values import (
     json_object_without_duplicate_keys,
     to_json_compatible,

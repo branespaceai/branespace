@@ -154,10 +154,12 @@ class OraclePersonalCoreStorageBootstrap:
                 )
 
     def maintain(self, before, after, migration_digest):
+        from branespace.data_layer.common.transactions.connections import (
+            fence_local_storage_mutation,
+        )
         from branespace.data_layer.oracle.models.embedding_space_setup import (
             upgrade_message_spaces,
         )
-        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
 
         with (
             fence_local_storage_mutation(before.identity),
@@ -225,7 +227,9 @@ class OraclePersonalCoreBackup:
         self._migrations = None if recovery_catalog is None else recovery_catalog.source
 
     def enroll_anchor(self, enrollment):
-        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+        from branespace.data_layer.common.transactions.connections import (
+            fence_local_storage_mutation,
+        )
 
         with fence_local_storage_mutation(self._revision.identity):
             from branespace.data_layer.oracle.runtime.history import OracleHistoryStore
@@ -442,7 +446,7 @@ def recovery_workspace(operator, runtime, *, record_path=None, deadline=None):
     import time
     from dataclasses import replace
 
-    from branespace.data_layer.native_files.archive import private_archive
+    from branespace.data_layer.common.native_files.archive import private_archive
     from branespace.data_layer.oracle.database.statements import rows
     from branespace.data_layer.oracle.runtime.archive import _native_connection
 
@@ -653,8 +657,8 @@ def read_prepared_recovery(owner, *, archive_path, archive_digest):
     import json
     import zipfile
 
-    from branespace.data_layer.native_files import resources
-    from branespace.data_layer.native_files.archive import private_archive
+    from branespace.data_layer.common.native_files import resources
+    from branespace.data_layer.common.native_files.archive import private_archive
     from branespace.data_layer.oracle.runtime.archive import _MAX_METADATA, verify_core_archive
     from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
     from branespace.kernel.domain.substrate.storage import (

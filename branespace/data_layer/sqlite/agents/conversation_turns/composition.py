@@ -5,39 +5,58 @@ from __future__ import annotations
 import sqlite3
 from contextlib import ExitStack, contextmanager
 
-from branespace.data_layer.agent_custody.context_currentness import (
-    conversation as conversation_reads,
+from branespace.data_layer.common.agent_custody.context_currentness import (
+    conversation,
+    history_graph,
 )
-from branespace.data_layer.agent_custody.context_currentness import (
-    history_graph as history_graph_reads,
+from branespace.data_layer.common.agent_custody.context_currentness import (
+    read as context_writer_reads,
 )
-from branespace.data_layer.agent_custody.context_currentness import read as context_writer_reads
-from branespace.data_layer.agent_custody.context_currentness import sources as context_source_reads
-from branespace.data_layer.agent_custody.context_currentness.graph import ContextGraphAdapter
-from branespace.data_layer.agent_custody.context_journal import begin as context_begin
-from branespace.data_layer.agent_custody.context_journal import publication as context_publication
-from branespace.data_layer.agent_custody.context_journal import tool_sources as context_tool_sources
-from branespace.data_layer.agent_custody.context_journal.progress_reads import (
+from branespace.data_layer.common.agent_custody.context_currentness import (
+    sources as context_source_reads,
+)
+from branespace.data_layer.common.agent_custody.context_currentness.graph import ContextGraphAdapter
+from branespace.data_layer.common.agent_custody.context_journal import (
+    begin,
+    publication,
+    tool_sources,
+)
+from branespace.data_layer.common.agent_custody.context_journal.progress_reads import (
     NativeContextJournalReads,
 )
-from branespace.data_layer.agent_custody.currentness.invocation_graph import InvocationGraphAdapter
-from branespace.data_layer.agent_custody.currentness.session_participants import (
+from branespace.data_layer.common.agent_custody.currentness.invocation_graph import (
+    InvocationGraphAdapter,
+)
+from branespace.data_layer.common.agent_custody.currentness.session_participants import (
     ConversationSessionParticipants,
 )
-from branespace.data_layer.agent_custody.memory_currentness import read as memory_authority
-from branespace.data_layer.agent_custody.model_start import command as model_start_command
-from branespace.data_layer.agent_custody.model_start import facts as model_start_facts
-from branespace.data_layer.agent_custody.model_start import native as model_start_native
-from branespace.data_layer.agent_custody.model_start.inputs import ModelClaimInputAdapter
-from branespace.data_layer.agent_custody.terminal import command as terminal_command
-from branespace.data_layer.agent_custody.terminal import facts as terminal_facts
-from branespace.data_layer.agent_custody.terminal.model_settlement import ModelSettlementAdapter
-from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import PendingReviewAdapter
-from branespace.data_layer.agent_custody.turns.consent_reads import ConsentReadAdapter
-from branespace.data_layer.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
-from branespace.data_layer.relevance.planning import owned as planning_owned
-from branespace.data_layer.relevance.planning.owned import planning_reader_implementations
-from branespace.data_layer.relevance.query import messages as query_messages
+from branespace.data_layer.common.agent_custody.memory_currentness import read as memory_authority
+from branespace.data_layer.common.agent_custody.model_start import command as model_start_command
+from branespace.data_layer.common.agent_custody.model_start import facts as model_start_facts
+from branespace.data_layer.common.agent_custody.model_start import native as model_start_native
+from branespace.data_layer.common.agent_custody.model_start.inputs import ModelClaimInputAdapter
+from branespace.data_layer.common.agent_custody.terminal import command as terminal_command
+from branespace.data_layer.common.agent_custody.terminal import facts as terminal_facts
+from branespace.data_layer.common.agent_custody.terminal.model_settlement import (
+    ModelSettlementAdapter,
+)
+from branespace.data_layer.common.agent_custody.tool_invocations.pending_inputs import (
+    PendingReviewAdapter,
+)
+from branespace.data_layer.common.agent_custody.turns.consent_reads import ConsentReadAdapter
+from branespace.data_layer.common.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
+from branespace.data_layer.common.relevance.planning import owned as planning_owned
+from branespace.data_layer.common.relevance.planning.owned import planning_reader_implementations
+from branespace.data_layer.common.relevance.query import messages as query_messages
+from branespace.data_layer.common.transactions import observations
+from branespace.data_layer.common.transactions.admission import (
+    participant_admission,
+    require_admitted_participants,
+)
+from branespace.data_layer.common.transactions.canonical_commands import (
+    ObservedBraneCommands,
+    ObservedRuntimeCommands,
+)
 from branespace.data_layer.sqlite.agents.artifact_approvals.store import (
     SQLiteComputerArtifactApprovalStore,
 )
@@ -214,14 +233,6 @@ from branespace.data_layer.sqlite.transactions.snapshots import (
     sqlite_transaction_utc_timestamp,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.transactions.admission import (
-    participant_admission,
-    require_admitted_participants,
-)
-from branespace.data_layer.transactions.canonical_commands import (
-    ObservedBraneCommands,
-    ObservedRuntimeCommands,
-)
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionError,
@@ -252,8 +263,8 @@ class SQLiteConversationSession(ConversationSessionParticipants, NativeContextJo
         )
 
     def oauth_resource_reader(self):
-        from branespace.data_layer.authorization_journal.phase.components import components
-        from branespace.data_layer.authorization_journal.resource.observation import (
+        from branespace.data_layer.common.authorization_journal.phase.components import components
+        from branespace.data_layer.common.authorization_journal.resource.observation import (
             ResourcePhaseReader,
         )
 
@@ -261,8 +272,8 @@ class SQLiteConversationSession(ConversationSessionParticipants, NativeContextJo
 
     def oauth_source_reader(self):
         """Bind native sign-in input routines to this session's captured admission."""
-        from branespace.data_layer.authorization_journal.phase.components import components
-        from branespace.data_layer.authorization_journal.phase.source_observation import (
+        from branespace.data_layer.common.authorization_journal.phase.components import components
+        from branespace.data_layer.common.authorization_journal.phase.source_observation import (
             SourcePhaseReader,
         )
 
@@ -270,8 +281,10 @@ class SQLiteConversationSession(ConversationSessionParticipants, NativeContextJo
 
     def oauth_refresh_reader(self):
         """Bind closed native refresh routines to this session's captured admission."""
-        from branespace.data_layer.authorization_journal.phase.acquisition import RefreshPhaseReader
-        from branespace.data_layer.authorization_journal.phase.components import components
+        from branespace.data_layer.common.authorization_journal.phase.acquisition import (
+            RefreshPhaseReader,
+        )
+        from branespace.data_layer.common.authorization_journal.phase.components import components
 
         return RefreshPhaseReader(self, components(dialect="sqlite"))
 
@@ -725,12 +738,12 @@ class SQLiteConversationSession(ConversationSessionParticipants, NativeContextJo
         )
 
     def history_graph_counts(self, required, selectors, expected):
-        return history_graph_reads.history_graph_counts(
+        return history_graph.history_graph_counts(
             self, required, selectors, expected, adapter=_CONTEXT_GRAPH
         )
 
     def conversation_context_owner_facts(self, request):
-        return conversation_reads.current_conversation(self, request, adapter=_CONTEXT_GRAPH)
+        return conversation.current_conversation(self, request, adapter=_CONTEXT_GRAPH)
 
     def context_message_graphs(self, sources, *, conversation_id):
         return context_source_reads.read_source_graphs(
@@ -752,16 +765,16 @@ class SQLiteConversationSession(ConversationSessionParticipants, NativeContextJo
         )
 
     def apply_context_begin(self, command, *, scope):
-        return context_begin.apply_context_begin(self, command, scope=scope, dialect="sqlite")
+        return begin.apply_context_begin(self, command, scope=scope, dialect="sqlite")
 
     def prepare_context_publication(self, request, *, scope):
-        return context_publication.prepare_publication(self, request, scope=scope, dialect="sqlite")
+        return publication.prepare_publication(self, request, scope=scope, dialect="sqlite")
 
     def apply_context_publication(self, command, *, scope):
-        return context_publication.apply_publication(self, command, scope=scope, dialect="sqlite")
+        return publication.apply_publication(self, command, scope=scope, dialect="sqlite")
 
     def apply_context_tool_sources(self, command, *, scope):
-        return context_tool_sources.apply_tool_sources(self, command, scope=scope, dialect="sqlite")
+        return tool_sources.apply_tool_sources(self, command, scope=scope, dialect="sqlite")
 
     def prepare_sequential_terminal(
         self, *, job_id, run_id, delegation_id, expected_move_count, scope
@@ -777,7 +790,7 @@ class SQLiteConversationSession(ConversationSessionParticipants, NativeContextJo
         )
 
     def read_terminal_run_receipt(self, locator, *, scope):
-        from branespace.data_layer.agent_custody.terminal.validation import (
+        from branespace.data_layer.common.agent_custody.terminal.validation import (
             read_terminal_run_receipt,
         )
 
@@ -808,26 +821,24 @@ class SQLiteConversationSession(ConversationSessionParticipants, NativeContextJo
         return model_start_native.apply_native_move(self, command, scope=scope, dialect="sqlite")
 
     def inspect_model_move_receipt(self, request, *, scope):
-        from branespace.data_layer.agent_custody.currentness.model_receipt import (
+        from branespace.data_layer.common.agent_custody.currentness.model_receipt import (
             inspect_model_receipt,
         )
 
         return inspect_model_receipt(self, request, scope=scope, dialect="sqlite")
 
     def can_observe_message_content(self, store):
-        from branespace.data_layer.transactions.canonical_commands import current_message_content
+        from branespace.data_layer.common.transactions.canonical_commands import (
+            current_message_content,
+        )
 
         return current_message_content(self, store, dialect="sqlite")
 
     def observe_prompt_reads(self, *, dependency=None):
-        from branespace.data_layer.transactions.observations import observe_prompt_reads
-
-        return observe_prompt_reads(self, dialect="sqlite", dependency=dependency)
+        return observations.observe_prompt_reads(self, dialect="sqlite", dependency=dependency)
 
     def _observe_prompt_read_set(self, dependencies):
-        from branespace.data_layer.transactions.observations import observe_prompt_read_set
-
-        return observe_prompt_read_set(
+        return observations.observe_prompt_read_set(
             self,
             dialect="sqlite",
             dependencies=dependencies,
@@ -835,9 +846,7 @@ class SQLiteConversationSession(ConversationSessionParticipants, NativeContextJo
         )
 
     def observe_core_writer_reads(self, *, scope):
-        from branespace.data_layer.transactions.observations import observe_core_writer_reads
-
-        return observe_core_writer_reads(self, scope=scope, dialect="sqlite")
+        return observations.observe_core_writer_reads(self, scope=scope, dialect="sqlite")
 
     def require_coherent_read(self):
         self._require_read_participants()
@@ -884,7 +893,7 @@ class SQLiteConversationSession(ConversationSessionParticipants, NativeContextJo
                 self._idle_proof.settle_snapshot()
 
     def read_function_tool_invocation_currentness(self, request, *, scope, checkpoint=None):
-        from branespace.data_layer.agent_custody.currentness.invocation import (
+        from branespace.data_layer.common.agent_custody.currentness.invocation import (
             read_invocation_currentness,
         )
 

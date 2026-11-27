@@ -814,7 +814,9 @@ class MountedRoutingInvocationTests(unittest.TestCase):
             PreparationObservations,
         )
         from branespace.app.services.models.context.agent_layout import history_text
-        from branespace.data_layer.agent_custody.context_currentness import sources as graph_read
+        from branespace.data_layer.common.agent_custody.context_currentness import (
+            sources as graph_read,
+        )
 
         fixture = self.fixture()
         observed = self.enterContext(

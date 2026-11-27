@@ -2,6 +2,9 @@
 
 from psycopg import sql
 
+from branespace.data_layer.common.relevance.vectors.artifact_values import (
+    artifact_value,
+)
 from branespace.data_layer.postgresql.models.native_vector_catalog import extension_profile
 from branespace.data_layer.postgresql.models.native_vector_journal import LayoutJournal
 from branespace.data_layer.postgresql.models.native_vector_layout import (
@@ -14,9 +17,6 @@ from branespace.data_layer.postgresql.models.native_vector_layout import (
     to_native,
 )
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
-from branespace.data_layer.relevance.vectors.artifact_values import (
-    artifact_value,
-)
 from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
 from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutRequest
 

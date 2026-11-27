@@ -7,10 +7,10 @@ from uuid import RFC_4122, UUID
 
 from pymysql import Connection, Error
 
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.mysql.database.mutations import mutate_returning
 from branespace.data_layer.mysql.database.statements import row as native_row
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SEQUENTIAL_RUN_DELEGATION_SCHEMA_ID,
     SEQUENTIAL_RUN_DELEGATION_SCHEMA_VERSION,

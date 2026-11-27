@@ -8,15 +8,15 @@ the callback interval; they never inherit the fixed acquisition's exemption.
 from contextlib import contextmanager, suppress
 from threading import get_ident
 
+from branespace.data_layer.common.transactions.admission import (
+    current_confirmation_inputs,
+    require_current_confirmation,
+)
+from branespace.data_layer.common.transactions.schema_current.maintenance import decode_head
 from branespace.data_layer.sqlserver.database.connection import owned_cursor
 from branespace.data_layer.sqlserver.database.locks import _lock_key
 from branespace.data_layer.sqlserver.database.statements import identifier, rows
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
-from branespace.data_layer.transactions.admission import (
-    current_confirmation_inputs,
-    require_current_confirmation,
-)
-from branespace.data_layer.transactions.schema_current.maintenance import decode_head
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangesUnavailable,
 )
@@ -125,8 +125,8 @@ def read_boundary(session):
 @contextmanager
 def currentness_snapshot(session, components):
     """Keep maintenance exclusion around one callback-free native read program."""
-    from branespace.data_layer.transactions.fact_readers import _current_clock
-    from branespace.data_layer.transactions.observations import retained_clock_profile
+    from branespace.data_layer.common.transactions.fact_readers import _current_clock
+    from branespace.data_layer.common.transactions.observations import retained_clock_profile
 
     transactions, connection = session.transactions, session._connection
     try:
@@ -425,7 +425,7 @@ def confirm_admission(owner, *, cursor=None, frontier_runtime_only=None):
                 if frontier_runtime_only is None:
                     observation = _read_current_admission(owner._connection, **inputs)
                 else:
-                    from branespace.data_layer.transactions.admission_rows import (
+                    from branespace.data_layer.common.transactions.admission_rows import (
                         read_current_preparation_frontier,
                     )
 

@@ -11,16 +11,16 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from branespace.app.services.agents.tools.preparation.observations import PreparationObservations
-from branespace.data_layer.authorization_journal.ceremony.acquisition import reuse
-from branespace.data_layer.authorization_journal.phase import queries
-from branespace.data_layer.authorization_journal.resource.observation_queries import (
+from branespace.data_layer.common.authorization_journal.ceremony.acquisition import reuse
+from branespace.data_layer.common.authorization_journal.phase import queries
+from branespace.data_layer.common.authorization_journal.resource.observation_queries import (
     decode_default,
     decode_resource,
     default_parts,
     resource_parts,
 )
+from branespace.data_layer.common.transactions.connections import LocalStorageChanges
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
-from branespace.data_layer.transactions.connections import LocalStorageChanges
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
@@ -166,7 +166,9 @@ class CeremonyDecodeMemoTests(unittest.TestCase):
     """Synthetic pure-decoder values; this does not issue resource authority."""
 
     def setUp(self):
-        from branespace.data_layer.authorization_journal.resource.decoding import CeremonyDecodeMemo
+        from branespace.data_layer.common.authorization_journal.resource.decoding import (
+            CeremonyDecodeMemo,
+        )
 
         self.memo = CeremonyDecodeMemo()
         self.calls = 0
@@ -174,7 +176,7 @@ class CeremonyDecodeMemoTests(unittest.TestCase):
         self.rows = ({"body": "canonical payload", "count": 1},)
 
     def decode(self, rows=None, *, columns=None, error=False):
-        from branespace.data_layer.authorization_journal.phase.facts import (
+        from branespace.data_layer.common.authorization_journal.phase.facts import (
             _FACTORY,
             CeremonyPhaseFacts,
         )
@@ -349,7 +351,7 @@ class NativeReadonlyClockTests(unittest.TestCase):
 
 class FixedResourceClockOwnershipTests(unittest.TestCase):
     def test_original_native_witness_brackets_payload_and_failure_withholds_result(self):
-        from branespace.data_layer.authorization_journal.resource.observation import (
+        from branespace.data_layer.common.authorization_journal.resource.observation import (
             ResourcePhaseReader,
         )
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
@@ -398,7 +400,7 @@ class FixedResourceClockOwnershipTests(unittest.TestCase):
             components.mutation_require_witness.assert_not_called()
 
     def test_fixed_components_are_separate_from_generic_callback_components(self):
-        from branespace.data_layer.authorization_journal.phase.components import (
+        from branespace.data_layer.common.authorization_journal.phase.components import (
             components,
             fixed_resource_components,
             require_components,
@@ -636,7 +638,7 @@ class CeremonyGuardRaceTests(unittest.TestCase):
         self.assertEqual(self.owner._prompt_answers, {})
 
     def test_fixed_reservation_losing_the_answer_during_guard_reads_current_closure(self):
-        from branespace.data_layer.transactions.phase import _ClosedCommandPhase
+        from branespace.data_layer.common.transactions.phase import _ClosedCommandPhase
 
         before = self.read()
         self.session.transactions = SimpleNamespace(

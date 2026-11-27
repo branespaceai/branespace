@@ -23,7 +23,7 @@ from branespace.app.services.governance.authorizations.custody.pending import (
     OAuthPendingSecrets,
     OAuthPrivateVault,
 )
-from branespace.data_layer.authorization_journal.ceremony.commands.ceremonies import (
+from branespace.data_layer.common.authorization_journal.ceremony.commands.ceremonies import (
     AuthorizationCeremonyJournal,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
@@ -268,7 +268,7 @@ class CallbackRecoveryContract(CallbackRecoveryFixture):
 
     def _assert_callback_entry_refusal(self, fault, ingress):
         from branespace.app.services.governance.connections import update_connection
-        from branespace.data_layer.authorization_journal.ceremony.acquisition import current
+        from branespace.data_layer.common.authorization_journal.ceremony.acquisition import current
 
         accept, decode = discovery._DiscoveryAttempt.accept_callback, current.decode_current_records
         removed, uncertain, refused = [], [], []
@@ -393,7 +393,7 @@ class CallbackRecoveryContract(CallbackRecoveryFixture):
         )
 
     def _assert_exchange_acknowledgement_unknown(self, stage, failure_type):
-        from branespace.data_layer.authorization_journal.ceremony.commands.metadata_effects import (
+        from branespace.data_layer.common.authorization_journal.ceremony.commands.metadata_effects import (
             AuthorizationMetadataEffectStore,
         )
 
@@ -482,7 +482,7 @@ class CallbackRecoveryContract(CallbackRecoveryFixture):
             self.assertEqual(len(self.sockets), 3)
 
     def test_callback_snapshot_cleanup_unknown_survives_vault_error_sanitization(self):
-        from branespace.data_layer.transactions.phase import DeferredStorageSession
+        from branespace.data_layer.common.transactions.phase import DeferredStorageSession
 
         with self.pending_callback() as (query, uri, vault):
             before, secrets = self.inspect(), dict(vault.values)

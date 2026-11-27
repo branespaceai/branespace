@@ -27,7 +27,7 @@ from branespace.app.services.governance.connections.execution.tools import (
     RemoteFunctionToolExecutor,
     _InvokeContext,
 )
-from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
+from branespace.data_layer.common.transactions.connections.leased_handles import LeaseConnection
 from branespace.kernel.domain.extensions.runtime import MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.ports.external_authorizations.ceremonies import AuthorizationCeremonyConflict

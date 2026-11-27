@@ -6,11 +6,11 @@ import json
 
 import psycopg
 
+from branespace.data_layer.common.transactions.phase import read_observed_record
 from branespace.data_layer.postgresql.substrate.graph import (
     PostgreSQLBraneStore,
     PostgreSQLRelationStore,
 )
-from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from branespace.kernel.domain.substrate.operational_failures import (

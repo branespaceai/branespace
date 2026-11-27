@@ -22,7 +22,7 @@ from branespace.app.services.models.inference import (
     prepare_model_inference_provider_invocation,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.transactions.phase import DeferredStorageSession
+from branespace.data_layer.common.transactions.phase import DeferredStorageSession
 from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
     AGENT_RUN_MEMORY_AWARE_AUTHORITY_SCOPE_SCHEMA_ID,
     AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,

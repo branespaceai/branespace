@@ -4,7 +4,7 @@ import unittest
 from dataclasses import replace
 from uuid import uuid4
 
-from branespace.data_layer.authorization_journal.phase import authority, queries, receipts
+from branespace.data_layer.common.authorization_journal.phase import authority, queries, receipts
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )

@@ -5,8 +5,11 @@ from collections import Counter
 from dataclasses import replace
 from uuid import UUID
 
-from branespace.data_layer.domain_record_fields.layout import compile_record_layout
-from branespace.data_layer.domain_record_fields.rows import content_identity, decompose_record
+from branespace.data_layer.common.domain_record_fields.layout import compile_record_layout
+from branespace.data_layer.common.domain_record_fields.rows import (
+    content_identity,
+    decompose_record,
+)
 from branespace.data_layer.sqlserver.extensions.record_schema import (
     identifier,
     literal,

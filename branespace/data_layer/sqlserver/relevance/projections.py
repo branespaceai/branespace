@@ -3,7 +3,7 @@ from contextlib import closing
 
 from pyodbc import Connection, IntegrityError
 
-from branespace.data_layer.relevance.commands import automatic_recovery as recovery
+from branespace.data_layer.common.relevance.commands import automatic_recovery as recovery
 from branespace.data_layer.sqlserver.database.mutations import mutate_returning
 from branespace.data_layer.sqlserver.database.statements import execute as native_execute
 from branespace.data_layer.sqlserver.database.statements import iter_rows

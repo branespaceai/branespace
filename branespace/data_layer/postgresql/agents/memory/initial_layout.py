@@ -2,7 +2,7 @@
 
 from hashlib import sha256
 
-from branespace.data_layer.memory_corpus.store import SelectedMemoryCorpusStore
+from branespace.data_layer.common.memory_corpus.store import SelectedMemoryCorpusStore
 from branespace.data_layer.postgresql.agents.memory.native_indexes import recipe_identity
 from branespace.data_layer.postgresql.agents.memory.native_layout import (
     create_generation_sql,

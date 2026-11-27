@@ -133,7 +133,7 @@ class MySQLAgentRunCompositionPresetStore:
 
     def get(self, preset_id):
         with self._snapshot():
-            from branespace.data_layer.agent_custody.currentness.profiles import (
+            from branespace.data_layer.common.agent_custody.currentness.profiles import (
                 admitted_preset_projection,
             )
 
@@ -149,7 +149,9 @@ class MySQLAgentRunCompositionPresetStore:
             return None if value is None else _record(value)
 
     def get_with_latest_event(self, preset_id):
-        from branespace.data_layer.agent_custody.currentness.profiles import model_preset_with_event
+        from branespace.data_layer.common.agent_custody.currentness.profiles import (
+            model_preset_with_event,
+        )
 
         with self._snapshot():
             return model_preset_with_event(

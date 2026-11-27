@@ -6,7 +6,7 @@ from contextlib import closing, contextmanager, suppress
 from dataclasses import asdict, replace
 from unittest.mock import patch
 
-from branespace.data_layer.relevance.planning import read
+from branespace.data_layer.common.relevance.planning import read
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrant,

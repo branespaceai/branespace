@@ -6,7 +6,7 @@ preserved as unsettled; inspection never creates, repairs or adopts schema.
 
 import hashlib
 
-from branespace.data_layer.domain_record_fields.preparation import digest
+from branespace.data_layer.common.domain_record_fields.preparation import digest
 from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
 
 from .catalog import EVENT_SOURCE, LAYOUT_BRANE_TYPE, PREPARATION_BRANE_TYPE, SchemaCatalog

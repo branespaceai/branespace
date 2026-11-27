@@ -4,6 +4,10 @@ import json
 from contextlib import closing, contextmanager
 from datetime import date, timedelta
 
+from branespace.data_layer.common.transactions.query_parts.run_statistics import (
+    admitted_run_usage,
+    aggregate_usage,
+)
 from branespace.data_layer.sqlserver.database.connection import (
     SQLServerDestination,
 )
@@ -37,10 +41,6 @@ from branespace.data_layer.sqlserver.substrate.statistics_queries import (
     DAILY_VALUES,
 )
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
-from branespace.data_layer.transactions.query_parts.run_statistics import (
-    admitted_run_usage,
-    aggregate_usage,
-)
 from branespace.kernel.domain.substrate.native_stats import (
     INPUT_TOKENS,
     NATIVE_METRICS,

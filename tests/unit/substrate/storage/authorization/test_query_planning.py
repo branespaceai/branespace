@@ -8,7 +8,7 @@ from contextlib import closing
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.data_layer.authorization_journal.ceremony.acquisition.current import (
+from branespace.data_layer.common.authorization_journal.ceremony.acquisition.current import (
     current_query_parts,
 )
 from tests.unit.substrate.storage.authorization import test_fold as fold_fixture
@@ -19,7 +19,10 @@ class CurrentQueryPlanningTests(unittest.TestCase):
         return current_query_parts(**selectors, bind=lambda name: ":" + name, dialect=dialect)
 
     def test_statement_templates_reuse_sql_without_retaining_bound_values(self):
-        from branespace.data_layer.transactions.query_parts import _compiled_statement, statement
+        from branespace.data_layer.common.transactions.query_parts import (
+            _compiled_statement,
+            statement,
+        )
 
         for dialect in ("sqlite", "postgresql", "mysql", "oracle", "sqlserver"):
             _compiled_statement.cache_clear()
@@ -123,7 +126,7 @@ class CurrentQueryPlanningTests(unittest.TestCase):
                 self.assertNotIn(" IN (", statement)
 
     def test_redundant_root_target_record_is_not_hidden_by_set_deduplication(self):
-        from branespace.data_layer.authorization_journal.ceremony.acquisition.current import (
+        from branespace.data_layer.common.authorization_journal.ceremony.acquisition.current import (
             decode_current_records,
         )
         from branespace.kernel.ports.external_authorizations.ceremonies import (
@@ -152,7 +155,7 @@ class CurrentQueryPlanningTests(unittest.TestCase):
             )
 
     def test_oracle_seed_keeps_missing_and_duplicate_publication_witnesses(self):
-        from branespace.data_layer.authorization_journal.phase import seed
+        from branespace.data_layer.common.authorization_journal.phase import seed
 
         # The IN/FETCH shape crashes Oracle when approvals are finite bound
         # locators. OUTER APPLY retains absence and the second ambiguity row.
@@ -164,11 +167,11 @@ class CurrentQueryPlanningTests(unittest.TestCase):
         self.assertNotIn("seed_event.id IN", hits)
 
     def test_unselected_tail_custody_requires_exact_authorization_and_event_type(self):
-        from branespace.data_layer.authorization_journal.ceremony.acquisition.staged import (
+        from branespace.data_layer.common.authorization_journal.ceremony.acquisition.staged import (
             _projections,
         )
-        from branespace.data_layer.authorization_journal.ceremony.projection import schema
-        from branespace.data_layer.authorization_journal.ceremony.projection.custody import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection import schema
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.custody import (
             CUSTODY_OBSERVED,
         )
 
@@ -227,10 +230,10 @@ class CurrentQueryPlanningTests(unittest.TestCase):
                     db.execute(f"UPDATE events SET {field}=?", (original,))
 
     def test_staged_custody_closure_accepts_33_rows_but_rejects_34_before_evidence(self):
-        from branespace.data_layer.authorization_journal.ceremony.acquisition.staged import (
+        from branespace.data_layer.common.authorization_journal.ceremony.acquisition.staged import (
             acquire_current,
         )
-        from branespace.data_layer.authorization_journal.ceremony.projection import schema
+        from branespace.data_layer.common.authorization_journal.ceremony.projection import schema
         from branespace.kernel.ports.external_authorizations.ceremonies import (
             AuthorizationCeremonyUnavailable,
         )
@@ -284,10 +287,10 @@ class SelectorRootParityTests(
     _load = fold_fixture.CeremonyCurrentAcquisitionTests._load
 
     def test_separate_actor_witnesses_match_complete_history_and_fail_closed(self):
-        from branespace.data_layer.authorization_journal.ceremony.acquisition.actor_witnesses import (
+        from branespace.data_layer.common.authorization_journal.ceremony.acquisition.actor_witnesses import (
             acquire_actor_witnesses,
         )
-        from branespace.data_layer.authorization_journal.ceremony.acquisition.current import (
+        from branespace.data_layer.common.authorization_journal.ceremony.acquisition.current import (
             decode_current_records,
         )
         from branespace.data_layer.sqlite.substrate.events.store import event_from_row
@@ -364,7 +367,7 @@ class SelectorRootParityTests(
         self.assertEqual(db.total_changes, before)
 
     def test_actor_acquisition_decodes_each_exact_event_once_per_read(self):
-        from branespace.data_layer.authorization_journal.ceremony.acquisition import (
+        from branespace.data_layer.common.authorization_journal.ceremony.acquisition import (
             actor_witnesses,
             current,
         )
@@ -432,7 +435,7 @@ class SelectorRootParityTests(
 
     def _legacy_load(self, db, **selectors):
         """Execute the former target-union plan independently on the same facts."""
-        from branespace.data_layer.authorization_journal.ceremony.acquisition.current import (
+        from branespace.data_layer.common.authorization_journal.ceremony.acquisition.current import (
             decode_current_records,
         )
         from branespace.data_layer.sqlite.substrate.events.store import event_from_row
@@ -466,8 +469,8 @@ class SelectorRootParityTests(
         )
 
     def test_independent_root_witnesses_match_old_plan_and_reject_corrupt_locators(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection import schema
-        from branespace.data_layer.authorization_journal.ceremony.projection.codec import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection import schema
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.codec import (
             encode_state,
         )
         from branespace.kernel.domain.substrate.json_values import to_json_compatible
@@ -536,18 +539,18 @@ class SelectorRootParityTests(
                     db.execute("RELEASE corrupt_locator")
 
     def test_staged_acquisition_preserves_canonical_closure_and_rejects_missing_facts(self):
-        from branespace.data_layer.authorization_journal.ceremony.acquisition.current import (
+        from branespace.data_layer.common.authorization_journal.ceremony.acquisition.current import (
             decode_current_records,
         )
-        from branespace.data_layer.authorization_journal.ceremony.acquisition.staged import (
+        from branespace.data_layer.common.authorization_journal.ceremony.acquisition.staged import (
             acquire_current,
         )
-        from branespace.data_layer.authorization_journal.ceremony.projection import schema
-        from branespace.data_layer.authorization_journal.ceremony.projection.codec import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection import schema
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.codec import (
             decode_state,
             encode_state,
         )
-        from branespace.data_layer.authorization_journal.ceremony.projection.graph import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.graph import (
             CurrentCeremonyGraph,
         )
         from branespace.data_layer.sqlite.substrate.events.store import event_from_row

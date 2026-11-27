@@ -401,7 +401,7 @@ class SequentialMemorySealValidationTests(unittest.TestCase):
 
 class SequentialMemoryDispatchSnapshotTests(unittest.TestCase):
     def test_runtime_fixture_closes_every_selected_storage_owner(self):
-        from branespace.data_layer.transactions.connections import ConnectionOwner
+        from branespace.data_layer.common.transactions.connections import ConnectionOwner
 
         original, owners = ConnectionOwner.__init__, []
 

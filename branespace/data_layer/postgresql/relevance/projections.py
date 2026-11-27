@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from psycopg import Connection, IntegrityError
 
+from branespace.data_layer.common.relevance.commands import automatic_recovery as recovery
 from branespace.data_layer.postgresql.relevance import projection_bases as _bases
 from branespace.data_layer.postgresql.relevance import projection_operations as _operations
 from branespace.data_layer.postgresql.relevance.projection_records import (
@@ -26,7 +27,6 @@ from branespace.data_layer.postgresql.relevance.projection_records import (
 from branespace.data_layer.postgresql.relevance.projection_writes import projection_write
 from branespace.data_layer.postgresql.relevance.source_settings import read_source_settings_at_job
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
-from branespace.data_layer.relevance.commands import automatic_recovery as recovery
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     MAX_RELEVANCE_HOST_PROJECTION_REVISION,

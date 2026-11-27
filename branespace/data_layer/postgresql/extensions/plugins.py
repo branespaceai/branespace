@@ -6,7 +6,7 @@ from contextlib import contextmanager
 
 from psycopg import Connection
 
-from branespace.data_layer.authorization_journal.source.provenance import (
+from branespace.data_layer.common.authorization_journal.source.provenance import (
     activation_dependencies,
     read_activation_configuration,
 )

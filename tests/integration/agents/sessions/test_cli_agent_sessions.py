@@ -25,7 +25,7 @@ from branespace.app.services.agents.sessions.context.operation_workspace import 
 )
 from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
 from branespace.app.services.artifacts import import_artifact
-from branespace.data_layer.transactions.connections import ConnectionOwner
+from branespace.data_layer.common.transactions.connections import ConnectionOwner
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
 )

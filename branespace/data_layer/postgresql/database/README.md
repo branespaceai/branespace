@@ -982,7 +982,7 @@ engine, and there is no process-wide restriction on plugin-private databases.
 
 The selected session now supplies a native canonical authorization journal.
 It owns PostgreSQL queries, coherent snapshots, serialized writes and graph
-repair. The shared `data_layer/authorization_journal` algorithms reconstruct
+repair. The shared `data_layer/common/authorization_journal` algorithms reconstruct
 consent, effects, custody, publication and later lifecycle ancestry without
 importing a storage engine. SQLite retains its own concrete replay and graph
 optimizations. Migration 0045 indexes exact event lookups without hiding

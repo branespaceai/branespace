@@ -66,7 +66,7 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
                 discover.assert_not_called()
 
     def test_expired_catalog_review_uses_the_routing_read_and_waits_for_cleanup(self):
-        from branespace.data_layer.transactions.connections import StorageVisitCounter
+        from branespace.data_layer.common.transactions.connections import StorageVisitCounter
 
         remote = remote_fixture.RemoteFunctionToolPreparationTests()
         remote.setUp(remote_only=True)
@@ -106,7 +106,7 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
 
     def test_ready_catalog_joins_parent_stage_and_rechecks_next_use(self):
         from branespace.app.services.governance.connections import disable_connection
-        from branespace.data_layer.transactions.connections import StorageVisitCounter
+        from branespace.data_layer.common.transactions.connections import StorageVisitCounter
 
         remote = remote_fixture.RemoteFunctionToolPreparationTests()
         remote.setUp(remote_only=True)

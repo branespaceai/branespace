@@ -62,7 +62,7 @@ class RelevanceHostProjectionMaintenanceWorkerTests(unittest.TestCase):
     def test_shared_work_subscription_replaces_raw_commit_wakes_and_retries_only_on_reconciliation(
         self,
     ):
-        from branespace.data_layer.transactions.connections import LocalStorageChanges
+        from branespace.data_layer.common.transactions.connections import LocalStorageChanges
 
         changes, callbacks = LocalStorageChanges(), []
         worker = RelevanceHostProjectionMaintenanceWorker(

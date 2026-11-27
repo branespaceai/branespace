@@ -4,6 +4,13 @@ import json
 from contextlib import contextmanager
 from threading import RLock
 
+from branespace.data_layer.common.transactions.admission_rows import (
+    read_current_preparation_frontier,
+)
+from branespace.data_layer.common.transactions.phase import (
+    observed_preparation_cursor,
+    read_observed_record,
+)
 from branespace.data_layer.mysql.database.connection import MySQLCleanupReceipt
 from branespace.data_layer.mysql.database.statements import (
     numbered_bindings as native_bindings,
@@ -16,11 +23,6 @@ from branespace.data_layer.mysql.database.statements import (
 )
 from branespace.data_layer.mysql.runtime.history import read_current_admission
 from branespace.data_layer.mysql.transactions.connections import runtime_session
-from branespace.data_layer.transactions.admission_rows import read_current_preparation_frontier
-from branespace.data_layer.transactions.phase import (
-    observed_preparation_cursor,
-    read_observed_record,
-)
 from branespace.kernel.domain.extensions.preparation_changes import (
     MAX_PREPARATION_PAYLOAD_BYTES,
     ProfilePreparationChangeCursor,
@@ -240,8 +242,8 @@ class MySQLProfilePreparationChangeReader:
         )
 
     def _observe_phase(self, acquire, *, cursor, require_pins):
-        from branespace.data_layer.transactions.admission import CurrentStorageObservation
-        from branespace.data_layer.transactions.phase import require_observation
+        from branespace.data_layer.common.transactions.admission import CurrentStorageObservation
+        from branespace.data_layer.common.transactions.phase import require_observation
         from branespace.kernel.domain.substrate.storage import CoreStoreIdentity
 
         with self._lock:

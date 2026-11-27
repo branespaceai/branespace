@@ -1,5 +1,6 @@
 """Selected PostgreSQL admission and native forward maintenance under managed custody."""
 
+from branespace.data_layer.common.transactions.fact_retention import remember_event_prefix
 from branespace.data_layer.postgresql.database.migrations import (
     load_migrations,
     manifest_digest,
@@ -15,7 +16,6 @@ from branespace.data_layer.postgresql.runtime.history import (
 )
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
-from branespace.data_layer.transactions.fact_retention import remember_event_prefix
 from branespace.kernel.domain.substrate.storage import (
     CORE_HISTORY_TRANSITION_EVENT,
     CORE_PROVIDER_ADMITTED_EVENT,
@@ -182,7 +182,7 @@ def _maintain_selection(connection, *, before, after, migration_digest):
                 "migration_digest": migration_digest,
             },
         )
-        from branespace.data_layer.transactions.schema_current.maintenance import complete
+        from branespace.data_layer.common.transactions.schema_current.maintenance import complete
 
         complete(
             connection,

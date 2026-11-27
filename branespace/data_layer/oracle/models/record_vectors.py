@@ -2,10 +2,10 @@
 
 from oracledb import DB_TYPE_CLOB
 
+from branespace.data_layer.common.relevance.vectors.record_storage import RecordVectorStorage
+from branespace.data_layer.common.relevance.vectors.records import space_from_row
 from branespace.data_layer.oracle.database.statements import rows
 from branespace.data_layer.oracle.models.native_vector_values import from_payload
-from branespace.data_layer.relevance.vectors.record_storage import RecordVectorStorage
-from branespace.data_layer.relevance.vectors.records import space_from_row
 from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
 
 

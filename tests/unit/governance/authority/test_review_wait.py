@@ -7,7 +7,7 @@ from threading import Condition, Event
 from unittest.mock import patch
 
 from branespace.app.services.governance.local_access.web_shell_presenter.waiting import ReviewWake
-from branespace.data_layer.transactions.connections import LocalStorageChanges
+from branespace.data_layer.common.transactions.connections import LocalStorageChanges
 
 
 class ReviewWakeTests(unittest.TestCase):

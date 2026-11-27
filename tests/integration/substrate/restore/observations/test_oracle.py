@@ -61,8 +61,8 @@ class OracleTransactionObservationTests(OracleFixture, unittest.TestCase):
         self.manager_type, self.execute, self.row = OracleUnitOfWork, execute, row
 
     def test_answer_row_lock_acknowledges_only_its_own_native_step(self):
-        from branespace.data_layer.agent_custody.inputs.turn_publication import InputHandoff
-        from branespace.data_layer.transactions.phase import StorageObservationPhase
+        from branespace.data_layer.common.agent_custody.inputs.turn_publication import InputHandoff
+        from branespace.data_layer.common.transactions.phase import StorageObservationPhase
         from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
 
         work = self.manager_type(self.connection)

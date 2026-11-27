@@ -1,5 +1,6 @@
 """Explicit owner operations for conversation embedding spaces. Never called by a projection worker."""
 
+from branespace.data_layer.common.relevance.vectors.records import space_from_row
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.data_layer.oracle.models.embedding_spaces import (
     create_table_sql,
@@ -25,7 +26,6 @@ from branespace.data_layer.oracle.models.native_vector_values import from_native
 from branespace.data_layer.oracle.models.projection_generations import OracleVectorArtifacts
 from branespace.data_layer.oracle.substrate.events import OracleEventStore
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.data_layer.relevance.vectors.records import space_from_row
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
 from branespace.kernel.domain.relevance.message_source import (
     MESSAGE_SOURCE_AUTHORITY_ID,

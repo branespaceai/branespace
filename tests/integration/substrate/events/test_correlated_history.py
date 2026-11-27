@@ -332,7 +332,9 @@ class OracleExecutionLookupTests(OracleFixture, unittest.TestCase):
             )
 
     def test_model_steering_run_lookup_keeps_conflicting_and_malformed_turn_evidence(self):
-        from branespace.data_layer.agent_custody.turns.run_binding import input_run_turn_query
+        from branespace.data_layer.common.agent_custody.turns.run_binding import (
+            input_run_turn_query,
+        )
         from branespace.data_layer.oracle.database.event_queries import execution_identity_match
 
         run, projected, historical, ambiguous, foreign = (str(uuid4()) for _ in range(5))

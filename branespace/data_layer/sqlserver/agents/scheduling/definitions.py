@@ -2,8 +2,8 @@
 
 import json
 
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlserver.database.statements import execute, row
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.scheduling.definitions import ScheduleMetadata
 from branespace.kernel.domain.agents.scheduling.records import (
     SCHEDULE_DEFINITION_CONTENT_SCHEMA_ID,

@@ -34,7 +34,7 @@ class SelectedWorkerReportingContract(WorkerReceiptRecoveryContract):
         from branespace.app.services.relevance.persistence.provider_state import (
             SelectedProjectionStateController,
         )
-        from branespace.data_layer.transactions.connections import ConnectionOwner
+        from branespace.data_layer.common.transactions.connections import ConnectionOwner
         from tests.integration.extensions.authorization.costs.portable_driver_calls import (
             PortableDriverCalls,
         )

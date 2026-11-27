@@ -380,10 +380,14 @@ def prompt_decode_composition_imports(source: str) -> frozenset[str]:
     """Admit only the exact inert decoder composition, never native storage."""
     tree = ast.parse(source)
     expected = (
-        (0, "branespace.data_layer.transactions.connections", (("PROMPT_DEPENDENCIES", None),)),
         (
             0,
-            "branespace.data_layer.transactions.canonical_commands.event_commands",
+            "branespace.data_layer.common.transactions.connections",
+            (("PROMPT_DEPENDENCIES", None),),
+        ),
+        (
+            0,
+            "branespace.data_layer.common.transactions.canonical_commands.event_commands",
             (("StoredEventDecodeMemo", None), ("bind_stored_event_decoding", None)),
         ),
     )

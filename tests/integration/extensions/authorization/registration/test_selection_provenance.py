@@ -12,8 +12,8 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agents.tools.preparation.observations import PreparationObservations
-from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
-from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+from branespace.data_layer.common.transactions.connections.leased_handles import LeaseConnection
+from branespace.data_layer.common.transactions.observations import fixed_writer_reads_excluded
 from branespace.kernel.ports.external_authorizations.selections import (
     RegistrationSelectionUnavailable,
 )
@@ -592,7 +592,10 @@ with sqlite3.connect(path) as db:
         with (
             self.provider.session(readonly=True) as reader,
             reader.read_snapshot(),
-            patch("branespace.data_layer.authorization_journal.source.selection_history._BATCH", 2),
+            patch(
+                "branespace.data_layer.common.authorization_journal.source.selection_history._BATCH",
+                2,
+            ),
         ):
             store = reader.registration_selection_store(require_choice_current=self.deny_admission)
             self.assertEqual(store.audit(self.selected.payload["slot_digest"]).revision, 5)
@@ -667,7 +670,7 @@ with sqlite3.connect(path) as db:
                 )
 
     def test_parent_rows_reject_wrong_envelopes_and_missing_canonical_registration(self):
-        from branespace.data_layer.authorization_journal.source import selection_history
+        from branespace.data_layer.common.authorization_journal.source import selection_history
 
         # Keep native acquisition/decoding, but fault its returned canonical rows.
         # Immutable stored events and their append-only guards are untouched.
@@ -727,7 +730,7 @@ with sqlite3.connect(path) as db:
                 store.audit(self.selected.payload["slot_digest"])
 
     def test_empty_slot_and_missing_projection_keep_distinct_canonical_evidence(self):
-        from branespace.data_layer.authorization_journal.source.current_slot import (
+        from branespace.data_layer.common.authorization_journal.source.current_slot import (
             read_current_slot,
         )
 
@@ -787,7 +790,7 @@ class PostgreSQLSelectionProvenanceTests(SelectionProvenanceContract, unittest.T
     def test_foreign_slot_duplicate_publication_cannot_hide_from_audit(self):
         from psycopg.errors import UniqueViolation
 
-        from branespace.data_layer.authorization_journal.source import selection_history
+        from branespace.data_layer.common.authorization_journal.source import selection_history
         from branespace.data_layer.postgresql.database.connection import open_connection
         from branespace.data_layer.postgresql.tools.registration_selections import (
             PostgreSQLAuthorizationRegistrationSelectionStore,

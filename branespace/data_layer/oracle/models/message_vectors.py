@@ -8,6 +8,19 @@ from contextlib import contextmanager
 
 from oracledb import DB_TYPE_VECTOR
 
+from branespace.data_layer.common.relevance.vectors.commands import vector_publication
+from branespace.data_layer.common.relevance.vectors.records import (
+    candidate_vectors_from_rows,
+    lexical_document_from_row,
+    lexical_terms_from_rows,
+    message_from_row,
+    require_candidates,
+    require_facet_page,
+    require_native_search,
+    require_page,
+    require_publication,
+    space_from_row,
+)
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.data_layer.oracle.models.embedding_spaces import require_ready, table_name
 from branespace.data_layer.oracle.models.native_vector_indexes import require_hnsw_recipe
@@ -24,19 +37,6 @@ from branespace.data_layer.oracle.models.native_vector_publication import (
 from branespace.data_layer.oracle.models.native_vector_values import from_native, to_native
 from branespace.data_layer.oracle.models.native_vector_values import from_payload as _vector_bytes
 from branespace.data_layer.oracle.runtime.personal import _require_personal_namespace
-from branespace.data_layer.relevance.vectors.commands import vector_publication
-from branespace.data_layer.relevance.vectors.records import (
-    candidate_vectors_from_rows,
-    lexical_document_from_row,
-    lexical_terms_from_rows,
-    message_from_row,
-    require_candidates,
-    require_facet_page,
-    require_native_search,
-    require_page,
-    require_publication,
-    space_from_row,
-)
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
 from branespace.kernel.domain.models.model_embedding_multimodal import (
     ModelMultimodalEmbeddingVectorSpace,

@@ -4,6 +4,7 @@ from contextlib import contextmanager
 
 from oracledb import Error
 
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.oracle.computer.approval_rules import (
     require_live_delegation,
     require_transition,
@@ -18,7 +19,6 @@ from branespace.data_layer.oracle.computer.terminal_reads import (
 )
 from branespace.data_layer.oracle.database.mutations import mutate_returning
 from branespace.data_layer.oracle.database.statements import row as native_row
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalInvalidationCode as Code,
 )

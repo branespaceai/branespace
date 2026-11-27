@@ -20,7 +20,7 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 
-from branespace.data_layer.transactions.connections import leased_handles
+from branespace.data_layer.common.transactions.connections import leased_handles
 
 from .native_calls import NativeCallMeter, sql_shape, statement_kind
 

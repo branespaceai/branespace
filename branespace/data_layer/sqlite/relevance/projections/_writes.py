@@ -3,9 +3,9 @@
 from contextlib import nullcontext
 from functools import wraps
 
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlite.transactions.admission import defer_unstarted_write
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.transactions.phase import repository_write
 
 
 def queued_coordination_write(method=None, *, defer_busy=False):

@@ -3,7 +3,7 @@
 import json
 import re
 
-from branespace.data_layer.native_files import resources
+from branespace.data_layer.common.native_files import resources
 from branespace.data_layer.sqlserver.database.connection import _SUBSTRATE_TABLES, _SUBSTRATE_VIEWS
 from branespace.data_layer.sqlserver.database.migrations import (
     manifest_digest,

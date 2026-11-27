@@ -31,7 +31,7 @@ class SQLiteInitialConsumptionOwnerTests(fixture.RemoteExecutionFixture, unittes
         from branespace.app.services.agents.runs.sequential.preparation.session import (
             challenge_initialization as consumption,
         )
-        from branespace.data_layer.transactions.connections import ConnectionOwner
+        from branespace.data_layer.common.transactions.connections import ConnectionOwner
         from tests.integration.agents.function_tool_preparation.storage import test_live_owner
 
         self.arrange_profile()

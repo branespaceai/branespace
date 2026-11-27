@@ -156,7 +156,7 @@ def register(registration):
 
 class BasicContextRuntimeTests(unittest.TestCase):
     def test_model_and_context_boundaries_share_one_fresh_read_each(self):
-        from branespace.data_layer.transactions.connections import StorageVisitCounter
+        from branespace.data_layer.common.transactions.connections import StorageVisitCounter
 
         original, boundaries = composition.prepare_conversation_request, []
 

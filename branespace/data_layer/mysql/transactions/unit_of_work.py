@@ -9,6 +9,9 @@ from threading import get_ident
 from pymysql import Connection, DatabaseError
 from pymysql.constants.SERVER_STATUS import SERVER_STATUS_IN_TRANS
 
+from branespace.data_layer.common.transactions import AtomicCommands
+from branespace.data_layer.common.transactions.connections import publishes_storage_changes
+from branespace.data_layer.common.transactions.observations import TransactionObservations
 from branespace.data_layer.mysql.database.change_tracking import (
     MutationProfile,
     capture_mutation_profile,
@@ -17,9 +20,6 @@ from branespace.data_layer.mysql.database.change_tracking import (
 from branespace.data_layer.mysql.database.locks import MySQLNamespaceBusy, session_lock
 from branespace.data_layer.mysql.database.statements import execute, row
 from branespace.data_layer.mysql.transactions.observations import NativeCustodyObservations
-from branespace.data_layer.transactions import AtomicCommands
-from branespace.data_layer.transactions.connections import publishes_storage_changes
-from branespace.data_layer.transactions.observations import TransactionObservations
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
@@ -73,10 +73,12 @@ class MySQLUnitOfWork(AtomicCommands):
 
     def _read_profile_eligible(self):
         """Use physical eligibility; retain conservative unowned-read auditing."""
+        from branespace.data_layer.common.transactions.connections.leased_handles import (
+            LeaseConnection,
+        )
+        from branespace.data_layer.common.transactions.schema_current.maintenance import _head
         from branespace.data_layer.mysql.database.change_tracking import change_tracking_eligible
         from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
-        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
-        from branespace.data_layer.transactions.schema_current.maintenance import _head
 
         owner = self._structural_profile_owner
         if (
@@ -244,8 +246,10 @@ class MySQLUnitOfWork(AtomicCommands):
         return self._writer_mutation_profile(scope.native_observation) is not None
 
     def _writer_mutation_profile(self, current):
+        from branespace.data_layer.common.transactions.connections.leased_handles import (
+            LeaseConnection,
+        )
         from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
-        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
         scope = self._scope
         self.require_active(scope)
@@ -272,8 +276,10 @@ class MySQLUnitOfWork(AtomicCommands):
         )
 
     def _acquire_writer_profile(self, context):
+        from branespace.data_layer.common.transactions.connections.leased_handles import (
+            LeaseConnection,
+        )
         from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
-        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
         owner = self._structural_profile_owner
         connection = self._connection
@@ -598,7 +604,7 @@ class MySQLUnitOfWork(AtomicCommands):
 
     def phase_checkpoint(self, scope):
         """Bind callback DML evidence to the exact live transaction owner."""
-        from branespace.data_layer.transactions.phase import owned_storage_phase
+        from branespace.data_layer.common.transactions.phase import owned_storage_phase
 
         phase = owned_storage_phase(self, scope)
         if phase is not None:
@@ -610,7 +616,7 @@ class MySQLUnitOfWork(AtomicCommands):
         return self, scope, get_ident(), value
 
     def require_phase_unchanged(self, scope, checkpoint):
-        from branespace.data_layer.transactions.phase import owned_storage_phase
+        from branespace.data_layer.common.transactions.phase import owned_storage_phase
 
         phase = owned_storage_phase(self, scope)
         if phase is not None:

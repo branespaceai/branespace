@@ -31,7 +31,6 @@ class ConversationViewSource:
         if identity is None:
             raise CoreStorageUnavailable("Conversation view personal authority is unavailable.")
         principal = PrincipalScope(identity.principal_id, identity.private_space_id)
-        session.ownership.require_private_scope(principal)
         if self._principal is not None and principal != self._principal:
             raise CoreStorageUnavailable("Conversation view personal authority changed.")
         self._history, self._principal = history, principal

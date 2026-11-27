@@ -1,6 +1,6 @@
 """Canonical saved Agent configuration on an owned native SQLServer snapshot."""
 
-from branespace.data_layer.agent_custody.currentness.profiles import iter_current_profiles
+from branespace.data_layer.common.agent_custody.currentness.profiles import iter_current_profiles
 from branespace.data_layer.sqlserver.database.statements import row, rows
 from branespace.data_layer.sqlserver.substrate.events import _event
 from branespace.kernel.domain.agents.presets.composition_presets import validate_preset_id

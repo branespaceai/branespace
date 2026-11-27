@@ -68,7 +68,7 @@ class SelectionAcquisitionContract:
     def acquire_selection(self, storage, identity):
         from importlib import import_module
 
-        from branespace.data_layer.agent_custody.graph_sets.selections import (
+        from branespace.data_layer.common.agent_custody.graph_sets.selections import (
             read_selection_snapshot,
         )
 
@@ -307,7 +307,7 @@ class SelectionAcquisitionContract:
     def test_fresh_graph_reader_preserves_participant_and_custom_reader_checks(self):
         from importlib import import_module
 
-        from branespace.data_layer.transactions.observations import read_graph_observation
+        from branespace.data_layer.common.transactions.observations import read_graph_observation
 
         self.prepare()
         expected = self.catalog.save_selection(**self.review()).selection

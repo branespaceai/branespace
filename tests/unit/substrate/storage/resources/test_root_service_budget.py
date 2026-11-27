@@ -3,7 +3,7 @@
 import unittest
 from unittest.mock import patch
 
-from branespace.data_layer.transactions.connections import ConnectionOwner
+from branespace.data_layer.common.transactions.connections import ConnectionOwner
 from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 from tests.unit.substrate.storage.resources.fixture import Transports
 
@@ -41,7 +41,7 @@ class RootServiceBudgetTests(unittest.TestCase):
                 try:
                     with (
                         patch(
-                            "branespace.data_layer.transactions.connections.monotonic",
+                            "branespace.data_layer.common.transactions.connections.monotonic",
                             side_effect=lambda clock=clock: clock[0],
                         ),
                         patch.object(owner._condition, "wait", side_effect=advance),

@@ -4,6 +4,7 @@ import json
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.mysql.agents.conversations.attachments import (
     insert_attachments,
     read_attachments,
@@ -22,7 +23,6 @@ from branespace.data_layer.mysql.runtime.history import (
     MySQLHistoryReader,
 )
 from branespace.data_layer.mysql.substrate.events import _event
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sessions.personal_turns import require_turn_facts
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_CONTEXTUAL_EXECUTION_PROFILE,
@@ -471,7 +471,7 @@ class MySQLAgentSessionTurnStore:
             return record
 
     def _projection(self, turn_id):
-        from branespace.data_layer.agent_custody.turns.records import read_projection
+        from branespace.data_layer.common.agent_custody.turns.records import read_projection
 
         return read_projection(
             self._connection,
@@ -501,7 +501,7 @@ class MySQLAgentSessionTurnStore:
             return current[0] if current else None
 
     def _active_records(self, conversation_id, history, *, exclude_turn_id=None):
-        from branespace.data_layer.agent_custody.turns.candidates import active_candidate_ids
+        from branespace.data_layer.common.agent_custody.turns.candidates import active_candidate_ids
 
         identities = active_candidate_ids(
             self, conversation_id, history, self._active_candidate_ids

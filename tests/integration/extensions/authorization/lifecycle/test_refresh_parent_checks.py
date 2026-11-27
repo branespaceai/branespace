@@ -9,10 +9,10 @@ from unittest.mock import patch
 from branespace.app.services.governance.authorizations.custody.credentials import (
     OAuthCredentialVault,
 )
-from branespace.data_layer.authorization_journal.ceremony.commands.metadata_effects import (
+from branespace.data_layer.common.authorization_journal.ceremony.commands.metadata_effects import (
     AuthorizationMetadataEffectStore,
 )
-from branespace.data_layer.authorization_journal.ceremony.projection import publications
+from branespace.data_layer.common.authorization_journal.ceremony.projection import publications
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.governance.authorizations import ceremony_read_memo
 from branespace.data_layer.sqlite.governance.authorizations import refresh as refresh_records

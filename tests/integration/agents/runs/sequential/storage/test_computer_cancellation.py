@@ -135,7 +135,9 @@ class SelectedComputerCancellationContract(SelectedComputerOperationFixture):
             self.assertEqual(self.quarantine_in_session(session)[:2], (expected, 1))
 
     def test_quarantine_unlocked_writer_keeps_ordinary_fresh_reads(self):
-        from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+        from branespace.data_layer.common.transactions.observations import (
+            fixed_writer_reads_excluded,
+        )
 
         self.reserve()
         expected = (self.lock_id,)

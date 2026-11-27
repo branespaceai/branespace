@@ -72,7 +72,7 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
                 previous = current
 
     def test_complete_history_dependency_batches_cross_physical_chunks(self):
-        from branespace.data_layer.authorization_journal.ceremony.history import dependencies
+        from branespace.data_layer.common.authorization_journal.ceremony.history import dependencies
 
         selected = []
         select = dependencies.HistoryDependencies._select
@@ -100,7 +100,7 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
     def _disconnect_rotation_inventory(self, *, complete_inventory):
         from branespace.app.services.governance.authorizations.custody import credentials
         from branespace.app.services.governance.authorizations.lifecycle import disconnect
-        from branespace.data_layer.authorization_journal.ceremony.history import dependencies
+        from branespace.data_layer.common.authorization_journal.ceremony.history import dependencies
         from tests.integration.extensions.authorization.registration_storage.test_disconnect import (
             DisconnectContract,
         )
@@ -212,7 +212,7 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
             refresh,
             refresh_receipts,
         )
-        from branespace.data_layer.authorization_journal.phase.ownership import (
+        from branespace.data_layer.common.authorization_journal.phase.ownership import (
             LogicalRefreshSession,
         )
         from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_commands import (
@@ -263,7 +263,9 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
             refresh,
             refresh_receipts,
         )
-        from branespace.data_layer.authorization_journal.ceremony.commands import fixed_writes
+        from branespace.data_layer.common.authorization_journal.ceremony.commands import (
+            fixed_writes,
+        )
 
         class InterruptedCommand(BaseException):
             pass
@@ -303,7 +305,7 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
             refresh,
             refresh_receipts,
         )
-        from branespace.data_layer.authorization_journal.phase.ownership import (
+        from branespace.data_layer.common.authorization_journal.phase.ownership import (
             LogicalRefreshSession,
         )
         from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_commands import (
@@ -346,7 +348,9 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
             refresh,
             refresh_receipts,
         )
-        from branespace.data_layer.authorization_journal.phase.acquisition import RefreshPhaseReader
+        from branespace.data_layer.common.authorization_journal.phase.acquisition import (
+            RefreshPhaseReader,
+        )
 
         with self.client_vault(), self.initial() as (previous, vault):
             original, changed = RefreshPhaseReader.acquire, []
@@ -434,7 +438,7 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
             refresh,
             refresh_receipts,
         )
-        from branespace.data_layer.authorization_journal.phase.ownership import (
+        from branespace.data_layer.common.authorization_journal.phase.ownership import (
             LogicalRefreshSession,
         )
         from branespace.kernel.ports.external_authorizations.ceremonies import (

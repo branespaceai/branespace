@@ -3,9 +3,10 @@
 import json
 from contextlib import closing
 
-from branespace.data_layer.agent_custody.context_currentness.backup import (
+from branespace.data_layer.common.agent_custody.context_currentness.backup import (
     capture_context_content_relations,
 )
+from branespace.data_layer.common.tool_results.content import capture_tool_result_relations
 from branespace.data_layer.sqlite.agents.scheduling.backup import capture_schedule_object_relations
 from branespace.data_layer.sqlite.extensions.domain_records.backup import (
     capture_record_object_relations,
@@ -23,7 +24,6 @@ from branespace.data_layer.sqlite.substrate.identity.store import (
 )
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.tool_results.content import capture_tool_result_relations
 from branespace.kernel.domain.agents.inputs.ordinary import OrdinaryCommand, command_kind
 from branespace.kernel.domain.agents.inputs.routing import RoutingCommand
 from branespace.kernel.domain.agents.inputs.tools import FunctionToolCommand

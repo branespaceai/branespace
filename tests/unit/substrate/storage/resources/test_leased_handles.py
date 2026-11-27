@@ -6,8 +6,8 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 
-from branespace.data_layer.transactions.connections import ConnectionOwner
-from branespace.data_layer.transactions.connections.leased_handles import (
+from branespace.data_layer.common.transactions.connections import ConnectionOwner
+from branespace.data_layer.common.transactions.connections.leased_handles import (
     LeaseConnection,
     LeaseHandleCleanupError,
 )

@@ -8,11 +8,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from branespace.data_layer.authorization_journal.ceremony.acquisition import current as queries
-from branespace.data_layer.authorization_journal.phase.facts import CeremonyPhaseFacts
-from branespace.data_layer.authorization_journal.source.inputs import CurrentSourceInputs
-from branespace.data_layer.transactions.admission import CurrentStorageObservation
-from branespace.data_layer.transactions.phase import StorageObservationPhase
+from branespace.data_layer.common.authorization_journal.ceremony.acquisition import (
+    current as queries,
+)
+from branespace.data_layer.common.authorization_journal.phase.facts import CeremonyPhaseFacts
+from branespace.data_layer.common.authorization_journal.source.inputs import CurrentSourceInputs
+from branespace.data_layer.common.transactions.admission import CurrentStorageObservation
+from branespace.data_layer.common.transactions.phase import StorageObservationPhase
 from branespace.kernel.domain.extensions.preparation_changes import ProfilePreparationChangeCursor
 from branespace.kernel.domain.substrate.connections import ConnectionStatus
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStoreIdentity
@@ -336,8 +338,8 @@ class RefreshEqualityEvidenceTests(scenario.OAuthDiscoveryScenario, unittest.Tes
     refresh = refresh_fixture.OAuthRefreshTests.refresh
 
     def test_complete_refresh_consumes_only_exact_live_context_equalities(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection import owner
-        from branespace.data_layer.authorization_journal.ceremony.projection.custody import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection import owner
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.custody import (
             AuthorizationCustodySnapshot,
         )
 
@@ -557,7 +559,7 @@ class ClosedRefreshOwnerTests(scenario.OAuthDiscoveryScenario, unittest.TestCase
         self.assertEqual(len(self.sockets), 1)
 
     def test_fixed_dispatch_rejects_executable_participants_and_expires_its_owner(self):
-        from branespace.data_layer.authorization_journal.phase import closed
+        from branespace.data_layer.common.authorization_journal.phase import closed
 
         before, vault = self.initial()
         calls, phases = [], []
@@ -595,7 +597,7 @@ class ClosedRefreshOwnerTests(scenario.OAuthDiscoveryScenario, unittest.TestCase
                 phase.finish()
 
     def test_precommit_write_rolled_back_to_savepoint_still_aborts_the_transition(self):
-        from branespace.data_layer.authorization_journal.phase import closed
+        from branespace.data_layer.common.authorization_journal.phase import closed
 
         before, vault = self.initial()
         original, seen = closed.execute_transition, []

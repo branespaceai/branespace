@@ -10,7 +10,7 @@ from contextlib import closing
 from pathlib import Path
 
 from branespace.bootstrap.windows.custody import create_private_directory
-from branespace.data_layer.native_files.windows import private_database_file
+from branespace.data_layer.common.native_files.windows import private_database_file
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 

@@ -1,13 +1,13 @@
 """Native immutable message metadata and bounded change feed from canonical events."""
 
-from branespace.data_layer.mysql.database.statements import numbered_bindings as native_bindings
-from branespace.data_layer.mysql.database.statements import row as native_row
-from branespace.data_layer.mysql.database.statements import rows as native_rows
-from branespace.data_layer.transactions.query_parts.message_sources import (
+from branespace.data_layer.common.transactions.query_parts.message_sources import (
     decode_message_source_facts,
     message_source_statement,
     read_message_source_facts,
 )
+from branespace.data_layer.mysql.database.statements import numbered_bindings as native_bindings
+from branespace.data_layer.mysql.database.statements import row as native_row
+from branespace.data_layer.mysql.database.statements import rows as native_rows
 from branespace.kernel.domain.relevance.message_source import (
     MAX_MESSAGE_SOURCE_PAGE,
     MessageRelevanceChange,

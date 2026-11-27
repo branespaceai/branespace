@@ -57,7 +57,7 @@ def _target(path):
     directory. Archive outputs have their separate, stricter 0600 file policy.
     """
     if os.name == "nt":
-        from branespace.data_layer.native_files.windows import private_database_file
+        from branespace.data_layer.common.native_files.windows import private_database_file
 
         with private_database_file(path, writable=True) as held:
             yield held

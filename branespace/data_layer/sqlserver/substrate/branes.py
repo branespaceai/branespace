@@ -52,7 +52,7 @@ class SQLServerBraneStore:
         return Brane(**parameters, created_at=returned["created_at"])
 
     def get_branes(self, brane_ids):
-        from branespace.data_layer.agent_custody.graph_sets.read import read_exact_branes
+        from branespace.data_layer.common.agent_custody.graph_sets.read import read_exact_branes
 
         if getattr(self.get_brane, "__func__", None) is not _SCALAR_BRANE_READ:
             return tuple(self.get_brane(identity) for identity in brane_ids)

@@ -19,7 +19,7 @@ from branespace.app.services.governance.authorizations.ceremony.sources import (
     resolve_oauth_discovery_source,
 )
 from branespace.app.services.governance.connections import update_connection
-from branespace.data_layer.authorization_journal.source.inputs import CurrentSourceInputs
+from branespace.data_layer.common.authorization_journal.source.inputs import CurrentSourceInputs
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.connections import ConnectionStatus

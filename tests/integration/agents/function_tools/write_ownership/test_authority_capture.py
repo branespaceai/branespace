@@ -9,7 +9,7 @@ from branespace.app.services.agents.runs.function_tools.preparation import autho
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
 )
-from branespace.data_layer.transactions.connections import ConnectionOwner
+from branespace.data_layer.common.transactions.connections import ConnectionOwner
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_preparation.storage import test_live_owner

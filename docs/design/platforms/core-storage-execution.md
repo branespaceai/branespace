@@ -7824,7 +7824,7 @@ The two adapters now compose `authorization_ceremony_store` from the selected
 session. Opaque owner-validated records remain behind the kernel's bounded
 `ExternalAuthorizationCeremonyStore` port. The canonical approval, effect,
 pending/candidate custody, publication, refresh and disconnect reconstruction
-rules live in `data_layer/authorization_journal`; neither engine is imported
+rules live in `data_layer/common/authorization_journal`; neither engine is imported
 there. This avoids a second discovery-only history. SQLite keeps its own SQL,
 savepoints, graph adjacency validation, dependency memo and incremental replay
 fold. PostgreSQL owns its queries, participant checks, repeatable-read snapshots,
@@ -8059,7 +8059,7 @@ The native authorization journal now reconstructs catalog, local-human tool and
 direct-resource custody instead of treating any matching history as permanently
 busy. Each adapter retains its own queries and transaction handling. Existing
 canonical direct-prefix replay, host-closure validation and custody rules are
-shared under `data_layer/authorization_journal`; that code imports neither engine.
+shared under `data_layer/common/authorization_journal`; that code imports neither engine.
 SQLite keeps its concrete journal writers, SQL, snapshots and replay optimizations.
 Migration 0046 adds four non-unique lookup indexes, preserving malformed duplicates
 for canonical validation. There is no new lease or mutable authority table.

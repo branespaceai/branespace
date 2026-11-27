@@ -163,7 +163,7 @@ class SQLiteOwnerTests(unittest.TestCase):
     def test_fixed_writer_caught_timeout_mutation_still_rolls_back_owner_work(self):
         from types import SimpleNamespace
 
-        from branespace.data_layer.authorization_journal.phase.closed import (
+        from branespace.data_layer.common.authorization_journal.phase.closed import (
             _FACTORY,
             ClosedRefreshPhase,
         )
@@ -622,8 +622,10 @@ class SQLiteSelectedOwnerTests(unittest.TestCase):
         self.assertNotIn("PRAGMA database_list", statements)
 
     def test_selected_writer_restore_failure_rolls_back_and_discards_settings(self):
+        from branespace.data_layer.common.transactions.connections.leased_handles import (
+            LeaseConnection,
+        )
         from branespace.data_layer.sqlite.transactions import write_queue
-        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
         from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
         original = LeaseConnection.__getattr__

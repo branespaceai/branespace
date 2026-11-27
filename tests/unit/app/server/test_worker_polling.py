@@ -259,7 +259,7 @@ class WorkerPollingTests(TestCase):
         from types import SimpleNamespace
         from unittest.mock import patch
 
-        from branespace.data_layer.transactions.connections import LocalStorageChanges
+        from branespace.data_layer.common.transactions.connections import LocalStorageChanges
         from branespace.kernel.domain.agents.scheduling.contract import timestamp
 
         changes, observed = LocalStorageChanges(), Event()

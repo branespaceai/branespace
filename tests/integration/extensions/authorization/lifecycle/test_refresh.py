@@ -156,7 +156,7 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(len(self.sockets), 1)
 
     def test_known_cancellation_uses_committed_time_to_avoid_reviving_an_expired_credential(self):
-        from branespace.data_layer.authorization_journal.ceremony.commands.refresh import (
+        from branespace.data_layer.common.authorization_journal.ceremony.commands.refresh import (
             refresh_no_effect_target,
         )
 

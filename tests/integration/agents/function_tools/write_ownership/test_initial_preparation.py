@@ -13,7 +13,7 @@ from branespace.app.services.agents.tools.preparation.profile import (
     FunctionToolProfileUnavailable,
     PreparedFunctionToolProfile,
 )
-from branespace.data_layer.transactions.connections import ConnectionOwner
+from branespace.data_layer.common.transactions.connections import ConnectionOwner
 from tests.integration.agents.function_tools.remote_storage import test_launch
 from tests.integration.agents.function_tools.write_ownership.read_preparation import (
     active_read,

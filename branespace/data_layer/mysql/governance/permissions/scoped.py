@@ -4,6 +4,8 @@ from dataclasses import asdict
 
 import pymysql
 
+from branespace.data_layer.common.transactions.fact_readers import read_retained_grant
+from branespace.data_layer.common.transactions.observations import prompt_history_command
 from branespace.data_layer.mysql.database.snapshots import authority_snapshot, decode, encode
 from branespace.data_layer.mysql.database.statements import ordered_text_keys
 from branespace.data_layer.mysql.governance.permissions.projection import (
@@ -17,8 +19,6 @@ from branespace.data_layer.mysql.governance.permissions.queries import (
     current_scoped_fact,
     latest_fact,
 )
-from branespace.data_layer.transactions.fact_readers import read_retained_grant
-from branespace.data_layer.transactions.observations import prompt_history_command
 from branespace.kernel.domain.governance.permissions import require_non_empty, validate_risk_class
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_EVENT_SOURCE,
@@ -94,7 +94,9 @@ class MySQLScopedPermissionGrantStore:
             ) from None
 
     def get_projection_set(self, *, grants):
-        from branespace.data_layer.transactions.admission_rows import read_projected_grant_set
+        from branespace.data_layer.common.transactions.admission_rows import (
+            read_projected_grant_set,
+        )
 
         native = (
             type(self) is MySQLScopedPermissionGrantStore
@@ -122,7 +124,7 @@ class MySQLScopedPermissionGrantStore:
         )
 
     def get_current_set_with_event_revisions(self, *, grants):
-        from branespace.data_layer.transactions.admission_rows import read_current_grant_set
+        from branespace.data_layer.common.transactions.admission_rows import read_current_grant_set
 
         if type(grants) is tuple and not grants:
             return ()

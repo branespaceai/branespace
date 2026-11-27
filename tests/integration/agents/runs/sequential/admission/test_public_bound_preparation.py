@@ -33,7 +33,7 @@ from branespace.app.services.computer_executions.custody import live_challenge_o
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
-from branespace.data_layer.memory_corpus import coordination as active_generation_fences
+from branespace.data_layer.common.memory_corpus import coordination as active_generation_fences
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,

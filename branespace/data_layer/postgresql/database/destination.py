@@ -5,7 +5,7 @@ import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from branespace.data_layer.transport.security import native_host, validate_transport
+from branespace.data_layer.common.transport.security import native_host, validate_transport
 from branespace.kernel.domain.substrate.secrets import SecretRef
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 

@@ -36,14 +36,14 @@ or revision number is not sufficient evidence.
 
 ## Why the existing snapshot is the wrong current read model
 
-[`AuthorizationCeremonySnapshot`](../../../branespace/data_layer/authorization_journal/ceremony/projection/ceremony_records.py)
+[`AuthorizationCeremonySnapshot`](../../../branespace/data_layer/common/authorization_journal/ceremony/projection/ceremony_records.py)
 contains every operation, approval, effect, custody item, callback, validation,
-quarantine and disconnect. [`replay_ceremony`](../../../branespace/data_layer/authorization_journal/ceremony/history/ceremony_replay.py)
+quarantine and disconnect. [`replay_ceremony`](../../../branespace/data_layer/common/authorization_journal/ceremony/history/ceremony_replay.py)
 loads all authorization events, folds those records, checks their graph and
 returns the whole collection. Serializing this object into a table would retain
 history-sized reads and writes. It is not the proposed projection.
 
-[`AuthorizationCeremonyJournal.get_operation`](../../../branespace/data_layer/authorization_journal/ceremony/commands/ceremonies.py)
+[`AuthorizationCeremonyJournal.get_operation`](../../../branespace/data_layer/common/authorization_journal/ceremony/commands/ceremonies.py)
 also reconstructs the whole authorization to find one operation. Many mutation
 preconditions compare an entire snapshot or search its tuples. These consumers
 must change alongside storage; an accelerated implementation behind the same
@@ -122,7 +122,7 @@ not reused as current authority afterward.
 
 ## Write path and intermediate state
 
-[`AuthorizationCeremonyJournal._append`](../../../branespace/data_layer/authorization_journal/ceremony/commands/ceremonies.py)
+[`AuthorizationCeremonyJournal._append`](../../../branespace/data_layer/common/authorization_journal/ceremony/commands/ceremonies.py)
 is the common ceremony event append point. Current mutation methods already
 enter adapter-owned savepoints. Extend that owner to append the event and apply
 its projection delta atomically, under the exact writer and expected revisions.
@@ -158,8 +158,8 @@ the old full-history `AuthorizationCeremonySnapshot`.
 | Existing consumer | Required replacement |
 | --- | --- |
 | [`refresh.py`](../../../branespace/app/services/governance/authorizations/lifecycle/refresh.py): `_reserve`, `_current`, `_check_current`, `resume_refresh_attempt` | Current head and exact active/binding operation facts; coordinator-owned coherent read phase |
-| [`metadata_effects.py`](../../../branespace/data_layer/authorization_journal/ceremony/commands/metadata_effects.py): `_parents`, `inspect_current`, reserve/dispatch/trace | Exact effect and operation parents; pure checks; writer-owned incremental readback |
-| [`ceremony_credentials.py`](../../../branespace/data_layer/authorization_journal/ceremony/commands/ceremony_credentials.py): validate/publish/settle | Exact active candidate and current credential custody, prior/current pointer evidence, same-transaction CAS |
+| [`metadata_effects.py`](../../../branespace/data_layer/common/authorization_journal/ceremony/commands/metadata_effects.py): `_parents`, `inspect_current`, reserve/dispatch/trace | Exact effect and operation parents; pure checks; writer-owned incremental readback |
+| [`ceremony_credentials.py`](../../../branespace/data_layer/common/authorization_journal/ceremony/commands/ceremony_credentials.py): validate/publish/settle | Exact active candidate and current credential custody, prior/current pointer evidence, same-transaction CAS |
 | [`readiness.py`](../../../branespace/app/services/governance/authorizations/lifecycle/readiness.py): credential and binding joins | Current facts plus exact binding ceremony witnesses; no complete authorization history |
 | [`commands.py`](../../../branespace/app/services/governance/authorizations/lifecycle/commands.py) | Latest operation, exact requested operation and corresponding quarantine; explicit historical inspection when requested |
 | [`review.py`](../../../branespace/app/services/governance/authorizations/ceremony/review.py), [`discovery.py`](../../../branespace/app/services/governance/authorizations/ceremony/discovery.py), [`callback.py`](../../../branespace/app/services/governance/authorizations/ceremony/callback.py) | Current head, exact pending operation, callback state lookup and monotone generation; replace tuple-first/tuple-last assumptions |
@@ -181,7 +181,7 @@ inventory to the exact authorization/history and disconnect request. At the
 existing exclusive-writer boundary, recheck the inventory commitment and all
 affected current revisions before retirement or completion.
 
-The disconnect [inventory commitment](../../../branespace/data_layer/authorization_journal/ceremony/commands/disconnect.py)
+The disconnect [inventory commitment](../../../branespace/data_layer/common/authorization_journal/ceremony/commands/disconnect.py)
 currently includes all custody entries, including deleted ones. A paged
 implementation must preserve that exact commitment or obtain a separately
 reviewed semantic change; simply hashing only outstanding entries changes
@@ -223,8 +223,8 @@ rules remain independent of the read optimization.
 
 The existing files involved in that removal are
 [`ceremony_read_memo.py`](../../../branespace/data_layer/sqlite/governance/authorizations/ceremony_read_memo.py),
-[`ceremony_fold.py`](../../../branespace/data_layer/authorization_journal/ceremony/history/ceremony_fold.py)
-and [`ceremony_reads.py`](../../../branespace/data_layer/authorization_journal/ceremony/history/ceremony_reads.py).
+[`ceremony_fold.py`](../../../branespace/data_layer/common/authorization_journal/ceremony/history/ceremony_fold.py)
+and [`ceremony_reads.py`](../../../branespace/data_layer/common/authorization_journal/ceremony/history/ceremony_reads.py).
 The generic [`_dependency_memo.py`](../../../branespace/data_layer/sqlite/database/_dependency_memo.py)
 has other consumers and is not removable merely because ceremonies stop using
 it. `authorization_journal/` groups ceremony commands, current projections,
@@ -299,9 +299,9 @@ Trigger inventory, privileges and native mutation witnesses remain independent
 checks and are not waived by this projection.
 
 The implementation is in
-[schema admission](../../../branespace/data_layer/transactions/schema_current/__init__.py)
+[schema admission](../../../branespace/data_layer/common/transactions/schema_current/__init__.py)
 and
-[schema maintenance](../../../branespace/data_layer/transactions/schema_current/maintenance.py),
+[schema maintenance](../../../branespace/data_layer/common/transactions/schema_current/maintenance.py),
 with native queries and lifecycle hooks in all five adapters. Focused tests cover
 current-proof forgery and absence, constant read work as unrelated receipt volume
 grows, old corruption detected by full audit, initialized legacy forward

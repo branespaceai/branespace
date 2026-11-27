@@ -131,7 +131,7 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
             self.assertEqual(reader.runtime.list_moves_for_run(inserted[0].run_id), ())
 
     def test_native_intent_refuses_changed_original_native_witness(self):
-        from branespace.data_layer.agent_custody.model_start import native
+        from branespace.data_layer.common.agent_custody.model_start import native
 
         custody = self.consume()
         read = native._require_parents

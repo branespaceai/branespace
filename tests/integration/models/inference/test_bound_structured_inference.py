@@ -477,7 +477,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                 self.assert_actual_storage_loss(target, fault)
 
     def assert_actual_storage_loss(self, target, fault):
-        from branespace.data_layer.transactions.phase import DeferredStorageSession
+        from branespace.data_layer.common.transactions.phase import DeferredStorageSession
         from branespace.kernel.ports.substrate.transactions import (
             TransactionCommitOutcomeUnknownError,
         )

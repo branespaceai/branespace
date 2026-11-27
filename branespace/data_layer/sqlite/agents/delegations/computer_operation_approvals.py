@@ -6,6 +6,7 @@ import sqlite3
 from datetime import UTC, datetime
 from uuid import RFC_4122, UUID
 
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
@@ -13,7 +14,6 @@ from branespace.data_layer.sqlite.computer_executions import (
     SQLiteComputerExecutionStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
     SequentialRunDelegationState,

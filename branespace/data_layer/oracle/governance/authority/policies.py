@@ -1,6 +1,6 @@
 """Canonical typed execution policies in the caller's coherent Oracle session."""
 
-from branespace.data_layer.agent_custody.graph_sets.run_policy import read_captured_policy
+from branespace.data_layer.common.agent_custody.graph_sets.run_policy import read_captured_policy
 from branespace.data_layer.oracle.database.statements import row
 from branespace.data_layer.oracle.substrate.events import OracleEventStore, _event
 from branespace.data_layer.oracle.substrate.settings import _setting, _SettingRows, encode
@@ -47,7 +47,7 @@ class _CanonicalSettingStore:
     def _current(self, coordinate=None):
         self._snapshot_required()
         coordinate = self._coordinate if coordinate is None else coordinate
-        from branespace.data_layer.transactions.fact_readers.settings import current_setting
+        from branespace.data_layer.common.transactions.fact_readers.settings import current_setting
 
         if (
             type(self._rows) is _SettingRows

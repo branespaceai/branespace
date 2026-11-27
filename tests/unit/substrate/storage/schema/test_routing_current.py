@@ -163,7 +163,7 @@ class RoutingMaintenanceTests(unittest.TestCase):
         connection.execute("UPDATE routing_profile_global SET last_event_id=NULL,last_sequence=0")
 
     def test_completion_rebuilds_only_coordinates_and_is_idempotent(self):
-        from branespace.data_layer.agent_custody.routing_profiles import maintenance
+        from branespace.data_layer.common.agent_custody.routing_profiles import maintenance
 
         with self.open() as connection:
             before = self.saved(connection)
@@ -200,7 +200,7 @@ class RoutingMaintenanceTests(unittest.TestCase):
 
     def test_failure_after_coordinate_replacement_rolls_back_readiness_and_rows(self):
 
-        from branespace.data_layer.agent_custody.routing_profiles import maintenance
+        from branespace.data_layer.common.agent_custody.routing_profiles import maintenance
 
         with self.open() as connection:
             before = self.saved(connection)
@@ -232,7 +232,7 @@ class RoutingMaintenanceTests(unittest.TestCase):
             self.assertEqual(self.saved(connection), before)
 
     def test_failed_explicit_rebuild_preserves_completed_coordinates(self):
-        from branespace.data_layer.agent_custody.routing_profiles import maintenance
+        from branespace.data_layer.common.agent_custody.routing_profiles import maintenance
 
         with self.open() as connection:
             coordinates = {
@@ -262,7 +262,7 @@ class RoutingMaintenanceTests(unittest.TestCase):
             self.assertEqual(self.saved(connection), before)
 
     def test_missing_readiness_marker_is_not_recreated_implicitly(self):
-        from branespace.data_layer.agent_custody.routing_profiles import maintenance
+        from branespace.data_layer.common.agent_custody.routing_profiles import maintenance
 
         with self.open() as connection:
             connection.execute("DELETE FROM routing_profile_projection_state")
@@ -279,7 +279,7 @@ class RoutingMaintenanceTests(unittest.TestCase):
             self.assertEqual(self.saved(connection), before)
 
     def test_full_audit_rejects_missing_root(self):
-        from branespace.data_layer.agent_custody.routing_profiles import maintenance
+        from branespace.data_layer.common.agent_custody.routing_profiles import maintenance
 
         with self.open() as connection:
             self.incomplete(connection)
@@ -294,7 +294,7 @@ class RoutingMaintenanceTests(unittest.TestCase):
             )
 
     def test_full_audit_rejects_malformed_governed_event(self):
-        from branespace.data_layer.agent_custody.routing_profiles import maintenance
+        from branespace.data_layer.common.agent_custody.routing_profiles import maintenance
 
         with self.open() as connection:
             self.incomplete(connection)

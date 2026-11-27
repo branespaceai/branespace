@@ -720,10 +720,10 @@ class SQLiteCurrentAdmissionTests(unittest.TestCase):
         return session.events.append(event_type=kind, source=source, actor_id="fixture", payload={})
 
     def test_current_read_is_one_statement_and_does_not_grow_with_admission_history(self):
+        from branespace.data_layer.common.transactions.schema_current.maintenance import complete
         from branespace.data_layer.sqlite.runtime import provider_selection
         from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
         from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-        from branespace.data_layer.transactions.schema_current.maintenance import complete
 
         store, measurements = SQLiteEventStore(self.db), []
         for target in (1, 10, 1000):

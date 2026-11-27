@@ -15,6 +15,7 @@ from pathlib import Path
 from stat import S_ISREG
 from threading import Lock, get_ident
 
+from branespace.data_layer.common.transactions.connections import ConnectionOwner
 from branespace.data_layer.sqlite.database.manager import (
     DATABASE_BUSY_TIMEOUT_MS,
     SQLiteDatabaseSessionFactory,
@@ -23,7 +24,6 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.runtime.schema import _DDL, runtime_authorizer
 from branespace.data_layer.sqlite.transactions.native import _SQLiteRuntimeLease
-from branespace.data_layer.transactions.connections import ConnectionOwner
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
@@ -138,12 +138,14 @@ class SQLiteConnectionOwner:
             if readonly:
                 connection.execute("PRAGMA query_only=ON").close()
             if self._pins[1] is not None:
+                from branespace.data_layer.common.transactions.schema_current.maintenance import (
+                    _head,
+                )
                 from branespace.data_layer.sqlite.runtime.history import read_current_admission
                 from branespace.data_layer.sqlite.transactions.change_tracking import (
                     change_tracking_eligible,
                 )
                 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-                from branespace.data_layer.transactions.schema_current.maintenance import _head
 
                 generation = self.changes.structure_generation
                 with sqlite_read_snapshot(connection):

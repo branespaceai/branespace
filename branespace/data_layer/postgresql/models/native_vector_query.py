@@ -4,6 +4,7 @@ from contextlib import contextmanager
 
 from psycopg import sql
 
+from branespace.data_layer.common.relevance.vectors.artifact_values import digest
 from branespace.data_layer.postgresql.models.native_vector_catalog import inspect_index
 from branespace.data_layer.postgresql.models.native_vector_layout import (
     INDEX_DIGEST,
@@ -20,7 +21,6 @@ from branespace.data_layer.postgresql.models.native_vector_scan import (
     query_settings,
     require_ordered_plan,
 )
-from branespace.data_layer.relevance.vectors.artifact_values import digest
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
 from branespace.kernel.domain.models.model_embedding_multimodal import (
     ModelMultimodalEmbeddingVectorSpace,

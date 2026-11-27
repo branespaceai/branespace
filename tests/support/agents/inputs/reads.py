@@ -11,7 +11,7 @@ from branespace.app.services.agents.sessions.personal.storage import (
 
 
 def assert_owned_queue_stage_acquires_input_graph_once_until_write(case):
-    from branespace.data_layer.agent_custody.inputs import personal_reads
+    from branespace.data_layer.common.agent_custody.inputs import personal_reads
     from tests.integration.extensions.authorization.costs.portable_driver_calls import (
         PortableDriverCalls,
     )

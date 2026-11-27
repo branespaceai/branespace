@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from branespace.data_layer.relevance.commands import automatic_recovery as recovery
+from branespace.data_layer.common.relevance.commands import automatic_recovery as recovery
 from branespace.data_layer.sqlite.relevance.projections import _bases, _operations
 from branespace.data_layer.sqlite.relevance.projections._records import (
     COLUMN_NAMES,

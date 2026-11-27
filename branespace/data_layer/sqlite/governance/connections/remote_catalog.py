@@ -7,16 +7,16 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from itertools import permutations
 
-from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
+from branespace.data_layer.common.agent_custody.graph_sets.catalog_bindings import (
     binding_guard_ready,
     current_catalog_authority,
     saved_binding_guard,
 )
-from branespace.data_layer.agent_custody.graph_sets.catalog_reservations import (
+from branespace.data_layer.common.agent_custody.graph_sets.catalog_reservations import (
     publish_reservation,
     reservation_participants,
 )
-from branespace.data_layer.agent_custody.graph_sets.catalogs import (
+from branespace.data_layer.common.agent_custody.graph_sets.catalogs import (
     catalog_projection_write,
     catalog_projection_writers,
     latest_catalogs,
@@ -24,6 +24,11 @@ from branespace.data_layer.agent_custody.graph_sets.catalogs import (
     read_historical_catalog,
     read_public_saved_binding_facts,
     saved_binding_implementations,
+)
+from branespace.data_layer.common.transactions.observations import (
+    graph_reader_implementations,
+    native_readers_match,
+    read_graph_observation,
 )
 from branespace.data_layer.sqlite.database._dependency_memo import _DependencyMemo
 from branespace.data_layer.sqlite.governance.connections.recipient_acceptance import (
@@ -47,11 +52,6 @@ from branespace.data_layer.sqlite.substrate.relations.store import (
 )
 from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.transactions.observations import (
-    graph_reader_implementations,
-    native_readers_match,
-    read_graph_observation,
-)
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantStatus,
 )
@@ -380,7 +380,7 @@ class SQLiteCatalogOperationStore:
         return binding_guard_ready(self, dialect="sqlite", implementations=_SAVED_READERS)
 
     def acquire_client_selection(self, source_id, connection_id, *, include_saved=True):
-        from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
+        from branespace.data_layer.common.agent_custody.graph_sets.catalog_bindings import (
             acquire_client_selection,
         )
 
@@ -394,7 +394,7 @@ class SQLiteCatalogOperationStore:
         )
 
     def acquire_client_selection_for_grant(self, source_id, connection_id, grant):
-        from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
+        from branespace.data_layer.common.agent_custody.graph_sets.catalog_bindings import (
             acquire_client_selection,
         )
 
@@ -408,7 +408,7 @@ class SQLiteCatalogOperationStore:
         )
 
     def acquire_saved_binding_inputs(self, source_id, connection_id):
-        from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
+        from branespace.data_layer.common.agent_custody.graph_sets.catalog_bindings import (
             acquire_client_selection,
         )
 
@@ -422,7 +422,7 @@ class SQLiteCatalogOperationStore:
         )
 
     def select_oauth_source_plugins(self, plugin_ids):
-        from branespace.data_layer.authorization_journal.source.provenance import (
+        from branespace.data_layer.common.authorization_journal.source.provenance import (
             catalog_activation_selectors,
         )
 

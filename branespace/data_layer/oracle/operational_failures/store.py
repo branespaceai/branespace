@@ -6,6 +6,7 @@ import json
 
 import oracledb
 
+from branespace.data_layer.common.transactions.phase import read_observed_record
 from branespace.data_layer.oracle.database.event_queries import (
     execution_identity_match,
     identity_match,
@@ -23,7 +24,6 @@ from branespace.data_layer.oracle.database.statements import (
 )
 from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
-from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from branespace.kernel.domain.substrate.operational_failures import (

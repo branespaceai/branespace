@@ -90,7 +90,7 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
             read_permission_grants,
             read_published_permission_grants,
         )
-        from branespace.data_layer.transactions.phase import DeferredStorageSession
+        from branespace.data_layer.common.transactions.phase import DeferredStorageSession
         from branespace.kernel.domain.governance.permissions import PermissionGrantStatus
 
         with self.ready_resource():
@@ -136,7 +136,7 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
         from branespace.app.services.governance.permissions.storage import (
             read_published_permission_grants,
         )
-        from branespace.data_layer.transactions import fact_readers
+        from branespace.data_layer.common.transactions import fact_readers
         from branespace.kernel.domain.governance.permissions import PermissionRequest
         from branespace.kernel.ports.governance.authority_storage import RuntimeAuthorityRequest
         from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
@@ -415,7 +415,7 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
             self.assert_resource_settled(before.pointer["binding_digest"])
 
     def test_fixed_direct_partial_projection_failure_aborts_entire_command(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.access import (
             ProjectionAccess,
         )
 
@@ -600,7 +600,7 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
 
     def test_failed_entry_acquisition_is_never_retried_when_generic_classification_is_ready(self):
         from branespace.app.services.governance.authorizations.lifecycle import refresh
-        from branespace.data_layer.authorization_journal.resource.observation import (
+        from branespace.data_layer.common.authorization_journal.resource.observation import (
             ResourcePhaseReader,
         )
 
@@ -738,7 +738,7 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
 
     def _reject_dispatch_acknowledgement(self, *, cleanup):
         from branespace.app.services.governance.capabilities.invocations import oauth
-        from branespace.data_layer.authorization_journal.resource.closed import (
+        from branespace.data_layer.common.authorization_journal.resource.closed import (
             LogicalResourceReadOwner,
         )
 

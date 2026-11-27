@@ -80,7 +80,9 @@ class RefreshEnvironmentTests(OAuthDiscoveryScenario, unittest.TestCase):
                 reader.acquire(session, **options)
 
     def test_cold_refresh_returns_final_query_facts_after_seed_interleaving(self):
-        from branespace.data_layer.authorization_journal.phase.acquisition import RefreshPhaseReader
+        from branespace.data_layer.common.authorization_journal.phase.acquisition import (
+            RefreshPhaseReader,
+        )
 
         previous, vault = self.initial()
         original, changed = RefreshPhaseReader._seed, []
@@ -119,7 +121,9 @@ class RefreshEnvironmentTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(facts.ceremony.state.lease, changed[0].lease)
 
     def test_confirmation_keeps_exact_coordinates_without_retaining_the_live_reader(self):
-        from branespace.data_layer.authorization_journal.phase.acquisition import RefreshPhaseReader
+        from branespace.data_layer.common.authorization_journal.phase.acquisition import (
+            RefreshPhaseReader,
+        )
         from branespace.kernel.ports.external_authorizations.ceremonies import (
             AuthorizationCeremonyUnavailable,
         )

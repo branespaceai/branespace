@@ -1,12 +1,12 @@
 """MySQL immutable artifact custody and private generation membership deltas."""
 
-from branespace.data_layer.mysql.database.statements import execute, execute_many, rows
-from branespace.data_layer.relevance.vectors.artifact_values import (
+from branespace.data_layer.common.relevance.vectors.artifact_values import (
     artifact_value,
     inherited_scope_coordinates,
     require_operation_outputs,
     scope_coordinates,
 )
+from branespace.data_layer.mysql.database.statements import execute, execute_many, rows
 from branespace.kernel.ports.relevance.projection_generations import ProjectionGenerationError
 
 

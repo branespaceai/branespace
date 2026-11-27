@@ -44,7 +44,7 @@ class OracleMemoryNativeVectorLayoutProvisioner:
         require_separate_targets(operator, runtime, revision)
         self._operator, self._runtime, self._revision = operator, runtime, revision
         self._history = expected_history
-        from branespace.data_layer.transactions.connections import local_storage_changes
+        from branespace.data_layer.common.transactions.connections import local_storage_changes
 
         self._local_changes = local_storage_changes(revision.identity)
 
@@ -134,7 +134,9 @@ class OracleMemoryNativeVectorLayoutProvisioner:
 
     @contextmanager
     def _custody(self, request, *, building_index=False):
-        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+        from branespace.data_layer.common.transactions.connections import (
+            fence_local_storage_mutation,
+        )
 
         with fence_local_storage_mutation(self._revision.identity, scoped_vector_layout=True):
             if type(request) is not MemoryNativeVectorLayoutRequest:

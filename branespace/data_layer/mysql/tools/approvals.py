@@ -7,10 +7,11 @@ from contextlib import contextmanager
 
 from pymysql import Connection, Error
 
-from branespace.data_layer.agent_custody.tool_invocations.readback import (
+from branespace.data_layer.common.agent_custody.tool_invocations.readback import (
     final_approval_snapshot,
     read_approval_snapshot,
 )
+from branespace.data_layer.common.transactions.observations import graph_reader_implementations
 from branespace.data_layer.mysql.database.snapshots import authority_snapshot
 from branespace.data_layer.mysql.database.statements import execute as native_execute
 from branespace.data_layer.mysql.database.statements import row as native_row
@@ -19,7 +20,6 @@ from branespace.data_layer.mysql.sequential.challenges import MySQLSequentialRun
 from branespace.data_layer.mysql.substrate.branes import MySQLBraneStore
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
-from branespace.data_layer.transactions.observations import graph_reader_implementations
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.tools.agent.authority.approvals import (
@@ -450,10 +450,10 @@ class MySQLToolOperationApprovalStore:
     @contextmanager
     def _mutation(self, scope: TransactionScope) -> Iterator[None]:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
-        from branespace.data_layer.agent_custody.tool_invocations.commands import (
+        from branespace.data_layer.common.agent_custody.tool_invocations.commands import (
             invocation_fragment_owner,
         )
-        from branespace.data_layer.transactions.phase import (
+        from branespace.data_layer.common.transactions.phase import (
             poison_failed_fragment,
             repository_write,
         )
@@ -712,7 +712,7 @@ class MySQLRememberedToolApprovalStore:
 
     def publish(self, *, scope, record):
         self._transactions.require_active_for_connection(scope, connection=self._db)
-        from branespace.data_layer.transactions.phase import repository_write
+        from branespace.data_layer.common.transactions.phase import repository_write
 
         with repository_write(self, scope):
             if (
@@ -734,7 +734,7 @@ class MySQLRememberedToolApprovalStore:
 
     def revoke(self, *, scope, expected, now):
         self._transactions.require_active_for_connection(scope, connection=self._db)
-        from branespace.data_layer.transactions.phase import repository_write
+        from branespace.data_layer.common.transactions.phase import repository_write
 
         if type(expected) is not RememberedToolApproval or type(now) is not str:
             raise RememberedToolApprovalUnavailable("remembered_consent_changed")
@@ -980,7 +980,7 @@ class MySQLToolDelegationStore:
     @contextmanager
     def _mutation(self, scope):
         self._transactions.require_active_for_connection(scope, connection=self._db)
-        from branespace.data_layer.transactions.phase import repository_write
+        from branespace.data_layer.common.transactions.phase import repository_write
 
         with repository_write(self, scope), self._transactions.savepoint():
             yield

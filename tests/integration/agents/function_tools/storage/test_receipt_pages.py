@@ -74,7 +74,9 @@ class ModelMoveReceiptContract:
         return result, captured, meter.report()
 
     def compare_receipt(self, reader, request, facts):
-        from branespace.data_layer.agent_custody.currentness.receipt_parts import EVENT_GROUPS
+        from branespace.data_layer.common.agent_custody.currentness.receipt_parts import (
+            EVENT_GROUPS,
+        )
         from branespace.kernel.domain.agents.runs.agent_run_primitives import (
             AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
         )
@@ -239,7 +241,7 @@ class ModelMoveReceiptContract:
         self.assertTrue(any(len(values) == 2 for _, _, values in captured[-1][1].relations))
 
     def test_missing_reverse_inventory_cannot_be_a_successful_receipt(self):
-        from branespace.data_layer.agent_custody.currentness import model_receipt
+        from branespace.data_layer.common.agent_custody.currentness import model_receipt
 
         original = model_receipt.inspect_model_receipt
 

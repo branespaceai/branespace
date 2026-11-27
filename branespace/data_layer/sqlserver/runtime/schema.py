@@ -2,7 +2,7 @@
 
 from hashlib import sha256
 
-from branespace.data_layer.native_files import resources
+from branespace.data_layer.common.native_files import resources
 
 SCHEMA = (
     resources.files("branespace.data_layer.sqlserver.migrations")

@@ -6,15 +6,17 @@ from threading import RLock
 
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.common.transactions.admission_rows import (
+    read_current_preparation_frontier,
+)
+from branespace.data_layer.common.transactions.phase import (
+    observed_preparation_cursor,
+    read_observed_record,
+)
 from branespace.data_layer.postgresql.database.connection import runtime_connection
 from branespace.data_layer.postgresql.runtime.history import read_current_admission
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
     postgresql_read_snapshot,
-)
-from branespace.data_layer.transactions.admission_rows import read_current_preparation_frontier
-from branespace.data_layer.transactions.phase import (
-    observed_preparation_cursor,
-    read_observed_record,
 )
 from branespace.kernel.domain.extensions.preparation_changes import (
     MAX_PREPARATION_PAYLOAD_BYTES,
@@ -212,8 +214,8 @@ class PostgreSQLProfilePreparationChangeReader:
         )
 
     def _observe_phase(self, acquire, *, cursor, require_pins):
-        from branespace.data_layer.transactions.admission import CurrentStorageObservation
-        from branespace.data_layer.transactions.phase import require_observation
+        from branespace.data_layer.common.transactions.admission import CurrentStorageObservation
+        from branespace.data_layer.common.transactions.phase import require_observation
         from branespace.kernel.domain.substrate.storage import CoreStoreIdentity
 
         with self._lock:

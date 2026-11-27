@@ -13,16 +13,16 @@ from dataclasses import dataclass
 from itertools import zip_longest
 from threading import Lock
 
-from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
-from branespace.data_layer.transactions.observations import (
+from branespace.data_layer.common.transactions.observations import (
     UnretainedObservation as _Uncacheable,
 )
-from branespace.data_layer.transactions.observations import (
+from branespace.data_layer.common.transactions.observations import (
     detached as _detached,
 )
-from branespace.data_layer.transactions.observations import (
+from branespace.data_layer.common.transactions.observations import (
     retained_size as _size,
 )
+from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
 
 _SCALARS = (str, int, float, bytes, type(None))
 _MISSING = object()

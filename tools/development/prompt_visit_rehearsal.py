@@ -17,7 +17,10 @@ from uuid import uuid4
 
 from branespace.app.services.agents.tools.execution import model
 from branespace.app.services.agents.tools.execution.model_moves import FunctionToolModelMoves
-from branespace.data_layer.transactions.connections import ConnectionOwner, StorageVisitCounter
+from branespace.data_layer.common.transactions.connections import (
+    ConnectionOwner,
+    StorageVisitCounter,
+)
 from tests.integration.agents.function_tool_preparation.submissions.test_submission import (
     run_fixture,
 )

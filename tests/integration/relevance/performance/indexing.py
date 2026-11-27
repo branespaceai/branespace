@@ -30,10 +30,10 @@ from .meter import SQLiteMeter
 @contextmanager
 def _observe_boundaries(boundaries):
     from branespace.app.services.governance.capabilities.invocations import membrane
+    from branespace.data_layer.common.transactions.phase import DeferredStorageSession
     from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
         SQLiteConversationStorageProvider,
     )
-    from branespace.data_layer.transactions.phase import DeferredStorageSession
 
     original = membrane._pre_handler_revalidation_result
 

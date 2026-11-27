@@ -723,7 +723,7 @@ class SQLiteNativeRecordFieldsTests(unittest.TestCase):
         from branespace.app.services.governance.identity.local import (
             initialize_local_identity_in_session,
         )
-        from branespace.data_layer.domain_record_fields.layout import compile_record_layout
+        from branespace.data_layer.common.domain_record_fields.layout import compile_record_layout
         from branespace.data_layer.sqlite.extensions.domain_records.field_schema import (
             record_schema_objects,
         )
@@ -753,7 +753,7 @@ class SQLiteNativeRecordFieldsTests(unittest.TestCase):
             yield connection
 
     def publish(self, document, *, layout=None, record=None, principal=None, fail_child=False):
-        from branespace.data_layer.domain_record_fields.rows import (
+        from branespace.data_layer.common.domain_record_fields.rows import (
             content_identity,
             decompose_record,
         )
@@ -869,7 +869,9 @@ class SQLiteNativeRecordFieldsTests(unittest.TestCase):
         self.assertFalse((self.home / "data" / "plugins").exists())
 
     def test_missing_child_fails_even_while_canonical_content_is_intact(self):
-        from branespace.data_layer.domain_record_fields.layout import RecordFieldsIntegrityError
+        from branespace.data_layer.common.domain_record_fields.layout import (
+            RecordFieldsIntegrityError,
+        )
         from branespace.data_layer.sqlite.extensions.domain_records.field_schema import identifier
 
         version = self.publish({"label": "Child", "tags": ["a", "b"]})
@@ -901,7 +903,9 @@ class SQLiteNativeRecordFieldsTests(unittest.TestCase):
                 self.publish({"label": "Invalid", "target": record_id})
 
     def test_private_owner_cannot_read_or_reference_another_owners_native_record(self):
-        from branespace.data_layer.domain_record_fields.layout import RecordFieldsIntegrityError
+        from branespace.data_layer.common.domain_record_fields.layout import (
+            RecordFieldsIntegrityError,
+        )
 
         foreign = ConversationStorageContract.provision_scope(
             SimpleNamespace(provider=self.storage)
@@ -984,7 +988,9 @@ class SQLiteNativeRecordFieldsTests(unittest.TestCase):
         self.assertEqual(dict(self.read(version)), document)
 
     def test_field_dml_requires_the_callers_transaction(self):
-        from branespace.data_layer.domain_record_fields.layout import RecordFieldsIntegrityError
+        from branespace.data_layer.common.domain_record_fields.layout import (
+            RecordFieldsIntegrityError,
+        )
         from branespace.data_layer.sqlite.extensions.domain_records.fields import SQLiteRecordFields
 
         version = self.publish({"label": "Scope"})

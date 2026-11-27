@@ -1,18 +1,18 @@
 """Native generation progress; source and ranking identity stay on the Core Job."""
 
-from branespace.data_layer.oracle.database.statements import execute, row
-from branespace.data_layer.relevance.vectors.artifact_operations import (
+from branespace.data_layer.common.relevance.vectors.artifact_operations import (
     batch_inputs,
     require_inheritance,
 )
-from branespace.data_layer.relevance.vectors.commands import projection_write
-from branespace.data_layer.relevance.vectors.generation_records import (
+from branespace.data_layer.common.relevance.vectors.commands import projection_write
+from branespace.data_layer.common.relevance.vectors.generation_records import (
     COLUMNS,
     record_from_row,
     record_values,
     require_change,
     require_retirement,
 )
+from branespace.data_layer.oracle.database.statements import execute, row
 from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
 from branespace.kernel.ports.relevance.projection_generations import (
     ProjectionBaseInheritance,
@@ -326,7 +326,7 @@ class OracleVectorArtifacts:
         )
 
     def coordinates(self, parent):
-        from branespace.data_layer.relevance.vectors.artifact_values import (
+        from branespace.data_layer.common.relevance.vectors.artifact_values import (
             inherited_scope_coordinates,
             scope_coordinates,
         )
@@ -405,7 +405,7 @@ class OracleVectorArtifacts:
         return self.generation(parent.job_id, lock=True)
 
     def retain_space(self, vector_space):
-        from branespace.data_layer.relevance.vectors.records import (
+        from branespace.data_layer.common.relevance.vectors.records import (
             SPACE_COLUMNS,
             space_from_row,
             space_values,

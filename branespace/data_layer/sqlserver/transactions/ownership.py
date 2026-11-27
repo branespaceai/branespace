@@ -12,6 +12,8 @@ from threading import get_ident
 
 from pyodbc import Error as NativeError
 
+from branespace.data_layer.common.transactions.connections import ConnectionOwner
+from branespace.data_layer.common.transactions.connections.leased_handles import LeaseConnection
 from branespace.data_layer.sqlserver.database.connection import (
     SQLServerCleanupReceipt,
     SQLServerConnection,
@@ -20,8 +22,6 @@ from branespace.data_layer.sqlserver.database.connection import (
     open_connection,
 )
 from branespace.data_layer.sqlserver.database.statements import row
-from branespace.data_layer.transactions.connections import ConnectionOwner
-from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
@@ -59,11 +59,11 @@ class SQLServerRuntimeConnections:
 
     @contextmanager
     def _open(self, profile, binding):
+        from branespace.data_layer.common.transactions.schema_current.maintenance import _head
         from branespace.data_layer.sqlserver.database.change_tracking import (
             change_tracking_eligible,
         )
         from branespace.data_layer.sqlserver.database.locks import session_lock
-        from branespace.data_layer.transactions.schema_current.maintenance import _head
 
         destination = replace(binding.destination, password=lambda: binding.credential)
         receipt = SQLServerCleanupReceipt()

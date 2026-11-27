@@ -9,9 +9,9 @@ from typing import Any
 from psycopg import Connection
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.common.transactions.fact_readers import read_retained_settings
 from branespace.data_layer.postgresql.extensions.plugins import PostgreSQLPluginLifecycleStore
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
-from branespace.data_layer.transactions.fact_readers import read_retained_settings
 from branespace.kernel.domain.extensions.plugin_settings import (
     PLUGIN_SETTINGS_DOCUMENT_KEY,
     PLUGIN_SETTINGS_EVENT_SOURCE,

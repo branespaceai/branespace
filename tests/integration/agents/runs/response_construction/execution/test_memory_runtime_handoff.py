@@ -26,7 +26,7 @@ from branespace.app.services.agents.runs.sequential.execution.coordinator.prepar
 from branespace.app.services.agents.runs.sequential.memory.preparation.bound_preparation import (
     _SequentialBoundMemoryPreparation,
 )
-from branespace.data_layer.memory_corpus.coordination import (
+from branespace.data_layer.common.memory_corpus.coordination import (
     acquire_memory_active_generation_shared_scope_fence,
 )
 from tests.integration.agents.runs.response_construction.preparation.test_memory_owner import (

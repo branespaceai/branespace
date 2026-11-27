@@ -164,7 +164,7 @@ class OracleCreationLookupTests(OracleFixture, unittest.TestCase):
         self.assertEqual(self.cursor.fetchall(), [(2001,)])
 
     def test_catalog_relation_join_retains_adjacent_and_duplicate_candidates(self):
-        from branespace.data_layer.agent_custody.graph_sets.catalogs import _catalog_query
+        from branespace.data_layer.common.agent_custody.graph_sets.catalogs import _catalog_query
 
         direct, adjacent, foreign, absent = (str(uuid4()) for _ in range(4))
         self.cursor.executemany(

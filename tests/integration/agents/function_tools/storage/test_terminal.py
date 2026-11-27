@@ -142,7 +142,7 @@ class SelectedTerminalOwnerContract:
             )
 
     def test_fixed_terminal_command_caught_partial_fragment_aborts_whole_owner(self):
-        from branespace.data_layer.agent_custody.terminal.command import _TerminalWrites
+        from branespace.data_layer.common.agent_custody.terminal.command import _TerminalWrites
 
         custody = self.consume()
         with self.reopen().session(readonly=True) as reader:

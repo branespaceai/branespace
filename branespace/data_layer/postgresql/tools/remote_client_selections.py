@@ -7,7 +7,11 @@ from contextlib import contextmanager, nullcontext
 from psycopg import Error
 from psycopg.pq import TransactionStatus
 
-from branespace.data_layer.agent_custody.graph_sets.selections import read_selection_snapshot
+from branespace.data_layer.common.agent_custody.graph_sets.selections import read_selection_snapshot
+from branespace.data_layer.common.transactions.observations import (
+    graph_reader_implementations,
+    read_graph_observation,
+)
 from branespace.data_layer.postgresql.governance.connections.store import PostgreSQLConnectionStore
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore, _event
 from branespace.data_layer.postgresql.substrate.graph import (
@@ -17,10 +21,6 @@ from branespace.data_layer.postgresql.substrate.graph import (
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
-)
-from branespace.data_layer.transactions.observations import (
-    graph_reader_implementations,
-    read_graph_observation,
 )
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,

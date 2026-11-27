@@ -9,7 +9,7 @@ from branespace.app.services.agents.runs.sequential.memory.preparation import (
     authority,
     bound_preparation,
 )
-from branespace.data_layer.transactions.connections import StorageVisitCounter
+from branespace.data_layer.common.transactions.connections import StorageVisitCounter
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
 )

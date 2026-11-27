@@ -12,7 +12,7 @@ from branespace.app.services.relevance.maintenance.custody import (
 from branespace.app.services.relevance.maintenance.service import (
     RelevanceHostProjectionMaintenanceService,
 )
-from branespace.data_layer.relevance.commands import write
+from branespace.data_layer.common.relevance.commands import write
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionCoverageState,

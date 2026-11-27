@@ -61,7 +61,7 @@ class MountedRoutingInspectionTests(unittest.TestCase):
         self.assertEqual(fixture.model_calls(), [])
 
     def test_router_inspection_uses_one_read_and_joins_the_callers_boundary(self):
-        from branespace.data_layer.transactions.connections import StorageVisitCounter
+        from branespace.data_layer.common.transactions.connections import StorageVisitCounter
 
         fixture = self.fixture()
         counter = StorageVisitCounter()
@@ -117,7 +117,7 @@ class MountedRoutingInspectionTests(unittest.TestCase):
         self.assertEqual(fixture.model_calls(), [])
 
     def test_router_inspection_joins_a_live_writer_but_rejects_its_closed_scope(self):
-        from branespace.data_layer.transactions.connections import StorageVisitCounter
+        from branespace.data_layer.common.transactions.connections import StorageVisitCounter
 
         fixture = self.fixture()
         with fixture.storage_provider.session() as session, session.transaction() as scope:

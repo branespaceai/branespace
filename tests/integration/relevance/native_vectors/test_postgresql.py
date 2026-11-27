@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from psycopg import sql
 
+from branespace.data_layer.common.transactions.query_parts import statement
 from branespace.data_layer.postgresql.database.connection import open_connection
 from branespace.data_layer.postgresql.database.schema import _custody_lock, _initialization_lock
 from branespace.data_layer.postgresql.governance.identity.current import (
@@ -27,7 +28,6 @@ from branespace.data_layer.postgresql.relevance.projection_records import (
     current_operation_query_parts,
 )
 from branespace.data_layer.postgresql.runtime.privileges import require_runtime_privileges
-from branespace.data_layer.transactions.query_parts import statement
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionBaseGeneration,
 )

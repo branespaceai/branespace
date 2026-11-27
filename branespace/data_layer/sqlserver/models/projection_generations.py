@@ -1,11 +1,11 @@
 """Native generation progress; source and ranking identity stay on the Core Job."""
 
-from branespace.data_layer.relevance.vectors.artifact_operations import (
+from branespace.data_layer.common.relevance.vectors.artifact_operations import (
     batch_inputs,
     require_inheritance,
 )
-from branespace.data_layer.relevance.vectors.commands import projection_write
-from branespace.data_layer.relevance.vectors.generation_records import (
+from branespace.data_layer.common.relevance.vectors.commands import projection_write
+from branespace.data_layer.common.relevance.vectors.generation_records import (
     COLUMNS,
     record_from_row,
     record_values,

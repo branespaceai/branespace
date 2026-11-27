@@ -36,7 +36,7 @@ def read_abandonment(
     claim_id = None if event is None else event.payload.get("automatic_recovery_claim_id")
     claim = promotion = None
     if claim_id is not None:
-        from branespace.data_layer.relevance.commands.automatic_recovery import (
+        from branespace.data_layer.common.relevance.commands.automatic_recovery import (
             require_automatic_recovery_claim,
         )
 
@@ -82,7 +82,7 @@ def abandonment_from_rows(row, event, record, automatic_claim=None, promotion_pr
         )
     ):
         raise ValueError("index retirement proof is unavailable")
-    from branespace.data_layer.relevance.commands.automatic_recovery import (
+    from branespace.data_layer.common.relevance.commands.automatic_recovery import (
         validate_abandonment_claim,
     )
 
@@ -111,7 +111,7 @@ def append_abandonment(
     ):
         raise ValueError("index retirement target changed")
     if automatic_recovery_claim_id is not None:
-        from branespace.data_layer.relevance.commands.automatic_recovery import (
+        from branespace.data_layer.common.relevance.commands.automatic_recovery import (
             require_automatic_recovery_claim,
         )
 

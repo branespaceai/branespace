@@ -5,7 +5,7 @@ from typing import Any
 
 from pyodbc import Connection
 
-from branespace.data_layer.relevance.current.abandonment import (
+from branespace.data_layer.common.relevance.current.abandonment import (
     decode_promotion_parts,
     promotion_query_parts,
 )

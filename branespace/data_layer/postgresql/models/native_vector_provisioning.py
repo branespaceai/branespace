@@ -6,6 +6,13 @@ from types import SimpleNamespace
 from psycopg import sql
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.common.relevance.vectors.artifact_operations import (
+    require_published_base,
+)
+from branespace.data_layer.common.relevance.vectors.artifact_values import digest
+from branespace.data_layer.common.relevance.vectors.generation_records import (
+    record_from_row as publication_from_row,
+)
 from branespace.data_layer.postgresql.database.connection import (
     PostgreSQLDestination,
     open_connection,
@@ -40,11 +47,6 @@ from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventSto
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
-)
-from branespace.data_layer.relevance.vectors.artifact_operations import require_published_base
-from branespace.data_layer.relevance.vectors.artifact_values import digest
-from branespace.data_layer.relevance.vectors.generation_records import (
-    record_from_row as publication_from_row,
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageRevision
 from branespace.kernel.ports.relevance.native_vector_layouts import (
@@ -498,7 +500,9 @@ class PostgreSQLNativeVectorLayoutProvisioner:
 
     @contextmanager
     def _custody(self, request, *, building_index=False):
-        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+        from branespace.data_layer.common.transactions.connections import (
+            fence_local_storage_mutation,
+        )
 
         with fence_local_storage_mutation(self._revision.identity, scoped_vector_layout=True):
             if type(request) is not NativeVectorLayoutRequest:
@@ -574,7 +578,9 @@ class PostgreSQLNativeVectorLayoutProvisioner:
 
     @contextmanager
     def _retirement_custody(self, request):
-        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+        from branespace.data_layer.common.transactions.connections import (
+            fence_local_storage_mutation,
+        )
 
         with fence_local_storage_mutation(self._revision.identity, scoped_vector_layout=True):
             if type(request) is not ProjectionRetirementRecord:

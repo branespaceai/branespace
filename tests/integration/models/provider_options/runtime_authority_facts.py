@@ -18,7 +18,7 @@ class RuntimeAuthorityFactsContract:
         from branespace.app.services.governance.identity.local import (
             initialize_local_identity_in_session,
         )
-        from branespace.data_layer.transactions.fact_readers import (
+        from branespace.data_layer.common.transactions.fact_readers import (
             FactComponents,
             acquire_runtime_authority,
         )
@@ -144,7 +144,7 @@ class RuntimeAuthorityFactsContract:
         self.assertIsNone(chunked.identity)
 
     def test_runtime_authority_facts_check_every_original_cursor_and_missing_projection(self):
-        from branespace.data_layer.transactions.fact_readers import acquire_runtime_authority
+        from branespace.data_layer.common.transactions.fact_readers import acquire_runtime_authority
         from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
         from branespace.kernel.ports.governance.authority_storage import RuntimeAuthorityRequest
 

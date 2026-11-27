@@ -1,14 +1,18 @@
 """Native saved Profile projections in the caller's serialized session."""
 
-from branespace.data_layer.agent_custody.routing_profiles.access import RoutingAccess
-from branespace.data_layer.agent_custody.routing_profiles.current import RoutingCurrentProjection
+from branespace.data_layer.common.agent_custody.routing_profiles.access import RoutingAccess
+from branespace.data_layer.common.agent_custody.routing_profiles.current import (
+    RoutingCurrentProjection,
+)
+from branespace.data_layer.common.transactions.canonical_commands.event_commands import (
+    read_stored_event,
+)
 from branespace.data_layer.postgresql.agents.profiles.routing_fields import RoutingProfileFields
 from branespace.data_layer.postgresql.governance.composition.reads import (
     authority_snapshot,
     decode,
 )
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
-from branespace.data_layer.transactions.canonical_commands.event_commands import read_stored_event
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
     AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE,
@@ -98,7 +102,7 @@ class PostgreSQLAgentRunCompositionPresetStore:
         return self._required(preset_id)
 
     def get(self, preset_id):
-        from branespace.data_layer.agent_custody.currentness.profiles import (
+        from branespace.data_layer.common.agent_custody.currentness.profiles import (
             admitted_preset_projection,
         )
 
@@ -113,7 +117,9 @@ class PostgreSQLAgentRunCompositionPresetStore:
         return None if row is None else _record(row)
 
     def get_with_latest_event(self, preset_id):
-        from branespace.data_layer.agent_custody.currentness.profiles import model_preset_with_event
+        from branespace.data_layer.common.agent_custody.currentness.profiles import (
+            model_preset_with_event,
+        )
 
         return model_preset_with_event(
             self,

@@ -103,10 +103,10 @@ class MySQLSelectedWriterProfileTests(unittest.TestCase):
     """Physical profile custody, with native I/O replaced by explicit fixtures."""
 
     def setUp(self):
-        from branespace.data_layer.mysql.database import locks
-        from branespace.data_layer.transactions.schema_current import (
+        from branespace.data_layer.common.transactions.schema_current import (
             maintenance as schema_maintenance,
         )
+        from branespace.data_layer.mysql.database import locks
 
         identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "a" * 64)
         revision = CoreStorageRevision(identity, 1, "b" * 64, identity.bootstrap_digest)
@@ -218,8 +218,8 @@ class MySQLSelectedWriterProfileTests(unittest.TestCase):
         self.query.assert_not_called()
 
     def test_fixed_currentness_uses_context_and_postrollback_revision_without_full_head(self):
+        from branespace.data_layer.common.transactions import fact_readers
         from branespace.data_layer.mysql.transactions import fixed_reads
-        from branespace.data_layer.transactions import fact_readers
 
         snapshot_active, statements = False, []
 

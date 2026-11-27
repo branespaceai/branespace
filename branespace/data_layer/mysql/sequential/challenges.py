@@ -6,10 +6,11 @@ from datetime import datetime
 
 from pymysql import Connection, Error
 
-from branespace.data_layer.agent_custody.graph_sets.challenge_preparation import (
+from branespace.data_layer.common.agent_custody.graph_sets.challenge_preparation import (
     preparation_program,
     prepare_unopposed,
 )
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.mysql.computer.challenge_coordination import (
     MySQLDirectChallengeParticipant,
 )
@@ -25,7 +26,6 @@ from branespace.data_layer.mysql.sequential.challenge_records import (
     revalidate_challenge,
 )
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallenge,
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,

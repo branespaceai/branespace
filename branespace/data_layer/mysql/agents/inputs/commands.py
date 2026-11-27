@@ -2,20 +2,20 @@
 
 import json
 
-from branespace.data_layer.agent_custody.inputs.command_reads import (
+from branespace.data_layer.common.agent_custody.inputs.command_reads import (
     capture_published_command,
     read_command_set,
 )
+from branespace.data_layer.common.transactions import ImplementationBindings
+from branespace.data_layer.common.transactions.canonical_commands import (
+    capture_command_implementations,
+    command_implementations_current,
+)
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.mysql.agents.inputs.execution_commands import ExecutionCommandStore
 from branespace.data_layer.mysql.database.statements import execute, row, rows
 from branespace.data_layer.mysql.substrate import content as native_content
 from branespace.data_layer.mysql.substrate import events as native_events
-from branespace.data_layer.transactions import ImplementationBindings
-from branespace.data_layer.transactions.canonical_commands import (
-    capture_command_implementations,
-    command_implementations_current,
-)
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.inputs.ordinary import OrdinaryCommand, command_kind
 from branespace.kernel.domain.agents.inputs.routing import RoutingCommand
 from branespace.kernel.domain.agents.inputs.tools import FunctionToolCommand

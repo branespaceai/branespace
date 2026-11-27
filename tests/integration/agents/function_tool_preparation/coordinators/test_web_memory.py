@@ -34,7 +34,7 @@ from branespace.app.services.agents.tools.authority.operation_approval import (
 from branespace.app.services.memory.operation_authority.caller_execution_identity import (
     _MemoryProfileCallerExecutionIdentity,
 )
-from branespace.data_layer.memory_corpus import coordination as fences
+from branespace.data_layer.common.memory_corpus import coordination as fences
 from branespace.data_layer.sqlite.database import manager
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork

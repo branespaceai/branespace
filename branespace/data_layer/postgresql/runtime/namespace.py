@@ -681,7 +681,9 @@ class PostgreSQLManagedService:
 
     def _admission_state(self, session, acquisition):
         if acquisition is not None:
-            from branespace.data_layer.agent_custody.managed.namespace import fixed_namespace_state
+            from branespace.data_layer.common.agent_custody.managed.namespace import (
+                fixed_namespace_state,
+            )
 
             return fixed_namespace_state(acquisition, self, session)
         return self._namespace._state(session._connection)

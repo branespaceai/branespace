@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from branespace.data_layer.relevance.vectors.artifact_operations import require_inheritance
+from branespace.data_layer.common.relevance.vectors.artifact_operations import require_inheritance
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionBaseGeneration,
     RelevanceHostProjectionOperation,

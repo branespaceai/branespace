@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 import oracledb
 
-from branespace.data_layer.native_files.archive import private_archive as _archive
+from branespace.data_layer.common.native_files.archive import private_archive as _archive
 from branespace.data_layer.oracle.database.catalog import (
     _VIEWS,
     catalog_profile,

@@ -5,12 +5,8 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
-from branespace.data_layer.sqlite.agents.conversation_turns.cohorts import (
-    CURRENT_TRANSITION,
-    TRANSITION_BEFORE,
-)
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.presets.composition_presets import (
     validate_preset_id,
     validate_preset_revision,
@@ -30,6 +26,8 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.authority.initial_consent import (
     validate_function_tool_turn_run_bound,
 )
+
+from .cohorts import CURRENT_TRANSITION, TRANSITION_BEFORE
 
 
 class AgentSessionTurnReadError(RuntimeError):
@@ -139,7 +137,9 @@ class SQLiteAgentSessionTurnStore:
                 "attachment relation identities do not match the turn."
             )
         if record.attachments:
-            from branespace.data_layer.agent_custody.turns.records import insert_turn_attachments
+            from branespace.data_layer.common.agent_custody.turns.records import (
+                insert_turn_attachments,
+            )
 
             insert_turn_attachments(
                 self._connection, record, attachment_relation_ids, dialect="sqlite"
@@ -505,7 +505,7 @@ class SQLiteAgentSessionTurnStore:
             return self._required(turn_id)
 
     def get(self, turn_id: str) -> AgentSessionTurnRecord | None:
-        from branespace.data_layer.agent_custody.turns.records import read_projection
+        from branespace.data_layer.common.agent_custody.turns.records import read_projection
 
         return read_projection(
             self._connection,
@@ -530,8 +530,10 @@ class SQLiteAgentSessionTurnStore:
         # The queue owner may already have proved there are no active projection
         # rows anywhere, in the same excluded writer. SQLite's ordinary query
         # below selects only from this projection.
-        from branespace.data_layer.transactions.admission_rows import phase_record_observations
-        from branespace.data_layer.transactions.phase import StorageObservationPhase
+        from branespace.data_layer.common.transactions.admission_rows import (
+            phase_record_observations,
+        )
+        from branespace.data_layer.common.transactions.phase import StorageObservationPhase
 
         transactions = self._transactions
         phase = getattr(transactions, "_storage_phase", None)

@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
+from branespace.data_layer.common.transactions.fact_retention import retain_session_facts
 from branespace.data_layer.oracle.database.connection import (
     OracleCleanupReceipt,
     OracleConnectionOwner,
@@ -29,7 +30,6 @@ from branespace.data_layer.oracle.runtime.provider_selection import (
 from branespace.data_layer.oracle.substrate.events import OracleEventStore
 from branespace.data_layer.oracle.substrate.settings import OracleSettingsStore
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.data_layer.transactions.fact_retention import retain_session_facts
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
     CoreStorageRevision,

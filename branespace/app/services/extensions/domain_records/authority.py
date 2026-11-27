@@ -97,9 +97,7 @@ class CoreLocalRecordStorage:
         identity = session.local_identity.read()
         if identity is None:
             raise CoreStorageUnavailable("Personal record ownership is unavailable.")
-        principal = PrincipalScope(identity.principal_id, identity.private_space_id)
-        session.ownership.require_private_scope(principal)
-        return principal
+        return PrincipalScope(identity.principal_id, identity.private_space_id)
 
     def require_current(self, session, scope=None):
         if scope is not None:

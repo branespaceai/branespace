@@ -17,7 +17,7 @@ from branespace.app.runtime.storage.maintenance import maintain_selected_core_un
 from branespace.app.runtime.storage.selection import admitted_provider, select_core_storage
 from branespace.app.services.backups.personal_restore import reconcile_personal_restore
 from branespace.bootstrap.storage.runtime import personal_storage_maintenance
-from branespace.data_layer.native_files import resources
+from branespace.data_layer.common.native_files import resources
 from branespace.data_layer.postgresql.database import catalog, migrations, native_tools
 from branespace.data_layer.postgresql.database.connection import open_connection
 from branespace.data_layer.postgresql.database.native_tools import native_workspace

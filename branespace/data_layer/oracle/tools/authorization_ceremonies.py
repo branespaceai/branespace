@@ -4,36 +4,37 @@ from contextlib import closing, contextmanager
 
 from oracledb import Connection
 
-from branespace.data_layer.authorization_journal.ceremony.acquisition.connection_lookup import (
+from branespace.data_layer.common.authorization_journal.ceremony.acquisition.connection_lookup import (
     authorization_coordinate,
     reservation_sql,
 )
-from branespace.data_layer.authorization_journal.ceremony.commands.ceremonies import (
+from branespace.data_layer.common.authorization_journal.ceremony.commands.ceremonies import (
     AuthorizationCeremonyJournal,
 )
-from branespace.data_layer.authorization_journal.ceremony.commands.current import (
+from branespace.data_layer.common.authorization_journal.ceremony.commands.current import (
     operation_reservation,
 )
-from branespace.data_layer.authorization_journal.ceremony.history.ceremony_fold import (
+from branespace.data_layer.common.authorization_journal.ceremony.history.ceremony_fold import (
     NativeReplayFold,
 )
-from branespace.data_layer.authorization_journal.ceremony.history.ceremony_reads import (
+from branespace.data_layer.common.authorization_journal.ceremony.history.ceremony_reads import (
     TransactionCeremonyReads,
     ordinary_reader,
 )
-from branespace.data_layer.authorization_journal.ceremony.history.ceremony_replay import (
+from branespace.data_layer.common.authorization_journal.ceremony.history.ceremony_replay import (
     replay_ceremony,
 )
-from branespace.data_layer.authorization_journal.ceremony.history.dependencies import (
+from branespace.data_layer.common.authorization_journal.ceremony.history.dependencies import (
     require_single_identity,
 )
-from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+from branespace.data_layer.common.authorization_journal.ceremony.projection.access import (
     current_projection,
 )
-from branespace.data_layer.authorization_journal.resource.resource_custody import (
+from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
     OAuthResourceUseUnavailable,
     require_valid_recipient_history,
 )
+from branespace.data_layer.common.transactions.connections.leased_handles import LeaseConnection
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
 from branespace.data_layer.oracle.database.statements import iter_rows
 from branespace.data_layer.oracle.database.statements import rows as native_rows
@@ -43,7 +44,6 @@ from branespace.data_layer.oracle.governance.permissions.scoped import (
 )
 from branespace.data_layer.oracle.substrate.events import OracleEventStore, _event
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 from branespace.kernel.domain.substrate.connections import validate_connection_id
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyConflict,
@@ -195,10 +195,10 @@ class OracleAuthorizationCeremonyStore(TransactionCeremonyReads, AuthorizationCe
     def _history_dependencies(self, facts):
         if not self._ordinary_reader(_history=True):
             return self
-        from branespace.data_layer.authorization_journal.ceremony.history.dependencies import (
+        from branespace.data_layer.common.authorization_journal.ceremony.history.dependencies import (
             HistoryDependencies,
         )
-        from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.access import (
             ProjectionAccess,
         )
 
@@ -216,7 +216,7 @@ class OracleAuthorizationCeremonyStore(TransactionCeremonyReads, AuthorizationCe
         )
 
     def _audit_state(self, authorization_id, *, repair=False):
-        from branespace.data_layer.authorization_journal.ceremony.history.ceremony_replay import (
+        from branespace.data_layer.common.authorization_journal.ceremony.history.ceremony_replay import (
             read_ceremony_state,
         )
 
@@ -238,7 +238,9 @@ class OracleAuthorizationCeremonyStore(TransactionCeremonyReads, AuthorizationCe
 
     @contextmanager
     def _mutation(self, scope):
-        from branespace.data_layer.authorization_journal.phase.closed import owns_whole_command
+        from branespace.data_layer.common.authorization_journal.phase.closed import (
+            owns_whole_command,
+        )
 
         self._transactions.require_active_for_connection(scope, connection=self._db)
         if owns_whole_command(self, scope):

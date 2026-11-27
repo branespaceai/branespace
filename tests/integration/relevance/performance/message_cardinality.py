@@ -8,7 +8,7 @@ it never substitutes an engine or patches privileges/catalog observations.
 from importlib import import_module
 from uuid import uuid4
 
-from branespace.data_layer.transactions.query_parts.message_sources import (
+from branespace.data_layer.common.transactions.query_parts.message_sources import (
     decode_message_source_facts,
     message_source_statement,
 )

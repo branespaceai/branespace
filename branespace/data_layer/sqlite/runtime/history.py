@@ -4,6 +4,15 @@ import sqlite3
 from contextlib import contextmanager, nullcontext
 from uuid import UUID, uuid5
 
+from branespace.data_layer.common.transactions.admission import require_physical_schema
+from branespace.data_layer.common.transactions.phase import observed_current_history
+from branespace.data_layer.common.transactions.schema_current import (
+    COLUMNS as SCHEMA_COLUMNS,
+)
+from branespace.data_layer.common.transactions.schema_current import (
+    installed_schema,
+    require_schema_current,
+)
 from branespace.data_layer.sqlite.runtime.initialization import (
     _IDENTITY_OBSERVATION_COLUMNS,
     _identity_from_observation,
@@ -12,15 +21,6 @@ from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.data_layer.transactions.admission import require_physical_schema
-from branespace.data_layer.transactions.phase import observed_current_history
-from branespace.data_layer.transactions.schema_current import (
-    COLUMNS as SCHEMA_COLUMNS,
-)
-from branespace.data_layer.transactions.schema_current import (
-    installed_schema,
-    require_schema_current,
-)
 from branespace.kernel.domain.substrate.branes import (
     BRANE_CREATED_EVENT_TYPE,
     BRANE_EVENT_SOURCE,
@@ -134,7 +134,7 @@ class SQLiteHistoryReader:
             raise CoreStorageUnavailable("Historical fact interval is invalid.")
         with self._snapshot(scope):
             current = self.current(scope=scope)
-            from branespace.data_layer.transactions.admission_rows import history_interval
+            from branespace.data_layer.common.transactions.admission_rows import history_interval
 
             crossed = history_interval(self._connection, event_sequence, last, dialect="sqlite")
             if current.transition_sequence is None or event_sequence >= current.transition_sequence:
@@ -364,7 +364,9 @@ class SQLiteHistoryStore:
                 (receipt_id, kind, event.id, storage_payload_digest(value.to_payload())),
             )
             if type(value) is CoreHistoryTransition and value.recovery is not None:
-                from branespace.data_layer.transactions.schema_current.maintenance import complete
+                from branespace.data_layer.common.transactions.schema_current.maintenance import (
+                    complete,
+                )
 
                 complete(
                     self._connection,
@@ -652,7 +654,7 @@ def _read_current_admission(
     include_visit_heads=False,
 ):
     """Fixed host readers also use this complete statement under private custody."""
-    from branespace.data_layer.transactions.admission_rows import (
+    from branespace.data_layer.common.transactions.admission_rows import (
         include_visit_parts,
         with_visit_heads,
     )
@@ -703,13 +705,13 @@ def decode_current_admission_records(
     schema_manifest=None,
 ):
     """Validate supplied storage roles only; this decoder performs no database reads."""
-    from branespace.data_layer.sqlite.runtime.initialization import _HEADER_CHECKSUM
-    from branespace.data_layer.sqlite.substrate.branes.store import brane_from_row
-    from branespace.data_layer.transactions.admission import (
+    from branespace.data_layer.common.transactions.admission import (
         CurrentAdmissionEvidence,
         StorageReceiptEvidence,
         validate_current_admission,
     )
+    from branespace.data_layer.sqlite.runtime.initialization import _HEADER_CHECKSUM
+    from branespace.data_layer.sqlite.substrate.branes.store import brane_from_row
     from branespace.kernel.domain.substrate.branes import Relation
 
     try:

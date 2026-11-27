@@ -568,8 +568,10 @@ class SQLiteQueueSnapshotObservationTests(unittest.TestCase):
         import sys
 
         from branespace.app.services.agents.sessions.personal.storage import personal_turn_session
-        from branespace.data_layer.agent_custody.graph_sets.command import write_graph
-        from branespace.data_layer.agent_custody.graph_sets.write import create_relation_projections
+        from branespace.data_layer.common.agent_custody.graph_sets.command import write_graph
+        from branespace.data_layer.common.agent_custody.graph_sets.write import (
+            create_relation_projections,
+        )
         from tests.integration.agents.pending_inputs.test_http_queue import QueuePromptDomainTests
 
         fixture = QueuePromptDomainTests()
@@ -682,7 +684,9 @@ class SQLiteQueueSnapshotObservationTests(unittest.TestCase):
 
 class SQLiteSelectedQueueTests(SelectedQueueContract, unittest.TestCase):
     def test_ordinary_writer_leaves_terminal_receipts_to_its_registered_readers(self):
-        from branespace.data_layer.agent_custody.terminal.validation import closing_command_rows
+        from branespace.data_layer.common.agent_custody.terminal.validation import (
+            closing_command_rows,
+        )
 
         with self.provider.session(readonly=True) as reader, reader.read_snapshot():
             history = reader.history.current()

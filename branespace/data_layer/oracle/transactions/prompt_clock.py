@@ -1,18 +1,18 @@
 """One fresh native writer check for the protected clock read at admission."""
 
+from branespace.data_layer.common.transactions.fact_readers import fixed_fact_program
+from branespace.data_layer.common.transactions.observations import (
+    _PROMPT_INTERVAL_HANDOFF_METHODS,
+    clock_components,
+    fixed_writer_reads_excluded,
+)
+from branespace.data_layer.common.transactions.phase import StorageObservationPhase
 from branespace.data_layer.oracle.transactions.unit_of_work import (
     _CALLBACK_WITNESS,
     _NATIVE_WITNESS,
     _WRITER_PROFILE,
     OracleUnitOfWork,
 )
-from branespace.data_layer.transactions.fact_readers import fixed_fact_program
-from branespace.data_layer.transactions.observations import (
-    _PROMPT_INTERVAL_HANDOFF_METHODS,
-    clock_components,
-    fixed_writer_reads_excluded,
-)
-from branespace.data_layer.transactions.phase import StorageObservationPhase
 
 
 def entry_prompt_versions(session, phase, interval, changes, dependencies):

@@ -5,7 +5,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 from uuid import uuid4
 
-from branespace.data_layer.transactions.schema_current import (
+from branespace.data_layer.common.transactions.schema_current import (
     compiled_manifest,
     require_schema_current,
 )

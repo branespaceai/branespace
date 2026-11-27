@@ -35,7 +35,7 @@ def read_corpus_revision_watermarks(
 def corpus_revision_watermarks(
     connection, *, event_types, feedback_event_type, projection_job_type
 ) -> tuple[int, int]:
-    from branespace.data_layer.agent_custody.context_currentness.corpus_revision import (
+    from branespace.data_layer.common.agent_custody.context_currentness.corpus_revision import (
         read_watermarks,
     )
 

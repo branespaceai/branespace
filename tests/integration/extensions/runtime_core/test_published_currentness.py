@@ -806,7 +806,7 @@ class PublishedCurrentnessTests(RuntimePublicationFixture, unittest.TestCase):
             self.inspect()
 
     def test_read_failure_discards_connection_then_recovers(self):
-        from branespace.data_layer.transactions import admission_rows
+        from branespace.data_layer.common.transactions import admission_rows
 
         self.inspect()
         state = self.mounted._published_currentness

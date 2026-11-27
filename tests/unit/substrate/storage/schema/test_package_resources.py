@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from branespace.app.runtime.storage.selection import _artifact_digest
-from branespace.data_layer.native_files import resources
+from branespace.data_layer.common.native_files import resources
 from branespace.data_layer.sqlite.database import manager
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 

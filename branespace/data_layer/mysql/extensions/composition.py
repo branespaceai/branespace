@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
+from branespace.data_layer.common.transactions.fact_retention import retain_session_facts
 from branespace.data_layer.mysql.database.connection import MySQLCleanupReceipt, MySQLDestination
 from branespace.data_layer.mysql.extensions.plugin_registry_sources import (
     MySQLPluginRegistrySourceStore,
@@ -23,7 +24,6 @@ from branespace.data_layer.mysql.substrate.events import MySQLEventStore
 from branespace.data_layer.mysql.substrate.settings import MySQLSettingsStore
 from branespace.data_layer.mysql.transactions.connections import runtime_session
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
-from branespace.data_layer.transactions.fact_retention import retain_session_facts
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
     CoreStorageRevision,

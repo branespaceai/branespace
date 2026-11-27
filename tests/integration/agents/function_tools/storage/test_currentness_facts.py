@@ -70,7 +70,7 @@ class CurrentnessFactsContract(
         )
 
     def test_detached_acquisition_matches_parents_and_observes_next_revocation(self):
-        from branespace.data_layer.agent_custody.currentness.grants import acquire_grants
+        from branespace.data_layer.common.agent_custody.currentness.grants import acquire_grants
 
         request = self.request_facts()
         facts = self.provider.function_tool_currentness_facts(request)
@@ -121,8 +121,8 @@ class CurrentnessFactsContract(
     def test_complete_graph_matches_original_readers_and_keeps_unexpected_tail(self):
         from importlib import import_module
 
-        from branespace.data_layer.agent_custody.currentness.parents import acquire_parents
-        from branespace.data_layer.agent_custody.currentness.turns import acquire_turns
+        from branespace.data_layer.common.agent_custody.currentness.parents import acquire_parents
+        from branespace.data_layer.common.agent_custody.currentness.turns import acquire_turns
 
         request = self.request_facts()
         with self.provider.session() as writer, writer.transaction():
@@ -162,7 +162,7 @@ class CurrentnessFactsContract(
             self.outer._selected.require_closed_facts(facts, request=request)
 
     def test_parent_acquisition_is_one_statement_and_exposes_unexpected_tail(self):
-        from branespace.data_layer.agent_custody.currentness.parents import acquire_parents
+        from branespace.data_layer.common.agent_custody.currentness.parents import acquire_parents
 
         request = self.request_facts()
         with self.provider.session() as writer, writer.transaction():
@@ -186,7 +186,7 @@ class CurrentnessFactsContract(
         self.assertEqual(meter.report()["windows"]["parents"]["product"]["execute"], 1)
 
     def test_private_turn_join_reuses_only_its_original_native_acquisition(self):
-        from branespace.data_layer.agent_custody.currentness.turns import acquire_turns
+        from branespace.data_layer.common.agent_custody.currentness.turns import acquire_turns
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
         request = self.request_facts()
@@ -249,7 +249,7 @@ class CurrentnessFactsContract(
                 selected.require_closed_facts(invalid, request=request)
 
     def test_native_request_cannot_consume_model_facts_or_alias_model_retention(self):
-        from branespace.data_layer.agent_custody.currentness.retention import fact_key
+        from branespace.data_layer.common.agent_custody.currentness.retention import fact_key
         from branespace.kernel.domain.extensions.runtime import MoveState
         from branespace.kernel.ports.tools.currentness import FunctionToolMoveCurrentnessRequest
 
@@ -466,7 +466,7 @@ class CurrentnessFactsContract(
         )
 
     def test_memory_grants_share_the_invocation_read_only_at_the_same_cut(self):
-        from branespace.data_layer.agent_custody.memory_currentness.read import (
+        from branespace.data_layer.common.agent_custody.memory_currentness.read import (
             invocation_pair_parts,
         )
         from branespace.kernel.ports.governance.authority_storage import RuntimeAuthorityRequest
@@ -578,7 +578,7 @@ class CurrentnessFactsContract(
     def test_invocation_graph_is_one_fresh_statement_with_original_facts(self):
         from importlib import import_module
 
-        from branespace.data_layer.agent_custody.currentness.invocation_graph import (
+        from branespace.data_layer.common.agent_custody.currentness.invocation_graph import (
             InvocationGraphFacts,
             acquire_private_invocation,
         )
@@ -644,7 +644,7 @@ class CurrentnessFactsContract(
     def test_invocation_private_graph_rejects_ownership_tampering(self):
         from importlib import import_module
 
-        from branespace.data_layer.agent_custody.currentness.invocation_graph import (
+        from branespace.data_layer.common.agent_custody.currentness.invocation_graph import (
             acquire_private_invocation,
         )
         from branespace.kernel.domain.governance.identity import ResourceAuthorityError
@@ -823,16 +823,16 @@ class PostgreSQLCurrentnessFactsTests(CurrentnessFactsContract, unittest.TestCas
     reopen = test_profile.PostgreSQLProfileTests.reopen
 
     def test_cold_clock_and_turn_creation_can_be_read_together(self):
-        from branespace.data_layer.agent_custody.turns.graph import (
+        from branespace.data_layer.common.agent_custody.turns.graph import (
             MAXIMUM_GRAPH_ROWS,
             decode_turn_graph,
             turn_graph_parts,
         )
+        from branespace.data_layer.common.transactions.query_parts import statement
         from branespace.data_layer.postgresql.transactions.change_tracking import (
             decode_revision,
             revision_query_parts,
         )
-        from branespace.data_layer.transactions.query_parts import statement
 
         turn_id = self.request_facts().expected_turn.turn_id
         parts = (turn_graph_parts(dialect=self.dialect, turn_id=turn_id), revision_query_parts())
@@ -889,7 +889,7 @@ class OracleCurrentnessFactsTests(
     fixture_type = OracleRestoreFixture
 
     def test_model_release_observes_revocation_with_separate_native_reads(self):
-        from branespace.data_layer.agent_custody.currentness import read
+        from branespace.data_layer.common.agent_custody.currentness import read
 
         request = self.request_facts()
         with patch.object(

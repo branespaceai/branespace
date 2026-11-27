@@ -2,8 +2,8 @@
 
 import re
 
-from branespace.data_layer.domain_record_fields.layout import COMPILER_ID
-from branespace.data_layer.domain_record_fields.preparation import (
+from branespace.data_layer.common.domain_record_fields.layout import COMPILER_ID
+from branespace.data_layer.common.domain_record_fields.preparation import (
     EVENT_SOURCE,
     LAYOUT_BRANE_TYPE,
     PREPARATION_BRANE_TYPE,
@@ -226,7 +226,7 @@ def inspect_object(connection, obj, *, triggers=None):
 
 
 def type_key(layout):
-    from branespace.data_layer.domain_record_fields.preparation import digest
+    from branespace.data_layer.common.domain_record_fields.preparation import digest
 
     return bytes.fromhex(
         digest([layout.plugin_id, layout.declaration.record_type_id, COMPILER_ID])[7:]

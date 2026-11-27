@@ -17,8 +17,8 @@ from uuid import uuid4
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from branespace.data_layer.native_files import resources
-from branespace.data_layer.native_files.archive import private_archive as _archive
+from branespace.data_layer.common.native_files import resources
+from branespace.data_layer.common.native_files.archive import private_archive as _archive
 from branespace.data_layer.postgresql.database.archive_envelope import (
     MAGIC,
     PREPARED_MAGIC,

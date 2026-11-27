@@ -1,7 +1,7 @@
 """Current personal queue controls projected from verified canonical history."""
 
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import CONTROL_EVENT
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     INPUT_SOURCE,

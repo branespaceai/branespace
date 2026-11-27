@@ -1,8 +1,8 @@
 """Native MySQL Memory corpus statements, never exposed as a plugin SQL facet."""
 
-from branespace.data_layer.memory_corpus.store import SelectedMemoryCorpusStore
+from branespace.data_layer.common.memory_corpus.store import SelectedMemoryCorpusStore
+from branespace.data_layer.common.relevance.vectors.records import SPACE_COLUMNS
 from branespace.data_layer.mysql.database.statements import execute, execute_many, row, rows
-from branespace.data_layer.relevance.vectors.records import SPACE_COLUMNS
 
 
 class MySQLMemoryCorpusStore(SelectedMemoryCorpusStore):

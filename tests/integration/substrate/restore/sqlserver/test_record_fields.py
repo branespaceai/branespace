@@ -30,9 +30,9 @@ class SQLServerNativeRecordFieldTests(unittest.TestCase):
         from branespace.app.services.governance.identity.local import (
             initialize_local_identity_in_session,
         )
-        from branespace.data_layer.domain_record_fields.layout import compile_record_layout
-        from branespace.data_layer.domain_record_fields.preparation import object_facts
-        from branespace.data_layer.domain_record_fields.rows import content_identity
+        from branespace.data_layer.common.domain_record_fields.layout import compile_record_layout
+        from branespace.data_layer.common.domain_record_fields.preparation import object_facts
+        from branespace.data_layer.common.domain_record_fields.rows import content_identity
         from branespace.data_layer.sqlserver.agents.composition.session import (
             SQLServerConversationProofProvider,
         )
@@ -167,8 +167,8 @@ class SQLServerNativeRecordFieldTests(unittest.TestCase):
         from branespace.app.services.governance.identity.local import (
             initialize_local_identity_in_session,
         )
-        from branespace.data_layer.domain_record_fields.layout import compile_record_layout
-        from branespace.data_layer.domain_record_fields.rows import content_identity
+        from branespace.data_layer.common.domain_record_fields.layout import compile_record_layout
+        from branespace.data_layer.common.domain_record_fields.rows import content_identity
         from branespace.data_layer.sqlserver.agents.composition.session import (
             SQLServerConversationProofProvider,
         )
@@ -329,6 +329,7 @@ class SQLServerNativeRecordFieldTests(unittest.TestCase):
         from contextlib import ExitStack
         from unittest.mock import patch
 
+        from branespace.data_layer.common.transactions.schema_current.maintenance import complete
         from branespace.data_layer.sqlserver.database import migrations, schema
         from branespace.data_layer.sqlserver.database.connection import open_connection
         from branespace.data_layer.sqlserver.database.statements import row
@@ -338,7 +339,6 @@ class SQLServerNativeRecordFieldTests(unittest.TestCase):
         )
         from branespace.data_layer.sqlserver.runtime import history, personal, provider_selection
         from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
-        from branespace.data_layer.transactions.schema_current.maintenance import complete
         from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
 
         current = migrations.load_migrations()
@@ -524,7 +524,7 @@ class SQLServerNativeRecordFieldTests(unittest.TestCase):
 
     @staticmethod
     def _preparation_history(connection):
-        from branespace.data_layer.domain_record_fields.preparation import EVENT_SOURCE
+        from branespace.data_layer.common.domain_record_fields.preparation import EVENT_SOURCE
         from branespace.data_layer.sqlserver.database.statements import rows
 
         return tuple(
@@ -546,7 +546,7 @@ class SQLServerNativeRecordFieldTests(unittest.TestCase):
     def _assert_guard_clock_failure_is_atomic(self, fixture, request):
         import pyodbc
 
-        from branespace.data_layer.domain_record_fields.layout import compile_record_layout
+        from branespace.data_layer.common.domain_record_fields.layout import compile_record_layout
         from branespace.data_layer.sqlserver.agents.composition.session import (
             SQLServerConversationProofProvider,
         )

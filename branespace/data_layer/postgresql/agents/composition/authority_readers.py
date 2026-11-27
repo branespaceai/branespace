@@ -18,7 +18,7 @@ class SessionAuthorityReaders:
         )
 
     def oauth_resource_reader(self):
-        from branespace.data_layer.authorization_journal.resource.observation import (
+        from branespace.data_layer.common.authorization_journal.resource.observation import (
             ResourcePhaseReader,
         )
 
@@ -28,7 +28,7 @@ class SessionAuthorityReaders:
 
     def oauth_source_reader(self):
         """Bind native sign-in input routines to this session's captured admission."""
-        from branespace.data_layer.authorization_journal.phase.source_observation import (
+        from branespace.data_layer.common.authorization_journal.phase.source_observation import (
             SourcePhaseReader,
         )
 
@@ -38,7 +38,9 @@ class SessionAuthorityReaders:
 
     def oauth_refresh_reader(self):
         """Bind closed native refresh routines to this session's captured admission."""
-        from branespace.data_layer.authorization_journal.phase.acquisition import RefreshPhaseReader
+        from branespace.data_layer.common.authorization_journal.phase.acquisition import (
+            RefreshPhaseReader,
+        )
 
         from .closed_refresh import refresh_components
 

@@ -24,7 +24,9 @@ from branespace.kernel.ports.substrate.transactions import (
 class TurnPublicationOwnershipChecks:
     def test_turn_publication_owns_one_acquisition_and_one_run_proof(self):
         from branespace.app.services.agents.runs.function_tools.inspection import runs
-        from branespace.data_layer.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
+        from branespace.data_layer.common.agent_custody.turns.personal_reads import (
+            PersonalTurnReadAdapter,
+        )
 
         custody = self.consume()
         turn_id = custody._turn.turn_id
@@ -87,7 +89,9 @@ class TurnPublicationOwnershipChecks:
         self._canonical_turn_receipt_failure("operator_unavailable")
 
     def _canonical_turn_receipt_failure(self, failure):
-        from branespace.data_layer.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
+        from branespace.data_layer.common.agent_custody.turns.personal_reads import (
+            PersonalTurnReadAdapter,
+        )
 
         custody = self.consume()
         complete, acquire = completion.complete_sequential_turn, PersonalTurnReadAdapter.acquire
@@ -125,7 +129,9 @@ class TurnPublicationOwnershipChecks:
         self._assert_turn_publication(turn, published=False)
 
     def test_turn_publication_keeps_the_ordinary_reader_fallback(self):
-        from branespace.data_layer.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
+        from branespace.data_layer.common.agent_custody.turns.personal_reads import (
+            PersonalTurnReadAdapter,
+        )
 
         custody, complete = self.consume(), completion.complete_sequential_turn
         fallbacks = []

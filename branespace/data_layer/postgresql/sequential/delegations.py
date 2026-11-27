@@ -7,8 +7,8 @@ from uuid import RFC_4122, UUID
 
 from psycopg import Connection, Error
 
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SEQUENTIAL_RUN_DELEGATION_SCHEMA_ID,
     SEQUENTIAL_RUN_DELEGATION_SCHEMA_VERSION,

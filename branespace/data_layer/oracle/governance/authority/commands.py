@@ -10,16 +10,16 @@ from types import MappingProxyType
 
 from oracledb import Connection
 
-from branespace.data_layer.oracle.database.statements import execute, row
-from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.data_layer.transactions.canonical_commands import (
+from branespace.data_layer.common.transactions.canonical_commands import (
     capture_command_implementations,
     command_implementations_current,
 )
-from branespace.data_layer.transactions.canonical_commands.command_receipts import (
+from branespace.data_layer.common.transactions.canonical_commands.command_receipts import (
     command_receipt_write,
     expiry_already_checked,
 )
+from branespace.data_layer.oracle.database.statements import execute, row
+from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecord,
     CommandIdempotencyRecordState,

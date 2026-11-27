@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
+from branespace.data_layer.common.transactions.connections import ConnectionOpenCleanupError
 from branespace.data_layer.sqlserver.database.connection import (
     SQLServerCleanupReceipt,
     SQLServerConnection,
@@ -14,7 +15,6 @@ from branespace.data_layer.sqlserver.database.connection import (
 )
 from branespace.data_layer.sqlserver.transactions import ownership
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
-from branespace.data_layer.transactions.connections import ConnectionOpenCleanupError
 from branespace.kernel.domain.substrate.storage import (
     CoreStorageRevision,
     CoreStorageUnavailable,
@@ -73,10 +73,10 @@ class _Native:
 
 class SQLServerConnectionOwnershipTests(unittest.TestCase):
     def setUp(self):
-        from branespace.data_layer.sqlserver.database import change_tracking, locks
-        from branespace.data_layer.transactions.schema_current import (
+        from branespace.data_layer.common.transactions.schema_current import (
             maintenance as schema_maintenance,
         )
+        from branespace.data_layer.sqlserver.database import change_tracking, locks
 
         self.eligibility = change_tracking.change_tracking_eligible
         self.profile_audit = self.enterContext(
@@ -280,8 +280,8 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
         self.profile_audit.assert_called_once()
 
     def test_fixed_currentness_reads_context_without_repeating_full_schema_head(self):
+        from branespace.data_layer.common.transactions import fact_readers
         from branespace.data_layer.sqlserver.transactions import fixed_reads
-        from branespace.data_layer.transactions import fact_readers
 
         owner, pins = self.selected_owner()
         context = dict(

@@ -7,6 +7,7 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import asdict
 
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
@@ -14,7 +15,6 @@ from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_EVENT_SOURCE,
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,

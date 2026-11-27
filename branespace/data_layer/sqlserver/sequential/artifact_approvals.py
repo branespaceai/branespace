@@ -1,9 +1,9 @@
 """Bounded canonical acquisition consent on a selected SQLServer session."""
 
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlserver.database.snapshots import authority_snapshot
 from branespace.data_layer.sqlserver.database.statements import row as native_row
 from branespace.data_layer.sqlserver.database.statements import rows as native_rows
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.computer.resources.artifact_approvals import (
     ARTIFACT_APPROVAL_BRANE_TYPE,
     ARTIFACT_APPROVAL_EVENT_SOURCE,

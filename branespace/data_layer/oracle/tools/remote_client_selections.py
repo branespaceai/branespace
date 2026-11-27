@@ -6,7 +6,11 @@ from contextlib import closing, contextmanager
 
 from oracledb import Error
 
-from branespace.data_layer.agent_custody.graph_sets.selections import read_selection_snapshot
+from branespace.data_layer.common.agent_custody.graph_sets.selections import read_selection_snapshot
+from branespace.data_layer.common.transactions.observations import (
+    graph_reader_implementations,
+    read_graph_observation,
+)
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
 from branespace.data_layer.oracle.database.statements import execute as native_execute
 from branespace.data_layer.oracle.database.statements import iter_rows
@@ -16,10 +20,6 @@ from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
 from branespace.data_layer.oracle.substrate.events import OracleEventStore, _event
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.data_layer.transactions.observations import (
-    graph_reader_implementations,
-    read_graph_observation,
-)
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_EVENT_SOURCE,

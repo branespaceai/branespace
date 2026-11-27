@@ -593,7 +593,7 @@ class CorpusControllerTests(SQLiteVectorFixture, unittest.TestCase):
     def test_native_query_scope_is_captured_and_view_expires(self):
         from unittest.mock import patch
 
-        from branespace.data_layer.memory_corpus.store import SelectedMemoryCorpusStore
+        from branespace.data_layer.common.memory_corpus.store import SelectedMemoryCorpusStore
         from branespace.kernel.ports.memory.corpus import MemoryNativeSearchProfile
 
         facts = self.facts()

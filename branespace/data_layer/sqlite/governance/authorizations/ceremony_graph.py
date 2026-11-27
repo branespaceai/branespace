@@ -7,7 +7,7 @@ import sqlite3
 from types import SimpleNamespace
 from uuid import UUID, uuid5
 
-from branespace.data_layer.authorization_journal.ceremony.projection.ceremony_graph_reads import (
+from branespace.data_layer.common.authorization_journal.ceremony.projection.ceremony_graph_reads import (
     _GraphReadBatch,
     invalidate_graph_batch,
     registration_graph_keys,

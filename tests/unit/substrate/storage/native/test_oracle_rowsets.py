@@ -6,7 +6,7 @@ import re
 import unittest
 from unittest.mock import Mock, patch
 
-from branespace.data_layer.agent_custody.graph_sets.rowsets import (
+from branespace.data_layer.common.agent_custody.graph_sets.rowsets import (
     oracle_json_parameter,
     selector_table,
 )
@@ -43,7 +43,7 @@ class OracleSelectorParameterTests(unittest.TestCase):
         importlib.util.find_spec("oracledb"), "requires the optional Oracle driver"
     )
     def test_large_set_uses_the_existing_native_rows_without_lob_parameters(self):
-        from branespace.data_layer.agent_custody.graph_sets import read
+        from branespace.data_layer.common.agent_custody.graph_sets import read
         from branespace.data_layer.oracle.database import statements
 
         values = [[f"id-{index:04}-" + "🪐" * 20] for index in range(600)]
@@ -65,7 +65,7 @@ class OracleSelectorParameterTests(unittest.TestCase):
                 self.assertEqual(parameters, {"rel_set_ids_json": encoded})
 
     def test_catalog_currentness_retains_its_existing_chunk_shape(self):
-        from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
+        from branespace.data_layer.common.agent_custody.graph_sets.catalog_bindings import (
             selected_currentness_query,
         )
 

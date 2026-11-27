@@ -22,7 +22,7 @@ def retain_artifacts(connection, artifacts, *, record, vector_space, vectors, na
     """Retain only this bounded output batch, then stage every exact operation key."""
     from oracledb import DB_TYPE_BLOB
 
-    from branespace.data_layer.relevance.vectors.artifact_values import (
+    from branespace.data_layer.common.relevance.vectors.artifact_values import (
         VectorArtifact,
         artifact_value,
         require_operation_outputs,

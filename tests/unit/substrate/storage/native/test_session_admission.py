@@ -160,7 +160,7 @@ class SessionParticipantBoundaryTests(unittest.TestCase):
                 self.assertEqual(admitted.call_count, 1)
 
     def test_phase_participants_share_one_current_owner_check_on_every_call(self):
-        from branespace.data_layer.transactions.phase import StorageObservationPhase
+        from branespace.data_layer.common.transactions.phase import StorageObservationPhase
 
         for dialect, prefix in (*_ADAPTERS, ("sqlite", "SQLite")):
             with (
@@ -195,7 +195,7 @@ class SessionParticipantBoundaryTests(unittest.TestCase):
                     phase.close()
 
     def test_phase_rejects_foreign_scope_connection_session_and_expired_lifetime(self):
-        from branespace.data_layer.transactions.phase import StorageObservationPhase
+        from branespace.data_layer.common.transactions.phase import StorageObservationPhase
 
         for dialect, prefix in (*_ADAPTERS, ("sqlite", "SQLite")):
             with self.session(dialect, prefix) as (session, scope, native, admitted):

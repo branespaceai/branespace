@@ -147,8 +147,8 @@ class OracleComputerOperationContractTests(
     def test_bound_move_prefix_keeps_exact_limits_and_fresh_rows(self):
         from types import SimpleNamespace
 
-        from branespace.data_layer.agent_custody.currentness.parents import _parts, _read
-        from branespace.data_layer.transactions.query_parts import statement
+        from branespace.data_layer.common.agent_custody.currentness.parents import _parts, _read
+        from branespace.data_layer.common.transactions.query_parts import statement
         from branespace.kernel.domain.extensions.runtime import MoveState
 
         request = SimpleNamespace(

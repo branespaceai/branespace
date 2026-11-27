@@ -5,6 +5,9 @@ from threading import get_ident
 
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.common.transactions.admission import read_history_pin
+from branespace.data_layer.common.transactions.fact_retention import retain_session_facts
+from branespace.data_layer.common.transactions.phase import DeferredStorageSession
 from branespace.data_layer.postgresql.agents.composition.session import (
     PostgreSQLConversationSession,
 )
@@ -13,9 +16,6 @@ from branespace.data_layer.postgresql.database.connection import (
     PostgreSQLConnectionOwner,
 )
 from branespace.data_layer.postgresql.transactions.unit_of_work import postgresql_read_snapshot
-from branespace.data_layer.transactions.admission import read_history_pin
-from branespace.data_layer.transactions.fact_retention import retain_session_facts
-from branespace.data_layer.transactions.phase import DeferredStorageSession
 from branespace.kernel.domain.substrate.storage import CoreStoreIdentity
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
@@ -52,7 +52,7 @@ def currentness_snapshot(session, components):
     around arbitrary callbacks. Here the adapter issues only its fixed reads,
     so its private snapshot owner supplies the witness without repeated SQL.
     """
-    from branespace.data_layer.transactions.fact_readers import _current_clock
+    from branespace.data_layer.common.transactions.fact_readers import _current_clock
 
     require_statement_context(session)
     transactions, connection = session.transactions, session._connection
@@ -138,15 +138,15 @@ def resource_phase(provider, *, expected_history, namespace_pin=None):
 
 def observe_preparation_current(reader, *, cursor=None, frontier_runtime_only=None):
     """A closed admission statement on an independent reserved confirmation lease."""
+    from branespace.data_layer.common.transactions.admission import (
+        current_confirmation_inputs,
+        require_current_confirmation,
+    )
     from branespace.data_layer.postgresql.extensions.preparation_changes import (
         PostgreSQLProfilePreparationChangeReader,
     )
     from branespace.data_layer.postgresql.runtime.history import _read_current_admission
     from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
-    from branespace.data_layer.transactions.admission import (
-        current_confirmation_inputs,
-        require_current_confirmation,
-    )
     from branespace.kernel.domain.extensions.preparation_changes import (
         ProfilePreparationChangesUnavailable,
     )
@@ -174,7 +174,7 @@ def observe_preparation_current(reader, *, cursor=None, frontier_runtime_only=No
                     if frontier_runtime_only is None:
                         observation = _read_current_admission(connection, **inputs)
                     else:
-                        from branespace.data_layer.transactions.admission_rows import (
+                        from branespace.data_layer.common.transactions.admission_rows import (
                             read_current_preparation_frontier,
                         )
 

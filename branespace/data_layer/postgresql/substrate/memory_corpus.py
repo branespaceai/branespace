@@ -2,8 +2,8 @@
 
 from contextlib import contextmanager
 
-from branespace.data_layer.memory_corpus.store import SelectedMemoryCorpusStore
-from branespace.data_layer.relevance.vectors.records import SPACE_COLUMNS
+from branespace.data_layer.common.memory_corpus.store import SelectedMemoryCorpusStore
+from branespace.data_layer.common.relevance.vectors.records import SPACE_COLUMNS
 
 
 class PostgreSQLMemoryCorpusStore(SelectedMemoryCorpusStore):

@@ -13,7 +13,10 @@ from branespace.app.runtime.storage.selection import initialize_selected_core, s
 from branespace.app.services.agents.runs.function_tools.inspection.turn_facts import (
     require_function_tool_turn,
 )
-from branespace.data_layer.agent_custody.turns.graph import decode_turn_graph, read_turn_graph
+from branespace.data_layer.common.agent_custody.turns.graph import (
+    decode_turn_graph,
+    read_turn_graph,
+)
 from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
 from branespace.kernel.domain.agents.sessions.personal_turns import TURN_EVENT_TYPES
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnSelection
@@ -134,7 +137,7 @@ class TurnGraphContract:
                 for call in calls
                 if any(
                     site.replace("\\", "/").startswith(
-                        "branespace/data_layer/agent_custody/graph_sets/read.py:"
+                        "branespace/data_layer/common/agent_custody/graph_sets/read.py:"
                     )
                     and site.endswith(":_rows")
                     for site in call["sites"]
@@ -345,7 +348,9 @@ class TurnGraphContract:
             call
             for call in complete
             if any(
-                site.startswith("branespace/data_layer/agent_custody/currentness/parents.py:")
+                site.startswith(
+                    "branespace/data_layer/common/agent_custody/currentness/parents.py:"
+                )
                 and site.endswith(":_read")
                 for site in call["sites"]
             )
@@ -572,7 +577,7 @@ class SQLiteTurnGraphTests(TurnGraphContract, TestCase):
             self.assertLessEqual(observed(), before + 1000)
 
     def test_relation_sets_bound_native_bindings_and_unrelated_corpus_work(self):
-        from branespace.data_layer.agent_custody.graph_sets.read import _batches, _query
+        from branespace.data_layer.common.agent_custody.graph_sets.read import _batches, _query
         from branespace.data_layer.sqlserver.database.statements import _bind
 
         wide = RelationMatch(
@@ -664,7 +669,7 @@ class OracleTurnGraphTests(TurnGraphContract, OracleRestoreFixture):
     def test_relation_set_plan_uses_indexed_complete_participant_joins(self):
         from oracledb import DB_TYPE_CLOB
 
-        from branespace.data_layer.agent_custody.graph_sets.read import _query
+        from branespace.data_layer.common.agent_custody.graph_sets.read import _query
 
         turn = self.arrange_graph()
         with self.storage.session(readonly=True) as session, session.read_snapshot():

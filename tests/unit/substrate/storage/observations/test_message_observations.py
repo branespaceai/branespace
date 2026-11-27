@@ -14,12 +14,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from branespace.data_layer.common.transactions.observations import TransactionObservations
+from branespace.data_layer.common.transactions.phase import StorageObservationPhase
+from branespace.data_layer.common.transactions.query_parts.message_sources import MessageSourceFacts
 from branespace.data_layer.sqlite.relevance.projections.message_source import (
     SQLiteMessageRelevanceSource,
 )
-from branespace.data_layer.transactions.observations import TransactionObservations
-from branespace.data_layer.transactions.phase import StorageObservationPhase
-from branespace.data_layer.transactions.query_parts.message_sources import MessageSourceFacts
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 _SOURCES = (
@@ -267,7 +267,7 @@ class MessageSourceObservationTests(unittest.TestCase):
         from dataclasses import dataclass
         from types import MappingProxyType
 
-        from branespace.data_layer.transactions.observations import (
+        from branespace.data_layer.common.transactions.observations import (
             _fact_value,
             same_canonical_facts,
         )
@@ -476,7 +476,7 @@ class WriterStageFactsTests(unittest.TestCase):
         if closed:
             from threading import get_ident
 
-            from branespace.data_layer.transactions.phase import _ClosedWriterExit
+            from branespace.data_layer.common.transactions.phase import _ClosedWriterExit
 
             scope = SimpleNamespace(
                 manager=transactions, connection=connection, thread_id=get_ident(), outcome="active"
@@ -487,7 +487,10 @@ class WriterStageFactsTests(unittest.TestCase):
         return phase, reader, scope, current, acquire
 
     def test_own_writes_retire_facts_but_unchanged_checkpoints_keep_them(self):
-        from branespace.data_layer.transactions.phase import read_observed_record, repository_write
+        from branespace.data_layer.common.transactions.phase import (
+            read_observed_record,
+            repository_write,
+        )
 
         phase, reader, scope, current, acquire = self.stage(closed=True)
 
@@ -518,7 +521,7 @@ class WriterStageFactsTests(unittest.TestCase):
             read()
 
     def test_unregistered_write_never_releases_a_cached_fact(self):
-        from branespace.data_layer.transactions.phase import read_observed_record
+        from branespace.data_layer.common.transactions.phase import read_observed_record
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
         phase, reader, _scope, current, acquire = self.stage()
@@ -541,7 +544,7 @@ class WriterStageFactsTests(unittest.TestCase):
         self.assertEqual(current["reads"], 4)
 
     def test_unproved_writer_reads_fresh_and_checkpoint_keeps_native_mutation_guard(self):
-        from branespace.data_layer.transactions.phase import read_observed_record
+        from branespace.data_layer.common.transactions.phase import read_observed_record
 
         phase, reader, scope, current, acquire = self.stage()
         phase._observe = Mock(side_effect=lambda: current["revision"])

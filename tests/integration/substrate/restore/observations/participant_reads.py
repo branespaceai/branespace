@@ -17,7 +17,7 @@ class ParticipantReadContract:
     """Check snapshot lifetime and fixed-fact custody across selected storage providers."""
 
     def test_admitted_read_owns_one_snapshot_and_next_read_sees_committed_changes(self):
-        from branespace.data_layer.transactions.fact_readers import read_committed_revision
+        from branespace.data_layer.common.transactions.fact_readers import read_committed_revision
 
         storage = self.run_storage()
         with (
@@ -52,7 +52,7 @@ class ParticipantReadContract:
             self.assertIsNone(owner._current_confirmation)
 
     def test_warm_readonly_counter_rejects_replaced_transaction_owner(self):
-        from branespace.data_layer.transactions.fact_readers import read_committed_revision
+        from branespace.data_layer.common.transactions.fact_readers import read_committed_revision
 
         storage = self.run_storage()
         with (
@@ -144,7 +144,9 @@ class ParticipantReadContract:
         self.assertEqual(meter.report()["calls"], [])
 
     def test_fixed_fact_nested_validators_share_local_custody_without_sql(self):
-        from branespace.data_layer.transactions.observations import fixed_currentness_acquisition
+        from branespace.data_layer.common.transactions.observations import (
+            fixed_currentness_acquisition,
+        )
 
         storage = self.run_storage()
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
@@ -161,11 +163,13 @@ class ParticipantReadContract:
             self.assertEqual(meter.report()["calls"], [])
 
     def test_fixed_fact_acquisition_has_one_owner_and_no_independent_confirmation(self):
-        from branespace.data_layer.transactions.observations import fixed_currentness_acquisition
+        from branespace.data_layer.common.transactions.observations import (
+            fixed_currentness_acquisition,
+        )
 
         storage = self.run_storage()
         provider = storage.provider
-        from branespace.data_layer.transactions import fact_readers
+        from branespace.data_layer.common.transactions import fact_readers
 
         open_phase = fact_readers.closed_read_phase
         owners = []
@@ -193,8 +197,10 @@ class ParticipantReadContract:
         self.assertFalse(owners[0]._entered)
 
     def test_retained_miss_uses_one_borrower_and_one_coherent_payload_snapshot(self):
-        from branespace.data_layer.transactions import fact_readers
-        from branespace.data_layer.transactions.observations import retained_currentness_acquisition
+        from branespace.data_layer.common.transactions import fact_readers
+        from branespace.data_layer.common.transactions.observations import (
+            retained_currentness_acquisition,
+        )
         from branespace.kernel.domain.substrate.storage import CoreStorageRevision
 
         storage = self.run_storage()
@@ -263,7 +269,9 @@ class ParticipantReadContract:
             self.assertEqual(session.events.get_event(later.id), later)
 
     def test_fixed_fact_acquisition_rejects_changed_pins_before_release(self):
-        from branespace.data_layer.transactions.observations import fixed_currentness_acquisition
+        from branespace.data_layer.common.transactions.observations import (
+            fixed_currentness_acquisition,
+        )
 
         storage = self.run_storage()
         released = []

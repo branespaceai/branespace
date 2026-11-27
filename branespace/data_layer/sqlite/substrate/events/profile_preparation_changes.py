@@ -13,6 +13,13 @@ from pathlib import Path
 from stat import S_ISREG
 from threading import RLock
 
+from branespace.data_layer.common.transactions.admission_rows import (
+    read_current_preparation_frontier,
+)
+from branespace.data_layer.common.transactions.phase import (
+    observed_preparation_cursor,
+    read_observed_record,
+)
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.data_layer.sqlite.runtime.history import read_current_admission
 from branespace.data_layer.sqlite.serialization.json_codec import decode_json
@@ -21,11 +28,6 @@ from branespace.data_layer.sqlite.substrate.events.store import (
 )
 from branespace.data_layer.sqlite.transactions.resources import ordinary_connection
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.data_layer.transactions.admission_rows import read_current_preparation_frontier
-from branespace.data_layer.transactions.phase import (
-    observed_preparation_cursor,
-    read_observed_record,
-)
 from branespace.kernel.domain.extensions.preparation_changes import (
     MAX_PREPARATION_PAYLOAD_BYTES,
     ProfilePreparationChangeCursor,
@@ -303,7 +305,7 @@ class SQLiteProfilePreparationChangeReader:
         return self._observe_phase(acquire, cursor=cursor, require_pins=True)
 
     def _observe_phase(self, acquire, *, cursor, require_pins):
-        from branespace.data_layer.transactions.phase import require_observation
+        from branespace.data_layer.common.transactions.phase import require_observation
 
         with self._lock:
             try:

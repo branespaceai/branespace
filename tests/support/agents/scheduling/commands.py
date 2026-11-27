@@ -10,8 +10,12 @@ from branespace.kernel.domain.substrate.objects import ObjectId, ObjectStoreInte
 
 class ScheduledCommandContract:
     def read_schedule_definition_set(self, saved):
-        from branespace.data_layer.agent_custody.scheduling.definition_reads import read_definitions
-        from branespace.data_layer.agent_custody.scheduling.native import ScheduleCollectionReader
+        from branespace.data_layer.common.agent_custody.scheduling.definition_reads import (
+            read_definitions,
+        )
+        from branespace.data_layer.common.agent_custody.scheduling.native import (
+            ScheduleCollectionReader,
+        )
 
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             store = session.schedules

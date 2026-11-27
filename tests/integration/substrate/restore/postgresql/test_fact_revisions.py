@@ -9,11 +9,11 @@ from threading import Barrier
 from uuid import uuid4
 
 from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
+from branespace.data_layer.common.transactions.query_parts import statement
 from branespace.data_layer.postgresql.governance.permissions.fact_revisions import (
     _COORDINATE,
     fact_revision_query_parts,
 )
-from branespace.data_layer.transactions.query_parts import statement
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture

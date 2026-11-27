@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from branespace.app.runtime.oauth.metadata_http import OAuthPublicDnsResolver
 from branespace.app.services.governance.authorizations.ceremony import discovery
-from branespace.data_layer.authorization_journal.ceremony.commands.metadata_effects import (
+from branespace.data_layer.common.authorization_journal.ceremony.commands.metadata_effects import (
     AuthorizationMetadataEffectStore,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
@@ -310,7 +310,7 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
             self.assertEqual(len(self.sockets), 1)
 
     def test_fixed_source_read_composes_ceremony_and_source_evidence(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.access import (
             ProjectionAccess,
         )
 
@@ -340,8 +340,8 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
             self.assertEqual(len(self.sockets), 1)
 
     def test_fixed_source_read_rejects_missing_source_or_ceremony_witness(self):
-        from branespace.data_layer.authorization_journal.ceremony.acquisition import current
-        from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+        from branespace.data_layer.common.authorization_journal.ceremony.acquisition import current
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.access import (
             ProjectionAccess,
         )
         from branespace.kernel.ports.external_authorizations.ceremonies import (
@@ -429,7 +429,9 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
 
     def test_fixed_browser_preparation_rejects_missing_canonical_witness(self):
         from branespace.app.services.governance.authorizations.ceremony import current
-        from branespace.data_layer.authorization_journal.ceremony.acquisition import current as rows
+        from branespace.data_layer.common.authorization_journal.ceremony.acquisition import (
+            current as rows,
+        )
         from branespace.kernel.ports.external_authorizations.ceremonies import (
             AuthorizationCeremonyUnavailable,
         )
@@ -464,7 +466,7 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
             current.read_browser_preparation(attempt)
 
     def test_fixed_browser_preparation_cleanup_failure_preserves_unknown(self):
-        from branespace.data_layer.transactions.phase import DeferredStorageSession
+        from branespace.data_layer.common.transactions.phase import DeferredStorageSession
 
         self.select_current()
         with (
@@ -526,7 +528,7 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
                     attempt._require_custody_active(attempt._route)
 
     def test_unconfirmed_source_snapshot_cleanup_preserves_uncertain_attempt(self):
-        from branespace.data_layer.transactions.phase import DeferredStorageSession
+        from branespace.data_layer.common.transactions.phase import DeferredStorageSession
 
         self.select_current()
         with self.presenter(), self.network(), self.attempt() as attempt:
@@ -609,7 +611,7 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
     def test_source_facts_copy_is_not_an_acquired_observation(self):
         from dataclasses import replace
 
-        from branespace.data_layer.authorization_journal.phase.source_observation import (
+        from branespace.data_layer.common.authorization_journal.phase.source_observation import (
             SourcePhaseReader,
         )
         from branespace.kernel.ports.external_authorizations.ceremonies import (
@@ -632,7 +634,7 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
             self.assertEqual(self.sockets, [])
 
     def test_repeated_current_reads_share_one_acquisition_per_phase(self):
-        from branespace.data_layer.authorization_journal.ceremony.acquisition import current
+        from branespace.data_layer.common.authorization_journal.ceremony.acquisition import current
 
         self.select_current()
         with self.presenter(), self.network(), self.attempt() as attempt:

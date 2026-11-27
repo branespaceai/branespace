@@ -2,7 +2,7 @@
 
 from psycopg import sql
 
-from branespace.data_layer.memory_corpus.store import require_vector_bytes
+from branespace.data_layer.common.memory_corpus.store import require_vector_bytes
 from branespace.data_layer.postgresql.agents.memory.native_indexes import INDEX_DIGEST, INDEX_KIND
 from branespace.data_layer.postgresql.agents.memory.native_layout import (
     generation_definition,

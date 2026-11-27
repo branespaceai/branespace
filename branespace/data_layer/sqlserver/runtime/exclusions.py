@@ -1,10 +1,11 @@
 """Canonical permanent deletion continuity for the currently admitted history."""
 
-from branespace.data_layer.agent_custody.graph_sets.exclusions import (
+from branespace.data_layer.common.agent_custody.graph_sets.exclusions import (
     _identities,
     _participants,
     verify_exclusions,
 )
+from branespace.data_layer.common.transactions.phase import read_observed_record
 from branespace.data_layer.sqlserver.database.statements import execute, row, rows
 from branespace.data_layer.sqlserver.runtime.history import (
     SQLServerHistoryReader,
@@ -12,7 +13,6 @@ from branespace.data_layer.sqlserver.runtime.history import (
 from branespace.data_layer.sqlserver.substrate.branes import SQLServerBraneStore
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore, _event
 from branespace.data_layer.sqlserver.substrate.relations import SQLServerRelationStore
-from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.domain.agents.sessions.deletion import (
     RESTORED_DELETION_BRANE,
     RESTORED_DELETION_EVENT,
@@ -37,7 +37,7 @@ def _read_exclusions(connection, transactions):
     Reading a resource cannot turn a missing exclusion index into permission.
     Caller owns a coherent read snapshot or writer; no admission is created here.
     """
-    from branespace.data_layer.transactions.admission_rows import observed_visit_heads
+    from branespace.data_layer.common.transactions.admission_rows import observed_visit_heads
 
     reader = SQLServerHistoryReader(connection, transactions)
     current = reader.current()

@@ -7,7 +7,7 @@ from contextlib import contextmanager
 
 from pymysql import Connection, Error
 
-from branespace.data_layer.agent_custody.graph_sets.notifications import (
+from branespace.data_layer.common.agent_custody.graph_sets.notifications import (
     projection_readiness,
     publication_candidate,
 )
@@ -175,7 +175,7 @@ class MySQLNotificationRepository:
             )
 
     def publish_new(self, draft, *, scope, events, branes, relations, transactions, commands):
-        from branespace.data_layer.agent_custody.graph_sets.notifications import publish_new
+        from branespace.data_layer.common.agent_custody.graph_sets.notifications import publish_new
 
         if type(self) is not MySQLNotificationRepository or any(
             getattr(getattr(self, name), "__func__", None) is not original

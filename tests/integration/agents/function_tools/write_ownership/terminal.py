@@ -9,7 +9,7 @@ from branespace.app.services.agents.runs.sequential.execution.terminal import (
     integrity,
     terminalization,
 )
-from branespace.data_layer.agent_custody.terminal import command as terminal_command
+from branespace.data_layer.common.agent_custody.terminal import command as terminal_command
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnState,
 )

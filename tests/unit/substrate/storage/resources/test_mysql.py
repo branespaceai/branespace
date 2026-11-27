@@ -9,13 +9,13 @@ from uuid import uuid4
 
 import pymysql
 
+from branespace.data_layer.common.transactions.connections import (
+    ConnectionOpenCleanupError,
+)
 from branespace.data_layer.mysql.agents.composition.provider import MySQLConversationProofProvider
 from branespace.data_layer.mysql.database import connection as native
 from branespace.data_layer.mysql.extensions.composition import MySQLPluginConfigurationProofProvider
 from branespace.data_layer.mysql.transactions import connections
-from branespace.data_layer.transactions.connections import (
-    ConnectionOpenCleanupError,
-)
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
@@ -48,11 +48,11 @@ class FakeCursor:
 
 class MySQLResourceTests(unittest.TestCase):
     def setUp(self):
-        from branespace.data_layer.mysql.database import locks
-        from branespace.data_layer.mysql.database.change_tracking import MutationProfile
-        from branespace.data_layer.transactions.schema_current import (
+        from branespace.data_layer.common.transactions.schema_current import (
             maintenance as schema_maintenance,
         )
+        from branespace.data_layer.mysql.database import locks
+        from branespace.data_layer.mysql.database.change_tracking import MutationProfile
 
         self.enterContext(
             patch.object(locks, "session_lock", side_effect=lambda *a, **k: nullcontext())
@@ -496,8 +496,8 @@ class MySQLResourceTests(unittest.TestCase):
         self.assertFalse(self.resources._owner.state().closing)
 
     def test_writer_profile_publication_follows_reset_and_reusable_acknowledgement(self):
+        from branespace.data_layer.common.transactions.connections import ConnectionLease
         from branespace.data_layer.mysql.database.change_tracking import MutationProfile
-        from branespace.data_layer.transactions.connections import ConnectionLease
 
         key = ("revision", "history", ("core", "runtime", "NONE"), (("revision", 1),))
         profile = MutationProfile(key[2], 1, "grants", "layouts", "triggers")
@@ -527,8 +527,8 @@ class MySQLResourceTests(unittest.TestCase):
         self.assertIsNone(self.resources._structural_profile_entry)
 
     def test_every_existing_discard_or_failed_cleanup_clears_key_and_writer_payload(self):
+        from branespace.data_layer.common.transactions.connections import ConnectionLease
         from branespace.data_layer.mysql.database.change_tracking import MutationProfile
-        from branespace.data_layer.transactions.connections import ConnectionLease
 
         key = ("revision", "history", ("core", "runtime", "NONE"), (("revision", 1),))
         profile = MutationProfile(key[2], 1, "grants", "layouts", "triggers")

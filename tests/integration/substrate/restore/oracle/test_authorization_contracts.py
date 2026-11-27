@@ -530,6 +530,7 @@ class OracleRetainedFactHeadTests(unittest.TestCase):
                         cursor.execute(f"GRANT {privilege} TO {self.native.owner.user}")
 
     def test_closed_head_query_and_pure_hash_keep_short_native_reads_reusable(self):
+        from branespace.data_layer.common.transactions.query_parts import statement
         from branespace.data_layer.oracle.database.connection import (
             OracleCleanupReceipt,
             OracleConnectionOwner,
@@ -540,7 +541,6 @@ class OracleRetainedFactHeadTests(unittest.TestCase):
             fact_revision_query_parts,
         )
         from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-        from branespace.data_layer.transactions.query_parts import statement
         from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 
         key = self.key()
@@ -630,8 +630,8 @@ class OracleRetainedOwnerTests(selected_fixture.OracleRestoreFixture):
         from dataclasses import asdict
         from unittest.mock import patch
 
+        from branespace.data_layer.common.transactions.fact_readers import FactComponents
         from branespace.data_layer.oracle.database.statements import execute, row
-        from branespace.data_layer.transactions.fact_readers import FactComponents
         from branespace.kernel.domain.governance.scoped_permissions import (
             SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
         )

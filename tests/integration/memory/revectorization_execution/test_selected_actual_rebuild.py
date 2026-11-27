@@ -475,7 +475,7 @@ class SelectedActualRebuildTests(unittest.TestCase):
         from importlib import import_module
 
         from branespace.app.services.memory.revectorizations.provider import checkpoints
-        from branespace.data_layer.transactions.phase import DeferredStorageSession
+        from branespace.data_layer.common.transactions.phase import DeferredStorageSession
 
         def work(original, kwargs):
             expected = original(**kwargs)

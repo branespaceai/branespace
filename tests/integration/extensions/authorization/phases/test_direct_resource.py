@@ -12,7 +12,9 @@ from unittest.mock import patch
 from branespace.app.services.governance.capabilities.admissions.observations import (
     PermissionAdmissionObservation,
 )
-from branespace.data_layer.authorization_journal.resource.observation import ResourcePhaseReader
+from branespace.data_layer.common.authorization_journal.resource.observation import (
+    ResourcePhaseReader,
+)
 from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.extensions.authorization.registration_storage import selection_fixture
@@ -285,7 +287,7 @@ class SQLiteDirectResourceTests(
         verify_prompt_ceremony_reuse(self, substituted=True)
 
     def test_public_journal_signatures_use_native_fences_without_private_arguments(self):
-        from branespace.data_layer.authorization_journal.resource.direct_invocations import (
+        from branespace.data_layer.common.authorization_journal.resource.direct_invocations import (
             DirectResourceInvocationJournal,
         )
         from branespace.data_layer.sqlite.agents.conversation_turns import composition

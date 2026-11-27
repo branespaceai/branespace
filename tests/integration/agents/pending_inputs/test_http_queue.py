@@ -395,7 +395,7 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
             self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202
         )
         claimed = self.endpoint.service.claim(self.session_id)
-        from branespace.data_layer.agent_custody.turns.transitions import _GraphTurn
+        from branespace.data_layer.common.agent_custody.turns.transitions import _GraphTurn
 
         publish, rewritten = _GraphTurn.write_document, []
 

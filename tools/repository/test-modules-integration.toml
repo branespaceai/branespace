@@ -207,6 +207,7 @@
 "tests.integration.extensions.mcp_gateway.commands.test_recipient_review" = "integration"
 "tests.integration.extensions.mcp_gateway.transport.test_bearer_custody" = "integration"
 "tests.integration.extensions.mcp_gateway.transport.test_gateway" = "integration"
+"tests.integration.extensions.plugin_views.test_file_previews" = "integration"
 "tests.integration.extensions.plugin_views.test_historical_record_labels" = "integration"
 "tests.integration.extensions.plugin_views.test_http_plugin_views" = "integration"
 "tests.integration.extensions.plugin_views.test_http_tool_results" = "integration"

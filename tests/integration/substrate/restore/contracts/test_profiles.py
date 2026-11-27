@@ -239,7 +239,7 @@ class ProfileSetContract:
     def test_profile_sets_bound_reads_and_keep_binding_order(self):
         from pathlib import Path
 
-        from branespace.data_layer.agent_custody.currentness import profiles
+        from branespace.data_layer.common.agent_custody.currentness import profiles
         from tests.integration.extensions.authorization.costs.portable_driver_calls import (
             PortableDriverCalls,
         )
@@ -312,11 +312,11 @@ class SQLiteProfileSetTests(ProfileSetContract, TestCase):
         import sqlite3
         from contextlib import closing
 
-        from branespace.data_layer.agent_custody.currentness.profiles import (
+        from branespace.data_layer.common.agent_custody.currentness.profiles import (
             _COLUMNS,
             profile_query_parts,
         )
-        from branespace.data_layer.transactions.query_parts import statement
+        from branespace.data_layer.common.transactions.query_parts import statement
 
         identity = "preset_" + "1" * 32
         with closing(sqlite3.connect(":memory:")) as connection:

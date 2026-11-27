@@ -137,7 +137,7 @@ class SelectedWorkerFixture(model_fixture.SelectedModelFixture):
         )
 
     def assert_grant_phase_reads(self, request, *, provider):
-        from branespace.data_layer.transactions import admission_rows, fact_readers
+        from branespace.data_layer.common.transactions import admission_rows, fact_readers
 
         storage = RunStorage(provider, self.history)
         self.addCleanup(storage.close)

@@ -23,7 +23,7 @@ from branespace.app.services.agents.sequential_presets.function_tool_grant_stora
 from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     prepare_function_tool_cli_roles,
 )
-from branespace.data_layer.transactions.connections import ConnectionOwner
+from branespace.data_layer.common.transactions.connections import ConnectionOwner
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_preparation.coordinators import (

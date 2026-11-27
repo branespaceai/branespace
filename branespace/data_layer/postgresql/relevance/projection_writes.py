@@ -2,7 +2,7 @@
 
 from functools import wraps
 
-from branespace.data_layer.transactions.phase import repository_write
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.kernel.ports.substrate.transactions import TransactionRollbackOutcomeUnknownError
 
 

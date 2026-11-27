@@ -3,9 +3,10 @@
 import json
 from contextlib import closing
 
-from branespace.data_layer.agent_custody.context_currentness.backup import (
+from branespace.data_layer.common.agent_custody.context_currentness.backup import (
     capture_context_content_relations,
 )
+from branespace.data_layer.common.tool_results.content import capture_tool_result_relations
 from branespace.data_layer.mysql.agents.scheduling.backup import capture_schedule_object_relations
 from branespace.data_layer.mysql.database.statements import iter_rows
 from branespace.data_layer.mysql.database.statements import row as native_row
@@ -19,7 +20,6 @@ from branespace.data_layer.mysql.substrate.branes import MySQLBraneStore
 from branespace.data_layer.mysql.substrate.content import MySQLStructuredContentStore
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore, _event
 from branespace.data_layer.mysql.substrate.relations import MySQLRelationStore
-from branespace.data_layer.tool_results.content import capture_tool_result_relations
 from branespace.kernel.domain.agents.inputs.ordinary import OrdinaryCommand, command_kind
 from branespace.kernel.domain.agents.inputs.routing import RoutingCommand
 from branespace.kernel.domain.agents.inputs.tools import FunctionToolCommand

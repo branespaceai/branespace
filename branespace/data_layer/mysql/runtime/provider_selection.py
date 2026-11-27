@@ -1,5 +1,6 @@
 """Exact MySQL provider, schema and history admission in one owned snapshot."""
 
+from branespace.data_layer.common.transactions.fact_retention import remember_event_prefix
 from branespace.data_layer.mysql.database.migrations import (
     load_migrations,
     manifest_digest,
@@ -15,7 +16,6 @@ from branespace.data_layer.mysql.runtime.history import (
 from branespace.data_layer.mysql.runtime.identity import inspect_core_identity
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
-from branespace.data_layer.transactions.fact_retention import remember_event_prefix
 from branespace.kernel.domain.substrate.storage import (
     CORE_HISTORY_TRANSITION_EVENT,
     CORE_PROVIDER_ADMITTED_EVENT,
@@ -197,7 +197,7 @@ def _maintain_selection(connection, *, before, after, migration_digest, require_
                 "migration_digest": migration_digest,
             },
         )
-        from branespace.data_layer.transactions.schema_current.maintenance import complete
+        from branespace.data_layer.common.transactions.schema_current.maintenance import complete
 
         complete(
             connection,

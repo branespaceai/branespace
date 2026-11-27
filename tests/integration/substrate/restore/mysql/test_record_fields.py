@@ -20,7 +20,7 @@ class MySQLNativeRecordFieldFixture(MySQLRestoreFixture):
         from branespace.app.services.governance.identity.local import (
             initialize_local_identity_in_session,
         )
-        from branespace.data_layer.domain_record_fields.layout import compile_record_layout
+        from branespace.data_layer.common.domain_record_fields.layout import compile_record_layout
         from branespace.kernel.domain.governance.identity import PrincipalScope
 
         self.layout = compile_record_layout(PLUGIN, record_declaration(reference=True))
@@ -51,7 +51,7 @@ class MySQLNativeRecordFieldFixture(MySQLRestoreFixture):
     def publish(self, document, *, layout=None, principal=None, fail_child=False):
         from pymysql import MySQLError as DatabaseError
 
-        from branespace.data_layer.domain_record_fields.rows import (
+        from branespace.data_layer.common.domain_record_fields.rows import (
             content_identity,
             decompose_record,
         )
@@ -158,7 +158,7 @@ class MySQLNativeRecordFieldFixture(MySQLRestoreFixture):
 
 class MySQLNativeRecordFieldTests(MySQLNativeRecordFieldFixture):
     def test_exact_historical_child_foreign_key_and_selected_resolution(self):
-        from branespace.data_layer.domain_record_fields.layout import compile_record_layout
+        from branespace.data_layer.common.domain_record_fields.layout import compile_record_layout
         from tests.unit.extensions.test_historical_record_references import report_declaration
 
         self.layout = compile_record_layout(PLUGIN, report_declaration())
@@ -322,7 +322,7 @@ class MySQLNativeRecordFieldTests(MySQLNativeRecordFieldFixture):
             self.read(version)
 
     def test_text_constraints_preserve_empty_constants_and_full_unicode_lengths(self):
-        from branespace.data_layer.domain_record_fields.layout import compile_record_layout
+        from branespace.data_layer.common.domain_record_fields.layout import compile_record_layout
 
         base = record_declaration("constants")
         schema = dict(base.record_schema)

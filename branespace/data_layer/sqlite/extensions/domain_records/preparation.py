@@ -3,7 +3,11 @@
 import sqlite3
 from contextlib import closing
 
-from branespace.data_layer.domain_record_fields.layout import COMPILER_ID
+from branespace.data_layer.common.domain_record_fields.layout import COMPILER_ID
+from branespace.data_layer.common.transactions.schema_current.maintenance import (
+    begin_profile_change,
+    complete_profile_change,
+)
 from branespace.data_layer.sqlite.database.manager import connect_existing_database
 from branespace.data_layer.sqlite.runtime.provider_selection import (
     _require_personal_namespace,
@@ -14,10 +18,6 @@ from branespace.data_layer.sqlite.runtime.provider_selection import (
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.transactions.schema_current.maintenance import (
-    begin_profile_change,
-    complete_profile_change,
-)
 from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
 from branespace.kernel.services.branes.service import BraneRegistryService
 
@@ -202,7 +202,9 @@ class SQLiteRecordSchemaMaintenance:
                 connection.rollback()
 
     def prepare(self, request, *, expected_inputs=None):
-        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+        from branespace.data_layer.common.transactions.connections import (
+            fence_local_storage_mutation,
+        )
 
         with fence_local_storage_mutation(self.revision.identity):
             try:

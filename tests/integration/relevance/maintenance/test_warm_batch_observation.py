@@ -13,7 +13,7 @@ from tests.integration.relevance.runtime import test_selected_worker as workers
 class WarmBatchObservationTests(unittest.TestCase):
     def test_warm_index_status_joins_one_snapshot_and_sees_revocation(self):
         from branespace.app.services.relevance.maintenance.operator import inspect_indexes
-        from branespace.data_layer.transactions.connections import StorageVisitCounter
+        from branespace.data_layer.common.transactions.connections import StorageVisitCounter
 
         case, service = self.fixture()
         before = inspect_indexes(service)

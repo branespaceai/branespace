@@ -183,7 +183,9 @@ class MySQLPersonalCoreStorageBootstrap:
                 )
 
     def maintain(self, before, after, migration_digest):
-        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+        from branespace.data_layer.common.transactions.connections import (
+            fence_local_storage_mutation,
+        )
 
         with (
             fence_local_storage_mutation(before.identity),
@@ -250,7 +252,9 @@ class MySQLPersonalCoreBackup:
         self._migrations = None if recovery_catalog is None else recovery_catalog.source
 
     def enroll_anchor(self, enrollment):
-        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+        from branespace.data_layer.common.transactions.connections import (
+            fence_local_storage_mutation,
+        )
 
         with fence_local_storage_mutation(self._revision.identity):
             from branespace.data_layer.mysql.runtime.history import MySQLHistoryStore

@@ -518,12 +518,12 @@ class MySQLFactRevisionTests(MySQLRestoreFixture):
         import json
         from uuid import uuid4
 
+        from branespace.data_layer.common.transactions.query_parts import statement
         from branespace.data_layer.mysql.database.connection import open_connection
         from branespace.data_layer.mysql.database.statements import execute, rows
         from branespace.data_layer.mysql.governance.permissions.fact_revisions import (
             fact_revision_query_parts,
         )
-        from branespace.data_layer.transactions.query_parts import statement
         from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 
         key = self.key(capability_name='fixture.é😀:\x00"\\' + "x" * 4001)
@@ -564,6 +564,7 @@ class MySQLFactRevisionTests(MySQLRestoreFixture):
         from dataclasses import asdict
         from uuid import uuid4
 
+        from branespace.data_layer.common.transactions.query_parts import statement
         from branespace.data_layer.mysql.database.connection import open_connection
         from branespace.data_layer.mysql.database.statements import execute, row, rows
         from branespace.data_layer.mysql.governance.permissions.fact_revisions import (
@@ -574,7 +575,6 @@ class MySQLFactRevisionTests(MySQLRestoreFixture):
             current_grant_query_parts,
             decode_current_grant_records,
         )
-        from branespace.data_layer.transactions.query_parts import statement
         from branespace.kernel.domain.governance.permissions import RiskClass
         from branespace.kernel.domain.governance.scoped_permissions import (
             SCOPED_PERMISSION_EVENT_SOURCE,

@@ -8,15 +8,15 @@ from threading import get_ident
 
 from pyodbc import Connection, DatabaseError
 
+from branespace.data_layer.common.transactions import AtomicCommands
+from branespace.data_layer.common.transactions.connections import publishes_storage_changes
+from branespace.data_layer.common.transactions.connections.leased_handles import LeaseConnection
+from branespace.data_layer.common.transactions.observations import TransactionObservations
+from branespace.data_layer.common.transactions.phase import require_read_observation
 from branespace.data_layer.sqlserver.database.change_tracking import change_tracking_eligible
 from branespace.data_layer.sqlserver.database.connection import SQLServerConnection
 from branespace.data_layer.sqlserver.database.locks import admit_core_write, session_lock
 from branespace.data_layer.sqlserver.database.statements import execute, native_error_number, row
-from branespace.data_layer.transactions import AtomicCommands
-from branespace.data_layer.transactions.connections import publishes_storage_changes
-from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
-from branespace.data_layer.transactions.observations import TransactionObservations
-from branespace.data_layer.transactions.phase import require_read_observation
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionCommitOutcomeUnknownError,
@@ -257,7 +257,7 @@ class SQLServerUnitOfWork(AtomicCommands):
         generation binds every supported Core and declared-record mutation.
         Nothing here retains a permission decision or online vector slot proof.
         """
-        from branespace.data_layer.transactions.schema_current.maintenance import _head
+        from branespace.data_layer.common.transactions.schema_current.maintenance import _head
 
         physical = self._physical_clock_profile(self._read_token[1][4:8])
         if physical is not None:
@@ -513,7 +513,9 @@ class SQLServerUnitOfWork(AtomicCommands):
             raise
         else:
             try:
-                from branespace.data_layer.transactions.phase import consume_closed_writer_exit
+                from branespace.data_layer.common.transactions.phase import (
+                    consume_closed_writer_exit,
+                )
 
                 if not consume_closed_writer_exit(self, scope):
                     self._require_native_active(scope)
@@ -809,7 +811,7 @@ class SQLServerUnitOfWork(AtomicCommands):
         and transaction exit still observe native identity explicitly. Native
         handles outside that custody retain the conservative query path.
         """
-        from branespace.data_layer.transactions.phase import closed_writer_lifetime_active
+        from branespace.data_layer.common.transactions.phase import closed_writer_lifetime_active
 
         self._require_active_local(scope)
         native = self._owned_connection
@@ -879,7 +881,7 @@ class SQLServerUnitOfWork(AtomicCommands):
 
     def phase_checkpoint(self, scope):
         """Bind callback DML evidence to the exact live transaction owner."""
-        from branespace.data_layer.transactions.phase import owned_storage_phase
+        from branespace.data_layer.common.transactions.phase import owned_storage_phase
 
         phase = owned_storage_phase(self, scope)
         if phase is not None:
@@ -893,7 +895,7 @@ class SQLServerUnitOfWork(AtomicCommands):
         return self, scope, get_ident(), value
 
     def require_phase_unchanged(self, scope, checkpoint):
-        from branespace.data_layer.transactions.phase import owned_storage_phase
+        from branespace.data_layer.common.transactions.phase import owned_storage_phase
 
         phase = owned_storage_phase(self, scope)
         if phase is not None:

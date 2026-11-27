@@ -594,6 +594,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 )
             }
         )
+        for path in ("/plugin-view-file-previews", "/plugin-view-file-previews/read"):
+            allowed_routes[("features/extensions/plugin_views/routes.py", path, "post")] = 1
         # Dedicated local operator setup; the closed operation set is not a generic invoker.
         allowed_routes[("features/governance/channel_setup/routes.py", "/command", "post")] = 1
         allowed_routes.update(
@@ -824,7 +826,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            376,  # Includes profile access and availability, reasoning preferences, workspace documents, and uninstall.
+            378,  # Includes the conversation file-preview discovery and content routes.
         )
         self.assertEqual(
             tuple(

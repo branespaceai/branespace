@@ -499,7 +499,7 @@ class NativeRecipientProjectionTests(unittest.TestCase):
         from contextlib import ExitStack
         from pathlib import Path
 
-        from branespace.data_layer.authorization_journal.resource.current_projection import (
+        from branespace.data_layer.common.authorization_journal.resource.current_projection import (
             complete_projection,
         )
         from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -618,7 +618,7 @@ class NativeRecipientProjectionTests(unittest.TestCase):
             return [dict(row) for row in db.execute(sql, args).fetchall()]
 
         with ExitStack() as stack:
-            from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+            from branespace.data_layer.common.authorization_journal.ceremony.projection.access import (
                 ProjectionAccess,
             )
 
@@ -749,7 +749,7 @@ class NativeRecipientProjectionTests(unittest.TestCase):
     def test_current_check_reads_one_exact_projection_without_resource_replay(self):
         from contextlib import nullcontext
 
-        from branespace.data_layer.authorization_journal.resource.resource_custody import (
+        from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
             OAuthResourceUseUnavailable,
         )
 

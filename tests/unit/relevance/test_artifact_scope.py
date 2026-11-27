@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from uuid import uuid4
 
-from branespace.data_layer.relevance.vectors.artifact_values import (
+from branespace.data_layer.common.relevance.vectors.artifact_values import (
     digest,
     inherited_scope_coordinates,
     scope_coordinates,

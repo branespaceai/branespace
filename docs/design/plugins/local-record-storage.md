@@ -285,7 +285,7 @@ approval and structural conformance, not implementation or engine qualification.
 
 ## Native SQLite field foundation — 2026-10-17
 
-The first adapter slice is implemented in `data_layer/domain_record_fields` and
+The first adapter slice is implemented in `data_layer/common/domain_record_fields` and
 `data_layer/sqlite/extensions/domain_records`. It compiles an already validated
 inert declaration into bounded, deterministic per-shape field/child tables and
 explicit reference keys. The compiler performs no DDL. SQLite schema construction

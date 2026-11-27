@@ -7,11 +7,11 @@ from uuid import UUID, uuid5
 
 from psycopg.pq import TransactionStatus
 
-from branespace.data_layer.authorization_journal.source.current_slot import (
+from branespace.data_layer.common.authorization_journal.source.current_slot import (
     read_current_slot,
     read_current_slot_pair,
 )
-from branespace.data_layer.authorization_journal.source.provenance import (
+from branespace.data_layer.common.authorization_journal.source.provenance import (
     provenance_dependencies,
     provenance_readers_match,
     read_provenance,
@@ -20,10 +20,14 @@ from branespace.data_layer.authorization_journal.source.provenance import (
     selection_readers,
     selection_readers_current,
 )
-from branespace.data_layer.authorization_journal.source.selection_history import (
+from branespace.data_layer.common.authorization_journal.source.selection_history import (
     parent_facts,
     publications,
     require_parent_facts,
+)
+from branespace.data_layer.common.transactions.observations import (
+    graph_reader_implementations,
+    read_graph_observation,
 )
 from branespace.data_layer.postgresql.governance.connections.store import PostgreSQLConnectionStore
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore, _event
@@ -38,10 +42,6 @@ from branespace.data_layer.postgresql.tools.registrations import (
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
-)
-from branespace.data_layer.transactions.observations import (
-    graph_reader_implementations,
-    read_graph_observation,
 )
 from branespace.kernel.domain.external_authorizations.registrations import (
     ExternalRegistrationConflict,

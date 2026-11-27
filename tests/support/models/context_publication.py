@@ -5,7 +5,10 @@ from importlib import import_module
 from unittest.mock import patch
 
 from branespace.app.services.models.context import readback
-from branespace.data_layer.agent_custody.context_journal import publication, publication_graph
+from branespace.data_layer.common.agent_custody.context_journal import (
+    publication,
+    publication_graph,
+)
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError
 from branespace.kernel.domain.model_context.compaction import ContextUnit, SummaryDerivation
 from branespace.kernel.domain.model_context.persistence import CONTEXT_OPERATION_STATUS
@@ -33,7 +36,7 @@ def _command(case, journal):
 
 def reject_corrupt_generation(case, changes):
     """Publish malformed fixture evidence without rewriting a retained event."""
-    from branespace.data_layer.agent_custody.context_journal import publication
+    from branespace.data_layer.common.agent_custody.context_journal import publication
 
     first = case.begin()
     first.publish(
@@ -341,7 +344,7 @@ def assert_model_disclosure_reads_scoped_grants_context_and_admission_together(c
 
 
 def assert_cold_model_and_context_facts_use_fixed_acquisition(case):
-    from branespace.data_layer.transactions.phase import DeferredStorageSession
+    from branespace.data_layer.common.transactions.phase import DeferredStorageSession
 
     model_request = CurrentnessFactsContract.request_facts(case)
     owner, context_request = case.context_request()

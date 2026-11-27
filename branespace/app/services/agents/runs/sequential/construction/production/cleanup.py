@@ -38,7 +38,7 @@ from branespace.app.services.agents.runs.sequential.memory.execution.observation
 from branespace.app.services.agents.runs.sequential.memory.preparation.currentness import (
     SequentialADR121MemoryPairCurrentness,
 )
-from branespace.data_layer.memory_corpus.coordination import (
+from branespace.data_layer.common.memory_corpus.coordination import (
     MemoryActiveGenerationFenceCustody,
 )
 

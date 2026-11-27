@@ -6,10 +6,11 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 
-from branespace.data_layer.agent_custody.tool_invocations.readback import (
+from branespace.data_layer.common.agent_custody.tool_invocations.readback import (
     final_approval_snapshot,
     read_approval_snapshot,
 )
+from branespace.data_layer.common.transactions.observations import graph_reader_implementations
 from branespace.data_layer.sqlite.agents.delegations.remembered_approvals import (
     SQLiteRememberedToolApprovalStore,
 )
@@ -20,7 +21,6 @@ from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.transactions.observations import graph_reader_implementations
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.tools.agent.authority.approvals import (
     TOOL_APPROVAL_EVENT_SOURCE,
@@ -410,10 +410,10 @@ class SQLiteToolOperationApprovalStore:
     @contextmanager
     def _mutation(self, scope: TransactionScope) -> Iterator[None]:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
-        from branespace.data_layer.agent_custody.tool_invocations.commands import (
+        from branespace.data_layer.common.agent_custody.tool_invocations.commands import (
             invocation_fragment_owner,
         )
-        from branespace.data_layer.transactions.phase import (
+        from branespace.data_layer.common.transactions.phase import (
             poison_failed_fragment,
             repository_write,
         )

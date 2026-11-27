@@ -179,7 +179,7 @@ class SQLiteCoreStorageBootstrap:
                         transactions=transactions,
                         scope=scope,
                     )
-                    from branespace.data_layer.transactions.schema_current.maintenance import (
+                    from branespace.data_layer.common.transactions.schema_current.maintenance import (
                         complete,
                     )
 
@@ -203,7 +203,7 @@ class SQLiteCoreStorageBootstrap:
 
     def _initialization_file(self):
         if os.name == "nt":
-            from branespace.data_layer.native_files.windows import private_database_file
+            from branespace.data_layer.common.native_files.windows import private_database_file
 
             # SQLite's token-default DACL need not be the private Core profile.
             # Create with explicit custody before SQLite first opens the file.

@@ -38,7 +38,7 @@ class NativeCoreArchive:
 @contextmanager
 def _archive(path, *, create):
     if os.name == "nt":
-        from branespace.data_layer.native_files.windows import private_database_file
+        from branespace.data_layer.common.native_files.windows import private_database_file
 
         with private_database_file(path, create=create) as held:
             yield held

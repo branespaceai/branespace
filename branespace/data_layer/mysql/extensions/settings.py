@@ -4,11 +4,11 @@ from collections.abc import Iterator, Mapping
 from contextlib import closing
 from typing import Any
 
+from branespace.data_layer.common.transactions.fact_readers import read_retained_settings
 from branespace.data_layer.mysql.database.statements import iter_rows, row
 from branespace.data_layer.mysql.extensions.plugins import MySQLPluginLifecycleStore
 from branespace.data_layer.mysql.substrate.events import _event
 from branespace.data_layer.mysql.substrate.settings import _key, _SettingRows, decode, encode
-from branespace.data_layer.transactions.fact_readers import read_retained_settings
 from branespace.kernel.domain.extensions.plugin_settings import (
     PLUGIN_SETTINGS_DOCUMENT_KEY,
     PLUGIN_SETTINGS_EVENT_SOURCE,

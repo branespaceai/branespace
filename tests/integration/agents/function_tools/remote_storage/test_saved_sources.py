@@ -39,7 +39,7 @@ from .test_launch import SelectedRemoteLaunchContract
 
 class PublicSavedFactsContract:
     def test_saved_public_source_acquires_complete_facts_before_materialization(self):
-        from branespace.data_layer.agent_custody.graph_sets.catalogs import (
+        from branespace.data_layer.common.agent_custody.graph_sets.catalogs import (
             read_public_saved_binding_facts,
         )
         from branespace.kernel.ports.tools.catalog_operations import PublicSavedBindingFacts
@@ -80,7 +80,7 @@ class SavedSourceContract(RemoteExecutionFixture):
     def test_saved_public_source_cold_declaration_and_custom_clock_use_ordinary_materialization(
         self,
     ):
-        from branespace.data_layer.agent_custody.graph_sets.catalogs import (
+        from branespace.data_layer.common.agent_custody.graph_sets.catalogs import (
             read_public_saved_binding_facts,
         )
 
@@ -731,7 +731,7 @@ class PostgreSQLSavedSourceTests(PublicSavedFactsContract, SavedSourceContract, 
 
 class ScalarSavedFactsContract:
     def test_saved_source_without_optional_reader_keeps_scalar_dispatch(self):
-        from branespace.data_layer.agent_custody.graph_sets.catalogs import (
+        from branespace.data_layer.common.agent_custody.graph_sets.catalogs import (
             read_public_saved_binding_facts,
         )
 
@@ -821,7 +821,7 @@ class SQLitePublicContextFallbackTests(
         from branespace.app.services.governance.connections.catalog.bindings import (
             _PublicContextSources,
         )
-        from branespace.data_layer.agent_custody.currentness import read
+        from branespace.data_layer.common.agent_custody.currentness import read
         from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
             SQLiteCatalogOperationStore,
         )

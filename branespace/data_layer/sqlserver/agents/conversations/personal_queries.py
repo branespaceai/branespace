@@ -1,6 +1,6 @@
 """Native, bounded-cursor inventories for canonical personal worker custody."""
 
-from branespace.data_layer.agent_custody.turns.candidates import (
+from branespace.data_layer.common.agent_custody.turns.candidates import (
     conversation_candidate_query,
     conversation_inventory_query,
 )

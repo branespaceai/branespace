@@ -154,8 +154,8 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
     def test_real_catalog_callbacks_borrow_provenance_but_keep_fresh_authority(self):
         from branespace.app.services.governance.authorizations.lifecycle import readiness
         from branespace.app.services.governance.connections.catalog.context import _CatalogContext
-        from branespace.data_layer.authorization_journal.ceremony.acquisition import reuse
-        from branespace.data_layer.authorization_journal.phase import activation
+        from branespace.data_layer.common.authorization_journal.ceremony.acquisition import reuse
+        from branespace.data_layer.common.authorization_journal.phase import activation
 
         dispatch = readiness._resolve_catalog_dispatch_snapshot.__code__
         canonical = reuse.read_prompt_current.__code__
@@ -333,7 +333,7 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
 
     def _change_between_proven_callbacks(self, *, foreign):
         from branespace.app.services.governance.connections import disable_connection
-        from branespace.data_layer.authorization_journal.ceremony.acquisition import reuse
+        from branespace.data_layer.common.authorization_journal.ceremony.acquisition import reuse
 
         guard = credentials.require_catalog_bearer_current
         native_code = reuse.read_prompt_current.__code__

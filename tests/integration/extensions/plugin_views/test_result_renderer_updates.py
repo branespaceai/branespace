@@ -91,6 +91,20 @@ class ResultRendererUpdateTests(ToolResultFixture, unittest.TestCase):
         activation = activate_plugin(**self.lifecycle)
         self.assertTrue(activation.activated, activation.failure_code)
 
+    def test_only_offers_need_the_conversation_focus_revision(self):
+        with self.reopen().session(readonly=True) as session:
+            reader = type(session.relevance_messages)
+        original = reader.focus_revision
+        with patch.object(reader, "focus_revision", autospec=True, side_effect=original) as focus:
+            self.assertEqual(self.offers(), [self.original])
+            focus.assert_called_once()
+            self.assertEqual(focus.call_args.args[1], self.conversation)
+            focus.reset_mock()
+            response = self.read(self.original)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertTrue(response.json()["data"])
+            focus.assert_not_called()
+
     def test_updated_chart_opens_original_rows_and_retires_the_old_mount(self):
         original_bytes = self.read(self.original).json()
         self.assertEqual(
@@ -160,6 +174,7 @@ class ResultRendererUpdateTests(ToolResultFixture, unittest.TestCase):
                             },
                         ),
                         renderers,
+                        self.conversation,
                     )
         self.publish("3.0.0", view_type="document.result.other.v1")
         self.assertEqual(self.offers(), [])

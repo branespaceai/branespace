@@ -7,9 +7,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.data_layer.native_files.sqlserver import SQLServerMediaLocation, shared_media
-from branespace.data_layer.native_files.sqlserver_windows import _MediaSecurity
-from branespace.data_layer.native_files.windows_api import WindowsDatabaseApi
+from branespace.data_layer.common.native_files.sqlserver import SQLServerMediaLocation, shared_media
+from branespace.data_layer.common.native_files.sqlserver_windows import _MediaSecurity
+from branespace.data_layer.common.native_files.windows_api import WindowsDatabaseApi
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 

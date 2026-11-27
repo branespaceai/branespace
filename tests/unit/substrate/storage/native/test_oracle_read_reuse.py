@@ -36,10 +36,10 @@ class OracleObservedReadTests(unittest.TestCase):
         from types import SimpleNamespace
         from uuid import uuid4
 
+        from branespace.data_layer.common.transactions.admission import CurrentStorageObservation
         from branespace.data_layer.oracle.agents.composition.session import (
             OracleConversationSession,
         )
-        from branespace.data_layer.transactions.admission import CurrentStorageObservation
         from branespace.kernel.domain.extensions.preparation_changes import (
             ProfilePreparationChangeCursor,
         )
@@ -832,7 +832,7 @@ class OracleAuthorizationWriterReplayTests(unittest.TestCase):
             self.assertTrue(self.transactions.observations._disabled)
 
     def test_repair_and_failure_permanently_disable_reuse_in_this_writer(self):
-        from branespace.data_layer.authorization_journal.ceremony.history.ceremony_fold import (
+        from branespace.data_layer.common.authorization_journal.ceremony.history.ceremony_fold import (
             NativeReplayFold,
         )
 
@@ -871,7 +871,7 @@ class OracleAuthorizationWriterReplayTests(unittest.TestCase):
     def current_phase(self):
         from types import SimpleNamespace
 
-        from branespace.data_layer.transactions.phase import StorageObservationPhase
+        from branespace.data_layer.common.transactions.phase import StorageObservationPhase
 
         # This isolates the native witness bridge. Acquisition/admission and
         # pure current-fact decoding have separate real-store integration tests.

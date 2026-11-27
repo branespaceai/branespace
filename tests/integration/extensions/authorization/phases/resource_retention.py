@@ -9,11 +9,13 @@ from branespace.app.services.governance.permissions.commands import (
     grant_permission,
     revoke_permission,
 )
-from branespace.data_layer.authorization_journal.ceremony.acquisition import reuse
-from branespace.data_layer.authorization_journal.ceremony.acquisition.reuse import CeremonyClosure
-from branespace.data_layer.authorization_journal.phase.acquisition import RefreshPhaseReader
-from branespace.data_layer.authorization_journal.resource import observation
-from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
+from branespace.data_layer.common.authorization_journal.ceremony.acquisition import reuse
+from branespace.data_layer.common.authorization_journal.ceremony.acquisition.reuse import (
+    CeremonyClosure,
+)
+from branespace.data_layer.common.authorization_journal.phase.acquisition import RefreshPhaseReader
+from branespace.data_layer.common.authorization_journal.resource import observation
+from branespace.data_layer.common.transactions.connections.leased_handles import LeaseConnection
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
@@ -207,7 +209,7 @@ def verify_prompt_ceremony_reuse(case, *, foreign=False, substituted=False):
     from branespace.app.services.agents.tools.preparation.observations import (
         PreparationObservations,
     )
-    from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
+    from branespace.data_layer.common.transactions.connections.leased_handles import LeaseConnection
     from tests.support.agents.performance.budgets import statement_executions
     from tests.support.agents.performance.timer import StageTimer
 
@@ -238,8 +240,8 @@ def verify_prompt_ceremony_reuse(case, *, foreign=False, substituted=False):
             initial, cold = acquire()
             current, warm = acquire()
             case.assertEqual(initial, current)
-            source = "branespace.data_layer.authorization_journal.ceremony.acquisition.current:load"
-            guard = "branespace.data_layer.authorization_journal.ceremony.acquisition.reuse:guard_current"
+            source = "branespace.data_layer.common.authorization_journal.ceremony.acquisition.current:load"
+            guard = "branespace.data_layer.common.authorization_journal.ceremony.acquisition.reuse:guard_current"
             case.assertGreater(statement_executions(cold, source_sites=(source,)), 0)
             case.assertEqual(statement_executions(warm, source_sites=(source,)), 0)
             case.assertEqual(statement_executions(warm, source_sites=(guard,)), 1)
@@ -249,7 +251,7 @@ def verify_prompt_ceremony_reuse(case, *, foreign=False, substituted=False):
             again, _ = acquire()
             case.assertEqual(initial, again)
             if substituted:
-                from branespace.data_layer.authorization_journal.ceremony.projection.graph import (
+                from branespace.data_layer.common.authorization_journal.ceremony.projection.graph import (
                     CurrentCeremonyGraph,
                 )
 
@@ -288,7 +290,7 @@ with sqlite3.connect(path) as connection:
                     provider.session(readonly=False) as storage,
                     storage.transactions.transaction(),
                 ):
-                    from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+                    from branespace.data_layer.common.authorization_journal.ceremony.projection.access import (
                         ProjectionAccess,
                     )
 

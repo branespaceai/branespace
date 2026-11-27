@@ -2,7 +2,7 @@
 
 from hashlib import sha256
 
-from branespace.data_layer.memory_corpus.store import SelectedMemoryCorpusStore
+from branespace.data_layer.common.memory_corpus.store import SelectedMemoryCorpusStore
 from branespace.data_layer.oracle.agents.memory.native_indexes import (
     index_name,
     inspect_index,

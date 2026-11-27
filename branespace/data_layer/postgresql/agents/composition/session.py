@@ -7,25 +7,42 @@ from contextlib import contextmanager
 from psycopg import Connection
 from psycopg.pq import TransactionStatus
 
-from branespace.data_layer.agent_custody.context_currentness import (
+from branespace.data_layer.common.agent_custody.context_currentness import (
     conversation as conversation_reads,
 )
-from branespace.data_layer.agent_custody.context_currentness import (
+from branespace.data_layer.common.agent_custody.context_currentness import (
     history_graph as history_graph_reads,
 )
-from branespace.data_layer.agent_custody.context_currentness import read as context_writer_reads
-from branespace.data_layer.agent_custody.context_currentness import sources as context_source_reads
-from branespace.data_layer.agent_custody.context_journal import begin as context_begin
-from branespace.data_layer.agent_custody.context_journal import publication as context_publication
-from branespace.data_layer.agent_custody.context_journal import tool_sources as context_tool_sources
-from branespace.data_layer.agent_custody.context_journal.progress_reads import (
+from branespace.data_layer.common.agent_custody.context_currentness import (
+    read as context_writer_reads,
+)
+from branespace.data_layer.common.agent_custody.context_currentness import (
+    sources as context_source_reads,
+)
+from branespace.data_layer.common.agent_custody.context_journal import begin as context_begin
+from branespace.data_layer.common.agent_custody.context_journal import (
+    publication as context_publication,
+)
+from branespace.data_layer.common.agent_custody.context_journal import (
+    tool_sources as context_tool_sources,
+)
+from branespace.data_layer.common.agent_custody.context_journal.progress_reads import (
     NativeContextJournalReads,
 )
-from branespace.data_layer.agent_custody.currentness.session_participants import (
+from branespace.data_layer.common.agent_custody.currentness.session_participants import (
     ConversationSessionParticipants,
 )
-from branespace.data_layer.agent_custody.memory_currentness import read as memory_authority
-from branespace.data_layer.agent_custody.model_start.inputs import ModelClaimInputAdapter
+from branespace.data_layer.common.agent_custody.memory_currentness import read as memory_authority
+from branespace.data_layer.common.agent_custody.model_start.inputs import ModelClaimInputAdapter
+from branespace.data_layer.common.relevance.planning.owned import planning_reader_implementations
+from branespace.data_layer.common.transactions.admission import (
+    participant_admission,
+    require_admitted_participants,
+)
+from branespace.data_layer.common.transactions.canonical_commands import (
+    ObservedBraneCommands,
+    ObservedRuntimeCommands,
+)
 from branespace.data_layer.postgresql.agents.composition.adapters import (
     _CONTEXT_GRAPH,
     _INVOCATION_GRAPH,
@@ -227,15 +244,6 @@ from branespace.data_layer.postgresql.tools.remote_sources import PostgreSQLRemo
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
-)
-from branespace.data_layer.relevance.planning.owned import planning_reader_implementations
-from branespace.data_layer.transactions.admission import (
-    participant_admission,
-    require_admitted_participants,
-)
-from branespace.data_layer.transactions.canonical_commands import (
-    ObservedBraneCommands,
-    ObservedRuntimeCommands,
 )
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
@@ -736,7 +744,9 @@ class PostgreSQLConversationSession(
     def prepare_sequential_terminal(
         self, *, job_id, run_id, delegation_id, expected_move_count, scope
     ):
-        from branespace.data_layer.agent_custody.terminal.facts import prepare_sequential_terminal
+        from branespace.data_layer.common.agent_custody.terminal.facts import (
+            prepare_sequential_terminal,
+        )
 
         return prepare_sequential_terminal(
             self,
@@ -749,7 +759,7 @@ class PostgreSQLConversationSession(
         )
 
     def read_terminal_run_receipt(self, locator, *, scope):
-        from branespace.data_layer.agent_custody.terminal.validation import (
+        from branespace.data_layer.common.agent_custody.terminal.validation import (
             read_terminal_run_receipt,
         )
 
@@ -759,7 +769,7 @@ class PostgreSQLConversationSession(
         return _TERMINAL_COMMAND.apply(self, command, scope=scope)
 
     def prepare_function_tool_model_start(self, *, job_id, run_id, delegation_id, scope):
-        from branespace.data_layer.agent_custody.model_start.facts import prepare_model_start
+        from branespace.data_layer.common.agent_custody.model_start.facts import prepare_model_start
 
         return prepare_model_start(
             self,
@@ -771,7 +781,7 @@ class PostgreSQLConversationSession(
         )
 
     def apply_function_tool_model_start(self, command, *, scope):
-        from branespace.data_layer.agent_custody.model_start.command import apply_model_move
+        from branespace.data_layer.common.agent_custody.model_start.command import apply_model_move
 
         return apply_model_move(
             self, command, scope=scope, dialect="postgresql", write_program=_MODEL_SETTLEMENT
@@ -781,29 +791,31 @@ class PostgreSQLConversationSession(
         return _MODEL_SETTLEMENT.apply(self, command, scope=scope)
 
     def apply_function_tool_native_start(self, command, *, scope):
-        from branespace.data_layer.agent_custody.model_start.native import apply_native_move
+        from branespace.data_layer.common.agent_custody.model_start.native import apply_native_move
 
         return apply_native_move(self, command, scope=scope, dialect="postgresql")
 
     def inspect_model_move_receipt(self, request, *, scope):
-        from branespace.data_layer.agent_custody.currentness.model_receipt import (
+        from branespace.data_layer.common.agent_custody.currentness.model_receipt import (
             inspect_model_receipt,
         )
 
         return inspect_model_receipt(self, request, scope=scope, dialect="postgresql")
 
     def can_observe_message_content(self, store):
-        from branespace.data_layer.transactions.canonical_commands import current_message_content
+        from branespace.data_layer.common.transactions.canonical_commands import (
+            current_message_content,
+        )
 
         return current_message_content(self, store, dialect="postgresql")
 
     def observe_prompt_reads(self, *, dependency=None):
-        from branespace.data_layer.transactions.observations import observe_prompt_reads
+        from branespace.data_layer.common.transactions.observations import observe_prompt_reads
 
         return observe_prompt_reads(self, dialect="postgresql", dependency=dependency)
 
     def _observe_prompt_read_set(self, dependencies):
-        from branespace.data_layer.transactions.observations import observe_prompt_read_set
+        from branespace.data_layer.common.transactions.observations import observe_prompt_read_set
 
         return observe_prompt_read_set(
             self,
@@ -813,7 +825,7 @@ class PostgreSQLConversationSession(
         )
 
     def observe_core_writer_reads(self, *, scope):
-        from branespace.data_layer.transactions.observations import observe_core_writer_reads
+        from branespace.data_layer.common.transactions.observations import observe_core_writer_reads
 
         return observe_core_writer_reads(self, scope=scope, dialect="postgresql")
 
@@ -835,7 +847,7 @@ class PostgreSQLConversationSession(
     def observation_phase(self, acquire, confirm, *, writer=False, defer_unstarted=False):
         if type(defer_unstarted) is not bool or (defer_unstarted and not writer):
             raise TransactionScopeError("Only a writer can defer unstarted admission.")
-        from branespace.data_layer.transactions.phase import native_observation_phase
+        from branespace.data_layer.common.transactions.phase import native_observation_phase
 
         @contextmanager
         def read_boundary():
@@ -889,7 +901,7 @@ class PostgreSQLConversationSession(
                 self._idle_proof.settle_snapshot()
 
     def read_function_tool_invocation_currentness(self, request, *, scope, checkpoint=None):
-        from branespace.data_layer.agent_custody.currentness.invocation import (
+        from branespace.data_layer.common.agent_custody.currentness.invocation import (
             read_invocation_currentness,
         )
 

@@ -3,6 +3,15 @@
 from functools import lru_cache
 from uuid import UUID, uuid5
 
+from branespace.data_layer.common.transactions import admission_rows
+from branespace.data_layer.common.transactions.admission import require_physical_schema
+from branespace.data_layer.common.transactions.phase import observed_current_history
+from branespace.data_layer.common.transactions.query_parts import owner_branches
+from branespace.data_layer.common.transactions.schema_current import COLUMNS as SCHEMA_COLUMNS
+from branespace.data_layer.common.transactions.schema_current import (
+    compiled_manifest,
+    installed_schema,
+)
 from branespace.data_layer.oracle.database.event_queries import HISTORY_INSPECTION_QUERY
 from branespace.data_layer.oracle.database.migrations import manifest_digest
 from branespace.data_layer.oracle.database.statements import execute, row, rows
@@ -13,12 +22,6 @@ from branespace.data_layer.oracle.runtime.identity import (
 from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
 from branespace.data_layer.oracle.substrate.events import OracleEventStore, _event
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
-from branespace.data_layer.transactions.admission import require_physical_schema
-from branespace.data_layer.transactions.admission_rows import decode_current_admission_rows
-from branespace.data_layer.transactions.phase import observed_current_history
-from branespace.data_layer.transactions.query_parts import owner_branches
-from branespace.data_layer.transactions.schema_current import COLUMNS as SCHEMA_COLUMNS
-from branespace.data_layer.transactions.schema_current import compiled_manifest, installed_schema
 from branespace.kernel.domain.extensions.preparation_changes import preparation_event_filter
 from branespace.kernel.domain.substrate.branes import (
     BRANE_CREATED_EVENT_TYPE,
@@ -123,9 +126,9 @@ class OracleHistoryReader:
             self._transactions.require_active_for_connection(scope, connection=self._connection)
         with self._transactions.coherent_read():
             current = self.current(scope=scope)
-            from branespace.data_layer.transactions.admission_rows import history_interval
-
-            crossed = history_interval(self._connection, event_sequence, end, dialect="oracle")
+            crossed = admission_rows.history_interval(
+                self._connection, event_sequence, end, dialect="oracle"
+            )
             if current.transition_sequence is None or event_sequence >= current.transition_sequence:
                 historical = current
             else:
@@ -379,7 +382,9 @@ class OracleHistoryStore:
             },
         )
         if type(value) is CoreHistoryTransition and value.recovery is not None:
-            from branespace.data_layer.transactions.schema_current.maintenance import complete
+            from branespace.data_layer.common.transactions.schema_current.maintenance import (
+                complete,
+            )
 
             complete(
                 self._connection,
@@ -620,7 +625,7 @@ def decode_current_admission_records(
     schema_manifest=None,
 ):
     """Validate supplied storage rows only; no SQL, history replay or authority."""
-    return decode_current_admission_rows(
+    return admission_rows.decode_current_admission_rows(
         records,
         decode_event=_event,
         migrations=migrations,
@@ -676,7 +681,6 @@ def _read_current_admission(
     include_visit_heads=False,
 ):
     """Fixed SQL and decoding; its caller exclusively owns the native snapshot."""
-    from branespace.data_layer.transactions.admission_rows import visit_parts, with_visit_heads
 
     if migrations is None:
         migrations, schema_manifest = installed_schema("oracle")
@@ -686,7 +690,9 @@ def _read_current_admission(
         read=lambda sql, parameters: rows(connection, sql, parameters),
         expected_history=expected_history,
         cursor=cursor,
-        parts=visit_parts("oracle", include_visit_heads) if include_visit_heads else (),
+        parts=admission_rows.visit_parts("oracle", include_visit_heads)
+        if include_visit_heads
+        else (),
     )
     observation = decode_current_admission_records(
         records,
@@ -701,7 +707,7 @@ def _read_current_admission(
     )
     require_physical_schema(connection, observation)
     return (
-        with_visit_heads(observation, records, include_visit_heads)
+        admission_rows.with_visit_heads(observation, records, include_visit_heads)
         if include_visit_heads
         else observation
     )
@@ -972,17 +978,17 @@ def acquire_current_admission_records(
 
 
 def _fixed_admission_dependencies():
-    from branespace.data_layer.oracle.substrate import events
-    from branespace.data_layer.transactions import (
+    from branespace.data_layer.common.transactions import (
         ImplementationBindings,
         admission_rows,
         schema_current,
     )
-    from branespace.data_layer.transactions.admission_rows import visit
-    from branespace.data_layer.transactions.canonical_commands import (
+    from branespace.data_layer.common.transactions.admission_rows import visit
+    from branespace.data_layer.common.transactions.canonical_commands import (
         capture_command_implementations,
         event_commands,
     )
+    from branespace.data_layer.oracle.substrate import events
 
     return ImplementationBindings(
         binding

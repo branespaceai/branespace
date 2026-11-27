@@ -4,6 +4,7 @@ from contextlib import contextmanager
 
 from psycopg import Error
 
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.postgresql.computer.approval_rules import (
     require_live_delegation,
     require_transition,
@@ -17,7 +18,6 @@ from branespace.data_layer.postgresql.computer.terminal_reads import (
     PostgreSQLSequentialComputerApprovalReader,
     _approval,
 )
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalInvalidationCode as Code,
 )

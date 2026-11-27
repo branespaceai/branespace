@@ -82,12 +82,12 @@ def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED
     """
     from psycopg.pq import TransactionStatus
 
-    from branespace.data_layer.postgresql.database.connection import open_connection
-    from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
-    from branespace.data_layer.transactions.schema_current.maintenance import (
+    from branespace.data_layer.common.transactions.schema_current.maintenance import (
         begin_profile_change,
         complete_profile_change,
     )
+    from branespace.data_layer.postgresql.database.connection import open_connection
+    from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 
     if connection.info.transaction_status != TransactionStatus.IDLE:
         raise CoreStorageUnavailable("PostgreSQL grants require an idle maintenance connection.")

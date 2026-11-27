@@ -5,12 +5,12 @@ import unittest
 from contextlib import closing
 from dataclasses import replace
 
-from branespace.data_layer.domain_record_fields.layout import (
+from branespace.data_layer.common.domain_record_fields.layout import (
     RecordFieldsIntegrityError,
     RecordLayoutUnsupported,
     compile_record_layout,
 )
-from branespace.data_layer.domain_record_fields.rows import (
+from branespace.data_layer.common.domain_record_fields.rows import (
     FieldRow,
     content_identity,
     decompose_record,

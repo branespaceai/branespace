@@ -6,7 +6,13 @@ from collections.abc import Iterator
 
 from pyodbc import Error
 
-from branespace.data_layer.agent_custody.graph_sets.observations import read_canonical_inventory
+from branespace.data_layer.common.agent_custody.graph_sets.observations import (
+    read_canonical_inventory,
+)
+from branespace.data_layer.common.transactions.canonical_commands import (
+    capture_command_implementations,
+)
+from branespace.data_layer.common.transactions.observations import graph_reader_implementations
 from branespace.data_layer.sqlserver.computer.records import (
     _RUN_OPERATION_COLUMNS,
     _canonical_event_from_row,
@@ -18,8 +24,6 @@ from branespace.data_layer.sqlserver.computer.records import (
 from branespace.data_layer.sqlserver.database.snapshots import authority_snapshot
 from branespace.data_layer.sqlserver.database.statements import row as native_row
 from branespace.data_layer.sqlserver.database.statements import rows as native_rows
-from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
-from branespace.data_layer.transactions.observations import graph_reader_implementations
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
     SEQUENTIAL_RUN_COMPUTER_OPERATION_RECORD_SCHEMA_ID,

@@ -7,8 +7,8 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
+from branespace.data_layer.common.transactions.query_parts import statement
 from branespace.data_layer.sqlite.relevance.projections import operation_current as sqlite_parts
-from branespace.data_layer.transactions.query_parts import statement
 from branespace.kernel.ports.relevance.projection_current import ProjectionOperationCurrentRequest
 
 from . import test_operation_current as fixture
@@ -285,7 +285,7 @@ class NativeOperationPartsTests(unittest.TestCase):
                 destination, "store", **{owner_name: owner}
             )
             with patch(
-                "branespace.data_layer.relevance.current.phase.projection_operation_session"
+                "branespace.data_layer.common.relevance.current.phase.projection_operation_session"
             ) as delegate:
                 provider.projection_operation_session(
                     self.case.request, readonly=True, expected_history=history

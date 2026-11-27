@@ -4,20 +4,20 @@ import hashlib
 from contextlib import closing, contextmanager
 from itertools import groupby
 
-from branespace.data_layer.agent_custody.availability.idle_proof import NoWorkWitness
-from branespace.data_layer.agent_custody.turns.personal_reads import (
+from branespace.data_layer.common.agent_custody.availability.idle_proof import NoWorkWitness
+from branespace.data_layer.common.agent_custody.turns.personal_reads import (
     PersonalTurnReadAdapter,
     acknowledge_personal_write,
     read_complete_history,
 )
-from branespace.data_layer.agent_custody.turns.private_owner import require_turn_ownership
+from branespace.data_layer.common.agent_custody.turns.private_owner import require_turn_ownership
+from branespace.data_layer.common.transactions.phase import read_observed_record, repository_write
 from branespace.data_layer.oracle.agents.conversations import personal_queries
 from branespace.data_layer.oracle.agents.conversations.attachments import (
     first_appearance_attachment_versions,
 )
 from branespace.data_layer.oracle.database.statements import row
 from branespace.data_layer.oracle.substrate.events import _event as event_from_row
-from branespace.data_layer.transactions.phase import read_observed_record, repository_write
 from branespace.kernel.domain.agents.sessions.personal_turns import (
     LOCAL_TURN_ORIGINS,
     require_local_scope,
@@ -156,7 +156,9 @@ class OraclePersonalTurnStore:
         return record
 
     def get_many(self, turn_ids, *, conversation_id, principal_scope, allowed_profiles, scope=None):
-        from branespace.data_layer.agent_custody.turns.personal_reads import read_personal_turn_set
+        from branespace.data_layer.common.agent_custody.turns.personal_reads import (
+            read_personal_turn_set,
+        )
 
         return read_personal_turn_set(
             self,
@@ -168,7 +170,9 @@ class OraclePersonalTurnStore:
         )
 
     def inspect_local(self, turn_id, *, principal_scope, allowed_profiles, scope=None):
-        from branespace.data_layer.agent_custody.turns.personal_reads import inspect_local_turn
+        from branespace.data_layer.common.agent_custody.turns.personal_reads import (
+            inspect_local_turn,
+        )
 
         return inspect_local_turn(
             self,
@@ -302,7 +306,7 @@ class OraclePersonalTurnStore:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise AgentSessionTurnValidationError("Personal worker selection limit is invalid.")
         with self._snapshot(principal_scope, allowed_profiles, scope) as current:
-            from branespace.data_layer.agent_custody.turns.candidates import (
+            from branespace.data_layer.common.agent_custody.turns.candidates import (
                 changed_worker_candidates,
                 worker_frontier,
             )
@@ -421,7 +425,7 @@ class OraclePersonalTurnStore:
             conversation_id = validate_uuid("conversation_id", conversation_id)
             if self._ownership.get_owned(conversation_id, principal_scope) is None:
                 raise AgentSessionTurnValidationError("Conversation is outside the private scope.")
-            from branespace.data_layer.agent_custody.turns.candidates import (
+            from branespace.data_layer.common.agent_custody.turns.candidates import (
                 active_conversation_candidates,
             )
 
@@ -534,7 +538,9 @@ class OraclePersonalTurnStore:
             type(before_sequence) is not int or not 1 <= before_sequence < 2**63
         ):
             raise AgentSessionTurnValidationError("Personal turn inventory cursor is invalid.")
-        from branespace.data_layer.agent_custody.turns.personal_reads import read_history_page
+        from branespace.data_layer.common.agent_custody.turns.personal_reads import (
+            read_history_page,
+        )
 
         with self._snapshot(principal_scope, allowed_profiles, scope) as current:
             return read_history_page(
@@ -590,7 +596,9 @@ class OraclePersonalTurnStore:
             )
 
     def publish_turn_message(self, registry, content_store, events, message, fields, **transition):
-        from branespace.data_layer.agent_custody.turns.transitions import publish_turn_message
+        from branespace.data_layer.common.agent_custody.turns.transitions import (
+            publish_turn_message,
+        )
 
         return publish_turn_message(
             self, registry, content_store, events, message, fields, **transition
@@ -603,7 +611,9 @@ class OraclePersonalTurnStore:
     def append_queued_acceptance(
         self, events, fields, values, *, principal_scope, allowed_profiles, scope
     ):
-        from branespace.data_layer.agent_custody.turns.transitions import append_queued_acceptance
+        from branespace.data_layer.common.agent_custody.turns.transitions import (
+            append_queued_acceptance,
+        )
 
         return append_queued_acceptance(
             self,
@@ -627,7 +637,7 @@ class OraclePersonalTurnStore:
         allowed_profiles,
         scope,
     ):
-        from branespace.data_layer.agent_custody.turns.transitions import append_transition
+        from branespace.data_layer.common.agent_custody.turns.transitions import append_transition
 
         return append_transition(
             self,

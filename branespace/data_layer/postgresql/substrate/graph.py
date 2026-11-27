@@ -7,7 +7,7 @@ from collections.abc import Sequence
 
 from psycopg import Connection, Error
 
-from branespace.data_layer.agent_custody.graph_sets.read import read_relation_page
+from branespace.data_layer.common.agent_custody.graph_sets.read import read_relation_page
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 from branespace.kernel.domain.substrate.branes import (
     Brane,
@@ -60,7 +60,7 @@ class PostgreSQLBraneStore:
         return _brane(row)
 
     def get_branes(self, brane_ids):
-        from branespace.data_layer.agent_custody.graph_sets.read import read_exact_branes
+        from branespace.data_layer.common.agent_custody.graph_sets.read import read_exact_branes
 
         if getattr(self.get_brane, "__func__", None) is not _SCALAR_BRANE_READ:
             return tuple(self.get_brane(identity) for identity in brane_ids)
@@ -194,7 +194,9 @@ class PostgreSQLRelationStore:
             raise RelationReadError(RELATION_READ_FAILED_REASON) from None
 
     def create_relations(self, projections):
-        from branespace.data_layer.agent_custody.graph_sets.write import create_relation_projections
+        from branespace.data_layer.common.agent_custody.graph_sets.write import (
+            create_relation_projections,
+        )
 
         return create_relation_projections(self, projections, dialect="postgresql")
 
@@ -209,7 +211,9 @@ class PostgreSQLRelationStore:
         schema_version: int = 1,
     ) -> Relation:
         self._transactions.require_writable(self._connection)
-        from branespace.data_layer.agent_custody.graph_sets.write import create_native_relation
+        from branespace.data_layer.common.agent_custody.graph_sets.write import (
+            create_native_relation,
+        )
 
         parameters = dict(
             id=require_non_empty("relation_id", relation_id),
@@ -223,7 +227,7 @@ class PostgreSQLRelationStore:
         return create_native_relation(self, parameters, members, dialect="postgresql")
 
     def read_matches(self, selectors):
-        from branespace.data_layer.agent_custody.graph_sets.read import read_relation_matches
+        from branespace.data_layer.common.agent_custody.graph_sets.read import read_relation_matches
 
         return read_relation_matches(
             self._connection, selectors, store=self, dialect="postgresql", decode=_relation

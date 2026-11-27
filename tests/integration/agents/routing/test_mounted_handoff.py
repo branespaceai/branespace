@@ -313,7 +313,7 @@ class MountedRoutingEntryAdmissionTests(unittest.TestCase):
 
     def test_busy_entry_read_admits_one_classifier_after_fresh_permission_check(self):
         from branespace.app.services.agents.routing import context
-        from branespace.data_layer.transactions.connections import ConnectionOwner
+        from branespace.data_layer.common.transactions.connections import ConnectionOwner
         from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 
         fixture = self.fixture

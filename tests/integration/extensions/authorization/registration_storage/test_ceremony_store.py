@@ -53,7 +53,7 @@ class CeremonyStoreContract:
 
     def arrange(self):
         clock = patch(
-            "branespace.data_layer.authorization_journal.ceremony.commands.ceremonies.time.time_ns",
+            "branespace.data_layer.common.authorization_journal.ceremony.commands.ceremonies.time.time_ns",
             return_value=EPOCH * 1_000_000,
         )
         self.clock = clock.start()
@@ -210,7 +210,7 @@ class CeremonyStoreContract:
         self.assert_current_matches_history(self.read(), result)
 
     def test_current_rows_are_shared_only_until_the_owned_phase_ends(self):
-        from branespace.data_layer.authorization_journal.ceremony.acquisition import current
+        from branespace.data_layer.common.authorization_journal.ceremony.acquisition import current
 
         expected = self.prepare()
         with patch.object(current, "load", wraps=current.load) as acquired:
@@ -390,7 +390,7 @@ class CeremonyStoreContract:
     def test_history_dependency_batch_keeps_foreign_effect_collision_and_original_reader(self):
         from types import SimpleNamespace
 
-        from branespace.data_layer.authorization_journal.ceremony.history.dependencies import (
+        from branespace.data_layer.common.authorization_journal.ceremony.history.dependencies import (
             HistoryDependencies,
         )
         from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
@@ -460,7 +460,7 @@ class CeremonyStoreContract:
     def test_graph_rowset_overflow_and_bind_fallback_preserve_complete_history(self):
         import sys
 
-        from branespace.data_layer.authorization_journal.ceremony.projection import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection import (
             ceremony_graph_reads,
         )
 
@@ -494,7 +494,7 @@ class CeremonyStoreContract:
             return self.store(session, historical=True)._audit_state(uid(2))
 
     def test_graph_rowset_rejects_malformed_foreign_touching_relation(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection import (
             ceremony_graph_reads,
         )
         from branespace.kernel.domain.substrate.branes import (
@@ -666,7 +666,7 @@ class PostgreSQLCeremonyStoreTests(CeremonyStoreContract, unittest.TestCase):
         if self._testMethodName == (
             "test_history_dependency_batch_keeps_foreign_effect_collision_and_original_reader"
         ):
-            from branespace.data_layer.transactions.connections.leased_handles import (
+            from branespace.data_layer.common.transactions.connections.leased_handles import (
                 LeaseConnection,
             )
 

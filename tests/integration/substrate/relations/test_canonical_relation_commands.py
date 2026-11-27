@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.data_layer.agent_custody.graph_sets import write as graph_write
+from branespace.data_layer.common.agent_custody.graph_sets import write as graph_write
 from branespace.kernel.domain.substrate.branes import (
     RELATION_CREATED_EVENT_TYPE,
     RELATION_EVENT_SOURCE,
@@ -213,7 +213,7 @@ class CanonicalRelationCommandContract(MessageAcceptanceContract):
             )
 
     def test_caught_fragment_failure_forces_rollback_of_the_indivisible_command(self):
-        from branespace.data_layer.transactions import operation_fragment
+        from branespace.data_layer.common.transactions import operation_fragment
         from branespace.kernel.ports.substrate.transactions import atomic_write_command
 
         provider, _ = self.graph_inputs()
@@ -365,7 +365,9 @@ class CanonicalRelationCommandContract(MessageAcceptanceContract):
                 and call["method"] == "execute"
                 and not call["driver_internal"]
                 and any(
-                    site.startswith("branespace/data_layer/agent_custody/graph_sets/write.py:")
+                    site.startswith(
+                        "branespace/data_layer/common/agent_custody/graph_sets/write.py:"
+                    )
                     and site.rsplit(":", 1)[-1]
                     in {
                         "_graph_insert",
@@ -832,7 +834,7 @@ class SQLiteCanonicalRelationCommandTests(CanonicalRelationCommandContract, unit
     def test_relation_documents_split_by_encoded_size_and_preserve_oversize_entries(self):
         import json
 
-        from branespace.data_layer.agent_custody.graph_sets.write import (
+        from branespace.data_layer.common.agent_custody.graph_sets.write import (
             projection_documents,
         )
 

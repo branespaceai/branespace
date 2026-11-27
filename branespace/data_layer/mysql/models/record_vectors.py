@@ -1,7 +1,7 @@
 """MySQL record-version vector persistence; SQL never leaves the adapter."""
 
-from branespace.data_layer.relevance.vectors.record_storage import RecordVectorStorage
-from branespace.data_layer.relevance.vectors.records import space_from_row
+from branespace.data_layer.common.relevance.vectors.record_storage import RecordVectorStorage
+from branespace.data_layer.common.relevance.vectors.records import space_from_row
 from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
 
 

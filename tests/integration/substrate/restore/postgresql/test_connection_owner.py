@@ -16,7 +16,7 @@ class PostgreSQLConnectionOwnerTests(PostgreSQLRestoreFixture):
     def test_closed_event_factory_denies_native_release_loss_without_replaying_commit(self):
         from unittest.mock import patch
 
-        from branespace.data_layer.transactions.canonical_commands import event_commands
+        from branespace.data_layer.common.transactions.canonical_commands import event_commands
         from branespace.kernel.ports.substrate.events import CanonicalEventAppend
         from branespace.kernel.ports.substrate.transactions import TransactionCommittedCleanupError
 

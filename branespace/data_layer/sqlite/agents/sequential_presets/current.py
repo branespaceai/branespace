@@ -2,7 +2,7 @@
 
 from contextlib import nullcontext
 
-from branespace.data_layer.agent_custody.currentness.profiles import iter_current_profiles
+from branespace.data_layer.common.agent_custody.currentness.profiles import iter_current_profiles
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agents.presets.composition_presets import validate_preset_id

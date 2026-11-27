@@ -7,6 +7,13 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.data_layer.common.transactions.schema_current import compiled_manifest
+from branespace.data_layer.common.transactions.schema_current.maintenance import (
+    begin_profile_change,
+    complete,
+    complete_profile_change,
+    invalidate,
+)
 from branespace.data_layer.sqlite.database.manager import (
     Migration,
     MigrationError,
@@ -18,13 +25,6 @@ from branespace.data_layer.sqlite.runtime.initialization import SQLiteCoreStorag
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.transactions.schema_current import compiled_manifest
-from branespace.data_layer.transactions.schema_current.maintenance import (
-    begin_profile_change,
-    complete,
-    complete_profile_change,
-    invalidate,
-)
 from branespace.kernel.domain.substrate.storage import (
     CORE_PROVIDER_ADMITTED_EVENT,
     CORE_STORE_EVENT_SOURCE,
@@ -148,7 +148,7 @@ class CurrentSchemaMaintenanceTests(unittest.TestCase):
             )
 
     def test_mysql_recovery_selector_pins_json_type_collation(self):
-        from branespace.data_layer.transactions.schema_current import maintenance
+        from branespace.data_layer.common.transactions.schema_current import maintenance
 
         initialization = self.connection.execute(
             "SELECT * FROM events WHERE id=?", (self.head()["initialization_event_id"],)
@@ -217,7 +217,7 @@ class CurrentSchemaMaintenanceTests(unittest.TestCase):
         with self.assertRaises(CoreStorageUnavailable), self.transactions.transaction() as scope:
             event = self.admission()
             with patch(
-                "branespace.data_layer.transactions.schema_current.maintenance._write",
+                "branespace.data_layer.common.transactions.schema_current.maintenance._write",
                 return_value=0,
             ):
                 self.finish(scope, event.id)

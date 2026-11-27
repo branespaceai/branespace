@@ -1,6 +1,6 @@
 """SQLite immutable artifact custody and private generation membership deltas."""
 
-from branespace.data_layer.relevance.vectors.artifact_values import (
+from branespace.data_layer.common.relevance.vectors.artifact_values import (
     artifact_value,
     inherited_scope_coordinates,
     require_operation_outputs,

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.data_layer.transactions import observations as read
+from branespace.data_layer.common.transactions import observations as read
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import (
     CoreWriterReadObservation,
@@ -229,7 +229,9 @@ class ContextSourceObservationContract(MessageSourceContract):
                     setattr(phase, attribute, original)
 
     def test_source_graph_set_preserves_repeated_missing_and_non_message_sources(self):
-        from branespace.data_layer.agent_custody.context_currentness import sources as graph_read
+        from branespace.data_layer.common.agent_custody.context_currentness import (
+            sources as graph_read,
+        )
         from branespace.kernel.domain.substrate.branes import RelationParticipant
         from branespace.kernel.ports.models.currentness import ContextMessageGraphFacts
 
@@ -338,7 +340,9 @@ class ContextSourceObservationContract(MessageSourceContract):
     def test_prompt_reuses_source_graph_and_independently_reads_message_content(self):
         from branespace.app.services.models.context import sources as source_read
         from branespace.app.services.models.context.agent_layout import history_text
-        from branespace.data_layer.agent_custody.context_currentness import sources as graph_read
+        from branespace.data_layer.common.agent_custody.context_currentness import (
+            sources as graph_read,
+        )
 
         owner, sources, units, observed = self.prompt_source_fixture()
         with (
@@ -398,7 +402,9 @@ class ContextSourceObservationContract(MessageSourceContract):
 
     def test_rolled_back_writer_discards_retained_source_graph(self):
         from branespace.app.services.models.context.agent_layout import history_text
-        from branespace.data_layer.agent_custody.context_currentness import sources as graph_read
+        from branespace.data_layer.common.agent_custody.context_currentness import (
+            sources as graph_read,
+        )
 
         owner, _, units, _ = self.prompt_source_fixture()
         with patch.object(graph_read, "_read", wraps=graph_read._read) as graphs:

@@ -99,7 +99,12 @@ branespace/
     ports/
     services/
   data_layer/          # persistence adapters only
+    common/            # persistence code shared across providers
+    mysql/
+    oracle/
+    postgresql/
     sqlite/
+    sqlserver/
 
 plugins/               # repo-local plugin source catalog; not a Python package
 shell/                 # human-facing shell source; not durable truth

@@ -106,7 +106,7 @@ class SelectedRetrievalContract(QueryProjectionReadContract, ArchivedFocusQueryC
     def test_query_uses_fresh_sessions_reuses_transport_and_releases_leases_before_dispatch(self):
         from branespace.app.services.governance.capabilities.invocations import membrane
         from branespace.app.services.relevance.runtime import query_binding
-        from branespace.data_layer.transactions.connections import ConnectionOwner
+        from branespace.data_layer.common.transactions.connections import ConnectionOwner
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
         self.prepare_index()
@@ -314,7 +314,7 @@ class SelectedRetrievalContract(QueryProjectionReadContract, ArchivedFocusQueryC
         from branespace.app.services.relevance.query.response_validation import (
             RelevanceQueryValidation,
         )
-        from branespace.data_layer.transactions.connections import ConnectionOwner
+        from branespace.data_layer.common.transactions.connections import ConnectionOwner
 
         self.prepare_index()
         self.authorize_query()

@@ -9,13 +9,13 @@ from threading import get_ident
 
 from pymysql.constants.SERVER_STATUS import SERVER_STATUS_IN_TRANS
 
-from branespace.data_layer.mysql.database.statements import execute, rows
-from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
-from branespace.data_layer.transactions.admission import (
+from branespace.data_layer.common.transactions.admission import (
     current_confirmation_inputs,
     require_current_confirmation,
 )
-from branespace.data_layer.transactions.schema_current.maintenance import decode_head
+from branespace.data_layer.common.transactions.schema_current.maintenance import decode_head
+from branespace.data_layer.mysql.database.statements import execute, rows
+from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangesUnavailable,
 )
@@ -135,9 +135,9 @@ def read_boundary(session):
 @contextmanager
 def currentness_snapshot(session, components):
     """Only fixed SELECTs run between acknowledged native transaction controls."""
+    from branespace.data_layer.common.transactions.fact_readers import _current_clock
+    from branespace.data_layer.common.transactions.observations import retained_clock_profile
     from branespace.data_layer.mysql.transactions.observations import begin_custody, observe
-    from branespace.data_layer.transactions.fact_readers import _current_clock
-    from branespace.data_layer.transactions.observations import retained_clock_profile
 
     transactions, connection = session.transactions, session._connection
     initialized = False
@@ -224,7 +224,7 @@ def confirm_admission(owner, *, cursor=None, frontier_runtime_only=None):
                 if frontier_runtime_only is None:
                     observation = _read_current_admission(owner._connection, **inputs)
                 else:
-                    from branespace.data_layer.transactions.admission_rows import (
+                    from branespace.data_layer.common.transactions.admission_rows import (
                         read_current_preparation_frontier,
                     )
 

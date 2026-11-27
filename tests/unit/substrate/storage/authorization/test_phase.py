@@ -13,16 +13,16 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from branespace.data_layer.authorization_journal.phase import activation, queries, seed
-from branespace.data_layer.sqlite.substrate.events.store import event_from_row
-from branespace.data_layer.transactions.admission import CurrentStorageObservation
-from branespace.data_layer.transactions.phase import (
+from branespace.data_layer.common.authorization_journal.phase import activation, queries, seed
+from branespace.data_layer.common.transactions.admission import CurrentStorageObservation
+from branespace.data_layer.common.transactions.phase import (
     DeferredStorageSession,
     StorageObservationPhase,
     _ClosedWriterExit,
     consume_closed_writer_exit,
     native_observation_phase,
 )
+from branespace.data_layer.sqlite.substrate.events.store import event_from_row
 from branespace.kernel.domain.extensions.preparation_changes import ProfilePreparationChangeCursor
 from branespace.kernel.domain.external_authorizations.registrations import ExternalRegistrationSlot
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
@@ -350,7 +350,7 @@ class PhaseRefreshAuthorityTests(unittest.TestCase):
             )
 
     def rows(self, subjects=None):
-        from branespace.data_layer.authorization_journal.phase import authority
+        from branespace.data_layer.common.authorization_journal.phase import authority
 
         parts = authority.current_authority_query_parts(
             authority=self.scope,
@@ -363,7 +363,7 @@ class PhaseRefreshAuthorityTests(unittest.TestCase):
         return tuple(dict(row) for row in self.db.execute(statement, parameters))
 
     def decode(self, rows=None, *, subjects=None, dialect="sqlite"):
-        from branespace.data_layer.authorization_journal.phase import authority
+        from branespace.data_layer.common.authorization_journal.phase import authority
 
         return authority.decode_current_authority_records(
             self.rows(subjects) if rows is None else rows,
@@ -436,7 +436,7 @@ class PhaseRefreshAuthorityTests(unittest.TestCase):
     def test_native_coordinate_hashes_match_existing_projection_owners(self):
         import importlib
 
-        from branespace.data_layer.authorization_journal.phase import authority
+        from branespace.data_layer.common.authorization_journal.phase import authority
 
         row = self.rows()[0]
         values = {
@@ -826,8 +826,10 @@ class NativePhaseWitnessTests(unittest.TestCase):
 
 class RefreshConfirmationIssuanceTests(unittest.TestCase):
     def test_reader_rejects_unissued_or_replaced_native_routines_before_execution(self):
-        from branespace.data_layer.authorization_journal.phase.acquisition import RefreshPhaseReader
-        from branespace.data_layer.authorization_journal.phase.components import (
+        from branespace.data_layer.common.authorization_journal.phase.acquisition import (
+            RefreshPhaseReader,
+        )
+        from branespace.data_layer.common.authorization_journal.phase.components import (
             RefreshPhaseComponents,
             components,
         )
@@ -852,12 +854,12 @@ class RefreshConfirmationIssuanceTests(unittest.TestCase):
         self.assertIs(RefreshPhaseReader(session, selected)._components, selected)
 
     def test_exact_but_unissued_confirmation_never_reaches_native_transport(self):
-        from branespace.data_layer.authorization_journal.phase.acquisition import (
+        from branespace.data_layer.common.authorization_journal.phase.acquisition import (
             ClosedRefreshConfirmationReader,
             RefreshPhaseConfirmation,
             RefreshPhaseReader,
         )
-        from branespace.data_layer.authorization_journal.phase.components import components
+        from branespace.data_layer.common.authorization_journal.phase.components import components
 
         identity = CoreStoreIdentity(str(uuid4()), str(uuid4()), str(uuid4()), "a" * 64)
         session = SimpleNamespace(

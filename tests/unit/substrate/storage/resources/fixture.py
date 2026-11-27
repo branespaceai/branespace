@@ -4,7 +4,7 @@ from contextlib import contextmanager, nullcontext
 from threading import Lock
 from unittest.mock import Mock
 
-from branespace.data_layer.transactions.connections import ConnectionOwner
+from branespace.data_layer.common.transactions.connections import ConnectionOwner
 
 
 class NativeHandle:

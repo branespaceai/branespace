@@ -5,8 +5,8 @@ from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.data_layer.authorization_journal.source import inputs as input_records
-from branespace.data_layer.authorization_journal.source.inputs import (
+from branespace.data_layer.common.authorization_journal.source import inputs as input_records
+from branespace.data_layer.common.authorization_journal.source.inputs import (
     CurrentInputEvidenceUnavailable,
     InputRecordDecoder,
     InputRoots,
@@ -166,7 +166,7 @@ class CurrentSourceInputTests(unittest.TestCase):
         expected = self.current()
         decoder = InputRecordDecoder()
         with patch(
-            "branespace.data_layer.authorization_journal.source.inputs._decode",
+            "branespace.data_layer.common.authorization_journal.source.inputs._decode",
             wraps=input_records._decode,
         ) as decode:
             first = self.decoded(decoder)
@@ -254,7 +254,9 @@ class CurrentSourceInputTests(unittest.TestCase):
         expected = self.decoded(decoder)
         self.assertIsNotNone(decoder._memo)
         rows = [dict(row) for row in self.records]
-        from branespace.data_layer.authorization_journal.source.input_query import ROLE_ALIASES
+        from branespace.data_layer.common.authorization_journal.source.input_query import (
+            ROLE_ALIASES,
+        )
 
         role = rows[0]["record_role"]
         field = next(key for key in rows[0] if key.startswith(ROLE_ALIASES[role] + "_"))

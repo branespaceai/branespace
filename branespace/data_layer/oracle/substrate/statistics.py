@@ -4,6 +4,10 @@ import json
 from contextlib import closing, contextmanager
 from datetime import date, timedelta
 
+from branespace.data_layer.common.transactions.query_parts.run_statistics import (
+    admitted_run_usage,
+    aggregate_usage,
+)
 from branespace.data_layer.oracle.database.connection import (
     OracleCleanupReceipt,
     OracleDestination,
@@ -36,10 +40,6 @@ from branespace.data_layer.oracle.substrate.statistics_queries import (
     DAILY_VALUES,
 )
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.data_layer.transactions.query_parts.run_statistics import (
-    admitted_run_usage,
-    aggregate_usage,
-)
 from branespace.kernel.domain.substrate.native_stats import (
     INPUT_TOKENS,
     NATIVE_METRICS,
@@ -146,7 +146,7 @@ class OracleNativeStatsRepository:
             expected_history=self._history,
             cleanup_receipt=cleanup,
         ) as connection:
-            from branespace.data_layer.transactions.connections import local_storage_changes
+            from branespace.data_layer.common.transactions.connections import local_storage_changes
 
             transactions = OracleUnitOfWork(
                 connection, local_changes=local_storage_changes(self._identity)

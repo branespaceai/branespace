@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 from unittest.mock import patch
 
-from branespace.data_layer.transactions.canonical_commands import event_commands
+from branespace.data_layer.common.transactions.canonical_commands import event_commands
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 

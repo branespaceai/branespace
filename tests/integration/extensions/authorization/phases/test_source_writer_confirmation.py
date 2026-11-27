@@ -6,11 +6,15 @@ import unittest
 from contextlib import ExitStack, contextmanager
 from unittest.mock import patch
 
-from branespace.data_layer.authorization_journal.ceremony.projection.access import ProjectionAccess
-from branespace.data_layer.authorization_journal.phase.source_confirmation import (
+from branespace.data_layer.common.authorization_journal.ceremony.projection.access import (
+    ProjectionAccess,
+)
+from branespace.data_layer.common.authorization_journal.phase.source_confirmation import (
     ClosedSourceConfirmationReader,
 )
-from branespace.data_layer.authorization_journal.phase.source_observation import SourcePhaseReader
+from branespace.data_layer.common.authorization_journal.phase.source_observation import (
+    SourcePhaseReader,
+)
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangesUnavailable,
 )

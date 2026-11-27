@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 from branespace.bootstrap.storage.packages import StoragePackagePin
-from branespace.data_layer.native_files import resources
+from branespace.data_layer.common.native_files import resources
 from branespace.kernel.domain.extensions.runtime_artifacts import validate_runtime_artifact_paths
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable

@@ -9,6 +9,14 @@ from threading import get_ident
 
 from oracledb import Connection, DatabaseError
 
+from branespace.data_layer.common.transactions import AtomicCommands
+from branespace.data_layer.common.transactions.connections import publishes_storage_changes
+from branespace.data_layer.common.transactions.connections.leased_handles import LeaseConnection
+from branespace.data_layer.common.transactions.observations import TransactionObservations
+from branespace.data_layer.common.transactions.phase import (
+    StorageObservationPhase,
+    require_read_observation,
+)
 from branespace.data_layer.oracle.database.locks import (
     _MaintenanceAdmissionBusy,
     admit_core_write,
@@ -16,14 +24,6 @@ from branespace.data_layer.oracle.database.locks import (
     session_lock,
 )
 from branespace.data_layer.oracle.database.statements import execute, row, rows
-from branespace.data_layer.transactions import AtomicCommands
-from branespace.data_layer.transactions.connections import publishes_storage_changes
-from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
-from branespace.data_layer.transactions.observations import TransactionObservations
-from branespace.data_layer.transactions.phase import (
-    StorageObservationPhase,
-    require_read_observation,
-)
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionCommitOutcomeUnknownError,
@@ -172,8 +172,8 @@ class OracleUnitOfWork(AtomicCommands):
             owner._require_structure_revision(self._connection, revision)
 
     def _read_profile_eligible(self):
+        from branespace.data_layer.common.transactions.schema_current.maintenance import _head
         from branespace.data_layer.oracle.database.change_tracking import change_tracking_eligible
-        from branespace.data_layer.transactions.schema_current.maintenance import _head
 
         owner = self._structural_profile_owner
         if owner is not None and getattr(owner, "_lifecycle_profile", False):
@@ -281,7 +281,9 @@ class OracleUnitOfWork(AtomicCommands):
             self.require_active(scope)
             tracked = getattr(self, "_prompt_write_interval", None)
             if tracked is not None:
-                from branespace.data_layer.transactions.observations import _PromptWriteInterval
+                from branespace.data_layer.common.transactions.observations import (
+                    _PromptWriteInterval,
+                )
 
                 if (
                     type(tracked) is not _PromptWriteInterval
@@ -342,7 +344,9 @@ class OracleUnitOfWork(AtomicCommands):
         """Certify the original native owner before committing or rolling back."""
         try:
             if closed:
-                from branespace.data_layer.transactions.phase import consume_closed_writer_exit
+                from branespace.data_layer.common.transactions.phase import (
+                    consume_closed_writer_exit,
+                )
 
                 receipt = getattr(scope, "_closed_writer_exit", None)
                 if consume_closed_writer_exit(self, scope):
@@ -665,7 +669,7 @@ class OracleUnitOfWork(AtomicCommands):
 
     def phase_checkpoint(self, scope):
         """Bind callback DML evidence to the exact live transaction owner."""
-        from branespace.data_layer.transactions.phase import owned_storage_phase
+        from branespace.data_layer.common.transactions.phase import owned_storage_phase
 
         phase = owned_storage_phase(self, scope)
         if phase is not None:
@@ -677,7 +681,7 @@ class OracleUnitOfWork(AtomicCommands):
         return self, scope, get_ident(), value
 
     def require_phase_unchanged(self, scope, checkpoint):
-        from branespace.data_layer.transactions.phase import owned_storage_phase
+        from branespace.data_layer.common.transactions.phase import owned_storage_phase
 
         phase = owned_storage_phase(self, scope)
         if phase is not None:

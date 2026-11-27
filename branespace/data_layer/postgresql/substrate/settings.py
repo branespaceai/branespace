@@ -4,7 +4,7 @@ import json
 
 from psycopg.pq import TransactionStatus
 
-from branespace.data_layer.agent_custody.graph_sets.run_policy import read_captured_policy
+from branespace.data_layer.common.agent_custody.graph_sets.run_policy import read_captured_policy
 from branespace.data_layer.postgresql.governance.composition.reads import UTC_NOW, encode
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore, _event
 from branespace.kernel.domain.agents.construction.response_construction_selection import (
@@ -148,7 +148,7 @@ class _CanonicalSettingStore:
     def _current(self, coordinate=None):
         self._snapshot_required()
         coordinate = self._coordinate if coordinate is None else coordinate
-        from branespace.data_layer.transactions.fact_readers.settings import current_setting
+        from branespace.data_layer.common.transactions.fact_readers.settings import current_setting
 
         observed = current_setting(
             self,

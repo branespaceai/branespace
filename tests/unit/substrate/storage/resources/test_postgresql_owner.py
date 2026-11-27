@@ -493,7 +493,7 @@ class PostgreSQLConnectionOwnerTests(unittest.TestCase):
         self.assertEqual(owner.state().cleanup_failures, 1)
 
     def test_failed_entry_with_unconfirmed_close_remains_accounted_and_fenced(self):
-        from branespace.data_layer.transactions.connections import ConnectionOpenCleanupError
+        from branespace.data_layer.common.transactions.connections import ConnectionOpenCleanupError
 
         owner = self.owner()
 

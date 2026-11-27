@@ -359,8 +359,8 @@ class PostgreSQLHistoricalFieldTests(fixture.PostgreSQLRestoreFixture):
         from branespace.app.services.governance.identity.local import (
             initialize_local_identity_in_session,
         )
-        from branespace.data_layer.domain_record_fields.layout import compile_record_layout
-        from branespace.data_layer.domain_record_fields.rows import content_identity
+        from branespace.data_layer.common.domain_record_fields.layout import compile_record_layout
+        from branespace.data_layer.common.domain_record_fields.rows import content_identity
         from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
         from branespace.kernel.domain.domain_records.storage import (
             RecordSchemaRequest,

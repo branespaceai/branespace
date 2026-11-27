@@ -16,15 +16,15 @@ from branespace.app.services.agents.runs.function_tools.execution.persistence im
 from branespace.app.services.agents.runs.sequential.execution.terminal.terminalization import (
     SequentialAgentRunTerminalizer,
 )
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
-    SQLiteConversationSession,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.transactions.phase import (
+from branespace.data_layer.common.transactions.phase import (
     StorageObservationPhase,
     closed_writer_lifetime_active,
     repository_write,
 )
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationSession,
+)
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import Job, JobState, Run, RunState
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.agents.sequential_run_delegations import (
@@ -75,8 +75,8 @@ class TerminalStorageTests(unittest.TestCase):
         self.assertIs(self.job_state(), JobState.RUNNING)
 
     def test_fixed_terminal_reuses_prepared_roots_before_native_updates(self):
-        from branespace.data_layer.agent_custody.terminal import command as native
-        from branespace.data_layer.agent_custody.terminal import facts as preparation
+        from branespace.data_layer.common.agent_custody.terminal import command as native
+        from branespace.data_layer.common.agent_custody.terminal import facts as preparation
 
         original, acquired, reads = native.apply_sequential_terminal, [], []
         prepare = preparation.prepare_sequential_terminal
@@ -109,8 +109,8 @@ class TerminalStorageTests(unittest.TestCase):
         self.assert_released()
 
     def test_fixed_terminal_rejects_modified_prepared_root(self):
-        from branespace.data_layer.agent_custody.terminal import command as native
-        from branespace.data_layer.agent_custody.terminal import facts as preparation
+        from branespace.data_layer.common.agent_custody.terminal import command as native
+        from branespace.data_layer.common.agent_custody.terminal import facts as preparation
 
         original, reached = preparation.prepare_sequential_terminal, []
 
@@ -132,7 +132,7 @@ class TerminalStorageTests(unittest.TestCase):
         self.assert_released()
 
     def test_caught_terminal_command_replay_aborts_the_original_writer(self):
-        from branespace.data_layer.agent_custody.terminal import command as native
+        from branespace.data_layer.common.agent_custody.terminal import command as native
 
         original, rejected = native.apply_sequential_terminal, []
 
@@ -153,7 +153,7 @@ class TerminalStorageTests(unittest.TestCase):
     def test_fixed_terminal_rejects_custom_backing_without_invoking_it(self):
         from types import MappingProxyType
 
-        from branespace.data_layer.agent_custody.terminal import command as native
+        from branespace.data_layer.common.agent_custody.terminal import command as native
         from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 
         original, callbacks = native.apply_sequential_terminal, []
@@ -225,7 +225,7 @@ class TerminalStorageTests(unittest.TestCase):
     def test_fixed_terminal_rejects_another_delegation_before_any_fragment(self):
         from uuid import uuid4
 
-        from branespace.data_layer.agent_custody.terminal import command as native
+        from branespace.data_layer.common.agent_custody.terminal import command as native
 
         original, reached = native.apply_sequential_terminal, []
 
@@ -454,7 +454,9 @@ class _CommandDelegations:
 
 class NativeTerminalCommandOwnershipTests(unittest.TestCase):
     def fixture(self):
-        from branespace.data_layer.agent_custody.terminal.command import TerminalCommandAdapter
+        from branespace.data_layer.common.agent_custody.terminal.command import (
+            TerminalCommandAdapter,
+        )
 
         connection = object()
         manager = _CommandManager(connection)
@@ -499,7 +501,7 @@ class NativeTerminalCommandOwnershipTests(unittest.TestCase):
         return session, phase, command, adapter
 
     def test_fixed_command_reconciles_all_writes_before_releasing_owner_to_validator(self):
-        from branespace.data_layer.agent_custody.terminal.command import _apply_fixed_writes
+        from branespace.data_layer.common.agent_custody.terminal.command import _apply_fixed_writes
 
         session, phase, command, adapter = self.fixture()
         result = _apply_fixed_writes(session, phase, command, adapter)
@@ -522,7 +524,7 @@ class NativeTerminalCommandOwnershipTests(unittest.TestCase):
             phase.finish()
 
     def test_failed_intermediate_native_write_never_acknowledges_or_keeps_command_owner(self):
-        from branespace.data_layer.agent_custody.terminal.command import _apply_fixed_writes
+        from branespace.data_layer.common.agent_custody.terminal.command import _apply_fixed_writes
 
         session, phase, command, adapter = self.fixture()
         session.transactions.fail_at = "run"
@@ -535,7 +537,7 @@ class NativeTerminalCommandOwnershipTests(unittest.TestCase):
             phase.finish()
 
     def test_other_event_commands_retain_their_ordinary_fragment_guards(self):
-        from branespace.data_layer.agent_custody.terminal.command import _apply_fixed_writes
+        from branespace.data_layer.common.agent_custody.terminal.command import _apply_fixed_writes
 
         session, phase, command, adapter = self.fixture()
         command.event_type = "fixture.unrelated"
@@ -545,7 +547,7 @@ class NativeTerminalCommandOwnershipTests(unittest.TestCase):
         phase.finish()
 
     def test_missing_final_native_witness_never_acknowledges_the_combined_writes(self):
-        from branespace.data_layer.agent_custody.terminal.command import _apply_fixed_writes
+        from branespace.data_layer.common.agent_custody.terminal.command import _apply_fixed_writes
 
         session, phase, command, adapter = self.fixture()
         accepted = phase._accepted
@@ -557,7 +559,7 @@ class NativeTerminalCommandOwnershipTests(unittest.TestCase):
         self.assertFalse(hasattr(phase.scope, "_closed_writer_exit"))
 
     def test_substituted_writer_keeps_fresh_guards_and_rejects_an_intermediate_rollback(self):
-        from branespace.data_layer.agent_custody.terminal import command as native
+        from branespace.data_layer.common.agent_custody.terminal import command as native
 
         session, phase, command, adapter = self.fixture()
         original = native._TerminalWrites.apply
@@ -578,7 +580,7 @@ class NativeTerminalCommandOwnershipTests(unittest.TestCase):
         self.assertEqual(session.transactions.steps, [])
 
     def test_rebound_writer_class_keeps_fresh_guards_before_its_first_fragment(self):
-        from branespace.data_layer.agent_custody.terminal import command as native
+        from branespace.data_layer.common.agent_custody.terminal import command as native
 
         session, phase, command, adapter = self.fixture()
         entered = []
@@ -604,7 +606,7 @@ class NativeTerminalCommandOwnershipTests(unittest.TestCase):
         self.assertFalse(hasattr(phase.scope, "_closed_writer_exit"))
 
     def test_rebound_command_helpers_are_ineligible_even_with_original_methods(self):
-        from branespace.data_layer.agent_custody.terminal import command as native
+        from branespace.data_layer.common.agent_custody.terminal import command as native
 
         session, _, _, adapter = self.fixture()
         for name in ("_TerminalWrites", "RuntimeService"):

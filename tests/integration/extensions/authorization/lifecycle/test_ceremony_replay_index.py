@@ -13,12 +13,16 @@ from uuid import UUID, uuid4, uuid5
 from branespace.app.services.governance.authorizations.custody.credentials import (
     OAuthCredentialVault,
 )
-from branespace.data_layer.authorization_journal.ceremony.history import ceremony_replay
-from branespace.data_layer.authorization_journal.ceremony.projection import ceremony_graph_reads
-from branespace.data_layer.authorization_journal.ceremony.projection.graph import (
+from branespace.data_layer.common.authorization_journal.ceremony.history import ceremony_replay
+from branespace.data_layer.common.authorization_journal.ceremony.projection import (
+    ceremony_graph_reads,
+)
+from branespace.data_layer.common.authorization_journal.ceremony.projection.graph import (
     CurrentCeremonyGraph,
 )
-from branespace.data_layer.authorization_journal.ceremony.projection.reducer import CeremonyReducer
+from branespace.data_layer.common.authorization_journal.ceremony.projection.reducer import (
+    CeremonyReducer,
+)
 from branespace.data_layer.sqlite.database.manager import connect_existing_database
 from branespace.data_layer.sqlite.governance.authorizations import (
     ceremony_graph,
@@ -431,7 +435,7 @@ class CeremonyGraphReplayTests(unittest.TestCase):
     def test_dependency_batches_keep_indexed_access_with_ten_thousand_unrelated_events(self):
         import json
 
-        from branespace.data_layer.authorization_journal.ceremony.history import dependencies
+        from branespace.data_layer.common.authorization_journal.ceremony.history import dependencies
         from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
             EFFECT_RESERVED_EVENT,
         )

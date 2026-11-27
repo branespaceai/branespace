@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from types import SimpleNamespace
 
+from branespace.data_layer.common.relevance.vectors.artifact_values import digest
 from branespace.data_layer.oracle.database.connection import OracleDestination, open_connection
 from branespace.data_layer.oracle.database.locks import session_lock
 from branespace.data_layer.oracle.database.statements import execute
@@ -24,7 +25,6 @@ from branespace.data_layer.oracle.runtime.personal import _require_personal_name
 from branespace.data_layer.oracle.runtime.provider_selection import require_session_admission
 from branespace.data_layer.oracle.substrate.events import OracleEventStore
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.data_layer.relevance.vectors.artifact_values import digest
 from branespace.kernel.domain.substrate.storage import CoreStorageRevision
 from branespace.kernel.ports.relevance.native_vector_layouts import (
     NativeVectorIndexReceipt,
@@ -72,14 +72,16 @@ class OracleNativeVectorLayoutProvisioner:
         require_separate_targets(operator, runtime, revision)
         self._operator, self._runtime, self._revision = (operator, runtime, revision)
         self._history = expected_history
-        from branespace.data_layer.transactions.connections import local_storage_changes
+        from branespace.data_layer.common.transactions.connections import local_storage_changes
 
         self._local_changes = local_storage_changes(revision.identity)
 
     def configure_message_space(self, space):
+        from branespace.data_layer.common.transactions.connections import (
+            fence_local_storage_mutation,
+        )
         from branespace.data_layer.oracle.models.embedding_space_setup import configure_space
         from branespace.data_layer.oracle.models.embedding_spaces import table_name
-        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
 
         namespace = self._operator.namespace
         # Validate the exact semantic identity before opening the privileged connection.
@@ -154,7 +156,9 @@ class OracleNativeVectorLayoutProvisioner:
 
     @contextmanager
     def _retirement_custody(self, request):
-        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+        from branespace.data_layer.common.transactions.connections import (
+            fence_local_storage_mutation,
+        )
 
         with fence_local_storage_mutation(self._revision.identity, scoped_vector_layout=True):
             if type(request) is not ProjectionRetirementRecord:

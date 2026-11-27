@@ -151,7 +151,9 @@ class SQLServerPersonalCoreStorageBootstrap:
                 )
 
     def maintain(self, before, after, migration_digest):
-        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+        from branespace.data_layer.common.transactions.connections import (
+            fence_local_storage_mutation,
+        )
 
         with (
             fence_local_storage_mutation(before.identity),
@@ -189,7 +191,7 @@ def backup_for_update(operator, runtime, revision, scope, *, expected_history=No
         or catalog.declaration.transformations != scope.pending
     ):
         raise CoreStorageUnavailable("Update backup differs from its declared recovery route.")
-    from branespace.data_layer.native_files.sqlserver import shared_media
+    from branespace.data_layer.common.native_files.sqlserver import shared_media
     from branespace.data_layer.sqlserver.database.catalog import require_catalog
     from branespace.data_layer.sqlserver.runtime.archive import _workspace
 
@@ -220,7 +222,9 @@ class SQLServerPersonalCoreBackup:
         self._migrations = None if recovery_catalog is None else recovery_catalog.source
 
     def enroll_anchor(self, enrollment):
-        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+        from branespace.data_layer.common.transactions.connections import (
+            fence_local_storage_mutation,
+        )
 
         with fence_local_storage_mutation(self._revision.identity):
             from branespace.data_layer.sqlserver.runtime.history import SQLServerHistoryStore
@@ -531,7 +535,7 @@ def read_prepared_recovery(owner, *, archive_path, archive_digest):
     import json
     import zipfile
 
-    from branespace.data_layer.native_files import resources
+    from branespace.data_layer.common.native_files import resources
     from branespace.data_layer.sqlserver.runtime import archive
     from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
     from branespace.kernel.domain.substrate.storage import (

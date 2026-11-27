@@ -176,7 +176,7 @@ def history_pin_is_not_rebased(case):
 def fixed_set_statement_budget(case):
     from pathlib import Path
 
-    from branespace.data_layer.agent_custody.context_journal import progress
+    from branespace.data_layer.common.agent_custody.context_journal import progress
     from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
         SQLiteConversationStorageProvider,
     )
@@ -203,13 +203,13 @@ def fixed_set_statement_budget(case):
     case.assertTrue(report["valid"])
     acquisitions = {"ordinary": 0, "fixed": 0}
     progress_read = (
-        "branespace/data_layer/agent_custody/context_journal/progress_reads.py",
+        "branespace/data_layer/common/agent_custody/context_journal/progress_reads.py",
         "read_progress_events",
     )
-    direct = ("branespace/data_layer/agent_custody/graph_sets/read.py", "_rows")
+    direct = ("branespace/data_layer/common/agent_custody/graph_sets/read.py", "_rows")
     admitted = [
-        ("branespace/data_layer/transactions/query_parts/__init__.py", "admitted_records"),
-        ("branespace/data_layer/transactions/admission/__init__.py", "writer_entry_records"),
+        ("branespace/data_layer/common/transactions/query_parts/__init__.py", "admitted_records"),
+        ("branespace/data_layer/common/transactions/admission/__init__.py", "writer_entry_records"),
     ]
     for call in report["calls"]:
         if call["method"] != "execute" or call["driver_internal"] or call["fixture"]:

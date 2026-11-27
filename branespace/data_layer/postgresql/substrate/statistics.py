@@ -3,6 +3,10 @@
 from contextlib import contextmanager
 from datetime import date, timedelta
 
+from branespace.data_layer.common.transactions.query_parts.run_statistics import (
+    admitted_run_usage,
+    aggregate_usage,
+)
 from branespace.data_layer.postgresql.database.connection import (
     PostgreSQLCleanupReceipt,
     PostgreSQLDestination,
@@ -19,10 +23,6 @@ from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventSto
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
-)
-from branespace.data_layer.transactions.query_parts.run_statistics import (
-    admitted_run_usage,
-    aggregate_usage,
 )
 from branespace.kernel.domain.substrate.native_stats import (
     INPUT_TOKENS,

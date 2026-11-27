@@ -915,8 +915,12 @@ class SQLitePersonalTurnTests(PersonalTurnContract, unittest.TestCase):
             PersonalExecutionStorage,
             personal_turn_session,
         )
-        from branespace.data_layer.agent_custody.turns.candidates import changed_worker_candidates
-        from branespace.data_layer.agent_custody.turns.private_visit import admitted_worker_rows
+        from branespace.data_layer.common.agent_custody.turns.candidates import (
+            changed_worker_candidates,
+        )
+        from branespace.data_layer.common.agent_custody.turns.private_visit import (
+            admitted_worker_rows,
+        )
 
         self.addCleanup(self.storage.connection_owner.close)
         self._cancel_for_history(self.create())

@@ -22,7 +22,7 @@ class LegacyDispatchCallbackContract:
         from branespace.app.services.models.embedding.bound_operation import (
             _BoundEmbeddingOperation,
         )
-        from branespace.data_layer.transactions.connections import ConnectionOwner
+        from branespace.data_layer.common.transactions.connections import ConnectionOwner
         from tests.support.models.embedding_invocations import all_events
 
         runtime = self.mounted.loading_result

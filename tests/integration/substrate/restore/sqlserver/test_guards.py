@@ -17,9 +17,9 @@ class SQLServerAvailabilityGuardTests(SelectedSQLServerFixture):
     def test_phase_getters_are_local_but_native_exit_still_rejects_mutation(self):
         from contextlib import nullcontext
 
+        from branespace.data_layer.common.transactions.admission import CurrentStorageObservation
         from branespace.data_layer.sqlserver.database.statements import execute
         from branespace.data_layer.sqlserver.transactions import unit_of_work
-        from branespace.data_layer.transactions.admission import CurrentStorageObservation
         from branespace.kernel.domain.extensions.preparation_changes import (
             ProfilePreparationChangeCursor,
         )
@@ -311,7 +311,7 @@ class SQLServerAvailabilityGuardTests(SelectedSQLServerFixture):
             self.assertEqual(record_recovery.admitted_record_tables(session._connection), set())
 
     def test_empty_record_projection_does_not_hide_canonical_preparation(self):
-        from branespace.data_layer.domain_record_fields.preparation import EVENT_SOURCE
+        from branespace.data_layer.common.domain_record_fields.preparation import EVENT_SOURCE
         from branespace.data_layer.sqlserver.extensions.record_recovery import (
             admitted_record_tables,
         )

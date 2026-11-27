@@ -13,7 +13,7 @@ from branespace.app.services.agents.tools.artifact_approvals.owner import (
 from branespace.app.services.agents.tools.artifact_approvals.presenter import (
     ComputerArtifactApprovalPresenter,
 )
-from branespace.data_layer.transactions.connections import LocalStorageChanges
+from branespace.data_layer.common.transactions.connections import LocalStorageChanges
 from tests.integration.agents.artifact_approvals import test_approvals as fixture
 
 

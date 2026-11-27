@@ -18,7 +18,7 @@ from branespace.app.services.governance.connections.execution.tools import (
     RemoteToolExecutionUnavailable,
     RemoteToolSettlementUnavailable,
 )
-from branespace.data_layer.authorization_journal.resource.resource_custody import (
+from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
     OAuthResourceUseUnavailable,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
@@ -535,20 +535,24 @@ class OAuthToolContract(OAuthToolFixture):
             observed.require_open()
 
     def test_actual_invocation_lends_one_owner_to_catalog_and_settlement_reads(self):
-        from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
+        from branespace.data_layer.common.agent_custody.graph_sets.catalog_bindings import (
             _read_binding_rows,
         )
-        from branespace.data_layer.authorization_journal.source.current_slot import (
+        from branespace.data_layer.common.authorization_journal.source.current_slot import (
             read_current_slot_pair,
         )
-        from branespace.data_layer.authorization_journal.source.inputs import (
+        from branespace.data_layer.common.authorization_journal.source.inputs import (
             CurrentSourceInputs,
             decode_current_input_records,
         )
-        from branespace.data_layer.authorization_journal.source.remote_current import _read_head
-        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
-        from branespace.data_layer.transactions.fact_readers import FactComponents
-        from branespace.data_layer.transactions.observations import read_serialized_clock
+        from branespace.data_layer.common.authorization_journal.source.remote_current import (
+            _read_head,
+        )
+        from branespace.data_layer.common.transactions.connections.leased_handles import (
+            LeaseConnection,
+        )
+        from branespace.data_layer.common.transactions.fact_readers import FactComponents
+        from branespace.data_layer.common.transactions.observations import read_serialized_clock
 
         with self.ready_tool():
             visits, owners, operations = [], set(), set()
@@ -681,9 +685,11 @@ class SQLiteOAuthToolTests(OAuthToolContract, unittest.TestCase):
     def _assert_fixed_invocation_proof_acquisition(self, replacement=None):
         from contextlib import nullcontext
 
+        from branespace.data_layer.common.transactions import observations
+        from branespace.data_layer.common.transactions.canonical_commands import (
+            FixedPromptObservation,
+        )
         from branespace.data_layer.sqlite.agents.conversation_turns import composition
-        from branespace.data_layer.transactions import observations
-        from branespace.data_layer.transactions.canonical_commands import FixedPromptObservation
 
         constructor = FixedPromptObservation.__init__.__code__
         batch = observations._PROMPT_READ_SET_IMPLEMENTATION.__code__
@@ -756,8 +762,12 @@ class SQLiteOAuthToolTests(OAuthToolContract, unittest.TestCase):
         self._assert_fixed_invocation_proof_acquisition("shared")
 
     def test_fixed_invocation_reuses_canonical_oauth_provenance(self):
-        from branespace.data_layer.transactions.canonical_commands import FixedPromptObservation
-        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
+        from branespace.data_layer.common.transactions.canonical_commands import (
+            FixedPromptObservation,
+        )
+        from branespace.data_layer.common.transactions.connections.leased_handles import (
+            LeaseConnection,
+        )
 
         with self.ready_tool():
             hits, graph_sql = [], []

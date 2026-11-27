@@ -388,7 +388,7 @@ class FunctionToolMemoryTests(unittest.TestCase):
         from branespace.app.services.agents.runs.sequential.memory.preparation.initial_owner import (
             SequentialBoundMemoryInitialOwner,
         )
-        from branespace.data_layer.transactions.connections import StorageVisitCounter
+        from branespace.data_layer.common.transactions.connections import StorageVisitCounter
 
         original = SequentialBoundMemoryInitialOwner.claim_for_consumption
         claimed = []

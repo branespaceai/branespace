@@ -6,8 +6,8 @@ from collections.abc import Sequence
 
 from oracledb import Connection, Error
 
-from branespace.data_layer.agent_custody.graph_sets.read import read_relation_page
-from branespace.data_layer.agent_custody.graph_sets.write import create_native_relation
+from branespace.data_layer.common.agent_custody.graph_sets.read import read_relation_page
+from branespace.data_layer.common.agent_custody.graph_sets.write import create_native_relation
 from branespace.data_layer.oracle.database.statements import rows
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.domain.substrate.branes import (
@@ -34,7 +34,9 @@ class OracleRelationStore:
         self._transactions = transactions
 
     def create_relations(self, projections):
-        from branespace.data_layer.agent_custody.graph_sets.write import create_relation_projections
+        from branespace.data_layer.common.agent_custody.graph_sets.write import (
+            create_relation_projections,
+        )
 
         return create_relation_projections(self, projections, dialect="oracle")
 
@@ -61,7 +63,7 @@ class OracleRelationStore:
         return create_native_relation(self, parameters, participants, dialect="oracle")
 
     def read_matches(self, selectors):
-        from branespace.data_layer.agent_custody.graph_sets.read import read_relation_matches
+        from branespace.data_layer.common.agent_custody.graph_sets.read import read_relation_matches
 
         self._transactions.require_readable(self._connection)
         return read_relation_matches(

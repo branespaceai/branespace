@@ -1,16 +1,16 @@
 """Connection projections retain references only; credential custody stays local."""
 
+from branespace.data_layer.common.transactions.observations import (
+    graph_reader_implementations,
+    native_readers_match,
+)
+from branespace.data_layer.common.transactions.phase import read_observed_record
 from branespace.data_layer.postgresql.governance.composition.reads import (
     UTC_NOW,
     authority_snapshot,
     decode,
     encode,
 )
-from branespace.data_layer.transactions.observations import (
-    graph_reader_implementations,
-    native_readers_match,
-)
-from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_DELETED_EVENT_TYPE,

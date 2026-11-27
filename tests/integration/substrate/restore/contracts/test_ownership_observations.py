@@ -10,7 +10,9 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
-from branespace.data_layer.agent_custody.inputs.recovery_lookup import locator as recovery_locator
+from branespace.data_layer.common.agent_custody.inputs.recovery_lookup import (
+    locator as recovery_locator,
+)
 from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInputConflict
 from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceAuthorityError
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
@@ -708,12 +710,12 @@ class OracleOwnershipObservationTests(OwnershipObservationContract, OracleRestor
     dialect = "oracle"
 
     def test_recovery_and_private_ownership_plans_use_indexed_candidates(self):
-        from branespace.data_layer.agent_custody.currentness.invocation_private import (
+        from branespace.data_layer.common.agent_custody.currentness.invocation_private import (
             private_ownership_parts,
         )
+        from branespace.data_layer.common.transactions.query_parts import statement
         from branespace.data_layer.oracle.database.statements import rows
         from branespace.data_layer.oracle.governance.identity.ownership import _FACT_COLUMNS
-        from branespace.data_layer.transactions.query_parts import statement
 
         turn = self.create()
         with self.storage.session() as session, session.transaction() as scope:

@@ -1,6 +1,6 @@
 """One data-modifying statement for a bounded set of relation projections."""
 
-from branespace.data_layer.agent_custody.graph_sets.write import _graph_rows, _value_rows
+from branespace.data_layer.common.agent_custody.graph_sets.write import _graph_rows, _value_rows
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 

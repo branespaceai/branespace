@@ -84,7 +84,7 @@ class LocalShellBrowserBindingStoreTests(unittest.TestCase):
         from branespace.app.services.governance.local_access.browser_bindings.authority_gate import (
             BrowserBindingAuthorityGate,
         )
-        from branespace.data_layer.transactions.connections import StorageVisitCounter
+        from branespace.data_layer.common.transactions.connections import StorageVisitCounter
 
         selected = self.enterContext(select_core_storage(self.app_home))
         provider, store = selected.conversation_storage(), selected.browser_binding_storage()

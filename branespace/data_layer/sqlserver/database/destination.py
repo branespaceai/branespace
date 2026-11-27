@@ -4,8 +4,8 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from branespace.data_layer.native_files.sqlserver import SQLServerMediaLocation
-from branespace.data_layer.transport.security import native_host, validate_transport
+from branespace.data_layer.common.native_files.sqlserver import SQLServerMediaLocation
+from branespace.data_layer.common.transport.security import native_host, validate_transport
 from branespace.kernel.domain.substrate.secrets import SecretRef
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.plugin_api.infrastructure.setup_fields_v1 import StorageSetupField
@@ -148,7 +148,7 @@ _MEDIA_FIELDS = tuple(
 
 
 def setup_fields(*, personal=False):
-    from branespace.data_layer.transport.security import setup_fields as security_fields
+    from branespace.data_layer.common.transport.security import setup_fields as security_fields
 
     return (
         _CONNECTION_FIELDS + _MEDIA_FIELDS + security_fields(personal=personal, certificate=False)

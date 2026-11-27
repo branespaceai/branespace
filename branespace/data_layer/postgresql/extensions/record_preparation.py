@@ -2,8 +2,8 @@
 
 from psycopg import Error, sql
 
-from branespace.data_layer.domain_record_fields.layout import COMPILER_ID
-from branespace.data_layer.domain_record_fields.preparation import (
+from branespace.data_layer.common.domain_record_fields.layout import COMPILER_ID
+from branespace.data_layer.common.domain_record_fields.preparation import (
     EVENT_SOURCE,
     LAYOUT_BRANE_TYPE,
     PREPARATION_BRANE_TYPE,
@@ -11,6 +11,10 @@ from branespace.data_layer.domain_record_fields.preparation import (
     layout_facts,
     materialization_layouts,
     object_facts,
+)
+from branespace.data_layer.common.transactions.schema_current.maintenance import (
+    begin_profile_change,
+    complete_profile_change,
 )
 from branespace.data_layer.postgresql.database.catalog import read_catalog
 from branespace.data_layer.postgresql.database.connection import (
@@ -27,10 +31,6 @@ from branespace.data_layer.postgresql.substrate.graph import (
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
-)
-from branespace.data_layer.transactions.schema_current.maintenance import (
-    begin_profile_change,
-    complete_profile_change,
 )
 from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
 from branespace.kernel.domain.substrate.storage import CoreStorageRevision
@@ -320,7 +320,9 @@ class PostgreSQLRecordSchemaMaintenance:
             return self._preparation_inputs(connection, plugin_id)
 
     def prepare(self, request, *, expected_inputs=None):
-        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+        from branespace.data_layer.common.transactions.connections import (
+            fence_local_storage_mutation,
+        )
 
         with (
             fence_local_storage_mutation(self.revision.identity),

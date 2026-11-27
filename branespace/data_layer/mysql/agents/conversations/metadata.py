@@ -2,19 +2,20 @@
 
 import json
 
-from branespace.data_layer.agent_custody.inputs.context_operations import (
+from branespace.data_layer.common.agent_custody.inputs.context_operations import (
     context_operation_parameters,
 )
-from branespace.data_layer.agent_custody.turns.private_owner import (
+from branespace.data_layer.common.agent_custody.turns.private_owner import (
     private_session_reader_implementations,
     private_session_readers_current,
     private_session_with_turn,
     private_terminal_notice,
     read_private_session,
 )
-from branespace.data_layer.agent_custody.turns.submission_sources import (
+from branespace.data_layer.common.agent_custody.turns.submission_sources import (
     read_first_submission_content,
 )
+from branespace.data_layer.common.transactions.phase import read_observed_record
 from branespace.data_layer.mysql.agents.conversations.queries import (
     CANONICAL_UNARCHIVED,
     MESSAGE_RELATIONS,
@@ -32,7 +33,6 @@ from branespace.data_layer.mysql.governance.identity.ownership import (
 from branespace.data_layer.mysql.runtime.exclusions import excluded_conversation_ids
 from branespace.data_layer.mysql.runtime.history import MySQLHistoryReader
 from branespace.data_layer.mysql.substrate.events import _event
-from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionRecord,
     AgentSessionTurnValidationError,
@@ -96,7 +96,7 @@ class MySQLConversationMetadataStore:
         if parameters["context_before"] is not None:
             predicates.append("sequence < %(context_before)s")
         if summaries:
-            from branespace.data_layer.agent_custody.inputs.context_operations import (
+            from branespace.data_layer.common.agent_custody.inputs.context_operations import (
                 summary_candidate_predicate,
             )
 
@@ -113,7 +113,7 @@ class MySQLConversationMetadataStore:
     def corpus_revision_watermarks(
         self, *, event_types, feedback_event_type, projection_job_type
     ) -> tuple[int, int]:
-        from branespace.data_layer.agent_custody.context_currentness.corpus_revision import (
+        from branespace.data_layer.common.agent_custody.context_currentness.corpus_revision import (
             read_watermarks,
         )
 

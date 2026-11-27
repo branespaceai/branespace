@@ -2,7 +2,7 @@
 
 import json
 
-from branespace.data_layer.agent_custody.inputs.intake_candidates import read_current_intake
+from branespace.data_layer.common.agent_custody.inputs.intake_candidates import read_current_intake
 from branespace.data_layer.mysql.agents.inputs.managed import MySQLPendingInputStore
 from branespace.data_layer.mysql.agents.routing.attempts import MySQLRoutingAttemptStore
 from branespace.data_layer.mysql.agents.scheduling.store import MySQLScheduleStore

@@ -11,7 +11,7 @@ from branespace.app.services.governance.authorizations.ceremony import exchange
 from branespace.app.services.governance.authorizations.custody import credentials
 from branespace.app.services.governance.authorizations.lifecycle import disconnect
 from branespace.app.services.governance.connections.lifecycle import commands
-from branespace.data_layer.authorization_journal.ceremony.commands.ceremonies import (
+from branespace.data_layer.common.authorization_journal.ceremony.commands.ceremonies import (
     AuthorizationCeremonyJournal,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
@@ -34,7 +34,7 @@ class DisconnectContract(CallbackRecoveryFixture):
     def complete_disconnect_commands(self, *, enabled=True):
         from functools import partial
 
-        from branespace.data_layer.authorization_journal.ceremony.commands import (
+        from branespace.data_layer.common.authorization_journal.ceremony.commands import (
             disconnect as native,
         )
 
@@ -265,7 +265,7 @@ class DisconnectContract(CallbackRecoveryFixture):
             self.assertEqual(self.connection_record().status.value, "active")
 
     def test_complete_disconnect_entry_owns_new_graph_without_final_repair(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection.owner import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.owner import (
             CurrentCeremonyProjection,
         )
 
@@ -446,7 +446,7 @@ class DisconnectContract(CallbackRecoveryFixture):
             self.assertEqual(vault.values, secrets)
 
     def test_complete_disconnect_caught_partial_graph_failure_rolls_back_command(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection.graph import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.graph import (
             CurrentCeremonyGraph,
         )
 
@@ -494,7 +494,7 @@ class DisconnectContract(CallbackRecoveryFixture):
         import sqlite3
         from concurrent.futures import ThreadPoolExecutor
 
-        from branespace.data_layer.authorization_journal.ceremony.projection.owner import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.owner import (
             CurrentCeremonyProjection,
         )
         from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (

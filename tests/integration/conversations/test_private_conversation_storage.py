@@ -59,7 +59,7 @@ class ResourceOwnershipEvidenceContract:
         from branespace.app.services.governance.identity.local import (
             initialize_local_identity_in_session,
         )
-        from branespace.data_layer.transactions import fact_readers
+        from branespace.data_layer.common.transactions import fact_readers
         from branespace.kernel.domain.governance.identity import LocalIdentityUnavailable
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
         from tests.integration.extensions.authorization.costs.portable_driver_calls import (
@@ -332,7 +332,9 @@ class ResourceOwnershipEvidenceContract:
             )
 
     def test_ordinary_writer_acquires_private_metadata_and_ownership_together_each_time(self):
-        from branespace.data_layer.agent_custody.turns.private_owner import read_private_session
+        from branespace.data_layer.common.agent_custody.turns.private_owner import (
+            read_private_session,
+        )
         from tests.support.agents.performance.timer import StageTimer
 
         provider, principal, (record,) = self.owned_conversations(1)

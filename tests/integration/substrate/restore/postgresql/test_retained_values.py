@@ -10,11 +10,11 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
+from branespace.data_layer.common.transactions.fact_readers import FactComponents
 from branespace.data_layer.postgresql.database.connection import open_connection
 from branespace.data_layer.postgresql.extensions.composition import (
     PostgreSQLPluginConfigurationProofProvider,
 )
-from branespace.data_layer.transactions.fact_readers import FactComponents
 from branespace.kernel.domain.extensions.plugin_settings import (
     PLUGIN_SETTINGS_DOCUMENT_KEY,
     PLUGIN_SETTINGS_SCOPE_TYPE,

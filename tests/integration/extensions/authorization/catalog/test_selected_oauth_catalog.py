@@ -641,7 +641,9 @@ class SQLiteSelectedOAuthCatalogTests(SelectedOAuthCatalogContract, unittest.Tes
     reopen = storage.SQLiteConversationStorageTests.reopen
 
     def test_connection_source_and_selection_share_their_current_read(self):
-        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
+        from branespace.data_layer.common.transactions.connections.leased_handles import (
+            LeaseConnection,
+        )
         from branespace.kernel.domain.tools.remote.client_selections import (
             remote_client_selection_id,
         )
@@ -683,7 +685,9 @@ class SQLiteSelectedOAuthCatalogTests(SelectedOAuthCatalogContract, unittest.Tes
     def test_saved_catalog_reads_intent_source_and_binding_heads_together(self):
         from types import SimpleNamespace
 
-        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
+        from branespace.data_layer.common.transactions.connections.leased_handles import (
+            LeaseConnection,
+        )
         from branespace.kernel.domain.tools.remote.client_selections import (
             remote_client_selection_id,
         )

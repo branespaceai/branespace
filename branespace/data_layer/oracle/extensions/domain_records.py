@@ -8,9 +8,9 @@ from itertools import groupby
 
 from oracledb import Connection
 
-from branespace.data_layer.domain_record_fields.current_set import require_owned_ids
-from branespace.data_layer.domain_record_fields.layout import RecordFieldsIntegrityError
-from branespace.data_layer.domain_record_fields.rows import (
+from branespace.data_layer.common.domain_record_fields.current_set import require_owned_ids
+from branespace.data_layer.common.domain_record_fields.layout import RecordFieldsIntegrityError
+from branespace.data_layer.common.domain_record_fields.rows import (
     MAX_FIELD_ROWS,
     FieldRow,
     RecordFieldRows,
@@ -339,7 +339,7 @@ class OracleDomainRecordProjectionStore:
         )
 
     def read_page_evidence(self, request):
-        from branespace.data_layer.domain_record_fields.page import read_page
+        from branespace.data_layer.common.domain_record_fields.page import read_page
 
         fields = OracleDomainRecordFieldStore(
             self._connection,
@@ -350,7 +350,7 @@ class OracleDomainRecordProjectionStore:
         return read_page(self, request, engine="oracle", fields=fields)
 
     def read_set_evidence(self, request):
-        from branespace.data_layer.domain_record_fields.page import read_set
+        from branespace.data_layer.common.domain_record_fields.page import read_set
 
         fields = OracleDomainRecordFieldStore(
             self._connection,
@@ -361,7 +361,7 @@ class OracleDomainRecordProjectionStore:
         return read_set(self, request, engine="oracle", fields=fields)
 
     def get_many(self, selectors):
-        from branespace.data_layer.domain_record_fields.current_set import read_many
+        from branespace.data_layer.common.domain_record_fields.current_set import read_many
 
         return read_many(self, selectors, engine="oracle")
 

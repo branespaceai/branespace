@@ -65,8 +65,8 @@ class MySQLSelectedWriterProfileTests(native_fixture.MySQLRestoreFixture):
             self.assertEqual(changed.grants_digest, first.grants_digest)
 
     def test_namespace_drain_with_equal_schema_head_refuses_a_warm_selected_writer(self):
+        from branespace.data_layer.common.transactions.schema_current.maintenance import _head
         from branespace.data_layer.mysql.database.connection import open_connection
-        from branespace.data_layer.transactions.schema_current.maintenance import _head
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
         owner = self.owner()
@@ -131,9 +131,9 @@ class MySQLSelectedWriterProfileTests(native_fixture.MySQLRestoreFixture):
     def test_partial_record_layout_cannot_reuse_the_warm_writer_profile(self):
         from unittest.mock import patch
 
+        from branespace.data_layer.common.transactions.schema_current.maintenance import _head
         from branespace.data_layer.mysql.database.connection import open_connection
         from branespace.data_layer.mysql.extensions import record_preparation
-        from branespace.data_layer.transactions.schema_current.maintenance import _head
         from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
         from tests.unit.extensions.test_native_record_fields import PLUGIN, record_declaration
@@ -370,8 +370,10 @@ class MySQLLeasedCustodyTests(native_fixture.MySQLRestoreFixture):
         return count
 
     def _assert_retained(self, connection, witness):
+        from branespace.data_layer.common.transactions.connections.leased_handles import (
+            LeaseConnection,
+        )
         from branespace.data_layer.mysql.database.statements import row
-        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
         self.assertIs(type(connection), LeaseConnection)
         self.assertEqual(row(connection, "SELECT 1 AS value")["value"], 1)

@@ -3,8 +3,10 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from branespace.data_layer.common.transactions.canonical_commands.event_commands import (
+    read_stored_event,
+)
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
-from branespace.data_layer.transactions.canonical_commands.event_commands import read_stored_event
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
     AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE,
@@ -151,7 +153,7 @@ class SQLiteAgentRunCompositionPresetStore:
         return self._required_record(preset_id)
 
     def get(self, preset_id: str) -> AgentRunCompositionPresetRecord | None:
-        from branespace.data_layer.agent_custody.currentness.profiles import (
+        from branespace.data_layer.common.agent_custody.currentness.profiles import (
             admitted_preset_projection,
         )
 
@@ -166,7 +168,9 @@ class SQLiteAgentRunCompositionPresetStore:
         return None if row is None else _record_from_row(row)
 
     def get_with_latest_event(self, preset_id):
-        from branespace.data_layer.agent_custody.currentness.profiles import model_preset_with_event
+        from branespace.data_layer.common.agent_custody.currentness.profiles import (
+            model_preset_with_event,
+        )
 
         return model_preset_with_event(
             self,

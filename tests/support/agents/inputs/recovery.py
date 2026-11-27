@@ -22,7 +22,7 @@ def remove_intake_projection(session, *, table, key, identity):
 class RecoveredIntakeContract:
     def test_direct_intake_refuses_missing_projection_of_retired_routing_parent(self):
         from branespace.app.services.agents.sessions.lifecycle.storage import create_conversation
-        from branespace.data_layer.agent_custody.inputs import routing_reads
+        from branespace.data_layer.common.agent_custody.inputs import routing_reads
         from branespace.kernel.domain.agents.routing.attempts import (
             RoutingAttempt,
             RoutingAttemptConflict,

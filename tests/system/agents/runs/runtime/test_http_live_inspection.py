@@ -51,6 +51,7 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.cli_appr
 from branespace.app.services.extensions.runtime.computer.computer_mounts import (
     ComputerResourceOperationHandoff,
 )
+from branespace.data_layer.common.transactions.connections import ConnectionOwner
 from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
@@ -61,7 +62,6 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.transactions.connections import ConnectionOwner
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     parse_sequential_run_prepare_result,
 )

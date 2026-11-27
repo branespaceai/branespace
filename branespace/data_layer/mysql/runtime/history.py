@@ -2,17 +2,20 @@
 
 from uuid import UUID, uuid5
 
+from branespace.data_layer.common.transactions.admission import require_physical_schema
+from branespace.data_layer.common.transactions.admission_rows import decode_current_admission_rows
+from branespace.data_layer.common.transactions.phase import observed_current_history
+from branespace.data_layer.common.transactions.schema_current import COLUMNS as SCHEMA_COLUMNS
+from branespace.data_layer.common.transactions.schema_current import (
+    compiled_manifest,
+    installed_schema,
+)
 from branespace.data_layer.mysql.database.migrations import manifest_digest
 from branespace.data_layer.mysql.database.statements import execute, row, rows
 from branespace.data_layer.mysql.runtime.identity import inspect_core_identity
 from branespace.data_layer.mysql.substrate.branes import MySQLBraneStore
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore, _event
 from branespace.data_layer.mysql.substrate.relations import MySQLRelationStore
-from branespace.data_layer.transactions.admission import require_physical_schema
-from branespace.data_layer.transactions.admission_rows import decode_current_admission_rows
-from branespace.data_layer.transactions.phase import observed_current_history
-from branespace.data_layer.transactions.schema_current import COLUMNS as SCHEMA_COLUMNS
-from branespace.data_layer.transactions.schema_current import compiled_manifest, installed_schema
 from branespace.kernel.domain.extensions.preparation_changes import preparation_event_filter
 from branespace.kernel.domain.substrate.branes import (
     BRANE_CREATED_EVENT_TYPE,
@@ -108,7 +111,7 @@ class MySQLHistoryReader:
             self._transactions.require_active_for_connection(scope, connection=self._connection)
         with self._transactions.coherent_read():
             current = self.current(scope=scope)
-            from branespace.data_layer.transactions.admission_rows import history_interval
+            from branespace.data_layer.common.transactions.admission_rows import history_interval
 
             crossed = history_interval(self._connection, event_sequence, end, dialect="mysql")
             if current.transition_sequence is None or event_sequence >= current.transition_sequence:
@@ -339,7 +342,9 @@ class MySQLHistoryStore:
             },
         )
         if type(value) is CoreHistoryTransition and value.recovery is not None:
-            from branespace.data_layer.transactions.schema_current.maintenance import complete
+            from branespace.data_layer.common.transactions.schema_current.maintenance import (
+                complete,
+            )
 
             complete(
                 self._connection,
@@ -710,7 +715,7 @@ def _read_current_admission(
     include_visit_heads=False,
 ):
     """Fixed SQL and decoding; its caller exclusively owns the native snapshot."""
-    from branespace.data_layer.transactions.admission_rows import (
+    from branespace.data_layer.common.transactions.admission_rows import (
         include_visit_parts,
         with_visit_heads,
     )

@@ -12,14 +12,18 @@ from contextlib import contextmanager, nullcontext
 
 from psycopg.pq import TransactionStatus
 
-from branespace.data_layer.authorization_journal.source.current_slot import read_current_slot
-from branespace.data_layer.authorization_journal.source.provenance import (
+from branespace.data_layer.common.authorization_journal.source.current_slot import read_current_slot
+from branespace.data_layer.common.authorization_journal.source.provenance import (
     provenance_dependencies,
     provenance_readers_match,
     read_provenance,
 )
-from branespace.data_layer.authorization_journal.source.selection_history import (
+from branespace.data_layer.common.authorization_journal.source.selection_history import (
     publications,
+)
+from branespace.data_layer.common.transactions.observations import (
+    graph_reader_implementations,
+    read_graph_observation,
 )
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore, _event
 from branespace.data_layer.postgresql.substrate.graph import (
@@ -30,10 +34,6 @@ from branespace.data_layer.postgresql.tools.authorization_graph import read_regi
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
-)
-from branespace.data_layer.transactions.observations import (
-    graph_reader_implementations,
-    read_graph_observation,
 )
 from branespace.kernel.domain.external_authorizations.registrations import (
     ExternalRegistrationConflict,

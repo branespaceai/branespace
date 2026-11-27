@@ -41,7 +41,7 @@ from branespace.app.services.memory.revectorizations.execution.runner import (
     _MemoryRevectorizationRunnerResultState,
     _run_memory_revectorization_job_once,
 )
-from branespace.data_layer.memory_corpus.coordination import (
+from branespace.data_layer.common.memory_corpus.coordination import (
     acquire_memory_active_generation_exclusive_scope_fence,
     acquire_memory_active_generation_shared_scope_fence,
 )

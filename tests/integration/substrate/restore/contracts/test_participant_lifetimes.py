@@ -790,8 +790,10 @@ class SQLServerParticipantLifetimeTests(ParticipantLifetimeContract, SQLServerRe
                 cursor.close()
 
     def test_fixed_fact_exit_rejects_native_dml_rolled_back_to_savepoint(self):
+        from branespace.data_layer.common.transactions.observations import (
+            fixed_currentness_acquisition,
+        )
         from branespace.data_layer.sqlserver.database.statements import execute
-        from branespace.data_layer.transactions.observations import fixed_currentness_acquisition
 
         storage = self.run_storage()
         released = []

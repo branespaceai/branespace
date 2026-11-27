@@ -1,6 +1,6 @@
 """Native direct-resource journal and coherent canonical history reads."""
 
-from branespace.data_layer.authorization_journal.resource.direct_invocations import (
+from branespace.data_layer.common.authorization_journal.resource.direct_invocations import (
     DirectResourceInvocationJournal,
     capture_direct_append_implementations,
     replay_direct_resource_invocation,

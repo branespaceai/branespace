@@ -1,18 +1,18 @@
 """Native generation progress; source and ranking identity stay on the Core Job."""
 
-from branespace.data_layer.mysql.database.statements import execute, execute_many, row
-from branespace.data_layer.relevance.vectors.artifact_operations import (
+from branespace.data_layer.common.relevance.vectors.artifact_operations import (
     batch_inputs,
     require_inheritance,
 )
-from branespace.data_layer.relevance.vectors.commands import projection_write
-from branespace.data_layer.relevance.vectors.generation_records import (
+from branespace.data_layer.common.relevance.vectors.commands import projection_write
+from branespace.data_layer.common.relevance.vectors.generation_records import (
     COLUMNS,
     record_from_row,
     record_values,
     require_change,
     require_retirement,
 )
+from branespace.data_layer.mysql.database.statements import execute, execute_many, row
 from branespace.kernel.ports.relevance.projection_generations import (
     ProjectionBaseInheritance,
     ProjectionGenerationError,

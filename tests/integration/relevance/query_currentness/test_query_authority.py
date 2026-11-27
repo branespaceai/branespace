@@ -107,7 +107,7 @@ class QueryAuthorityContract:
         )
 
     def test_warm_reads_check_fresh_heads_without_rebuilding_unchanged_payloads(self):
-        from branespace.data_layer.relevance.query import authority
+        from branespace.data_layer.common.relevance.query import authority
 
         expected = self.reads.closed_revision(self.grant)
         original = authority._read_admitted_parts
@@ -300,7 +300,7 @@ class SQLiteQueryAuthorityTests(QueryAuthorityContract, unittest.TestCase):
         from contextlib import contextmanager
         from types import SimpleNamespace
 
-        from branespace.data_layer.relevance.query import authority
+        from branespace.data_layer.common.relevance.query import authority
 
         original = authority.closed_read_phase
 

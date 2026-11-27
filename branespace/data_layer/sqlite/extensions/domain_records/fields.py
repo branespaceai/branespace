@@ -4,7 +4,7 @@ Host activation/maintenance integration and prepared-catalog admission remain
 separate consumers. Constructing this adapter grants no runtime eligibility.
 """
 
-from branespace.data_layer.domain_record_fields.rows import (
+from branespace.data_layer.common.domain_record_fields.rows import (
     MAX_FIELD_ROWS,
     FieldRow,
     RecordFieldRows,

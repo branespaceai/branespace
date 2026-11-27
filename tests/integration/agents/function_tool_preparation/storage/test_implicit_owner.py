@@ -207,7 +207,7 @@ class ImplicitOwnerContract(fixture.ProfileFixture):
                     self.assertEqual(grant.status.value, "revoked")
 
     def test_implicit_approval_revalidates_without_borrowing_another_connection(self):
-        from branespace.data_layer.transactions.connections import ConnectionOwner
+        from branespace.data_layer.common.transactions.connections import ConnectionOwner
 
         owner = self.prepare_web_owner(per_operation=True)
         apply = owners.apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt

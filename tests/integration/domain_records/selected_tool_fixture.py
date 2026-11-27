@@ -642,7 +642,7 @@ def application_work_observer(apps, *, window):
     from importlib import import_module
 
     from branespace.app.services.extensions.domain_records import tool_service
-    from branespace.data_layer.transactions.fact_readers import FactComponents
+    from branespace.data_layer.common.transactions.fact_readers import FactComponents
     from tests.integration.relevance.performance.boundaries import BoundaryMeter
 
     @contextmanager

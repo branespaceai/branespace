@@ -672,7 +672,7 @@ class PreparationObservationTests(RuntimeObservationChecks, unittest.TestCase):
         from branespace.app.services.agents.tools.preparation.observations import (
             PreparationObservations,
         )
-        from branespace.data_layer.transactions.connections import LocalStorageChanges
+        from branespace.data_layer.common.transactions.connections import LocalStorageChanges
         from branespace.kernel.domain.substrate.storage import (
             CoreHistoryAdmission,
             CoreStorageRevision,

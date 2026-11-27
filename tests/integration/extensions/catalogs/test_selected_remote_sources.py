@@ -38,8 +38,8 @@ from branespace.app.services.governance.connections.catalog.sources import (
     read_custom_remote_source,
     update_custom_remote_source,
 )
+from branespace.data_layer.common.transactions.observations import fixed_writer_reads_excluded
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
 from branespace.kernel.domain.tools.remote.sources import REMOTE_SOURCE_EVENTS
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.ports.tools.remote_sources import RemoteSourcePersistenceError

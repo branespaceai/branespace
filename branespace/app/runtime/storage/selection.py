@@ -26,7 +26,7 @@ from branespace.bootstrap.storage.runtime import (
     personal_storage_runtime,
     require_storage_maintenance,
 )
-from branespace.data_layer.native_files import resources
+from branespace.data_layer.common.native_files import resources
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import (
     ConversationStorageProvider,
@@ -653,7 +653,7 @@ def initial_preparation_provider_original(provider):
 
 
 def _native_phase_owner(owner):
-    from branespace.data_layer.transactions.phase import DeferredStorageSession
+    from branespace.data_layer.common.transactions.phase import DeferredStorageSession
 
     return owner if type(owner) is DeferredStorageSession else None
 
@@ -718,7 +718,7 @@ def public_catalog_composition_supported(provider):
 
 
 def select_claim_inputs(session, scope):
-    from branespace.data_layer.agent_custody.model_start.inputs import ModelClaimInputAdapter
+    from branespace.data_layer.common.agent_custody.model_start.inputs import ModelClaimInputAdapter
 
     # Only already loaded concrete compositions may lend facts in this writer.
     # Each adapter still matches the exact session class and its original code;
@@ -738,7 +738,7 @@ def select_claim_inputs(session, scope):
 
 def selected_submission_writer(provider, session):
     """Use only the already loaded original provider's explicit adapter pin."""
-    from branespace.data_layer.agent_custody.turns.submission_facts import SubmissionAdapter
+    from branespace.data_layer.common.agent_custody.turns.submission_facts import SubmissionAdapter
 
     from .managed_history import HistoryBoundStorage, has_native_phase_reader
 
@@ -808,12 +808,14 @@ def _source_selection_key(provider):
 
 
 def prompt_read_cut(session, observer, changes):
-    from branespace.data_layer.transactions.admission import prompt_read_cut as acquire
+    from branespace.data_layer.common.transactions.admission import prompt_read_cut as acquire
 
     return acquire(session, observer, changes)
 
 
 def confirm_prompt_read_cut(session, observer, changes, before, cut, checkpoint):
-    from branespace.data_layer.transactions.admission import confirm_prompt_read_cut as confirm
+    from branespace.data_layer.common.transactions.admission import (
+        confirm_prompt_read_cut as confirm,
+    )
 
     return confirm(session, observer, changes, before, cut, checkpoint)

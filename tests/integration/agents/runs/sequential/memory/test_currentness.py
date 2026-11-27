@@ -25,7 +25,7 @@ from branespace.app.services.memory.operation_authority.caller_execution_identit
     _MemoryProfileCallerExecutionIdentity,
     _MemoryProfileCallerExecutionIdentityUnavailable,
 )
-from branespace.data_layer.memory_corpus import coordination as active_generation_fences
+from branespace.data_layer.common.memory_corpus import coordination as active_generation_fences
 from tests.support.agents.sequential.runtime import sequential_runtime_fixture
 
 

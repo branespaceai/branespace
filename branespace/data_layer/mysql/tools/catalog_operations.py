@@ -9,16 +9,16 @@ from dataclasses import asdict
 
 from pymysql import Error
 
-from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
+from branespace.data_layer.common.agent_custody.graph_sets.catalog_bindings import (
     binding_guard_ready,
     current_catalog_authority,
     saved_binding_guard,
 )
-from branespace.data_layer.agent_custody.graph_sets.catalog_reservations import (
+from branespace.data_layer.common.agent_custody.graph_sets.catalog_reservations import (
     publish_reservation,
     reservation_participants,
 )
-from branespace.data_layer.agent_custody.graph_sets.catalogs import (
+from branespace.data_layer.common.agent_custody.graph_sets.catalogs import (
     catalog_projection_write,
     catalog_projection_writers,
     latest_catalogs,
@@ -26,6 +26,10 @@ from branespace.data_layer.agent_custody.graph_sets.catalogs import (
     read_historical_catalog,
     read_public_saved_binding_facts,
     saved_binding_implementations,
+)
+from branespace.data_layer.common.transactions.observations import (
+    graph_reader_implementations,
+    read_graph_observation,
 )
 from branespace.data_layer.mysql.database.snapshots import authority_snapshot
 from branespace.data_layer.mysql.database.statements import execute as native_execute
@@ -47,10 +51,6 @@ from branespace.data_layer.mysql.tools.remote_client_selections import (
 )
 from branespace.data_layer.mysql.tools.remote_sources import MySQLRemoteSourceStore
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
-from branespace.data_layer.transactions.observations import (
-    graph_reader_implementations,
-    read_graph_observation,
-)
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantStatus,
 )
@@ -372,7 +372,7 @@ class MySQLCatalogOperationStore:
         return binding_guard_ready(self, dialect="mysql", implementations=_SAVED_READERS)
 
     def acquire_client_selection(self, source_id, connection_id, *, include_saved=True):
-        from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
+        from branespace.data_layer.common.agent_custody.graph_sets.catalog_bindings import (
             acquire_client_selection,
         )
 
@@ -386,7 +386,7 @@ class MySQLCatalogOperationStore:
         )
 
     def acquire_client_selection_for_grant(self, source_id, connection_id, grant):
-        from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
+        from branespace.data_layer.common.agent_custody.graph_sets.catalog_bindings import (
             acquire_client_selection,
         )
 
@@ -400,7 +400,7 @@ class MySQLCatalogOperationStore:
         )
 
     def acquire_saved_binding_inputs(self, source_id, connection_id):
-        from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
+        from branespace.data_layer.common.agent_custody.graph_sets.catalog_bindings import (
             acquire_client_selection,
         )
 
@@ -414,7 +414,7 @@ class MySQLCatalogOperationStore:
         )
 
     def select_oauth_source_plugins(self, plugin_ids):
-        from branespace.data_layer.authorization_journal.source.provenance import (
+        from branespace.data_layer.common.authorization_journal.source.provenance import (
             catalog_activation_selectors,
         )
 

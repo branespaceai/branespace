@@ -9,7 +9,7 @@ from threading import Barrier, Event, get_ident
 from time import monotonic
 from unittest.mock import patch
 
-from branespace.data_layer.transactions.connections import (
+from branespace.data_layer.common.transactions.connections import (
     ConnectionOpenCleanupError,
     ConnectionOwner,
     StorageVisitCounter,
@@ -444,7 +444,9 @@ class ConnectionOwnerConcurrencyTests(unittest.TestCase):
             return state.root_waiters
 
         with (
-            patch("branespace.data_layer.transactions.connections.monotonic", lambda: clock[0]),
+            patch(
+                "branespace.data_layer.common.transactions.connections.monotonic", lambda: clock[0]
+            ),
             patch.object(owner._condition, "wait", side_effect=delayed_wait),
             ThreadPoolExecutor(max_workers=20) as executor,
         ):
@@ -740,7 +742,7 @@ class ConnectionOwnerConcurrencyTests(unittest.TestCase):
 
                 with (
                     patch(
-                        "branespace.data_layer.transactions.connections.monotonic",
+                        "branespace.data_layer.common.transactions.connections.monotonic",
                         lambda clock=clock: clock[0],
                     ),
                     ThreadPoolExecutor(max_workers=2) as executor,

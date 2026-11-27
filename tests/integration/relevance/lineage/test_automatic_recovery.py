@@ -10,7 +10,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
-from branespace.data_layer.relevance.commands.automatic_recovery import (
+from branespace.data_layer.common.relevance.commands.automatic_recovery import (
     ACTOR,
     CLAIMED,
     SOURCE,
@@ -310,7 +310,7 @@ class AutomaticRecoveryContract:
             dialect = session.relevance_projections.__class__.__module__.split(".")[2]
             with (
                 patch(
-                    "branespace.data_layer.relevance.commands.automatic_recovery._events",
+                    "branespace.data_layer.common.relevance.commands.automatic_recovery._events",
                     return_value=SimpleNamespace(get_event=event),
                 ),
                 self.assertRaisesRegex(ValueError, "predates"),

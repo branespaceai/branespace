@@ -1,12 +1,18 @@
 """Import-time native participants for the selected PostgreSQL session."""
 
-from branespace.data_layer.agent_custody.context_currentness.graph import ContextGraphAdapter
-from branespace.data_layer.agent_custody.currentness.invocation_graph import InvocationGraphAdapter
-from branespace.data_layer.agent_custody.terminal.command import TerminalCommandAdapter
-from branespace.data_layer.agent_custody.terminal.model_settlement import ModelSettlementAdapter
-from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import PendingReviewAdapter
-from branespace.data_layer.agent_custody.turns.consent_reads import ConsentReadAdapter
-from branespace.data_layer.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
+from branespace.data_layer.common.agent_custody.context_currentness.graph import ContextGraphAdapter
+from branespace.data_layer.common.agent_custody.currentness.invocation_graph import (
+    InvocationGraphAdapter,
+)
+from branespace.data_layer.common.agent_custody.terminal.command import TerminalCommandAdapter
+from branespace.data_layer.common.agent_custody.terminal.model_settlement import (
+    ModelSettlementAdapter,
+)
+from branespace.data_layer.common.agent_custody.tool_invocations.pending_inputs import (
+    PendingReviewAdapter,
+)
+from branespace.data_layer.common.agent_custody.turns.consent_reads import ConsentReadAdapter
+from branespace.data_layer.common.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
 from branespace.data_layer.postgresql.agents.conversations.personal import (
     PostgreSQLPersonalTurnStore,
 )
@@ -104,12 +110,16 @@ class _RelevanceSessionFacts:
     """Native relevance reads in the existing PostgreSQL session."""
 
     def relevance_query_message_facts(self, request):
-        from branespace.data_layer.relevance.query.messages import read_relevance_query_messages
+        from branespace.data_layer.common.relevance.query.messages import (
+            read_relevance_query_messages,
+        )
 
         return read_relevance_query_messages(self, request, dialect="postgresql")
 
     def projection_planning_fixed_facts(self, request, *, scope=None):
-        from branespace.data_layer.relevance.planning.owned import acquire_owned_planning_fixed
+        from branespace.data_layer.common.relevance.planning.owned import (
+            acquire_owned_planning_fixed,
+        )
 
         from .session import _PLANNING_READERS
 

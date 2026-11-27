@@ -10,7 +10,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
-from branespace.data_layer.transactions.fact_readers import FactComponents
+from branespace.data_layer.common.transactions.fact_readers import FactComponents
 from branespace.kernel.domain.extensions.plugin_settings import (
     PLUGIN_SETTINGS_EVENT_SOURCE,
     PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,

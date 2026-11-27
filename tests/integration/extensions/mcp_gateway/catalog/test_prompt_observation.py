@@ -174,7 +174,7 @@ class OAuthSavedPromptObservationTests(unittest.TestCase):
         )
 
     def test_repeated_oauth_catalog_reads_share_decoding_and_check_authorization_each_time(self):
-        from branespace.data_layer.authorization_journal.source.inputs import (
+        from branespace.data_layer.common.authorization_journal.source.inputs import (
             decode_current_input_records,
         )
         from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
@@ -202,7 +202,7 @@ class OAuthSavedPromptObservationTests(unittest.TestCase):
         self.assertEqual(calls[authorized], 2)
 
     def test_replaced_source_validator_runs_after_a_warm_catalog_read(self):
-        from branespace.data_layer.authorization_journal.source import inputs
+        from branespace.data_layer.common.authorization_journal.source import inputs
 
         self.open_observations()
         expected = self.read()

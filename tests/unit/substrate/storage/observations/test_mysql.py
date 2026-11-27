@@ -9,8 +9,8 @@ from uuid import uuid4
 
 import pymysql
 
-from branespace.data_layer.transactions.connections import ConnectionOwner
-from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
+from branespace.data_layer.common.transactions.connections import ConnectionOwner
+from branespace.data_layer.common.transactions.connections.leased_handles import LeaseConnection
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.unit.substrate.storage.resources.fixture import MySQLTestConnection
 

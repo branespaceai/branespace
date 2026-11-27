@@ -1,13 +1,13 @@
 """Bounded native facts and exact writer custody for conversation/Run binding."""
 
-from branespace.data_layer.agent_custody.turns.consent_reads import read_turn_consent
-from branespace.data_layer.agent_custody.turns.function_reads import read_function_turn
-from branespace.data_layer.agent_custody.turns.run_binding import read_run_turn_id
+from branespace.data_layer.common.agent_custody.turns.consent_reads import read_turn_consent
+from branespace.data_layer.common.agent_custody.turns.function_reads import read_function_turn
+from branespace.data_layer.common.agent_custody.turns.run_binding import read_run_turn_id
+from branespace.data_layer.common.transactions.phase import read_observed_record, repository_write
 from branespace.data_layer.mysql.database.event_queries import (
     identity_facts,
 )
 from branespace.data_layer.mysql.database.snapshots import authority_snapshot
-from branespace.data_layer.transactions.phase import read_observed_record, repository_write
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
     AgentSessionTurnState,
@@ -100,7 +100,7 @@ class MySQLFunctionToolTurnStore:
             return None if identity is None else self.by_id(identity)
 
     def observed_context_selection(self, turn_id, *, caller_session):
-        from branespace.data_layer.agent_custody.turns.consent_reads import (
+        from branespace.data_layer.common.agent_custody.turns.consent_reads import (
             observed_context_selection,
         )
 

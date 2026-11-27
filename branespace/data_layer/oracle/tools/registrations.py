@@ -10,14 +10,18 @@ from __future__ import annotations
 import uuid
 from contextlib import closing, contextmanager
 
-from branespace.data_layer.authorization_journal.source.current_slot import read_current_slot
-from branespace.data_layer.authorization_journal.source.provenance import (
+from branespace.data_layer.common.authorization_journal.source.current_slot import read_current_slot
+from branespace.data_layer.common.authorization_journal.source.provenance import (
     provenance_dependencies,
     provenance_readers_match,
     read_provenance,
 )
-from branespace.data_layer.authorization_journal.source.selection_history import (
+from branespace.data_layer.common.authorization_journal.source.selection_history import (
     publications,
+)
+from branespace.data_layer.common.transactions.observations import (
+    graph_reader_implementations,
+    read_graph_observation,
 )
 from branespace.data_layer.oracle.database.records import project
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
@@ -30,10 +34,6 @@ from branespace.data_layer.oracle.substrate.events import OracleEventStore, _eve
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
 from branespace.data_layer.oracle.tools.authorization_graph import read_registration_graph
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.data_layer.transactions.observations import (
-    graph_reader_implementations,
-    read_graph_observation,
-)
 from branespace.kernel.domain.external_authorizations.registrations import (
     ExternalRegistrationConflict,
     ExternalRegistrationSlot,

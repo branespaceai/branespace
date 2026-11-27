@@ -16,8 +16,8 @@ from branespace.app.services.extensions.domain_records.commands import (
     replace_domain_record,
     tombstone_domain_record,
 )
-from branespace.data_layer.domain_record_fields.page_graph import relation_statement
-from branespace.data_layer.domain_record_fields.page_native import PageBudget, PageNative
+from branespace.data_layer.common.domain_record_fields.page_graph import relation_statement
+from branespace.data_layer.common.domain_record_fields.page_native import PageBudget, PageNative
 from branespace.kernel.domain.domain_records.pages import RecordPageRequest
 from branespace.kernel.domain.domain_records.storage import RecordFieldsIntegrityError
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
@@ -244,7 +244,7 @@ class RecordPageEvidenceTests(unittest.TestCase):
     def test_acquisition_enforces_cumulative_bytes_and_count(self):
         for name in ("MAX_RECORD_PAGE_EVIDENCE_BYTES", "MAX_RECORD_PAGE_FACTS"):
             with (
-                patch("branespace.data_layer.domain_record_fields.page_native." + name, 100),
+                patch("branespace.data_layer.common.domain_record_fields.page_native." + name, 100),
                 self.subTest(bound=name),
                 self.assertRaisesRegex(RecordFieldsIntegrityError, "budget"),
             ):
@@ -451,7 +451,7 @@ class RecordPageNativeShapeTests(unittest.TestCase):
     def test_acquisition_budget_accumulates_across_individually_valid_sets(self):
         budget = PageBudget()
         with patch(
-            "branespace.data_layer.domain_record_fields.page_native.MAX_RECORD_PAGE_EVIDENCE_BYTES",
+            "branespace.data_layer.common.domain_record_fields.page_native.MAX_RECORD_PAGE_EVIDENCE_BYTES",
             300,
         ):
             budget.add("x" * 200)
@@ -459,7 +459,7 @@ class RecordPageNativeShapeTests(unittest.TestCase):
                 budget.add("y" * 200)
         budget = PageBudget()
         with patch(
-            "branespace.data_layer.domain_record_fields.page_native.MAX_RECORD_PAGE_FACTS", 3
+            "branespace.data_layer.common.domain_record_fields.page_native.MAX_RECORD_PAGE_FACTS", 3
         ):
             budget.add((1,))
             with self.assertRaisesRegex(RecordFieldsIntegrityError, "budget"):

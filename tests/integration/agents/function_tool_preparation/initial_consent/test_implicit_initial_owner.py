@@ -154,7 +154,7 @@ class FunctionToolImplicitWebInitialOwnerTests(unittest.TestCase):
         self.assert_no_effects(fixture)
 
     def test_owner_construction_defers_binding_read_to_authority_capture(self):
-        from branespace.data_layer.transactions.connections import StorageVisitCounter
+        from branespace.data_layer.common.transactions.connections import StorageVisitCounter
 
         constructor = owner_module.FunctionToolInitialRunOwner.__init__
         visits = []

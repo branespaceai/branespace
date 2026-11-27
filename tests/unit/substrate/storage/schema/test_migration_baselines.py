@@ -243,7 +243,7 @@ class FreshBaselineTests(unittest.TestCase):
                 )
 
     def test_ceremony_projection_schema_has_exact_columns_and_enforced_current_constraints(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection.schema import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.schema import (
             COLUMNS,
             EVENT_COLUMNS,
         )
@@ -571,7 +571,7 @@ class CeremonyProjectionBackfillTests(unittest.TestCase):
         self.events_before = tuple(self.database.execute("SELECT * FROM events ORDER BY sequence"))
 
     def reset_projection(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection import schema
+        from branespace.data_layer.common.authorization_journal.ceremony.projection import schema
 
         with self.fixture.transactions.transaction():
             for table in reversed(tuple(schema.COLUMNS)):
@@ -579,7 +579,7 @@ class CeremonyProjectionBackfillTests(unittest.TestCase):
             self.database.execute("UPDATE oauth_ceremony_projection_state SET complete=0")
 
     def test_existing_history_backfill_is_exact_and_idempotent_without_new_events(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection.backfill import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.backfill import (
             complete_projection,
         )
 
@@ -595,10 +595,10 @@ class CeremonyProjectionBackfillTests(unittest.TestCase):
         self.assertEqual(self.database.total_changes, before_changes)
 
     def test_failed_publication_rolls_back_rows_and_leaves_marker_incomplete(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection.backfill import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.backfill import (
             complete_projection,
         )
-        from branespace.data_layer.authorization_journal.ceremony.projection.owner import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.owner import (
             CurrentCeremonyProjection,
         )
         from branespace.kernel.ports.external_authorizations.ceremonies import (
@@ -632,7 +632,7 @@ class CeremonyProjectionBackfillTests(unittest.TestCase):
         self.assertEqual(self.fixture.store.get_current(self.authorization_id), self.before)
 
     def test_corrupt_canonical_history_is_not_admitted_by_backfill(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection.backfill import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.backfill import (
             complete_projection,
         )
         from branespace.kernel.ports.external_authorizations.ceremonies import (
@@ -671,7 +671,7 @@ class CeremonyProjectionBackfillTests(unittest.TestCase):
             self.database.set_authorizer(None)
 
     def test_backfill_rejects_orphan_ceremony_event_excluded_from_generated_index(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection.backfill import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.backfill import (
             complete_projection,
         )
         from branespace.kernel.ports.external_authorizations.ceremonies import (
@@ -708,7 +708,7 @@ class CeremonyProjectionBackfillTests(unittest.TestCase):
         )
 
     def test_backfill_allows_registration_and_selection_facts_without_authorization_id(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection.backfill import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.backfill import (
             complete_projection,
         )
         from branespace.kernel.domain.external_authorizations.registrations import (
@@ -765,7 +765,7 @@ class CeremonyProjectionBackfillTests(unittest.TestCase):
     def test_disconnect_during_first_review_retains_absent_lifecycle_through_backfill(self):
         from uuid import uuid4
 
-        from branespace.data_layer.authorization_journal.ceremony.projection.backfill import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.backfill import (
             complete_projection,
         )
 

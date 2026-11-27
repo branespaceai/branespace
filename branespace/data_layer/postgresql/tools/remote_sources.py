@@ -7,19 +7,24 @@ from contextlib import contextmanager, nullcontext
 from psycopg import Connection, Error
 from psycopg.pq import TransactionStatus
 
-from branespace.data_layer.authorization_journal.source.current import (
+from branespace.data_layer.common.authorization_journal.source.current import (
     source_head,
     source_projection,
     validate_source_current,
 )
-from branespace.data_layer.authorization_journal.source.provenance import provenance_readers_match
-from branespace.data_layer.authorization_journal.source.remote_current import (
+from branespace.data_layer.common.authorization_journal.source.provenance import (
+    provenance_readers_match,
+)
+from branespace.data_layer.common.authorization_journal.source.remote_current import (
     read_prompt_source,
     source_dependencies,
 )
-from branespace.data_layer.authorization_journal.source.remote_graph import (
+from branespace.data_layer.common.authorization_journal.source.remote_graph import (
     read_source_graph,
     source_graph_eligible,
+)
+from branespace.data_layer.common.transactions.observations import (
+    graph_reader_implementations,
 )
 from branespace.data_layer.postgresql.governance.connections.store import PostgreSQLConnectionStore
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore, _event
@@ -30,9 +35,6 @@ from branespace.data_layer.postgresql.substrate.graph import (
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
-)
-from branespace.data_layer.transactions.observations import (
-    graph_reader_implementations,
 )
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,

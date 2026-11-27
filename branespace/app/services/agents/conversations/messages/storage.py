@@ -20,9 +20,7 @@ def personal_scope(session):
     identity = session.local_identity.read()
     if identity is None:
         raise ConversationStorageError("Personal identity is not initialized.")
-    principal = PrincipalScope(identity.principal_id, identity.private_space_id)
-    session.ownership.require_private_scope(principal)
-    return principal
+    return PrincipalScope(identity.principal_id, identity.private_space_id)
 
 
 def registry_for(session):

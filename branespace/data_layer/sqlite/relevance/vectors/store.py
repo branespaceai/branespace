@@ -5,8 +5,8 @@ These bounded storage methods have no model, ranking, promotion or grant logic.
 
 from contextlib import contextmanager
 
-from branespace.data_layer.relevance.vectors.commands import vector_publication
-from branespace.data_layer.relevance.vectors.records import (
+from branespace.data_layer.common.relevance.vectors.commands import vector_publication
+from branespace.data_layer.common.relevance.vectors.records import (
     SPACE_COLUMNS,
     candidate_vectors_from_rows,
     lexical_document_from_row,

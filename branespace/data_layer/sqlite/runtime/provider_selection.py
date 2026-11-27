@@ -7,6 +7,7 @@ import stat
 from contextlib import closing
 from pathlib import Path
 
+from branespace.data_layer.common.transactions.fact_retention import remember_event_prefix
 from branespace.data_layer.sqlite.database.manager import (
     applied_migrations,
     connect_existing_database,
@@ -21,7 +22,6 @@ from branespace.data_layer.sqlite.runtime.initialization import require_core_sto
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.transactions.fact_retention import remember_event_prefix
 from branespace.kernel.domain.substrate.storage import (
     CORE_ANCHOR_ENROLLED_EVENT,
     CORE_HISTORY_TRANSITION_EVENT,
@@ -254,7 +254,7 @@ def maintain_personal_selection(
     commits. Managed namespaces deliberately require their independent drain and
     barrier composition; this personal operation never bypasses it.
     """
-    from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+    from branespace.data_layer.common.transactions.connections import fence_local_storage_mutation
 
     with fence_local_storage_mutation(before.identity):
         if (
@@ -311,7 +311,9 @@ def maintain_personal_selection(
                         "migration_digest": migration_digest,
                     },
                 )
-                from branespace.data_layer.transactions.schema_current.maintenance import complete
+                from branespace.data_layer.common.transactions.schema_current.maintenance import (
+                    complete,
+                )
 
                 complete(
                     connection,

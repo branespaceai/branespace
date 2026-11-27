@@ -25,7 +25,7 @@ from branespace.app.services.governance.authorizations.lifecycle.refresh import 
     OAuthTokenHttpTransport,
 )
 from branespace.app.services.governance.capabilities.invocations import membrane
-from branespace.data_layer.transactions.connections import ConnectionOwner
+from branespace.data_layer.common.transactions.connections import ConnectionOwner
 from tests.integration.agents.pending_inputs import test_scheduled_tasks as scheduling
 from tests.integration.agents.session_execution import test_concurrent_worker as concurrent
 from tests.integration.agents.sessions.http_session_fixtures import route_app

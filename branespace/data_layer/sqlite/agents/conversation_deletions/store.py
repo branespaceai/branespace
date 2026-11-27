@@ -3,12 +3,12 @@ from __future__ import annotations
 import json
 import sqlite3
 
+from branespace.data_layer.common.tool_results.content import deletion_result_inventory
 from branespace.data_layer.sqlite.agents.pending_inputs.managed import (
     SQLiteManagedPendingInputStore,
 )
 from branespace.data_layer.sqlite.runtime.exclusions import cleanup_cutoff
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
-from branespace.data_layer.tool_results.content import deletion_result_inventory
 from branespace.kernel.domain.agents.sessions.deletion import (
     TURN_DELETION_EVENT_TYPES,
     AgentSessionDeletionProjection,

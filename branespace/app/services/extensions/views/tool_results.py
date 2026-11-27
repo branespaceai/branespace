@@ -122,9 +122,10 @@ class ToolViewResultService(ConversationViewSource):
                     )
                 self._require_current(session, scope)
 
-    def _eligible(self, session, event, renderers):
+    def _eligible(self, session, event, renderers, conversation_id):
         value = event.payload
-        self._require_conversation(session, value["conversation_id"])
+        if value["conversation_id"] != conversation_id:
+            raise ValueError("presentation_result_conversation_changed")
         captured = to_json_compatible(value["view"])
         view = renderers.resolve(captured, event.sequence)
         binding = SavedToolBinding(value["binding"])
@@ -154,9 +155,7 @@ class ToolViewResultService(ConversationViewSource):
             value["turn_id"],
         ):
             raise ValueError("presentation_result_conversation_changed")
-        _, revision = session.relevance_messages.focus_revision(value["conversation_id"])
         return {
-            "focus_version_id": f"{value['conversation_id']}@messages:{revision}",
             "source_binding_digest": binding.digest,
             "result_id": value["result_id"],
             "conversation_id": value["conversation_id"],
@@ -178,6 +177,8 @@ class ToolViewResultService(ConversationViewSource):
             if events:
                 renderers = self._result_renderers(session)
                 shown = []
+                conversation_checked = False
+                focus_version_id = None
                 for event in events:
                     # The immutable object, source and view identify the same presentation
                     # across separate invocations. The newest eligible capture represents it.
@@ -186,7 +187,14 @@ class ToolViewResultService(ConversationViewSource):
                     if presentation in shown:
                         continue
                     try:
-                        items.append(self._eligible(session, event, renderers))
+                        if not conversation_checked:
+                            self._require_conversation(session, conversation_id)
+                            conversation_checked = True
+                        item = self._eligible(session, event, renderers, conversation_id)
+                        if focus_version_id is None:
+                            _, revision = session.relevance_messages.focus_revision(conversation_id)
+                            focus_version_id = f"{conversation_id}@messages:{revision}"
+                        items.append({**item, "focus_version_id": focus_version_id})
                     except ValueError, RuntimeError:
                         continue
                     shown.append(presentation)
@@ -203,7 +211,8 @@ class ToolViewResultService(ConversationViewSource):
         if len(rows) != 1:
             raise ValueError("presentation_result_unavailable")
         event = rows[0]
-        offer = self._eligible(session, event, self._result_renderers(session))
+        self._require_conversation(session, conversation_id)
+        offer = self._eligible(session, event, self._result_renderers(session), conversation_id)
         expected = {
             key: offer["view"][key]
             for key in (

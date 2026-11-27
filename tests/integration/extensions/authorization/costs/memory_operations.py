@@ -243,7 +243,7 @@ def name_operations(meter):
 
 
 def capture_memory_turn(*, strict=False):
-    from branespace.data_layer.memory_corpus import coordination
+    from branespace.data_layer.common.memory_corpus import coordination
     from tests.integration.agents.function_tools.native_storage import test_memory
 
     meter = AcquisitionFence(strict=strict, budget_rows=BUDGET_ROWS)

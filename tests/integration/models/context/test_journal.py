@@ -44,9 +44,9 @@ from . import cache_candidates
 
 class ContextJournalTests(SummaryCandidateContract, unittest.TestCase):
     def test_answer_window_finds_publication_by_its_full_context_digest(self):
-        from branespace.data_layer.agent_custody.context_journal.answer import _answer_part
-        from branespace.data_layer.agent_custody.currentness.parents import _read
-        from branespace.data_layer.agent_custody.turns.graph import _Native
+        from branespace.data_layer.common.agent_custody.context_journal.answer import _answer_part
+        from branespace.data_layer.common.agent_custody.currentness.parents import _read
+        from branespace.data_layer.common.agent_custody.turns.graph import _Native
         from branespace.kernel.domain.model_context.persistence import CONTEXT_GENERATION_PUBLISHED
 
         journal, _ = self._publish_summary()
@@ -305,7 +305,7 @@ class ContextJournalTests(SummaryCandidateContract, unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import patch
 
-        from branespace.data_layer.transactions.phase import DeferredStorageSession
+        from branespace.data_layer.common.transactions.phase import DeferredStorageSession
         from branespace.kernel.domain.model_context.budgets import ContextBudgetError
 
         journal, _ = self._publish_summary()

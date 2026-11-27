@@ -588,7 +588,7 @@ class CatalogReadMemoTests(unittest.TestCase):
                 self.assertFalse(database.in_transaction)
 
     def test_batch_graph_overflow_uses_the_complete_reader(self):
-        from branespace.data_layer.agent_custody.graph_sets import catalogs
+        from branespace.data_layer.common.agent_custody.graph_sets import catalogs
 
         expected = self.observed()
         revision = last_event_sequence(self.home)

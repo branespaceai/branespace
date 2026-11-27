@@ -8,8 +8,8 @@ into these tables; nested objects and ordered arrays have their own relations.
 import re
 from dataclasses import dataclass
 
-from branespace.data_layer.domain_record_fields.layout import RecordLayoutUnsupported
-from branespace.data_layer.domain_record_fields.preparation import build_schema_plan
+from branespace.data_layer.common.domain_record_fields.layout import RecordLayoutUnsupported
+from branespace.data_layer.common.domain_record_fields.preparation import build_schema_plan
 from branespace.kernel.domain.capabilities.contract_primitives import (
     SIGNED_64_MAX,
     SIGNED_64_MIN,

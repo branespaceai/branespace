@@ -58,16 +58,18 @@ class SQLServerConnectionSetupTests(unittest.TestCase):
     def test_owned_lease_selects_history_batch_but_custom_reader_does_not(self):
         from threading import get_ident
 
-        from branespace.data_layer.authorization_journal.ceremony.history.dependencies import (
+        from branespace.data_layer.common.authorization_journal.ceremony.history.dependencies import (
             HistoryDependencies,
+        )
+        from branespace.data_layer.common.transactions.connections import ConnectionLease
+        from branespace.data_layer.common.transactions.connections.leased_handles import (
+            LeaseConnection,
         )
         from branespace.data_layer.sqlserver.database.connection import SQLServerConnection
         from branespace.data_layer.sqlserver.tools.authorization_ceremonies import (
             SQLServerAuthorizationCeremonyStore,
         )
         from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
-        from branespace.data_layer.transactions.connections import ConnectionLease
-        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
         native = SQLServerConnection(SimpleNamespace(), SimpleNamespace())
         lease = ConnectionLease(
@@ -269,7 +271,7 @@ class SQLServerTransactionIdentityTests(unittest.TestCase):
         self.assert_retired()
 
     def fixed_phase(self, scope):
-        from branespace.data_layer.authorization_journal.phase.closed import (
+        from branespace.data_layer.common.authorization_journal.phase.closed import (
             _FACTORY,
             ClosedRefreshPhase,
         )
@@ -286,10 +288,10 @@ class SQLServerTransactionIdentityTests(unittest.TestCase):
     def observed_phase(self, *, writer=True, acquire=None):
         from uuid import uuid4
 
+        from branespace.data_layer.common.transactions.admission import CurrentStorageObservation
         from branespace.data_layer.sqlserver.agents.composition.session import (
             SQLServerConversationSession,
         )
-        from branespace.data_layer.transactions.admission import CurrentStorageObservation
         from branespace.kernel.domain.extensions.preparation_changes import (
             ProfilePreparationChangeCursor,
         )
@@ -549,10 +551,10 @@ class SQLServerTransactionIdentityTests(unittest.TestCase):
             self.assertEqual(len(self.reads), 4)
 
     def source_journal(self):
-        from branespace.data_layer.authorization_journal.ceremony.commands.ceremonies import (
+        from branespace.data_layer.common.authorization_journal.ceremony.commands.ceremonies import (
             AuthorizationCeremonyJournal,
         )
-        from branespace.data_layer.authorization_journal.ceremony.projection.owner import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.owner import (
             CurrentCeremonyProjection,
         )
 
@@ -565,7 +567,7 @@ class SQLServerTransactionIdentityTests(unittest.TestCase):
         return journal
 
     def test_fixed_source_command_shares_only_its_repository_lifetime(self):
-        from branespace.data_layer.authorization_journal.ceremony.commands.current import (
+        from branespace.data_layer.common.authorization_journal.ceremony.commands.current import (
             source_command,
         )
 
@@ -601,7 +603,7 @@ class SQLServerTransactionIdentityTests(unittest.TestCase):
             self.assertEqual(len(self.reads), 5)
 
     def test_fixed_source_command_replacement_in_callback_retains_unknown_outcome(self):
-        from branespace.data_layer.authorization_journal.ceremony.commands.current import (
+        from branespace.data_layer.common.authorization_journal.ceremony.commands.current import (
             source_command,
         )
         from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
@@ -623,7 +625,7 @@ class SQLServerTransactionIdentityTests(unittest.TestCase):
         self.assert_retired()
 
     def test_fixed_source_command_acknowledges_internal_writes_once_before_callback(self):
-        from branespace.data_layer.authorization_journal.ceremony.commands.current import (
+        from branespace.data_layer.common.authorization_journal.ceremony.commands.current import (
             source_command,
         )
 
@@ -654,7 +656,7 @@ class SQLServerTransactionIdentityTests(unittest.TestCase):
             self.assertEqual(len(self.reads), 4)
 
     def test_fixed_source_command_failure_does_not_leak_its_lifetime(self):
-        from branespace.data_layer.authorization_journal.ceremony.commands.current import (
+        from branespace.data_layer.common.authorization_journal.ceremony.commands.current import (
             source_command,
         )
         from branespace.kernel.ports.external_authorizations.ceremonies import (
@@ -684,7 +686,7 @@ class SQLServerTransactionIdentityTests(unittest.TestCase):
             self.assertEqual(len(self.reads), 1)
 
     def test_opaque_source_arguments_keep_generic_native_checks(self):
-        from branespace.data_layer.authorization_journal.ceremony.commands.current import (
+        from branespace.data_layer.common.authorization_journal.ceremony.commands.current import (
             source_command,
         )
 
@@ -710,7 +712,7 @@ class SQLServerTransactionIdentityTests(unittest.TestCase):
             self.assertEqual(len(self.reads), 1)
 
     def test_observed_callback_boundaries_do_not_repeat_the_phase_owner_check(self):
-        from branespace.data_layer.transactions.phase import StorageObservationPhase
+        from branespace.data_layer.common.transactions.phase import StorageObservationPhase
 
         with (
             patch.object(self.module, "change_tracking_eligible", return_value=True),
@@ -770,7 +772,7 @@ class SQLServerTransactionIdentityTests(unittest.TestCase):
         self.assert_retired()
 
     def test_combined_phase_observation_rejects_changed_native_identity(self):
-        from branespace.data_layer.transactions.phase import StorageObservationPhase
+        from branespace.data_layer.common.transactions.phase import StorageObservationPhase
 
         with (
             patch.object(self.module, "change_tracking_eligible", return_value=True),

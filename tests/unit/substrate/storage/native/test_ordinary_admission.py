@@ -9,6 +9,8 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.data_layer.common.transactions.schema_current import compiled_manifest
+from branespace.data_layer.common.transactions.schema_current.maintenance import complete
 from branespace.data_layer.sqlite.agents.conversation_turns import (
     composition as conversation_session,
 )
@@ -22,8 +24,6 @@ from branespace.data_layer.sqlite.runtime.provider_selection import (
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.transactions.schema_current import compiled_manifest
-from branespace.data_layer.transactions.schema_current.maintenance import complete
 from branespace.kernel.domain.substrate.storage import (
     CORE_PROVIDER_ADMITTED_EVENT,
     CORE_STORE_EVENT_SOURCE,
@@ -271,9 +271,9 @@ class OracleStagedAdmissionTests(unittest.TestCase):
         return self.record("storage_locator_audit", position=count, **values)
 
     def test_queue_snapshot_and_claim_bind_each_parts_deletion_scope_independently(self):
-        from branespace.data_layer.agent_custody.inputs.personal_reads import input_query
-        from branespace.data_layer.agent_custody.inputs.snapshot import queue_heads_query
-        from branespace.data_layer.agent_custody.turns.graph import _Native
+        from branespace.data_layer.common.agent_custody.inputs.personal_reads import input_query
+        from branespace.data_layer.common.agent_custody.inputs.snapshot import queue_heads_query
+        from branespace.data_layer.common.agent_custody.turns.graph import _Native
         from branespace.kernel.domain.governance.identity import PrincipalScope
 
         native = _Native("oracle")
@@ -407,7 +407,7 @@ class NativeOwnershipReadProgramTests(unittest.TestCase):
     def test_dynamic_statement_reader_replacement_ends_fixed_ownership_eligibility(self):
         from importlib import import_module
 
-        from branespace.data_layer.agent_custody.turns.private_owner import (
+        from branespace.data_layer.common.agent_custody.turns.private_owner import (
             private_session_readers_current,
         )
 

@@ -8,9 +8,13 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.governance.permissions.commands import revoke_permission
-from branespace.data_layer.authorization_journal.ceremony.projection.access import ProjectionAccess
-from branespace.data_layer.authorization_journal.resource.observation import ResourcePhaseReader
-from branespace.data_layer.authorization_journal.source.inputs import (
+from branespace.data_layer.common.authorization_journal.ceremony.projection.access import (
+    ProjectionAccess,
+)
+from branespace.data_layer.common.authorization_journal.resource.observation import (
+    ResourcePhaseReader,
+)
+from branespace.data_layer.common.authorization_journal.source.inputs import (
     CurrentInputEvidenceUnavailable,
 )
 from branespace.kernel.ports.external_authorizations.ceremonies import (

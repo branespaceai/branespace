@@ -7,6 +7,10 @@ from typing import Any
 
 from psycopg import Connection
 
+from branespace.data_layer.common.relevance.current.abandonment import (
+    decode_promotion_parts,
+    promotion_query_parts,
+)
 from branespace.data_layer.postgresql.extensions.runtime import _job as job_from_row
 from branespace.data_layer.postgresql.governance.permissions.scoped import (
     GRANT_KEY,
@@ -17,10 +21,6 @@ from branespace.data_layer.postgresql.relevance.abandonments import (
     abandonment_from_rows,
 )
 from branespace.data_layer.postgresql.substrate.events import _event as event_from_row
-from branespace.data_layer.relevance.current.abandonment import (
-    decode_promotion_parts,
-    promotion_query_parts,
-)
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantRecord,
 )

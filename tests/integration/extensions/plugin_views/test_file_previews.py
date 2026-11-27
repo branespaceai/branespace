@@ -121,6 +121,31 @@ class FilePreviewTests(unittest.TestCase):
         fixture.remove_owner()
         self.assertEqual(self.post("/read", **request).status_code, 404)
 
+    def test_changed_private_space_ownership_blocks_a_previously_offered_preview(self):
+        f = self.fixture
+        f.acquire(b"SHUMBARK saved", name="Desk.shumbark", media_type=MEDIA)
+        (offer,) = self.offers(f.record)
+        with f.storage.session(readonly=True) as session, session.read_snapshot():
+            identity = session.local_identity.read()
+        f.edit_projection(
+            "UPDATE relations SET source_event_id=? WHERE id=?",
+            (f.record.accepted_event_id, identity.ownership_relation_id),
+        )
+        selector = {
+            key: offer[key] for key in ("conversation_id", "turn_id", "version_id", "sha256")
+        }
+        selector["view"] = {key: offer["view"][key] for key in COORDINATE}
+        with patch.object(
+            LocalObjectStore, "get_bounded", side_effect=AssertionError("private bytes")
+        ):
+            self.assertNotEqual(self.post("/read", **selector).status_code, 200)
+            self.assertNotEqual(
+                self.post(
+                    conversation_id=f.record.conversation_id, turn_ids=[f.record.turn_id]
+                ).status_code,
+                200,
+            )
+
     def test_matching_name_with_wrong_bytes_is_ineligible(self):
         self.fixture.acquire(b"OTHER_MAGIC", name="Desk.shumbark", media_type=MEDIA)
         self.assertEqual(self.offers(self.fixture.record), [])

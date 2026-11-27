@@ -31,7 +31,7 @@ from branespace.kernel.ports.memory.native_initial_layouts import (
 
 
 def prepare_initial_layout(adapter, request):
-    from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+    from branespace.data_layer.common.transactions.connections import fence_local_storage_mutation
 
     with fence_local_storage_mutation(adapter._revision.identity, scoped_vector_layout=True):
         if type(request) is not MemoryInitialVectorLayoutRequest:

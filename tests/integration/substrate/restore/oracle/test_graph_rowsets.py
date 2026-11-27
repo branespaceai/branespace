@@ -117,7 +117,7 @@ class OracleGraphRowsetTests(SelectedOracleFixture):
     def test_unicode_selector_chunks_preserve_escaped_text_and_duplicate_rows(self):
         import oracledb
 
-        from branespace.data_layer.agent_custody.graph_sets.rowsets import selector_table
+        from branespace.data_layer.common.agent_custody.graph_sets.rowsets import selector_table
         from branespace.data_layer.oracle.database.statements import rows
 
         text = "🪐" * 600 + '"\\\n' + "ž" * 300

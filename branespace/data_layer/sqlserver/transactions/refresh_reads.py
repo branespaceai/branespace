@@ -8,14 +8,19 @@ retain their independent transaction identity and mutation observations.
 from contextlib import suppress
 from threading import get_ident
 
-from branespace.data_layer.authorization_journal.phase.acquisition import RefreshPhaseReader
-from branespace.data_layer.authorization_journal.phase.source_confirmation import (
+from branespace.data_layer.common.authorization_journal.phase.acquisition import RefreshPhaseReader
+from branespace.data_layer.common.authorization_journal.phase.source_confirmation import (
     confirmation_type,
 )
-from branespace.data_layer.authorization_journal.phase.source_observation import SourcePhaseReader
+from branespace.data_layer.common.authorization_journal.phase.source_observation import (
+    SourcePhaseReader,
+)
+from branespace.data_layer.common.transactions.phase import (
+    DeferredStorageSession,
+    require_observation,
+)
 from branespace.data_layer.sqlserver.transactions.fixed_reads import _snapshot
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
-from branespace.data_layer.transactions.phase import DeferredStorageSession, require_observation
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangeCursor,
     ProfilePreparationChangesUnavailable,
@@ -32,7 +37,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authoriz
 
 def read_current(owner, request):
     """Read one refresh selection without releasing a callback/session interface."""
-    from branespace.data_layer.authorization_journal.phase.closed import _read_current_facts
+    from branespace.data_layer.common.authorization_journal.phase.closed import _read_current_facts
     from branespace.data_layer.sqlserver.agents.composition.session import (
         SQLServerConversationSession,
     )
@@ -56,7 +61,9 @@ def read_current(owner, request):
 
 def read_source_current(owner, **selectors):
     """Read inert initial-sign-in selectors on their dedicated source owner."""
-    from branespace.data_layer.authorization_journal.phase.source_reads import _read_source_facts
+    from branespace.data_layer.common.authorization_journal.phase.source_reads import (
+        _read_source_facts,
+    )
     from branespace.data_layer.sqlserver.agents.composition.session import (
         SQLServerConversationSession,
     )

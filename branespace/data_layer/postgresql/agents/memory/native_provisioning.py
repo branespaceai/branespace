@@ -153,7 +153,9 @@ class PostgreSQLMemoryNativeVectorLayoutProvisioner:
 
     @contextmanager
     def _connection(self, identity):
-        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+        from branespace.data_layer.common.transactions.connections import (
+            fence_local_storage_mutation,
+        )
 
         with fence_local_storage_mutation(self._revision.identity, scoped_vector_layout=True):
             with (

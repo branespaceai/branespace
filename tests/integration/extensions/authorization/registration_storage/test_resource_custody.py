@@ -8,7 +8,7 @@ from importlib import import_module
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.data_layer.authorization_journal.resource.resource_custody import (
+from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
     OAuthResourceUseUnavailable,
 )
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
@@ -306,7 +306,7 @@ class ResourceCustodyContract(CallbackRecoveryFixture):
             return current
 
     def tool_receipt(self, current, *, rejection=False, source=None, actor="local.node.operator"):
-        from branespace.data_layer.authorization_journal.resource.resource_custody import (
+        from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
             TOOL_CUSTODY_CLOSED_EVENT,
             tool_custody_closure_receipt,
         )

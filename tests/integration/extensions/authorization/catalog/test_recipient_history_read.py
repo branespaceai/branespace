@@ -34,7 +34,9 @@ class RecipientHistoryReadTests(unittest.TestCase):
     read = saved_fixture.SavedCatalogConjunctiveReadTests.read
 
     def test_saved_and_refreshed_catalog_revisions_share_one_journal_read(self):
-        from branespace.data_layer.agent_custody.graph_sets.catalogs import read_historical_catalog
+        from branespace.data_layer.common.agent_custody.graph_sets.catalogs import (
+            read_historical_catalog,
+        )
         from branespace.data_layer.sqlite.governance.connections import remote_catalog
         from tests.integration.extensions.authorization.costs.portable_driver_calls import (
             PortableDriverCalls,

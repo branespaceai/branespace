@@ -148,7 +148,7 @@ class InstalledMemoryContract:
             MemoryOperationPlanError,
         )
         from branespace.app.services.models.embedding import bindings
-        from branespace.data_layer.transactions.connections import ConnectionOwner
+        from branespace.data_layer.common.transactions.connections import ConnectionOwner
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
         self.initialize_plugin()

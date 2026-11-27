@@ -1,6 +1,6 @@
 """Selected-Oracle Memory ANN nomination; no DDL or plugin ranking policy."""
 
-from branespace.data_layer.memory_corpus.store import require_vector_bytes
+from branespace.data_layer.common.memory_corpus.store import require_vector_bytes
 from branespace.data_layer.oracle.agents.memory.native_indexes import (
     INDEX_DIGEST,
     INDEX_KIND,

@@ -4,6 +4,13 @@ import json
 from contextlib import contextmanager, suppress
 from threading import RLock
 
+from branespace.data_layer.common.transactions.admission_rows import (
+    read_current_preparation_frontier,
+)
+from branespace.data_layer.common.transactions.phase import (
+    observed_preparation_cursor,
+    read_observed_record,
+)
 from branespace.data_layer.oracle.database.connection import OracleCleanupReceipt, open_connection
 from branespace.data_layer.oracle.database.statements import (
     numbered_bindings as native_bindings,
@@ -16,11 +23,6 @@ from branespace.data_layer.oracle.database.statements import (
 )
 from branespace.data_layer.oracle.runtime.history import read_current_admission
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.data_layer.transactions.admission_rows import read_current_preparation_frontier
-from branespace.data_layer.transactions.phase import (
-    observed_preparation_cursor,
-    read_observed_record,
-)
 from branespace.kernel.domain.extensions.preparation_changes import (
     MAX_PREPARATION_PAYLOAD_BYTES,
     ProfilePreparationChangeCursor,
@@ -241,8 +243,8 @@ class OracleProfilePreparationChangeReader:
         )
 
     def _observe_phase(self, acquire, *, cursor, require_pins):
-        from branespace.data_layer.transactions.admission import CurrentStorageObservation
-        from branespace.data_layer.transactions.phase import require_observation
+        from branespace.data_layer.common.transactions.admission import CurrentStorageObservation
+        from branespace.data_layer.common.transactions.phase import require_observation
         from branespace.kernel.domain.substrate.storage import CoreStoreIdentity
 
         with self._lock:

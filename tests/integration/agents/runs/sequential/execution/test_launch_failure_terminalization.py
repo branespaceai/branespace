@@ -30,7 +30,7 @@ from branespace.app.services.agents.runs.sequential.execution.terminal.terminali
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspector,
 )
-from branespace.data_layer.agent_custody.terminal import command as terminal_command
+from branespace.data_layer.common.agent_custody.terminal import command as terminal_command
 from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )

@@ -27,6 +27,13 @@ from tools.repository.test_tiers import (
 
 
 class RepositoryArchitecturePolicyTests(unittest.TestCase):
+    def test_data_layer_groups_shared_domains_beside_provider_packages(self) -> None:
+        root = PROJECT_ROOT / "branespace" / "data_layer"
+        packages = {entry.name for entry in root.iterdir() if (entry / "__init__.py").is_file()}
+        self.assertEqual(
+            packages, {"common", "mysql", "oracle", "postgresql", "sqlite", "sqlserver"}
+        )
+
     def test_repository_satisfies_architecture_policy(self) -> None:
         future_nested_test = (
             PROJECT_ROOT / "tests" / "future" / "nested" / "test_repository_paths.py"

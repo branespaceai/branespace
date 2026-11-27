@@ -13,7 +13,7 @@ class InvocationRowsContract:
         from branespace.app.services.agents.tools.preparation.observations import (
             PreparationObservations,
         )
-        from branespace.data_layer.agent_custody.currentness import invocation_graph
+        from branespace.data_layer.common.agent_custody.currentness import invocation_graph
 
         self.arrange()
         request = self.invocation_request()

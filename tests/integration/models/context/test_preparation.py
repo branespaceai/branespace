@@ -16,7 +16,7 @@ from branespace.app.services.models.context.preparation import (
 )
 from branespace.app.services.models.context.readback import read_generation
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.agent_custody.context_journal import begin, publication_graph
+from branespace.data_layer.common.agent_custody.context_journal import begin, publication_graph
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError, ModelContextFacts
 from branespace.kernel.domain.model_context.compaction import (
     CompactionProgress,
@@ -700,7 +700,7 @@ def model_context_keeps_supplied_agent_profile_reader(self):
 def model_context_rejects_profile_fact_from_another_phase(self):
     from importlib import import_module
 
-    from branespace.data_layer.agent_custody.context_currentness.read import (
+    from branespace.data_layer.common.agent_custody.context_currentness.read import (
         read_context_currentness,
     )
     from branespace.kernel.ports.substrate.transactions import TransactionScopeError
@@ -732,7 +732,7 @@ def model_context_rejects_profile_fact_from_another_phase(self):
 
 
 def model_context_keeps_family_filter(self):
-    from branespace.data_layer.agent_custody.currentness import read
+    from branespace.data_layer.common.agent_custody.currentness import read
     from tests.integration.agents.function_tools.storage.test_currentness_facts import (
         CurrentnessFactsContract,
     )

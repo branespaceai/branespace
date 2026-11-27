@@ -8,12 +8,12 @@ from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.data_layer.relevance.commands.automatic_recovery import claim_queries
-from branespace.data_layer.relevance.current.abandonment import promotion_query_parts
-from branespace.data_layer.relevance.current.components import CurrentComponents
+from branespace.data_layer.common.relevance.commands.automatic_recovery import claim_queries
+from branespace.data_layer.common.relevance.current.abandonment import promotion_query_parts
+from branespace.data_layer.common.relevance.current.components import CurrentComponents
+from branespace.data_layer.common.transactions.query_parts import statement
 from branespace.data_layer.sqlite.relevance.projections._records import COLUMN_NAMES
 from branespace.data_layer.sqlite.relevance.projections.operation_current import EVENT_COLUMNS
-from branespace.data_layer.transactions.query_parts import statement
 from branespace.kernel.ports.relevance.projection_current import ProjectionOperationCurrentRequest
 from tests.integration.relevance.lineage.test_automatic_recovery import AutomaticRecoveryContract
 from tests.integration.relevance.performance.test_native_operation_current import freeze_operation

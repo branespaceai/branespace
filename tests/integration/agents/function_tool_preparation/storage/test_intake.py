@@ -616,7 +616,7 @@ class IntakeContract(fixture.ProfileFixture):
 
     @contextmanager
     def require_no_borrow_during_native_writer(self):
-        from branespace.data_layer.transactions.connections import ConnectionOwner
+        from branespace.data_layer.common.transactions.connections import ConnectionOwner
 
         with self.provider.session(readonly=True) as reader:
             native = type(reader.transactions)

@@ -2,10 +2,10 @@
 
 from psycopg import Connection
 
+from branespace.data_layer.common.transactions.fact_readers import read_retained_identity
+from branespace.data_layer.common.transactions.phase import read_observed_record
 from branespace.data_layer.postgresql.governance.identity.current import read_local_identity
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
-from branespace.data_layer.transactions.fact_readers import read_retained_identity
-from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.domain.governance.identity import (
     LOCAL_OPERATOR_BINDING,
     LocalIdentity,

@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from branespace.data_layer.memory_corpus import coordination as fences
-from branespace.data_layer.memory_corpus.coordination import (
+from branespace.data_layer.common.memory_corpus import coordination as fences
+from branespace.data_layer.common.memory_corpus.coordination import (
     MemoryActiveGenerationFenceUnavailable,
     acquire_memory_active_generation_exclusive_provider_fence,
     acquire_memory_active_generation_exclusive_scope_fence,
@@ -262,7 +262,7 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
     def test_windows_lock_call_uses_nonblocking_exact_range(self):
         import ctypes
 
-        from branespace.data_layer.memory_corpus import windows_coordination as native
+        from branespace.data_layer.common.memory_corpus import windows_coordination as native
 
         owner = object.__new__(native.WindowsMemoryFenceFile)
         owner._file_handle = 123
@@ -495,7 +495,7 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
             metadata = path.stat()
             self.assertTrue(stat.S_ISREG(metadata.st_mode))
             if os.name == "nt":
-                from branespace.data_layer.native_files.windows import private_database_file
+                from branespace.data_layer.common.native_files.windows import private_database_file
 
                 with private_database_file(path, writable=True) as (_, require_held):
                     require_held()

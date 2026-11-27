@@ -875,7 +875,7 @@ class BatchedSessionTitleTests(unittest.TestCase):
             authority_scope=AUTHORITY_SCOPE,
             idempotency_key="rename-first",
         )
-        from branespace.data_layer.agent_custody.turns import submission_sources
+        from branespace.data_layer.common.agent_custody.turns import submission_sources
 
         with patch.object(
             submission_sources, "_sources", wraps=submission_sources._sources

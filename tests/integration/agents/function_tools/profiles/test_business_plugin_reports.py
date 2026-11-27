@@ -314,7 +314,9 @@ class BusinessPluginReportTests(unittest.TestCase):
                 replace(event, payload={**event.payload, "turn_id": str(uuid4())}),
             ):
                 with self.subTest(forged=forged.id), self.assertRaises(ValueError):
-                    service._eligible(session, forged, service._result_renderers(session))
+                    service._eligible(
+                        session, forged, service._result_renderers(session), conversation
+                    )
         disable_plugin(
             home=profile.home,
             plugin_id="ai.branespace.crm.simple",

@@ -1,7 +1,7 @@
 """Native, transaction-bound custody for exact projection operation evidence."""
 
-from branespace.data_layer.relevance.vectors.commands import projection_write
-from branespace.data_layer.relevance.vectors.journal_records import (
+from branespace.data_layer.common.relevance.vectors.commands import projection_write
+from branespace.data_layer.common.relevance.vectors.journal_records import (
     COLUMNS,
     STATE_COLUMNS,
     record_from_row,

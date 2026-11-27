@@ -3,14 +3,14 @@
 import unittest
 from contextlib import contextmanager
 
-from branespace.data_layer.transactions.connections import LocalStorageChanges
+from branespace.data_layer.common.transactions.connections import LocalStorageChanges
 
 
 class LocalStorageChangeTests(unittest.TestCase):
     def test_raw_writer_fences_independent_owners_through_failure_and_cleanup(self):
         from uuid import uuid4
 
-        from branespace.data_layer.transactions.connections import (
+        from branespace.data_layer.common.transactions.connections import (
             fence_local_storage_mutation,
             local_storage_changes,
         )
@@ -79,7 +79,7 @@ class LocalStorageChangeTests(unittest.TestCase):
     def test_transaction_publication_fences_reads_until_native_settlement(self):
         from types import SimpleNamespace
 
-        from branespace.data_layer.transactions.connections import publishes_storage_changes
+        from branespace.data_layer.common.transactions.connections import publishes_storage_changes
 
         for outcome in ("committed", "rolled_back", "unknown"):
             with self.subTest(outcome=outcome):

@@ -1333,12 +1333,12 @@ BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/brane-planner-inputs-plugins .venv
 # 65 passed; temporary native acquisition-mutation probe included
 .venv/bin/python -B /private/tmp/brane-operation-inputs-full-meter.py /Users/ivansivak/dev/projects/branespace writer_acquisition indexing
 # Six complete stages; one synthetic embedding, durable promotion, then idle
-.venv/bin/ruff check branespace/data_layer/transactions/phase/__init__.py tests/unit/substrate/storage/native/test_sqlserver_transactions.py
-.venv/bin/ruff format --check branespace/data_layer/transactions/phase/__init__.py tests/unit/substrate/storage/native/test_sqlserver_transactions.py
+.venv/bin/ruff check branespace/data_layer/common/transactions/phase/__init__.py tests/unit/substrate/storage/native/test_sqlserver_transactions.py
+.venv/bin/ruff format --check branespace/data_layer/common/transactions/phase/__init__.py tests/unit/substrate/storage/native/test_sqlserver_transactions.py
 # Both passed
 .venv/bin/python -B -m tools.repository.architecture_guard --check
 # Passed; 7,421 source files; 517 existing soft warnings
-git diff --check -- branespace/data_layer/transactions/phase/__init__.py tests/unit/substrate/storage/native/test_sqlserver_transactions.py docs/design/performance/persistence-audit.md
+git diff --check -- branespace/data_layer/common/transactions/phase/__init__.py tests/unit/substrate/storage/native/test_sqlserver_transactions.py docs/design/performance/persistence-audit.md
 # Passed
 ```
 
@@ -3855,8 +3855,8 @@ failed refreshes.
 Relevant owners:
 
 - [Refresh coordination](../../../branespace/app/services/governance/authorizations/lifecycle/refresh.py), especially _writer, parents and _check_current.
-- [Effect admission](../../../branespace/data_layer/authorization_journal/ceremony/commands/metadata_effects.py), especially _admit.
-- [Live ceremony checks](../../../branespace/data_layer/authorization_journal/ceremony/commands/ceremonies.py), especially _require_live.
+- [Effect admission](../../../branespace/data_layer/common/authorization_journal/ceremony/commands/metadata_effects.py), especially _admit.
+- [Live ceremony checks](../../../branespace/data_layer/common/authorization_journal/ceremony/commands/ceremonies.py), especially _require_live.
 - [Token custody](../../../branespace/app/services/governance/authorizations/custody/token.py) and [HTTP transport](../../../branespace/app/runtime/oauth/metadata_http.py), which invoke currentness checks around custody, DNS and dispatch boundaries.
 
 | Refresh phase | SELECTs |

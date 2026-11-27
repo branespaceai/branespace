@@ -109,7 +109,9 @@ class AgentCompletionNotificationTests(unittest.TestCase):
         from dataclasses import replace
         from uuid import uuid4
 
-        from branespace.data_layer.agent_custody.turns.private_owner import read_private_session
+        from branespace.data_layer.common.agent_custody.turns.private_owner import (
+            read_private_session,
+        )
         from branespace.data_layer.sqlite.runtime.history import (
             SQLiteHistoryStore,
             _read_current_admission,
@@ -132,9 +134,13 @@ class AgentCompletionNotificationTests(unittest.TestCase):
             ),
         )
         self.assertEqual(notices(self.home), ())
-        from branespace.data_layer.agent_custody.graph_sets.command import _receipt
-        from branespace.data_layer.agent_custody.graph_sets.notifications import NoticeProjection
-        from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
+        from branespace.data_layer.common.agent_custody.graph_sets.command import _receipt
+        from branespace.data_layer.common.agent_custody.graph_sets.notifications import (
+            NoticeProjection,
+        )
+        from branespace.data_layer.common.transactions.connections.leased_handles import (
+            LeaseConnection,
+        )
         from tests.support.agents.performance.budgets import statement_executions
 
         timer = StageTimer(capture_statement_callsites=True)

@@ -6,7 +6,7 @@ from collections.abc import Sequence
 
 from pymysql import Connection, Error
 
-from branespace.data_layer.agent_custody.graph_sets.read import read_relation_page
+from branespace.data_layer.common.agent_custody.graph_sets.read import read_relation_page
 from branespace.data_layer.mysql.database.statements import rows
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
 from branespace.kernel.domain.substrate.branes import (
@@ -31,7 +31,9 @@ class MySQLRelationStore:
         self._transactions = transactions
 
     def create_relations(self, projections):
-        from branespace.data_layer.agent_custody.graph_sets.write import create_relation_projections
+        from branespace.data_layer.common.agent_custody.graph_sets.write import (
+            create_relation_projections,
+        )
 
         return create_relation_projections(self, projections, dialect="mysql")
 
@@ -57,7 +59,7 @@ class MySQLRelationStore:
         return self.create_relations((projection,))[0]
 
     def read_matches(self, selectors):
-        from branespace.data_layer.agent_custody.graph_sets.read import read_relation_matches
+        from branespace.data_layer.common.agent_custody.graph_sets.read import read_relation_matches
 
         self._transactions.require_readable(self._connection)
         return read_relation_matches(

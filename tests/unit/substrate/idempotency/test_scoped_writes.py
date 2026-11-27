@@ -4,11 +4,11 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
+from branespace.data_layer.common.transactions.phase import StorageObservationPhase
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.governance.command_idempotency import (
     SQLiteCommandIdempotencyRegistry,
 )
-from branespace.data_layer.transactions.phase import StorageObservationPhase
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyReservationState,
 )

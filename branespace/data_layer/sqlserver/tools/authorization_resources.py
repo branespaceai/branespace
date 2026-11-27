@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 
-from branespace.data_layer.authorization_journal.resource.resource_custody import (
+from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
     TOOL_CUSTODY_CLOSED_EVENT,
     OAuthResourceUseUnavailable,
     require_idle_resource_uses,
@@ -11,7 +11,11 @@ from branespace.data_layer.authorization_journal.resource.resource_custody impor
     require_tool_custody_closure,
     tool_custody_closure_receipt,
 )
-from branespace.data_layer.authorization_journal.source.provenance import resource_binding
+from branespace.data_layer.common.authorization_journal.source.provenance import resource_binding
+from branespace.data_layer.common.transactions.canonical_commands import (
+    capture_command_implementations,
+    read_phase_authority,
+)
 from branespace.data_layer.sqlserver.database.snapshots import authority_snapshot
 from branespace.data_layer.sqlserver.database.statements import row as native_row
 from branespace.data_layer.sqlserver.database.statements import rows as native_rows
@@ -22,10 +26,6 @@ from branespace.data_layer.sqlserver.tools.direct_invocations import (
 )
 from branespace.data_layer.sqlserver.tools.invocations import SQLServerToolInvocationStore
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
-from branespace.data_layer.transactions.canonical_commands import (
-    capture_command_implementations,
-    read_phase_authority,
-)
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
@@ -269,7 +269,7 @@ def close_tool_credential_custody(
 
 def require_resources_idle(database, transactions, binding_digest, *, replacement=False):
     """Read current custody facts; full resource history remains an explicit audit."""
-    from branespace.data_layer.authorization_journal.resource.current_query import (
+    from branespace.data_layer.common.authorization_journal.resource.current_query import (
         current_idle_facts,
     )
 
@@ -368,7 +368,9 @@ def _resource_reservation_state(
 
 
 def _require_dispatch_before_disconnect(database, transactions, snapshot, value, kind):
-    from branespace.data_layer.authorization_journal.ceremony.commands.disconnect import REQUESTED
+    from branespace.data_layer.common.authorization_journal.ceremony.commands.disconnect import (
+        REQUESTED,
+    )
 
     if kind == "catalog":
         key, event_type = ("operation_id", CATALOG_EVENTS[1])

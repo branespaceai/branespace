@@ -4,9 +4,9 @@ import json
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 
+from branespace.data_layer.common.native_files import resources
 from branespace.data_layer.mysql.database.statements import execute, rows
 from branespace.data_layer.mysql.transactions.unit_of_work import in_transaction
-from branespace.data_layer.native_files import resources
 from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
     storage_payload_digest,
@@ -196,7 +196,7 @@ def run_forward_migrations(connection, *, require_custody, migrations=None):
     migrations = load_migrations() if migrations is None else tuple(migrations)
     pending = require_migration_history(connection, complete=False, migrations=migrations)
     if pending:
-        from branespace.data_layer.transactions.schema_current.maintenance import invalidate
+        from branespace.data_layer.common.transactions.schema_current.maintenance import invalidate
 
         invalidate(connection, "mysql")
     for item in pending:
@@ -229,19 +229,19 @@ def run_forward_migrations(connection, *, require_custody, migrations=None):
 
         complete_activation_projection(connection, require_custody=require_custody)
     if any(item.name.endswith("oauth_ceremony_current") for item in migrations):
-        from branespace.data_layer.authorization_journal.ceremony.projection.backfill import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.backfill import (
             complete_projection,
         )
 
         complete_projection(connection, dialect="mysql", require_custody=require_custody)
     if any(item.name.endswith("oauth_resource_current") for item in migrations):
-        from branespace.data_layer.authorization_journal.resource.current_projection import (
+        from branespace.data_layer.common.authorization_journal.resource.current_projection import (
             complete_projection as complete_resource_projection,
         )
 
         complete_resource_projection(connection, dialect="mysql", require_custody=require_custody)
     if any(item.name.endswith("routing_profile_current") for item in migrations):
-        from branespace.data_layer.agent_custody.routing_profiles.maintenance import (
+        from branespace.data_layer.common.agent_custody.routing_profiles.maintenance import (
             complete_projection as complete_routing_projection,
         )
 

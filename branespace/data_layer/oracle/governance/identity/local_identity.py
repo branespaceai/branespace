@@ -2,11 +2,11 @@
 
 from oracledb import Connection
 
+from branespace.data_layer.common.transactions.fact_readers import read_retained_identity
+from branespace.data_layer.common.transactions.phase import read_observed_record
 from branespace.data_layer.oracle.database.statements import execute
 from branespace.data_layer.oracle.governance.identity.current import read_local_identity
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.data_layer.transactions.fact_readers import read_retained_identity
-from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.domain.governance.identity import (
     LOCAL_OPERATOR_BINDING,
     LocalIdentity,

@@ -3,7 +3,7 @@
 import hashlib
 from datetime import UTC, datetime, timedelta
 
-from branespace.data_layer.authorization_journal.source.provenance import (
+from branespace.data_layer.common.authorization_journal.source.provenance import (
     activation_dependencies,
     read_activation_configuration,
 )

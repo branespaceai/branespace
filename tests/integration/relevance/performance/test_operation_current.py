@@ -7,16 +7,16 @@ from functools import wraps
 from unittest.mock import patch
 
 from branespace.app.services.relevance.persistence.projections import RelevanceProjectionStorage
-from branespace.data_layer.relevance.current.phase import (
+from branespace.data_layer.common.relevance.current.phase import (
     CurrentOperationReader,
     projection_operation_session,
 )
+from branespace.data_layer.common.transactions.connections import ConnectionOwner
 from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes import (
     SQLiteProfilePreparationChangeReader,
 )
 from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.transactions.connections import ConnectionOwner
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
 from branespace.kernel.domain.relevance.host_projection_maintenance_authority import (
@@ -324,9 +324,9 @@ class SQLiteProjectionCurrentTests(unittest.TestCase):
 
     def test_warm_closed_and_ordinary_reads_skip_identity_and_grant_payloads(self):
         self._use_selected_retention()
+        from branespace.data_layer.common.transactions.fact_readers import FactComponents
         from branespace.data_layer.sqlite.governance.permissions import scoped_store
         from branespace.data_layer.sqlite.relevance.projections import operation_current
-        from branespace.data_layer.transactions.fact_readers import FactComponents
 
         with self.storage.read_operation(self.request) as selected:
             expected = selected.current_operation.read()
@@ -677,7 +677,7 @@ class SQLiteProjectionCurrentTests(unittest.TestCase):
 
     def test_same_grant_getter_reuses_one_acquisition_in_unchanged_read_phase(self):
         self._use_selected_retention()
-        from branespace.data_layer.transactions.fact_readers import FactComponents
+        from branespace.data_layer.common.transactions.fact_readers import FactComponents
 
         original = FactComponents.read
         for _ in range(2):
@@ -756,7 +756,7 @@ class SQLiteProjectionCurrentTests(unittest.TestCase):
         from contextlib import closing
         from uuid import uuid4
 
-        from branespace.data_layer.transactions.fact_readers import FactComponents
+        from branespace.data_layer.common.transactions.fact_readers import FactComponents
 
         with self.storage.read_operation(self.request):
             pass

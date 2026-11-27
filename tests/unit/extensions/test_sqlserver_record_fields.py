@@ -7,8 +7,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from branespace.data_layer.domain_record_fields.layout import compile_record_layout
-from branespace.data_layer.domain_record_fields.rows import content_identity, decompose_record
+from branespace.data_layer.common.domain_record_fields.layout import compile_record_layout
+from branespace.data_layer.common.domain_record_fields.rows import (
+    content_identity,
+    decompose_record,
+)
 from branespace.data_layer.sqlserver.database.statements import _bind
 from branespace.kernel.domain.domain_records.storage import (
     RecordFieldsIntegrityError,

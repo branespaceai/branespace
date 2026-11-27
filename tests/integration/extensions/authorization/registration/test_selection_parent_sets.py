@@ -110,7 +110,7 @@ class SelectionParentSetTests(unittest.TestCase):
             selected = self.record(revision=revision)
             self.publish(selected, self.store.get_slot(selected.payload["slot_digest"]))
         with patch(
-            "branespace.data_layer.authorization_journal.source.selection_history._BATCH", 2
+            "branespace.data_layer.common.authorization_journal.source.selection_history._BATCH", 2
         ):
             slot, statements = self.measured(
                 lambda: self.store.audit(selected.payload["slot_digest"])
@@ -252,7 +252,7 @@ class SelectionParentSetTests(unittest.TestCase):
             self.store.audit(selected.payload["slot_digest"])
 
     def test_current_slot_reads_canonical_heads_and_projection_in_one_statement(self):
-        from branespace.data_layer.authorization_journal.source.current_slot import (
+        from branespace.data_layer.common.authorization_journal.source.current_slot import (
             read_current_slot,
         )
         from branespace.data_layer.sqlite.substrate.events.store import event_from_row
@@ -279,7 +279,7 @@ class SelectionParentSetTests(unittest.TestCase):
                 self.assertTrue(any("SEARCH events USING INDEX" in row[3] for row in plan), plan)
 
     def test_current_slot_keeps_empty_and_missing_projection_evidence_distinct(self):
-        from branespace.data_layer.authorization_journal.source.current_slot import (
+        from branespace.data_layer.common.authorization_journal.source.current_slot import (
             read_current_slot,
         )
         from branespace.data_layer.sqlite.substrate.events.store import event_from_row

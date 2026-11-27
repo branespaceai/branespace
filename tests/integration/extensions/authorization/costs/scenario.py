@@ -49,9 +49,13 @@ def _instrumentation(meter, omitted):
     from branespace.app.services.governance.authorizations.lifecycle import refresh
     from branespace.app.services.governance.capabilities import invocations
     from branespace.app.services.governance.capabilities.invocations import oauth
-    from branespace.data_layer.authorization_journal.phase.acquisition import RefreshPhaseReader
-    from branespace.data_layer.authorization_journal.resource.observation import ResourcePhaseReader
-    from branespace.data_layer.transactions.connections import ConnectionOwner
+    from branespace.data_layer.common.authorization_journal.phase.acquisition import (
+        RefreshPhaseReader,
+    )
+    from branespace.data_layer.common.authorization_journal.resource.observation import (
+        ResourcePhaseReader,
+    )
+    from branespace.data_layer.common.transactions.connections import ConnectionOwner
     from tests.integration.extensions.authorization.discovery.test_discovery_attempt import (
         OAuthDiscoveryScenario,
     )

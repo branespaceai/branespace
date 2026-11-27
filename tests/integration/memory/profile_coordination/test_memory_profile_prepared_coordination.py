@@ -66,8 +66,8 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
         from branespace.app.services.memory.operation_coordination.plans.models import (
             MemoryOperationPlanError,
         )
+        from branespace.data_layer.common.transactions import admission_rows
         from branespace.data_layer.sqlite.transactions import resources
-        from branespace.data_layer.transactions import admission_rows
         from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
         from tests.support.memory.operations.operation_plans import _total_calls
 

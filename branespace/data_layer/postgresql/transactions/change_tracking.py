@@ -12,12 +12,12 @@ MAX_REVISION = 2**63 - 1
 
 def require_physical_mutation_profile(connection, destination):
     """Verify clock structure only when a selected physical transport opens."""
+    from branespace.data_layer.common.transactions.schema_current.maintenance import _head
     from branespace.data_layer.postgresql.database.migrations import load_migrations
     from branespace.data_layer.postgresql.runtime.privileges import (
         CORE_PROTECTED_TABLES,
         require_runtime_privileges,
     )
-    from branespace.data_layer.transactions.schema_current.maintenance import _head
 
     head = _head(connection, "postgresql")
     if head["complete"] != 1:

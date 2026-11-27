@@ -5,28 +5,30 @@ from __future__ import annotations
 import sqlite3
 from contextlib import contextmanager
 
-from branespace.data_layer.authorization_journal.source.current import (
+from branespace.data_layer.common.authorization_journal.source.current import (
     source_head,
     source_projection,
     validate_source_current,
 )
-from branespace.data_layer.authorization_journal.source.provenance import provenance_readers_match
-from branespace.data_layer.authorization_journal.source.remote_current import (
+from branespace.data_layer.common.authorization_journal.source.provenance import (
+    provenance_readers_match,
+)
+from branespace.data_layer.common.authorization_journal.source.remote_current import (
     read_prompt_source,
     source_dependencies,
 )
-from branespace.data_layer.authorization_journal.source.remote_graph import (
+from branespace.data_layer.common.authorization_journal.source.remote_graph import (
     read_source_graph,
     source_graph_eligible,
+)
+from branespace.data_layer.common.transactions.observations import (
+    graph_reader_implementations,
 )
 from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.transactions.observations import (
-    graph_reader_implementations,
-)
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_EVENT_SOURCE,

@@ -212,7 +212,7 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
         from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
             _retain_published_runtime_participant,
         )
-        from branespace.data_layer.transactions.connections import StorageVisitCounter
+        from branespace.data_layer.common.transactions.connections import StorageVisitCounter
 
         harness = self.harness()
         profile = prepare_function_tool_profile(**self.arguments(harness))
@@ -306,7 +306,7 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
         from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
             _retain_published_runtime_participant,
         )
-        from branespace.data_layer.transactions.connections import StorageVisitCounter
+        from branespace.data_layer.common.transactions.connections import StorageVisitCounter
 
         harness = self.harness()
         profile = prepare_function_tool_profile(**self.arguments(harness))
@@ -361,7 +361,7 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
         from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
             _retain_published_runtime_participant,
         )
-        from branespace.data_layer.transactions.connections import StorageVisitCounter
+        from branespace.data_layer.common.transactions.connections import StorageVisitCounter
 
         harness = self.harness()
         profile = prepare_function_tool_profile(**self.arguments(harness))
@@ -412,7 +412,7 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
         from branespace.app.services.agents.tools.preparation.observations import (
             PreparationObservations,
         )
-        from branespace.data_layer.transactions.connections import StorageVisitCounter
+        from branespace.data_layer.common.transactions.connections import StorageVisitCounter
         from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
             SequentialAgentRunMemoryMode,
         )

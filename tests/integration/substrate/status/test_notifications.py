@@ -517,7 +517,9 @@ class NotificationTests(unittest.TestCase):
             owner._decode(without_length)
 
     def test_oracle_graph_receipt_distinguishes_empty_text_from_missing_text(self):
-        from branespace.data_layer.agent_custody.graph_sets.notifications import NoticeProjection
+        from branespace.data_layer.common.agent_custody.graph_sets.notifications import (
+            NoticeProjection,
+        )
 
         projection = NoticeProjection(replace(self.draft, body=""))
         row = {"notice_" + field: value for field, value in projection.values().items()}

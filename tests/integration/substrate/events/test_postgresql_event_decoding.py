@@ -9,9 +9,9 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.data_layer.common.transactions.canonical_commands import event_commands
 from branespace.data_layer.postgresql.substrate import events
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
-from branespace.data_layer.transactions.canonical_commands import event_commands
 from branespace.kernel.domain.substrate.events import EventValidationError
 from branespace.kernel.domain.substrate.storage import CORE_STORE_INITIALIZED_EVENT
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError

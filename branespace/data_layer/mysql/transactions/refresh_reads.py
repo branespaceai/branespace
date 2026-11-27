@@ -7,15 +7,20 @@ Generic MySQL snapshots and every writer keep their native witnesses.
 
 from threading import get_ident
 
-from branespace.data_layer.authorization_journal.phase.acquisition import (
+from branespace.data_layer.common.authorization_journal.phase.acquisition import (
     RefreshPhaseReader,
 )
-from branespace.data_layer.authorization_journal.phase.source_confirmation import (
+from branespace.data_layer.common.authorization_journal.phase.source_confirmation import (
     confirmation_type,
 )
-from branespace.data_layer.authorization_journal.phase.source_observation import SourcePhaseReader
+from branespace.data_layer.common.authorization_journal.phase.source_observation import (
+    SourcePhaseReader,
+)
+from branespace.data_layer.common.transactions.phase import (
+    DeferredStorageSession,
+    require_observation,
+)
 from branespace.data_layer.mysql.transactions.fixed_reads import _snapshot
-from branespace.data_layer.transactions.phase import DeferredStorageSession, require_observation
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangeCursor,
     ProfilePreparationChangesUnavailable,
@@ -32,7 +37,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authoriz
 
 def read_current(owner, request):
     """Consume one exact selection on a previously unexposed refresh owner."""
-    from branespace.data_layer.authorization_journal.phase.closed import _read_current_facts
+    from branespace.data_layer.common.authorization_journal.phase.closed import _read_current_facts
     from branespace.data_layer.mysql.agents.composition.session import MySQLConversationSession
 
     if (
@@ -54,7 +59,9 @@ def read_current(owner, request):
 
 def read_source_current(owner, **selectors):
     """Consume inert selectors on the dedicated initial-sign-in owner."""
-    from branespace.data_layer.authorization_journal.phase.source_reads import _read_source_facts
+    from branespace.data_layer.common.authorization_journal.phase.source_reads import (
+        _read_source_facts,
+    )
     from branespace.data_layer.mysql.agents.composition.session import MySQLConversationSession
 
     if (

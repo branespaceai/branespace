@@ -91,7 +91,7 @@ class SubmissionCommandContract(owner_tests.SubmissionOwnerContract):
     """Selected-provider contract; native harnesses reuse these same assertions."""
 
     def observe_apply(self):
-        from branespace.data_layer.agent_custody.turns.submission import (
+        from branespace.data_layer.common.agent_custody.turns.submission import (
             apply_personal_submission,
         )
 

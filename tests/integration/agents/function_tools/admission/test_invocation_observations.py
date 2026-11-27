@@ -61,8 +61,8 @@ class SQLiteInvocationReadbackTests(InvocationReadbackContract, unittest.TestCas
                 self.assertIsNone(read(str(uuid4()), approval=is_approval))
 
     def test_combined_receipt_uses_both_canonical_identity_indexes(self):
-        from branespace.data_layer.agent_custody.tool_invocations import readback
-        from branespace.data_layer.transactions.query_parts import statement
+        from branespace.data_layer.common.agent_custody.tool_invocations import readback
+        from branespace.data_layer.common.transactions.query_parts import statement
 
         expected = self.reserved_record()
         with self.run_storage.write("fixture_receipt_plan") as phase:

@@ -14,7 +14,7 @@ from tests.integration.extensions.authorization.costs.portable_driver_calls impo
 
 class ContextHistoryReadContract:
     def test_context_graph_matches_original_readers_in_one_statement(self):
-        from branespace.data_layer.agent_custody.context_currentness.read import _owner_facts
+        from branespace.data_layer.common.agent_custody.context_currentness.read import _owner_facts
 
         owner, request = self.context_request()
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
@@ -68,7 +68,7 @@ class ContextHistoryReadContract:
         return replace(provider, expected_history=None)
 
     def test_context_graph_uses_optional_pin_writers_own_admitted_history(self):
-        from branespace.data_layer.agent_custody.context_currentness.read import _owner_facts
+        from branespace.data_layer.common.agent_custody.context_currentness.read import _owner_facts
 
         owner, request = self.context_request()
         provider = self._optional_context_history_provider(owner)

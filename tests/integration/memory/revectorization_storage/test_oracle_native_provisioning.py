@@ -23,7 +23,7 @@ from tests.support.memory.revectorization.authorization import NOW, _parts
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 
 if ORACLE_AVAILABLE:
-    from branespace.data_layer.memory_corpus.store import SelectedMemoryCorpusStore
+    from branespace.data_layer.common.memory_corpus.store import SelectedMemoryCorpusStore
     from branespace.data_layer.oracle.agents.memory.native_layout import (
         create_layout_sql,
         inspect_layout,

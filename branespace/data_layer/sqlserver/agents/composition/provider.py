@@ -8,8 +8,9 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import TYPE_CHECKING
 
-from branespace.data_layer.agent_custody.availability.idle_proof import NoWorkProof
-from branespace.data_layer.agent_custody.turns.submission_facts import SubmissionAdapter
+from branespace.data_layer.common.agent_custody.availability.idle_proof import NoWorkProof
+from branespace.data_layer.common.agent_custody.turns.submission_facts import SubmissionAdapter
+from branespace.data_layer.common.transactions.fact_retention import retain_session_facts
 from branespace.data_layer.sqlserver.database.connection import (
     SQLServerCleanupReceipt,
     SQLServerDestination,
@@ -20,7 +21,6 @@ from branespace.data_layer.sqlserver.extensions.preparation_changes import (
 from branespace.data_layer.sqlserver.runtime.provider_selection import (
     require_current_session_admission,
 )
-from branespace.data_layer.transactions.fact_retention import retain_session_facts
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
     CoreStorageRevision,
@@ -105,9 +105,9 @@ class SQLServerConversationProofProvider:
     @contextmanager
     def phase_session(self, *, readonly=False, wait_for_locks=True, expected_history=None):
         """Open an opaque owner; its first phase acquires current admission."""
+        from branespace.data_layer.common.transactions.admission import read_history_pin
+        from branespace.data_layer.common.transactions.phase import DeferredStorageSession
         from branespace.data_layer.sqlserver.runtime.history import read_current_admission
-        from branespace.data_layer.transactions.admission import read_history_pin
-        from branespace.data_layer.transactions.phase import DeferredStorageSession
 
         revision = self.expected_revision
         history = read_history_pin(self.expected_history, expected_history)
@@ -174,7 +174,7 @@ class SQLServerConversationProofProvider:
             proof.finish_session(clean=cleanup.confirmed)
 
     def runtime_catalog_facts(self, *, expected_history=None):
-        from branespace.data_layer.authorization_journal.catalog.read import read_catalog
+        from branespace.data_layer.common.authorization_journal.catalog.read import read_catalog
 
         return read_catalog(self, dialect="sqlserver", expected_history=expected_history)
 
@@ -182,24 +182,28 @@ class SQLServerConversationProofProvider:
         return self.session(readonly=readonly)
 
     def projection_query_session(self, **coordinates):
-        from branespace.data_layer.relevance.vectors.query_session import (
+        from branespace.data_layer.common.relevance.vectors.query_session import (
             exact_projection_query_session,
         )
 
         return exact_projection_query_session(self, **coordinates)
 
     def execute_relevance_query_command(self, command):
-        from branespace.data_layer.relevance.query.commands import execute_relevance_query_command
+        from branespace.data_layer.common.relevance.query.commands import (
+            execute_relevance_query_command,
+        )
 
         return execute_relevance_query_command(self, command, dialect="sqlserver")
 
     def execute_projection_command(self, command):
-        from branespace.data_layer.relevance.commands.write import execute_projection_command
+        from branespace.data_layer.common.relevance.commands.write import execute_projection_command
 
         return execute_projection_command(self, command, dialect="sqlserver")
 
     def projection_operation_session(self, request, *, readonly=False, expected_history=None):
-        from branespace.data_layer.relevance.current.phase import projection_operation_session
+        from branespace.data_layer.common.relevance.current.phase import (
+            projection_operation_session,
+        )
 
         return projection_operation_session(
             self,
@@ -219,12 +223,14 @@ class SQLServerConversationProofProvider:
         )
 
     def managed_conversation_entry(self, request, *, namespace):
-        from branespace.data_layer.agent_custody.managed.entry import managed_conversation_entry
+        from branespace.data_layer.common.agent_custody.managed.entry import (
+            managed_conversation_entry,
+        )
 
         return managed_conversation_entry(self, request, namespace=namespace, dialect="sqlserver")
 
     def inspect_managed_conversations(self, request, *, namespace):
-        from branespace.data_layer.agent_custody.managed.inspection import (
+        from branespace.data_layer.common.agent_custody.managed.inspection import (
             inspect_managed_conversations,
         )
 
@@ -233,7 +239,7 @@ class SQLServerConversationProofProvider:
         )
 
     def begin_context_operation(self, command, *, expected_history=None):
-        from branespace.data_layer.agent_custody.context_journal.begin import (
+        from branespace.data_layer.common.agent_custody.context_journal.begin import (
             begin_context_operation,
         )
 
@@ -245,7 +251,7 @@ class SQLServerConversationProofProvider:
         )
 
     def record_context_progress(self, command, *, expected_history=None):
-        from branespace.data_layer.agent_custody.context_journal.progress import (
+        from branespace.data_layer.common.agent_custody.context_journal.progress import (
             record_context_progress,
         )
 
@@ -257,7 +263,7 @@ class SQLServerConversationProofProvider:
         )
 
     def append_canonical_event(self, command, *, wait_for_locks=True):
-        from branespace.data_layer.transactions.canonical_commands.event_commands import (
+        from branespace.data_layer.common.transactions.canonical_commands.event_commands import (
             append_canonical_event,
         )
 
@@ -266,7 +272,7 @@ class SQLServerConversationProofProvider:
         )
 
     def context_currentness_facts(self, request):
-        from branespace.data_layer.agent_custody.context_currentness.read import (
+        from branespace.data_layer.common.agent_custody.context_currentness.read import (
             acquire_context_currentness,
         )
 
@@ -277,7 +283,7 @@ class SQLServerConversationProofProvider:
         )
 
     def projection_planning_currentness_facts(self, request, *, expected_fixed=None):
-        from branespace.data_layer.relevance.planning.read import (
+        from branespace.data_layer.common.relevance.planning.read import (
             acquire_projection_planning_currentness,
         )
 
@@ -289,48 +295,54 @@ class SQLServerConversationProofProvider:
         )
 
     def memory_pair_authority_facts(self, request):
-        from branespace.data_layer.agent_custody.memory_currentness.read import (
+        from branespace.data_layer.common.agent_custody.memory_currentness.read import (
             acquire_memory_pair_authority,
         )
 
         return acquire_memory_pair_authority(self, request, dialect="sqlserver")
 
     def memory_participant_facts(self, request):
-        from branespace.data_layer.agent_custody.memory_currentness.read import (
+        from branespace.data_layer.common.agent_custody.memory_currentness.read import (
             acquire_memory_participant_facts,
         )
 
         return acquire_memory_participant_facts(self, request, dialect="sqlserver")
 
     def relevance_completed_focus_facts(self, request):
-        from branespace.data_layer.relevance.query.focus import acquire_relevance_completed_focus
+        from branespace.data_layer.common.relevance.query.focus import (
+            acquire_relevance_completed_focus,
+        )
 
         return acquire_relevance_completed_focus(self, request, dialect="sqlserver")
 
     def relevance_query_authority_facts(self, request):
-        from branespace.data_layer.relevance.query.authority import (
+        from branespace.data_layer.common.relevance.query.authority import (
             acquire_relevance_query_authority,
         )
 
         return acquire_relevance_query_authority(self, request, dialect="sqlserver")
 
     def permission_admission_facts(self, request):
-        from branespace.data_layer.transactions.fact_readers import acquire_permission_admission
+        from branespace.data_layer.common.transactions.fact_readers import (
+            acquire_permission_admission,
+        )
 
         return acquire_permission_admission(self, request, dialect="sqlserver")
 
     def model_run_admission_facts(self, request, locator):
-        from branespace.data_layer.agent_custody.terminal.validation import read_model_run_admission
+        from branespace.data_layer.common.agent_custody.terminal.validation import (
+            read_model_run_admission,
+        )
 
         return read_model_run_admission(self, request, locator, dialect="sqlserver")
 
     def scoped_admission_facts(self, request):
-        from branespace.data_layer.transactions.fact_readers import acquire_scoped_admission
+        from branespace.data_layer.common.transactions.fact_readers import acquire_scoped_admission
 
         return acquire_scoped_admission(self, request, dialect="sqlserver")
 
     def conversation_source_read_facts(self, request, sources):
-        from branespace.data_layer.agent_custody.context_currentness.conversation import (
+        from branespace.data_layer.common.agent_custody.context_currentness.conversation import (
             read_conversation_sources,
         )
 
@@ -339,19 +351,21 @@ class SQLServerConversationProofProvider:
         return read_conversation_sources(self, request, sources, adapter=_CONTEXT_GRAPH)
 
     def host_runtime_changes(self, history, cursor):
-        from branespace.data_layer.transactions.fact_readers import host_runtime_changes
+        from branespace.data_layer.common.transactions.fact_readers import host_runtime_changes
 
         return host_runtime_changes(self, history, cursor, dialect="sqlserver")
 
     def host_preparation_frontiers(self, history, frontiers):
-        from branespace.data_layer.transactions.fact_readers import host_preparation_frontiers
+        from branespace.data_layer.common.transactions.fact_readers import (
+            host_preparation_frontiers,
+        )
 
         return host_preparation_frontiers(self, history, frontiers, dialect="sqlserver")
 
     def personal_turn_view_facts(
         self, history, conversation_id, turn_id, profiles, *, include_progress=True
     ):
-        from branespace.data_layer.agent_custody.turns.view import acquire_turn_view
+        from branespace.data_layer.common.agent_custody.turns.view import acquire_turn_view
 
         from .session import _CONTEXT_GRAPH
 
@@ -367,7 +381,7 @@ class SQLServerConversationProofProvider:
         )
 
     def model_disclosure_facts(self, request, context):
-        from branespace.data_layer.agent_custody.context_currentness.disclosure import (
+        from branespace.data_layer.common.agent_custody.context_currentness.disclosure import (
             acquire_model_disclosure,
         )
 
@@ -378,7 +392,7 @@ class SQLServerConversationProofProvider:
         )
 
     def read_committed_tool_receipt(self, history, identity, *, approval):
-        from branespace.data_layer.agent_custody.tool_invocations.readback import (
+        from branespace.data_layer.common.agent_custody.tool_invocations.readback import (
             read_committed_tool_receipt,
         )
 
@@ -387,7 +401,7 @@ class SQLServerConversationProofProvider:
         )
 
     def function_tool_currentness_facts(self, request):
-        from branespace.data_layer.agent_custody.currentness.read import (
+        from branespace.data_layer.common.agent_custody.currentness.read import (
             acquire_function_tool_currentness,
         )
 
@@ -402,36 +416,40 @@ class SQLServerConversationProofProvider:
         )
 
     def agent_work_availability(self, *, due_at):
-        from branespace.data_layer.agent_custody.availability.read import agent_work_availability
+        from branespace.data_layer.common.agent_custody.availability.read import (
+            agent_work_availability,
+        )
 
         return agent_work_availability(self, dialect="sqlserver", due_at=due_at)
 
     def pending_input_work_available(self):
-        from branespace.data_layer.agent_custody.availability.read import (
+        from branespace.data_layer.common.agent_custody.availability.read import (
             pending_input_work_available,
         )
 
         return pending_input_work_available(self, dialect="sqlserver")
 
     def queued_turn_work_available(self):
-        from branespace.data_layer.agent_custody.availability.read import queued_turn_work_available
+        from branespace.data_layer.common.agent_custody.availability.read import (
+            queued_turn_work_available,
+        )
 
         return queued_turn_work_available(self, dialect="sqlserver")
 
     def scheduler_work_availability(self, *, due_at):
-        from branespace.data_layer.agent_custody.scheduling.availability import read_work
+        from branespace.data_layer.common.agent_custody.scheduling.availability import read_work
 
         return read_work(self, dialect="sqlserver", due_at=due_at)
 
     def oauth_resource_session(self, *, expected_history):
-        from branespace.data_layer.authorization_journal.resource.closed import (
+        from branespace.data_layer.common.authorization_journal.resource.closed import (
             resource_read_session,
         )
 
         return resource_read_session(self, expected_history=expected_history)
 
     def oauth_refresh_session(self, *, readonly=False, wait_for_locks=True, expected_history=None):
-        from branespace.data_layer.authorization_journal.phase.ownership import (
+        from branespace.data_layer.common.authorization_journal.phase.ownership import (
             native_refresh_session,
         )
 
@@ -443,17 +461,19 @@ class SQLServerConversationProofProvider:
         )
 
     def oauth_source_confirmation_reader(self):
-        from branespace.data_layer.authorization_journal.phase.source_confirmation import (
+        from branespace.data_layer.common.authorization_journal.phase.source_confirmation import (
             source_confirmation_reader,
         )
 
         return source_confirmation_reader(self)
 
     def oauth_refresh_confirmation_reader(self, *, expected_history=None):
-        from branespace.data_layer.authorization_journal.phase.acquisition import (
+        from branespace.data_layer.common.authorization_journal.phase.acquisition import (
             ClosedRefreshConfirmationReader,
         )
-        from branespace.data_layer.authorization_journal.phase.ownership import pinned_provider
+        from branespace.data_layer.common.authorization_journal.phase.ownership import (
+            pinned_provider,
+        )
 
         reader = pinned_provider(self, expected_history).preparation_reader()
         reader.restrict_to_oauth_confirmation()

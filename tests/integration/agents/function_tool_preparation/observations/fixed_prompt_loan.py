@@ -9,7 +9,9 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 class FixedPromptLoanChecks:
     def fresh_read(self, session):
-        from branespace.data_layer.transactions.canonical_commands import read_phase_authority
+        from branespace.data_layer.common.transactions.canonical_commands import (
+            read_phase_authority,
+        )
 
         result = {}
         for domain in self.sql_reads:
@@ -30,9 +32,11 @@ class FixedPromptLoanChecks:
     def fixed(self, *, absent_proof=False):
         from contextlib import contextmanager, nullcontext
 
-        from branespace.data_layer.transactions.canonical_commands import FixedPromptObservation
-        from branespace.data_layer.transactions.observations import prompt_domain_command
-        from branespace.data_layer.transactions.phase import _ClosedCommandPhase
+        from branespace.data_layer.common.transactions.canonical_commands import (
+            FixedPromptObservation,
+        )
+        from branespace.data_layer.common.transactions.observations import prompt_domain_command
+        from branespace.data_layer.common.transactions.phase import _ClosedCommandPhase
 
         @contextmanager
         def owned():
@@ -126,7 +130,7 @@ class FixedPromptLoanChecks:
         self.assertEqual(self.sql_reads, {"catalog": 2, "authorization": 2})
 
     def test_substitution_and_unknown_nested_command_do_not_lend_old_facts(self):
-        from branespace.data_layer.transactions.observations import prompt_domain_command
+        from branespace.data_layer.common.transactions.observations import prompt_domain_command
 
         self.read()
         with self.fixed() as (session, _, loan):
@@ -153,7 +157,9 @@ class FixedPromptLoanChecks:
         self.assertEqual(self.sql_reads, {"catalog": 2, "authorization": 2})
 
     def test_missing_initial_proof_keeps_ordinary_fresh_acquisition(self):
-        from branespace.data_layer.transactions.canonical_commands import read_phase_authority
+        from branespace.data_layer.common.transactions.canonical_commands import (
+            read_phase_authority,
+        )
 
         self.read()
         with self.fixed(absent_proof=True) as (session, _, loan):
@@ -194,7 +200,9 @@ class FixedPromptLoanChecks:
             self.assertIsNone(loan.proof("authorization"))
 
     def test_fixed_authorization_miss_uses_adapter_without_host_callback(self):
-        from branespace.data_layer.transactions.canonical_commands import read_prompt_authorization
+        from branespace.data_layer.common.transactions.canonical_commands import (
+            read_prompt_authorization,
+        )
 
         self.read()
         with self.fixed() as (session, scope, loan):

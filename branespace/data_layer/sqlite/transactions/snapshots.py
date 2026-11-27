@@ -114,13 +114,13 @@ def sqlite_observation_phase(session, acquire, confirm, *, writer=False, defer_u
     reads own one snapshot; explicit confirmation observes after its cleanup.
     Neither callback may be supplied by a feature plugin or public request.
     """
-    from branespace.data_layer.transactions.admission import (
+    from branespace.data_layer.common.transactions.admission import (
         native_visit_observation,
         native_visit_reader,
         retained_writer_confirmation,
     )
-    from branespace.data_layer.transactions.admission_rows import visit_clock_program
-    from branespace.data_layer.transactions.phase import (
+    from branespace.data_layer.common.transactions.admission_rows import visit_clock_program
+    from branespace.data_layer.common.transactions.phase import (
         StorageObservationPhase,
         _read_acquisition_scope,
         require_observation,

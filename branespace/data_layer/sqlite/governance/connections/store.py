@@ -6,6 +6,11 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
+from branespace.data_layer.common.transactions.observations import (
+    graph_reader_implementations,
+    native_readers_match,
+)
+from branespace.data_layer.common.transactions.phase import read_observed_record
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.data_layer.sqlite.serialization.json_codec import (
     JsonCodecError,
@@ -14,11 +19,6 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
 )
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.data_layer.transactions.observations import (
-    graph_reader_implementations,
-    native_readers_match,
-)
-from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_DELETED_EVENT_TYPE,

@@ -29,7 +29,7 @@ from branespace.app.services.agents.sequential_presets.function_tool_authority i
     FunctionToolAuthorityUnavailable,
     FunctionToolProfileAuthority,
 )
-from branespace.data_layer.memory_corpus import coordination as fences
+from branespace.data_layer.common.memory_corpus import coordination as fences
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )

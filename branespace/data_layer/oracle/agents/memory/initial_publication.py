@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+from branespace.data_layer.common.relevance.vectors.records import space_from_row
 from branespace.data_layer.oracle.agents.memory.initial_layout import (
     InitialMemoryLayoutJournal,
     initial_layout_name,
@@ -10,7 +11,6 @@ from branespace.data_layer.oracle.agents.memory.native_indexes import recipe_ide
 from branespace.data_layer.oracle.agents.memory.native_publication import PreparedMemoryLayout
 from branespace.data_layer.oracle.database.statements import row
 from branespace.data_layer.oracle.substrate.events import OracleEventStore
-from branespace.data_layer.relevance.vectors.records import space_from_row
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_EVENT_SOURCE,
     MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,

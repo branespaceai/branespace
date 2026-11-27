@@ -79,8 +79,8 @@ class MySQLPendingInputContractTests(PersonalPendingContract, SelectedMySQLFixtu
     def test_changed_input_pages_preserve_distinct_keys_and_reject_missing_ids(self):
         from uuid import UUID
 
-        from branespace.data_layer.agent_custody.inputs.intake_candidates import _changed
-        from branespace.data_layer.agent_custody.turns.graph import _Native
+        from branespace.data_layer.common.agent_custody.inputs.intake_candidates import _changed
+        from branespace.data_layer.common.agent_custody.turns.graph import _Native
         from branespace.kernel.domain.agents.sessions.pending_inputs import INPUT_EVENT
         from branespace.kernel.domain.agents.sessions.session_turns import (
             AgentSessionTurnValidationError,

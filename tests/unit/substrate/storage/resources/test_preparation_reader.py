@@ -169,7 +169,7 @@ class SQLitePreparationOwnershipTests(unittest.TestCase):
             self.assertEqual(connect.call_count, 2)
 
     def test_preparation_frontier_uses_reserved_readonly_capacity_inside_writer_and_child(self):
-        from branespace.data_layer.transactions import admission_rows
+        from branespace.data_layer.common.transactions import admission_rows
 
         reader = self.provider.preparation_reader()
         self.addCleanup(reader.close)

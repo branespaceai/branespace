@@ -286,7 +286,7 @@ class SQLiteCaptureTests(SelectedCaptureContract, unittest.TestCase):
     reopen = storage_fixture.SQLiteJournalTests.reopen
 
     def test_joined_root_query_uses_existing_identity_indexes(self):
-        from branespace.data_layer.agent_custody.graph_sets import run_policy
+        from branespace.data_layer.common.agent_custody.graph_sets import run_policy
 
         self.arrange()
         with self.storage.read_snapshot():

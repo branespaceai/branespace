@@ -343,7 +343,7 @@ class OracleWriterProfileTests(unittest.TestCase):
             self.assertEqual(len(self.probes), 2)
 
     def test_eligibility_reuse_never_reuses_the_database_change_counter(self):
-        from branespace.data_layer.transactions import observations
+        from branespace.data_layer.common.transactions import observations
 
         with self.writer() as (unit, _):
             components = SimpleNamespace(
@@ -354,7 +354,7 @@ class OracleWriterProfileTests(unittest.TestCase):
             with (
                 patch.object(observations, "clock_components", return_value=components),
                 patch(
-                    "branespace.data_layer.transactions.query_parts.statement",
+                    "branespace.data_layer.common.transactions.query_parts.statement",
                     return_value=("CLOCK", {}),
                 ),
             ):
@@ -386,9 +386,9 @@ class OracleFixedGraphReadTests(unittest.TestCase):
     phase = test_oracle_read_reuse.OracleObservedReadTests.phase
 
     def test_writer_clock_reads_once_per_protected_segment_and_refreshes_after_callback(self):
+        from branespace.data_layer.common.transactions import observations
+        from branespace.data_layer.common.transactions.phase import StorageObservationPhase
         from branespace.data_layer.oracle.transactions.unit_of_work import _OracleScope
-        from branespace.data_layer.transactions import observations
-        from branespace.data_layer.transactions.phase import StorageObservationPhase
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
         self.connection.transaction_in_progress = True
@@ -428,7 +428,7 @@ class OracleFixedGraphReadTests(unittest.TestCase):
                 patch.object(observations, "clock_components", return_value=components),
                 patch.object(self.owner, "_writer_change_tracking", return_value=True) as eligible,
                 patch(
-                    "branespace.data_layer.transactions.query_parts.statement",
+                    "branespace.data_layer.common.transactions.query_parts.statement",
                     return_value=("CLOCK", {}),
                 ),
             ):
@@ -458,10 +458,12 @@ class OracleFixedGraphReadTests(unittest.TestCase):
             self.connection.transaction_in_progress = False
 
     def test_initial_writer_admission_needs_live_exclusion_and_unchanged_native_phase(self):
+        from branespace.data_layer.common.transactions.admission_rows import (
+            initial_writer_admission,
+        )
+        from branespace.data_layer.common.transactions.observations import _PromptWriteInterval
+        from branespace.data_layer.common.transactions.phase import StorageObservationPhase
         from branespace.data_layer.oracle.transactions.unit_of_work import _OracleScope
-        from branespace.data_layer.transactions.admission_rows import initial_writer_admission
-        from branespace.data_layer.transactions.observations import _PromptWriteInterval
-        from branespace.data_layer.transactions.phase import StorageObservationPhase
 
         self.connection.transaction_in_progress = True
         scope = self.owner._scope = _OracleScope(self.owner)
@@ -501,7 +503,9 @@ class OracleFixedGraphReadTests(unittest.TestCase):
             self.connection.transaction_in_progress = False
 
     def test_nested_getters_borrow_visit_checks_and_do_not_keep_the_loan(self):
-        from branespace.data_layer.agent_custody.graph_sets.observations import fixed_graph_reads
+        from branespace.data_layer.common.agent_custody.graph_sets.observations import (
+            fixed_graph_reads,
+        )
 
         with self.phase():
             phase = self.owner._storage_phase
@@ -526,7 +530,9 @@ class OracleFixedGraphReadTests(unittest.TestCase):
         self.assertGreater(self.witness.call_count, 0)  # Exit remains fresh.
 
     def test_callback_checkpoints_stay_native_and_mutation_is_rejected_before_return(self):
-        from branespace.data_layer.agent_custody.graph_sets.observations import fixed_graph_reads
+        from branespace.data_layer.common.agent_custody.graph_sets.observations import (
+            fixed_graph_reads,
+        )
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
         released = []
@@ -546,10 +552,14 @@ class OracleFixedGraphReadTests(unittest.TestCase):
         self.assertEqual(released, [])
 
     def test_read_committed_writer_without_clock_exclusion_keeps_original_memos(self):
-        from branespace.data_layer.agent_custody.graph_sets.observations import fixed_graph_reads
+        from branespace.data_layer.common.agent_custody.graph_sets.observations import (
+            fixed_graph_reads,
+        )
+        from branespace.data_layer.common.transactions.observations import (
+            fixed_writer_reads_excluded,
+        )
+        from branespace.data_layer.common.transactions.phase import StorageObservationPhase
         from branespace.data_layer.oracle.transactions.unit_of_work import _OracleScope
-        from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
-        from branespace.data_layer.transactions.phase import StorageObservationPhase
 
         self.connection.transaction_in_progress = True
         scope = self.owner._scope = _OracleScope(self.owner)

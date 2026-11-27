@@ -591,7 +591,7 @@ class UnsealedEmbeddingDispatchTests(unittest.TestCase):
         from branespace.app.services.models.embedding.bound_operation import (
             _BoundEmbeddingOperation,
         )
-        from branespace.data_layer.transactions.connections import ConnectionOwner
+        from branespace.data_layer.common.transactions.connections import ConnectionOwner
         from branespace.kernel.domain.governance.permissions import RiskClass
         from branespace.kernel.services.permissions.scoped_grants import (
             ScopedPermissionGrantService,

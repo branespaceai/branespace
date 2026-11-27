@@ -98,7 +98,7 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         self.assertFalse(harness.computer_calls.exists())
 
     def test_warm_preparation_validates_candidate_in_its_own_single_read(self):
-        from branespace.data_layer.transactions.connections import StorageVisitCounter
+        from branespace.data_layer.common.transactions.connections import StorageVisitCounter
 
         case, harness = self.arranged(native=False)
         arguments = case.arguments(harness)

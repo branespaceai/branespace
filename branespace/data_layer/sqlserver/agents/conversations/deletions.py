@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from branespace.data_layer.common.tool_results.content import deletion_result_inventory
 from branespace.data_layer.sqlserver.agents.conversations.intake import SQLServerDirectIntakeGuard
 from branespace.data_layer.sqlserver.agents.inputs.managed import SQLServerPendingInputStore
 from branespace.data_layer.sqlserver.database.event_queries import identity_match
@@ -17,7 +18,6 @@ from branespace.data_layer.sqlserver.database.statements import (
 )
 from branespace.data_layer.sqlserver.runtime.exclusions import cleanup_cutoff
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore, _event
-from branespace.data_layer.tool_results.content import deletion_result_inventory
 from branespace.kernel.domain.agents.sessions.deletion import (
     TURN_DELETION_EVENT_TYPES,
     AgentSessionDeletionProjection,

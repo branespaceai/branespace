@@ -141,7 +141,7 @@ class SQLiteRememberedToolApprovalStore:
 
     def publish(self, *, scope, record):
         self._transactions.require_active_for_connection(scope, connection=self._db)
-        from branespace.data_layer.transactions.phase import repository_write
+        from branespace.data_layer.common.transactions.phase import repository_write
 
         with repository_write(self, scope):
             if (
@@ -163,7 +163,7 @@ class SQLiteRememberedToolApprovalStore:
 
     def revoke(self, *, scope, expected, now):
         self._transactions.require_active_for_connection(scope, connection=self._db)
-        from branespace.data_layer.transactions.phase import repository_write
+        from branespace.data_layer.common.transactions.phase import repository_write
 
         if type(expected) is not RememberedToolApproval or type(now) is not str:
             raise RememberedToolApprovalUnavailable("remembered_consent_changed")

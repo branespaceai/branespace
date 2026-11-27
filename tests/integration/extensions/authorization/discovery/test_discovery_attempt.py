@@ -23,7 +23,7 @@ from branespace.app.services.governance.authorizations.ceremony.review import (
 )
 from branespace.app.services.governance.authorizations.custody.pending import OAuthPrivateVault
 from branespace.app.services.governance.connections import update_connection
-from branespace.data_layer.authorization_journal.ceremony.commands.metadata_effects import (
+from branespace.data_layer.common.authorization_journal.ceremony.commands.metadata_effects import (
     AuthorizationMetadataEffectStore,
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path

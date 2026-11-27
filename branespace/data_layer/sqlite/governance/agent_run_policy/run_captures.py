@@ -2,7 +2,7 @@
 
 from contextlib import nullcontext
 
-from branespace.data_layer.agent_custody.graph_sets.run_policy import read_captured_policy
+from branespace.data_layer.common.agent_custody.graph_sets.run_policy import read_captured_policy
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.ports.governance.agent_run_policy import (
     AgentRunPolicyCaptureError as AgentRunPolicyCaptureError,

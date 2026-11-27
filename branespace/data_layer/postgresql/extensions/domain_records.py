@@ -3,8 +3,11 @@ from __future__ import annotations
 from psycopg import Connection
 from psycopg.pq import TransactionStatus
 
-from branespace.data_layer.domain_record_fields.current_set import decode_rows, require_owned_ids
-from branespace.data_layer.domain_record_fields.rows import (
+from branespace.data_layer.common.domain_record_fields.current_set import (
+    decode_rows,
+    require_owned_ids,
+)
+from branespace.data_layer.common.domain_record_fields.rows import (
     MAX_FIELD_ROWS,
     FieldRow,
     RecordFieldRows,
@@ -340,7 +343,7 @@ class PostgreSQLDomainRecordProjectionStore:
         )
 
     def read_page_evidence(self, request):
-        from branespace.data_layer.domain_record_fields.page import read_page
+        from branespace.data_layer.common.domain_record_fields.page import read_page
 
         fields = PostgreSQLDomainRecordFieldStore(
             self._connection,
@@ -351,7 +354,7 @@ class PostgreSQLDomainRecordProjectionStore:
         return read_page(self, request, engine="postgresql", fields=fields)
 
     def read_set_evidence(self, request):
-        from branespace.data_layer.domain_record_fields.page import read_set
+        from branespace.data_layer.common.domain_record_fields.page import read_set
 
         fields = PostgreSQLDomainRecordFieldStore(
             self._connection,
@@ -362,7 +365,7 @@ class PostgreSQLDomainRecordProjectionStore:
         return read_set(self, request, engine="postgresql", fields=fields)
 
     def get_many(self, selectors):
-        from branespace.data_layer.domain_record_fields.current_set import read_many
+        from branespace.data_layer.common.domain_record_fields.current_set import read_many
 
         return read_many(self, selectors, engine="postgresql")
 

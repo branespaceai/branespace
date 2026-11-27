@@ -6,8 +6,8 @@ from importlib.util import find_spec
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from branespace.data_layer.domain_record_fields.layout import compile_record_layout
-from branespace.data_layer.domain_record_fields.preparation import (
+from branespace.data_layer.common.domain_record_fields.layout import compile_record_layout
+from branespace.data_layer.common.domain_record_fields.preparation import (
     COMPILER_ID,
     EVENT_SOURCE,
     LAYOUT_BRANE_TYPE,

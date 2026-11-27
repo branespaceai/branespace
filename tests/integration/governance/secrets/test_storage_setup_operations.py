@@ -165,7 +165,7 @@ class StorageSetupOperationsTests(unittest.TestCase):
     def test_certificate_import_rejects_private_keys_and_malformed_public_material(self):
         import base64
 
-        from branespace.data_layer.transport.security import certificate_bytes, setup_fields
+        from branespace.data_layer.common.transport.security import certificate_bytes, setup_fields
         from branespace.plugin_api.infrastructure.setup_fields_v1 import storage_setup_fields
 
         fields = setup_fields(personal=True)

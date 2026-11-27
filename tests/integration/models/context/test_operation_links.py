@@ -6,7 +6,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 from branespace.app.services.models.context.journal import _link
-from branespace.data_layer.agent_custody.context_journal.progress import _require_operation
+from branespace.data_layer.common.agent_custody.context_journal.progress import _require_operation
 from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.domain.model_context.compaction import CompactionProgress
 from branespace.kernel.domain.model_context.persistence import CONVERSATION_CONTEXT_OPERATION

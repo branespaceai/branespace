@@ -4,14 +4,16 @@ import json
 
 from oracledb import Connection
 
+from branespace.data_layer.common.transactions.fact_readers import (
+    local_identity_proves_private_scope,
+)
+from branespace.data_layer.common.transactions.phase import read_observed_record, repository_write
+from branespace.data_layer.common.transactions.query_parts import owned_resource_statement
 from branespace.data_layer.oracle.database.statements import execute, rows
 from branespace.data_layer.oracle.governance.identity.current import require_private_scope
 from branespace.data_layer.oracle.runtime.exclusions import excluded_conversation_ids
 from branespace.data_layer.oracle.substrate.events import _event
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.data_layer.transactions.fact_readers import local_identity_proves_private_scope
-from branespace.data_layer.transactions.phase import read_observed_record, repository_write
-from branespace.data_layer.transactions.query_parts import owned_resource_statement
 from branespace.kernel.domain.governance.identity import (
     RESOURCE_OWNERSHIP_RELATION_TYPE,
     PrincipalScope,
@@ -123,12 +125,12 @@ class OracleResourceOwnershipStore:
             )
 
     def get_owned_many(self, resource_ids, principal_scope):
-        from branespace.data_layer.transactions.fact_readers import read_owned_records
+        from branespace.data_layer.common.transactions.fact_readers import read_owned_records
 
         return read_owned_records(self, resource_ids, principal_scope, dialect="oracle")
 
     def get_owned_branes(self, resource_ids, principal_scope):
-        from branespace.data_layer.transactions.fact_readers import read_owned_records
+        from branespace.data_layer.common.transactions.fact_readers import read_owned_records
 
         return read_owned_records(
             self, resource_ids, principal_scope, dialect="oracle", resources=True
@@ -145,8 +147,10 @@ class OracleResourceOwnershipStore:
         ):
             raise ResourceAuthorityError("Private ownership selectors are invalid.")
         principal_scope.__post_init__()
-        from branespace.data_layer.agent_custody.turns.private_owner import owned_resource_key
-        from branespace.data_layer.agent_custody.turns.private_visit import (
+        from branespace.data_layer.common.agent_custody.turns.private_owner import (
+            owned_resource_key,
+        )
+        from branespace.data_layer.common.agent_custody.turns.private_visit import (
             admitted_or_current_ownership,
         )
 

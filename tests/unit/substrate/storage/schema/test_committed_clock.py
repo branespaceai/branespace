@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from branespace.data_layer.common.transactions.query_parts import statement
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     initialize_database,
@@ -24,7 +25,6 @@ from branespace.data_layer.sqlite.transactions.change_tracking import (
     trigger_name,
     trigger_sql,
 )
-from branespace.data_layer.transactions.query_parts import statement
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
@@ -71,9 +71,9 @@ class SQLiteCommittedClockTests(unittest.TestCase):
         self.assertTrue(change_tracking_eligible(self.reader))
 
     def _clock_phase(self):
+        from branespace.data_layer.common.transactions.fact_readers import FactComponents
+        from branespace.data_layer.common.transactions.phase import StorageObservationPhase
         from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-        from branespace.data_layer.transactions.fact_readers import FactComponents
-        from branespace.data_layer.transactions.phase import StorageObservationPhase
 
         unit = SQLiteUnitOfWork(self.reader)
         session = SimpleNamespace(
@@ -94,7 +94,7 @@ class SQLiteCommittedClockTests(unittest.TestCase):
         return session, phase
 
     def test_counter_reads_once_in_segment_and_again_after_callback_checkpoint(self):
-        from branespace.data_layer.transactions.fact_readers import read_committed_revision
+        from branespace.data_layer.common.transactions.fact_readers import read_committed_revision
 
         session, phase = self._clock_phase()
         statements = []
@@ -125,7 +125,7 @@ class SQLiteCommittedClockTests(unittest.TestCase):
             read_committed_revision(session, dialect="sqlite")
 
     def test_replaced_counter_reader_keeps_fresh_native_guard(self):
-        from branespace.data_layer.transactions.fact_readers import read_committed_revision
+        from branespace.data_layer.common.transactions.fact_readers import read_committed_revision
 
         session, _ = self._clock_phase()
         read_committed_revision(session, dialect="sqlite")
@@ -143,7 +143,7 @@ class SQLiteCommittedClockTests(unittest.TestCase):
             read_committed_revision(session, dialect="sqlite")
 
     def test_replaced_counter_row_extractor_cannot_hide_behind_warm_clock(self):
-        from branespace.data_layer.transactions import fact_readers
+        from branespace.data_layer.common.transactions import fact_readers
 
         session, phase = self._clock_phase()
         self.assertIsNotNone(fact_readers.read_committed_revision(session, dialect="sqlite"))
@@ -161,7 +161,7 @@ class SQLiteCommittedClockTests(unittest.TestCase):
         self.assertGreater(native.call_count, 0)
 
     def test_rebound_counter_receiver_and_statement_builder_keep_native_guards(self):
-        from branespace.data_layer.transactions import fact_readers
+        from branespace.data_layer.common.transactions import fact_readers
 
         session, phase = self._clock_phase()
         foreign = fact_readers.FactComponents("sqlite")
@@ -286,7 +286,7 @@ class SQLiteCommittedClockTests(unittest.TestCase):
             self.revision()
 
     def test_generated_record_tables_include_clock_in_exact_manifest(self):
-        from branespace.data_layer.domain_record_fields.layout import compile_record_layout
+        from branespace.data_layer.common.domain_record_fields.layout import compile_record_layout
         from branespace.data_layer.sqlite.extensions.domain_records.field_schema import (
             record_schema_objects,
         )

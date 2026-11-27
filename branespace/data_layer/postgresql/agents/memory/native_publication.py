@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 from psycopg import sql
 
+from branespace.data_layer.common.relevance.vectors.records import space_from_row
 from branespace.data_layer.postgresql.agents.memory.native_indexes import recipe_identity
 from branespace.data_layer.postgresql.agents.memory.native_journal import MemoryLayoutJournal
 from branespace.data_layer.postgresql.agents.memory.native_layout import (
@@ -14,7 +15,6 @@ from branespace.data_layer.postgresql.agents.memory.native_layout import (
 from branespace.data_layer.postgresql.models.native_vector_catalog import extension_profile
 from branespace.data_layer.postgresql.models.native_vector_layout import from_native, to_native
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
-from branespace.data_layer.relevance.vectors.records import space_from_row
 from branespace.kernel.ports.memory.corpus import MemoryCorpusStorageError
 
 

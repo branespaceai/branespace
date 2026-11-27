@@ -12,8 +12,8 @@ from branespace.app.services.agents.runs.function_tools.execution.persistence im
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveOutcomeUnknown,
 )
-from branespace.data_layer.agent_custody.graph_sets import read as graph_reads
-from branespace.data_layer.transactions.phase import StorageObservationPhase
+from branespace.data_layer.common.agent_custody.graph_sets import read as graph_reads
+from branespace.data_layer.common.transactions.phase import StorageObservationPhase
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommittedCleanupError,
@@ -591,7 +591,7 @@ class SQLiteModelSettlementTests(ModelSettlementContract, unittest.TestCase):
         return values
 
     def _observe_model_writers(self, *, substituted_start=False):
-        from branespace.data_layer.agent_custody.model_start import command as start
+        from branespace.data_layer.common.agent_custody.model_start import command as start
 
         self.arrange()
         for name in ("catalog", "authorization", "history"):
@@ -818,8 +818,8 @@ class ModelSettlementAdapterTests(unittest.TestCase):
                 self.assertTrue(adapter.matches(session))
 
     def test_shared_cursor_and_native_statement_readers_remain_guarded(self):
-        from branespace.data_layer.agent_custody.currentness import parents
-        from branespace.data_layer.transactions import query_parts
+        from branespace.data_layer.common.agent_custody.currentness import parents
+        from branespace.data_layer.common.transactions import query_parts
 
         for dialect, prefix in self.adapters:
             with self.subTest(dialect=dialect):

@@ -14,8 +14,8 @@ from pymysql import Connection
 from pymysql.constants.SERVER_STATUS import SERVER_STATUS_AUTOCOMMIT
 from pymysql.cursors import Cursor, DictCursor
 
+from branespace.data_layer.common.transactions.connections.leased_handles import LeaseConnection
 from branespace.data_layer.mysql.database.statements import execute, row, rows
-from branespace.data_layer.transactions.connections.leased_handles import LeaseConnection
 
 # MySQL's native protocol flag; PyMySQL does not currently name this bit.
 _IN_TRANS_READONLY = 8192

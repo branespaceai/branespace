@@ -4,14 +4,14 @@ import json
 from contextlib import closing, nullcontext
 from uuid import UUID, uuid5
 
-from branespace.data_layer.agent_custody.inputs.routing_reads import RoutingReadAdapter
-from branespace.data_layer.agent_custody.inputs.routing_writes import publish_route
+from branespace.data_layer.common.agent_custody.inputs.routing_reads import RoutingReadAdapter
+from branespace.data_layer.common.agent_custody.inputs.routing_writes import publish_route
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.routing.attempts import (
     ROUTING_ACTIVE_STATES,
     ROUTING_ATTEMPT_BRANE,
@@ -109,7 +109,7 @@ class SQLiteRoutingAttemptStore:
 
     def _is_current(self, record):
         # Call only after get() has proved the projection against canonical facts.
-        from branespace.data_layer.transactions.admission_rows import read_observed_record
+        from branespace.data_layer.common.transactions.admission_rows import read_observed_record
 
         def read():
             return bool(
@@ -231,7 +231,9 @@ class SQLiteRoutingAttemptStore:
 
     def active_for_conversation(self, session_id):
         require_correlation_id(session_id)
-        from branespace.data_layer.agent_custody.inputs.routing_reads import observed_active_route
+        from branespace.data_layer.common.agent_custody.inputs.routing_reads import (
+            observed_active_route,
+        )
 
         if _ROUTING_READS.eligible(self):
             record = observed_active_route(

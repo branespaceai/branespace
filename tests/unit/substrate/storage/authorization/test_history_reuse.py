@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from branespace.data_layer.authorization_journal.ceremony.history.ceremony_fold import (
+from branespace.data_layer.common.authorization_journal.ceremony.history.ceremony_fold import (
     NativeReplayFold,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
@@ -27,11 +27,13 @@ class CeremonyEntityRecordTests(unittest.TestCase):
         test_ceremony_journal.CeremonyJournalTests.setUpClass.__func__(cls)
 
     def setUp(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection import entity_records
-        from branespace.data_layer.authorization_journal.ceremony.projection.codec import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection import (
+            entity_records,
+        )
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.codec import (
             encode_state,
         )
-        from branespace.data_layer.authorization_journal.ceremony.projection.reducer import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.reducer import (
             CeremonyReducer,
         )
         from tests.contract.authorization.ceremonies.test_ceremony_records import uid
@@ -113,7 +115,7 @@ class CeremonyEntityRecordTests(unittest.TestCase):
     def test_changed_row_and_same_id_envelope_cannot_reuse_a_warm_parse(self):
         from dataclasses import replace
 
-        from branespace.data_layer.authorization_journal.ceremony.projection import schema
+        from branespace.data_layer.common.authorization_journal.ceremony.projection import schema
         from branespace.kernel.ports.external_authorizations.ceremonies import (
             AuthorizationCeremonyUnavailable,
         )

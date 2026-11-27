@@ -7,11 +7,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.data_layer.relevance.query import authority as query_authority
-from branespace.data_layer.relevance.query import commands
-from branespace.data_layer.relevance.query.command_facts import QueryCommandComponents
-from branespace.data_layer.transactions import fact_readers
-from branespace.data_layer.transactions.query_parts import statement
+from branespace.data_layer.common.relevance.query import authority as query_authority
+from branespace.data_layer.common.relevance.query import commands
+from branespace.data_layer.common.relevance.query.command_facts import QueryCommandComponents
+from branespace.data_layer.common.transactions import fact_readers
+from branespace.data_layer.common.transactions.query_parts import statement
 from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationRecord,
     RelevanceQueryOperationState,

@@ -524,7 +524,9 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
         from branespace.app.services.governance.capabilities.invocations.oauth import (
             _DirectInvocation,
         )
-        from branespace.data_layer.authorization_journal.phase.acquisition import RefreshPhaseReader
+        from branespace.data_layer.common.authorization_journal.phase.acquisition import (
+            RefreshPhaseReader,
+        )
 
         vault = self.prepare_resource_call()
         provider = self.runtime._publication_metadata.storage_provider
@@ -599,11 +601,11 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
 
     @contextmanager
     def fail_direct_dispatch_writer(self, error, *, before_commit=False):
+        from branespace.data_layer.common.transactions.phase import DeferredStorageSession
         from branespace.data_layer.sqlite.governance.authorizations.direct_invocations import (
             SQLiteDirectResourceInvocationStore,
         )
         from branespace.data_layer.sqlite.transactions.fixed_refresh import _FixedRefreshUnitOfWork
-        from branespace.data_layer.transactions.phase import DeferredStorageSession
 
         append = SQLiteDirectResourceInvocationStore._append
         transaction = DeferredStorageSession.admitted_transaction

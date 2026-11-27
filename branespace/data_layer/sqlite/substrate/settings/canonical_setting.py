@@ -43,7 +43,9 @@ class EventBackedSettingStore:
             if self._db.in_transaction
             else sqlite_read_snapshot(self._db, transactions=self._transactions)
         ):
-            from branespace.data_layer.transactions.fact_readers.settings import current_setting
+            from branespace.data_layer.common.transactions.fact_readers.settings import (
+                current_setting,
+            )
 
             if (
                 type(self._settings) is SQLiteSettingsStore

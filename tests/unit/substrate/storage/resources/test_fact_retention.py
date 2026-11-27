@@ -8,19 +8,19 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.data_layer.transactions.admission import CurrentStorageObservation
-from branespace.data_layer.transactions.connections import (
+from branespace.data_layer.common.transactions.admission import CurrentStorageObservation
+from branespace.data_layer.common.transactions.connections import (
     LocalStorageChanges,
     publishes_storage_changes,
 )
-from branespace.data_layer.transactions.fact_retention import (
+from branespace.data_layer.common.transactions.fact_retention import (
     EventFactKey,
     FactNamespace,
     SelectedFactRetention,
     remember_event_prefix,
     retain_event_read,
 )
-from branespace.data_layer.transactions.schema_current import SchemaManifest
+from branespace.data_layer.common.transactions.schema_current import SchemaManifest
 from branespace.kernel.domain.extensions.preparation_changes import ProfilePreparationChangeCursor
 from branespace.kernel.domain.governance.identity import LocalIdentity
 from branespace.kernel.domain.substrate.events import Event as CanonicalEvent
@@ -37,9 +37,9 @@ from branespace.kernel.ports.substrate.transactions import (
 
 class FixedStorageProgramTests(unittest.TestCase):
     def test_changed_fact_or_admission_reader_disables_closed_acquisition(self):
-        from branespace.data_layer.transactions import fact_readers
-        from branespace.data_layer.transactions.admission import evidence
-        from branespace.data_layer.transactions.fact_readers import authority
+        from branespace.data_layer.common.transactions import fact_readers
+        from branespace.data_layer.common.transactions.admission import evidence
+        from branespace.data_layer.common.transactions.fact_readers import authority
 
         components = fact_readers.installed_fact_components("sqlite")
         self.assertTrue(fact_readers.fixed_fact_program(components))
@@ -53,8 +53,8 @@ class FixedStorageProgramTests(unittest.TestCase):
         self.assertTrue(fact_readers.fixed_fact_program(components))
 
     def test_changed_prompt_observation_disables_fixed_command_reuse(self):
-        from branespace.data_layer.transactions import canonical_commands
-        from branespace.data_layer.transactions.canonical_commands import prompt_observation
+        from branespace.data_layer.common.transactions import canonical_commands
+        from branespace.data_layer.common.transactions.canonical_commands import prompt_observation
 
         bindings = canonical_commands._COMMAND_IMPLEMENTATIONS
         for module in (canonical_commands, prompt_observation):
@@ -63,8 +63,8 @@ class FixedStorageProgramTests(unittest.TestCase):
         self.assertTrue(canonical_commands.command_implementations_current(bindings))
 
     def test_changed_visit_reader_disables_oracle_admission_reuse(self):
+        from branespace.data_layer.common.transactions.admission_rows import visit
         from branespace.data_layer.oracle.runtime import history
-        from branespace.data_layer.transactions.admission_rows import visit
 
         self.assertTrue(history._ADMISSION_DEPENDENCIES.current())
         with patch.object(visit, "visit_head_parts"):
@@ -74,7 +74,7 @@ class FixedStorageProgramTests(unittest.TestCase):
 
 class ContentDecodeTests(unittest.TestCase):
     def test_slow_detached_hit_does_not_hold_the_shared_cache_lock(self):
-        from branespace.data_layer.transactions import fact_retention
+        from branespace.data_layer.common.transactions import fact_retention
 
         memo = fact_retention.ContentDecodeMemo()
         memo.read("slow", lambda: {"value": "slow"})
@@ -108,7 +108,7 @@ class ContentDecodeTests(unittest.TestCase):
                     fast.join(2)
 
     def test_identical_content_decodes_once_and_returns_detached_records(self):
-        from branespace.data_layer.transactions.observations import ContentDecodeMemo
+        from branespace.data_layer.common.transactions.observations import ContentDecodeMemo
 
         memo, calls = ContentDecodeMemo(), []
 
@@ -126,7 +126,7 @@ class ContentDecodeTests(unittest.TestCase):
         self.assertEqual(len(calls), 3)
 
     def test_failures_and_oversize_values_are_not_retained(self):
-        from branespace.data_layer.transactions.observations import ContentDecodeMemo
+        from branespace.data_layer.common.transactions.observations import ContentDecodeMemo
 
         memo = ContentDecodeMemo(maximum_bytes=1024)
         calls = []
@@ -195,7 +195,7 @@ class FactRetentionTests(unittest.TestCase):
             conflict.publish()
 
     def test_pending_scopes_share_entry_budget_and_release_exactly(self):
-        with patch("branespace.data_layer.transactions.fact_retention._MAX_ENTRIES", 2):
+        with patch("branespace.data_layer.common.transactions.fact_retention._MAX_ENTRIES", 2):
             first, second, rejected = self.scope(), self.scope(), self.scope()
             first.remember("identity", (1,), self.value)
             second.remember("identity", (2,), self.value)
@@ -216,7 +216,7 @@ class FactRetentionTests(unittest.TestCase):
         first, second = self.scope(), self.scope()
         first.remember("identity", (1,), self.value)
         size = self.owner._pending_bytes
-        with patch("branespace.data_layer.transactions.fact_retention._MAX_BYTES", size):
+        with patch("branespace.data_layer.common.transactions.fact_retention._MAX_BYTES", size):
             second.remember("identity", (1,), self.value)
             self.assertIsNone(second.known("identity"))
             first.publish()
@@ -271,7 +271,7 @@ class FactRetentionTests(unittest.TestCase):
 
         worker = Thread(target=compete)
         with (
-            patch("branespace.data_layer.transactions.fact_retention._MAX_ENTRIES", 1),
+            patch("branespace.data_layer.common.transactions.fact_retention._MAX_ENTRIES", 1),
             patch.object(self.owner, "_publish", side_effect=paused),
         ):
             worker.start()
@@ -287,7 +287,7 @@ class FactRetentionTests(unittest.TestCase):
         self.assertEqual((self.owner._pending_count, self.owner._pending_bytes), (0, 0))
 
     def test_detached_dependency_sets_are_accounted_for_without_mutable_aliases(self):
-        from branespace.data_layer.transactions.observations import detached, retained_size
+        from branespace.data_layer.common.transactions.observations import detached, retained_size
 
         original = {
             "dependencies": frozenset({("profile", "one"), ("plugin", "two")}),

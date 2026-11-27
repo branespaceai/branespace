@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from branespace.app.services.models.context.journal import _journal_transaction
 from branespace.app.services.models.context.readback import _require_link
-from branespace.data_layer.agent_custody.context_journal import publication_graph
+from branespace.data_layer.common.agent_custody.context_journal import publication_graph
 from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.domain.model_context.native_request import native_request_bytes
 from branespace.kernel.domain.model_context.persistence import (
@@ -46,7 +46,7 @@ class ToolSourceContract:
             private_mutations,
             private_storage,
         )
-        from branespace.data_layer.agent_custody.context_currentness.backup import (
+        from branespace.data_layer.common.agent_custody.context_currentness.backup import (
             capture_context_content_relations,
         )
         from branespace.kernel.domain.model_context.persistence import CONTEXT_COVERAGE_RECORDED

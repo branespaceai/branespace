@@ -3,13 +3,13 @@
 import sqlite3
 from contextlib import contextmanager
 
+from branespace.data_layer.common.transactions.admission import read_history_pin
+from branespace.data_layer.common.transactions.fact_retention import retain_session_facts
+from branespace.data_layer.common.transactions.phase import DeferredStorageSession
 from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
     SQLiteConversationSession,
 )
 from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
-from branespace.data_layer.transactions.admission import read_history_pin
-from branespace.data_layer.transactions.fact_retention import retain_session_facts
-from branespace.data_layer.transactions.phase import DeferredStorageSession
 from branespace.kernel.domain.substrate.storage import CoreStoreIdentity
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
@@ -104,13 +104,13 @@ def resource_phase(provider, *, expected_history):
 
 def observe_preparation_current(reader, *, cursor=None, frontier_runtime_only=None):
     """One committed statement, on the reserved independent confirmation borrower."""
+    from branespace.data_layer.common.transactions.phase import require_observation
     from branespace.data_layer.sqlite.runtime.history import _read_current_admission
     from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes import (
         SQLiteProfilePreparationChangeReader,
         _database_identity,
         _read_parameters,
     )
-    from branespace.data_layer.transactions.phase import require_observation
     from branespace.kernel.domain.extensions.preparation_changes import (
         ProfilePreparationChangesUnavailable,
     )
@@ -147,7 +147,7 @@ def observe_preparation_current(reader, *, cursor=None, frontier_runtime_only=No
                 if frontier_runtime_only is None:
                     observation = _read_current_admission(connection, **inputs)
                 else:
-                    from branespace.data_layer.transactions.admission_rows import (
+                    from branespace.data_layer.common.transactions.admission_rows import (
                         read_current_preparation_frontier,
                     )
 

@@ -16,10 +16,10 @@ from branespace.app.services.governance.authorizations.custody.credentials impor
     OAuthCredentialVault,
 )
 from branespace.app.services.governance.authorizations.lifecycle import refresh
-from branespace.data_layer.authorization_journal.ceremony.commands.ceremonies import (
+from branespace.data_layer.common.authorization_journal.ceremony.commands.ceremonies import (
     AuthorizationCeremonyJournal,
 )
-from branespace.data_layer.authorization_journal.ceremony.commands.metadata_effects import (
+from branespace.data_layer.common.authorization_journal.ceremony.commands.metadata_effects import (
     AuthorizationMetadataEffectStore,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible

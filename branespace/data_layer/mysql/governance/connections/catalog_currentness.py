@@ -1,6 +1,6 @@
 """MySQL predicates for the current saved catalog binding."""
 
-from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
+from branespace.data_layer.common.agent_custody.graph_sets.catalog_bindings import (
     selected_currentness_query,
 )
 from branespace.kernel.domain.tools.remote.selection import catalog_selection_matches

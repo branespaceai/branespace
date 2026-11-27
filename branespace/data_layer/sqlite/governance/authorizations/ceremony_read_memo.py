@@ -6,7 +6,7 @@ from collections import defaultdict
 from copy import copy
 from json import dumps
 
-from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+from branespace.data_layer.common.authorization_journal.ceremony.projection.access import (
     ordinary_projection,
 )
 from branespace.data_layer.sqlite.database._dependency_memo import (
@@ -256,7 +256,7 @@ def history_dependencies(journal, facts):
             return journal
     if not _ordinary_journal(original, _history=True):
         return journal
-    from branespace.data_layer.authorization_journal.ceremony.history.dependencies import (
+    from branespace.data_layer.common.authorization_journal.ceremony.history.dependencies import (
         HistoryDependencies,
     )
     from branespace.data_layer.sqlite.serialization.json_codec import decode_json
@@ -358,7 +358,7 @@ class ReplayFold:
             self.identity_reads.update(set(self.reader.reads) - before)
 
     def dependencies_for(self, reader):
-        from branespace.data_layer.authorization_journal.ceremony.history.dependencies import (
+        from branespace.data_layer.common.authorization_journal.ceremony.history.dependencies import (
             HistoryDependencies,
         )
 

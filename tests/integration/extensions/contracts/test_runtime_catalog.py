@@ -112,7 +112,7 @@ class RuntimeCatalogContract:
         self.assertEqual(len(provider.runtime_catalog_facts().activations), 3)
 
     def test_commit_between_queries_cannot_split_the_catalog_snapshot(self):
-        from branespace.data_layer.authorization_journal.catalog import read
+        from branespace.data_layer.common.authorization_journal.catalog import read
 
         provider = self.selected_provider()
         original = read._activation_rows
@@ -136,7 +136,7 @@ class RuntimeCatalogContract:
         self.assertEqual(len(provider.runtime_catalog_facts().activations), 1)
 
     def test_interrupted_payload_read_withholds_facts_and_allows_a_fresh_acquisition(self):
-        from branespace.data_layer.authorization_journal.catalog import read
+        from branespace.data_layer.common.authorization_journal.catalog import read
 
         provider = self.selected_provider()
         self.install(provider)

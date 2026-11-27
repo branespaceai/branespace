@@ -9,7 +9,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from branespace.data_layer.native_files.sqlserver import SQLServerMediaLocation, shared_media
+from branespace.data_layer.common.native_files.sqlserver import SQLServerMediaLocation, shared_media
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 
@@ -162,8 +162,8 @@ class SQLServerWindowsSharedMediaTests(unittest.TestCase):
     def setUp(self):
         import ctypes
 
-        from branespace.data_layer.native_files.sqlserver_windows import _MediaSecurity
-        from branespace.data_layer.native_files.windows_api import WindowsDatabaseApi
+        from branespace.data_layer.common.native_files.sqlserver_windows import _MediaSecurity
+        from branespace.data_layer.common.native_files.windows_api import WindowsDatabaseApi
 
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.directory = self.root / "shared"
@@ -218,7 +218,7 @@ class SQLServerWindowsSharedMediaTests(unittest.TestCase):
             self.assertTrue(self.kernel.CloseHandle(handle))
 
     def test_final_archive_has_separate_exact_core_only_custody(self):
-        from branespace.data_layer.native_files.archive import private_archive
+        from branespace.data_layer.common.native_files.archive import private_archive
         from tests.support.substrate.sqlserver import private_archive_directory
 
         path = private_archive_directory(self) / "private.archive"

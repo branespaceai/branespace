@@ -7,16 +7,18 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.data_layer.authorization_journal.ceremony.history import (
+from branespace.data_layer.common.authorization_journal.ceremony.history import (
     ceremony_fold,
     ceremony_replay,
 )
-from branespace.data_layer.authorization_journal.ceremony.projection import schema
-from branespace.data_layer.authorization_journal.ceremony.projection.codec import (
+from branespace.data_layer.common.authorization_journal.ceremony.projection import schema
+from branespace.data_layer.common.authorization_journal.ceremony.projection.codec import (
     decode_state,
     encode_state,
 )
-from branespace.data_layer.authorization_journal.ceremony.projection.reducer import CeremonyReducer
+from branespace.data_layer.common.authorization_journal.ceremony.projection.reducer import (
+    CeremonyReducer,
+)
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
     SQLiteAuthorizationCeremonyStore,
@@ -116,7 +118,7 @@ class AuthorizationFoldTests(unittest.TestCase):
         self.assertFalse(statements)
 
     def test_reducer_rejects_foreign_disconnect_before_transition(self):
-        from branespace.data_layer.authorization_journal.ceremony.commands.disconnect import (
+        from branespace.data_layer.common.authorization_journal.ceremony.commands.disconnect import (
             REQUESTED,
         )
 
@@ -275,7 +277,7 @@ class AuthorizationRefreshFoldTests(
     refresh = refresh_fixture.OAuthRefreshTests.refresh
 
     def test_reducer_keeps_publication_prefixes_private_and_exact_evidence(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection.publications import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.publications import (
             BINDING_PUBLISHED,
             POINTER_PUBLISHED,
             AuthorizationPublicationConflict,
@@ -752,7 +754,9 @@ class CeremonyCurrentAcquisitionTests(
         return db
 
     def _load(self, db, **selectors):
-        from branespace.data_layer.authorization_journal.ceremony.acquisition.current import load
+        from branespace.data_layer.common.authorization_journal.ceremony.acquisition.current import (
+            load,
+        )
         from branespace.data_layer.sqlite.substrate.events.store import event_from_row
 
         calls = []
@@ -786,7 +790,7 @@ class CeremonyCurrentAcquisitionTests(
                 decoded = decode_state(rows, facts, authorization_id=auth)
                 self.assertEqual(decoded.publications, state.publications)
                 self.assertEqual(decoded.lease, state.lease)
-                from branespace.data_layer.authorization_journal.ceremony.projection.graph import (
+                from branespace.data_layer.common.authorization_journal.ceremony.projection.graph import (
                     CurrentCeremonyGraph,
                 )
 
@@ -903,7 +907,7 @@ class CeremonyCurrentAcquisitionTests(
 
 class CurrentCeremonyExpectationTests(unittest.TestCase):
     def facts(self):
-        from branespace.data_layer.authorization_journal.ceremony.projection.ceremony_records import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.ceremony_records import (
             AuthorizationCurrentFacts,
         )
         from branespace.kernel.domain.external_authorizations.operations import (
@@ -934,7 +938,7 @@ class CurrentCeremonyExpectationTests(unittest.TestCase):
         return AuthorizationCurrentFacts.from_state(uid(2), state)
 
     def test_head_change_conflicts_even_when_lifecycle_and_pointer_are_unchanged(self):
-        from branespace.data_layer.authorization_journal.ceremony.commands.current import (
+        from branespace.data_layer.common.authorization_journal.ceremony.commands.current import (
             require_expected_current,
         )
 
@@ -944,7 +948,7 @@ class CurrentCeremonyExpectationTests(unittest.TestCase):
             require_expected_current(actual, expected)
 
     def test_same_head_coordinate_does_not_accept_changed_expected_evidence(self):
-        from branespace.data_layer.authorization_journal.ceremony.commands.current import (
+        from branespace.data_layer.common.authorization_journal.ceremony.commands.current import (
             require_expected_current,
         )
 
@@ -954,10 +958,10 @@ class CurrentCeremonyExpectationTests(unittest.TestCase):
             require_expected_current(actual, forged)
 
     def test_legacy_full_snapshot_compares_selected_evidence_without_becoming_current_facts(self):
-        from branespace.data_layer.authorization_journal.ceremony.commands.current import (
+        from branespace.data_layer.common.authorization_journal.ceremony.commands.current import (
             require_expected_current,
         )
-        from branespace.data_layer.authorization_journal.ceremony.projection.ceremony_records import (
+        from branespace.data_layer.common.authorization_journal.ceremony.projection.ceremony_records import (
             AuthorizationCeremonySnapshot,
         )
 

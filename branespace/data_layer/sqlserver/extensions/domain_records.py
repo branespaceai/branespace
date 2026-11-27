@@ -8,8 +8,8 @@ from itertools import groupby
 
 from pyodbc import Connection
 
-from branespace.data_layer.domain_record_fields.current_set import require_owned_ids
-from branespace.data_layer.domain_record_fields.rows import (
+from branespace.data_layer.common.domain_record_fields.current_set import require_owned_ids
+from branespace.data_layer.common.domain_record_fields.rows import (
     MAX_FIELD_ROWS,
     FieldRow,
     RecordFieldRows,
@@ -314,7 +314,7 @@ class SQLServerDomainRecordProjectionStore:
         )
 
     def read_page_evidence(self, request):
-        from branespace.data_layer.domain_record_fields.page import read_page
+        from branespace.data_layer.common.domain_record_fields.page import read_page
 
         fields = SQLServerDomainRecordFieldStore(
             self._connection,
@@ -325,7 +325,7 @@ class SQLServerDomainRecordProjectionStore:
         return read_page(self, request, engine="sqlserver", fields=fields)
 
     def read_set_evidence(self, request):
-        from branespace.data_layer.domain_record_fields.page import read_set
+        from branespace.data_layer.common.domain_record_fields.page import read_set
 
         fields = SQLServerDomainRecordFieldStore(
             self._connection,
@@ -336,7 +336,7 @@ class SQLServerDomainRecordProjectionStore:
         return read_set(self, request, engine="sqlserver", fields=fields)
 
     def get_many(self, selectors):
-        from branespace.data_layer.domain_record_fields.current_set import read_many
+        from branespace.data_layer.common.domain_record_fields.current_set import read_many
 
         return read_many(self, selectors, engine="sqlserver")
 

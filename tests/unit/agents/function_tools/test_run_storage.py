@@ -152,7 +152,7 @@ class RunStorageTests(unittest.TestCase):
             self.assertFalse(owner.supports_stable_reads(session, None))
             self.assertFalse(owner.supports_stable_reads(object(), scope))
             with patch(
-                "branespace.data_layer.transactions.observations.fixed_writer_reads_excluded",
+                "branespace.data_layer.common.transactions.observations.fixed_writer_reads_excluded",
                 return_value=False,
             ):
                 self.assertFalse(owner.supports_stable_reads(session, scope))

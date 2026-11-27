@@ -18,15 +18,15 @@ from psycopg import Connection, sql
 from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
 
-from branespace.data_layer.transactions.connections import (
+from branespace.data_layer.common.transactions.connections import (
     ConnectionOpenCleanupError,
     ConnectionOwner,
 )
-from branespace.data_layer.transactions.connections.leased_handles import (
+from branespace.data_layer.common.transactions.connections.leased_handles import (
     LeaseConnection,
     LeaseHandleCleanupError,
 )
-from branespace.data_layer.transport.security import certificate_bytes
+from branespace.data_layer.common.transport.security import certificate_bytes
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,

@@ -8,7 +8,7 @@ from pathlib import Path
 from time import time_ns
 from uuid import uuid4
 
-from branespace.data_layer.authorization_journal.resource.resource_custody import (
+from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
     OAuthResourceUseUnavailable,
 )
 from branespace.data_layer.sqlite.database.manager import (

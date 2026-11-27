@@ -4,7 +4,7 @@ import sqlite3
 from collections.abc import Sequence
 from pathlib import Path
 
-from branespace.data_layer.agent_custody.graph_sets.read import read_relation_page
+from branespace.data_layer.common.agent_custody.graph_sets.read import read_relation_page
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,
@@ -117,7 +117,9 @@ class SQLiteRelationStore:
         )
 
     def create_relations(self, projections):
-        from branespace.data_layer.agent_custody.graph_sets.write import create_relation_projections
+        from branespace.data_layer.common.agent_custody.graph_sets.write import (
+            create_relation_projections,
+        )
 
         return create_relation_projections(self, projections, dialect="sqlite")
 
@@ -145,7 +147,7 @@ class SQLiteRelationStore:
             raise BraneValidationError("relation could not be persisted.") from exc
 
     def read_matches(self, selectors):
-        from branespace.data_layer.agent_custody.graph_sets.read import read_relation_matches
+        from branespace.data_layer.common.agent_custody.graph_sets.read import read_relation_matches
 
         return read_relation_matches(
             self._connection, selectors, store=self, dialect="sqlite", decode=relation_from_rows

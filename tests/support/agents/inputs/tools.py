@@ -30,7 +30,9 @@ from tests.contract.tools.agent.test_binding_authority import typed_binding_payl
 
 class ToolCommandContract:
     def test_command_set_matches_scalar_for_complete_tool_and_router_intent(self):
-        from branespace.data_layer.agent_custody.inputs.command_rowsets import acquire_command_rows
+        from branespace.data_layer.common.agent_custody.inputs.command_rowsets import (
+            acquire_command_rows,
+        )
         from tests.support.agents.performance.timer import StageTimer
 
         for arrange in (self.tool_queue_fixture, self.router_queue_fixture):

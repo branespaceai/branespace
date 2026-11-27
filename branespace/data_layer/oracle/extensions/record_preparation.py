@@ -1,7 +1,7 @@
 """Operator-only, explicitly journaled Oracle record schema preparation."""
 
-from branespace.data_layer.domain_record_fields.layout import COMPILER_ID
-from branespace.data_layer.domain_record_fields.preparation import (
+from branespace.data_layer.common.domain_record_fields.layout import COMPILER_ID
+from branespace.data_layer.common.domain_record_fields.preparation import (
     EVENT_SOURCE,
     LAYOUT_BRANE_TYPE,
     PREPARATION_BRANE_TYPE,
@@ -267,11 +267,11 @@ class SchemaJournal(SchemaCatalog):
 
 
 def prepare_under_custody(connection, runtime, request, require_current, *, transactions=None):
-    from branespace.data_layer.oracle.runtime.privileges import require_runtime_privileges
-    from branespace.data_layer.transactions.schema_current.maintenance import (
+    from branespace.data_layer.common.transactions.schema_current.maintenance import (
         begin_profile_change,
         complete_profile_change,
     )
+    from branespace.data_layer.oracle.runtime.privileges import require_runtime_privileges
 
     plan = schema_plan(request)
     transactions = transactions or OracleUnitOfWork(connection)
@@ -339,7 +339,9 @@ class OracleRecordSchemaMaintenance:
                 return self._preparation_inputs(session, plugin_id)
 
     def prepare(self, request, *, expected_inputs=None):
-        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+        from branespace.data_layer.common.transactions.connections import (
+            fence_local_storage_mutation,
+        )
 
         with fence_local_storage_mutation(self.revision.identity):
             from branespace.data_layer.oracle.agents.composition.session import (

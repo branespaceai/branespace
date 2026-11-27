@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from psycopg import Connection, Error
 from psycopg.pq import TransactionStatus
 
-from branespace.data_layer.agent_custody.graph_sets.notifications import (
+from branespace.data_layer.common.agent_custody.graph_sets.notifications import (
     projection_readiness,
     publication_candidate,
 )
@@ -174,7 +174,7 @@ class PostgreSQLNotificationRepository:
             )
 
     def publish_new(self, draft, *, scope, events, branes, relations, transactions, commands):
-        from branespace.data_layer.agent_custody.graph_sets.notifications import publish_new
+        from branespace.data_layer.common.agent_custody.graph_sets.notifications import publish_new
 
         if type(self) is not PostgreSQLNotificationRepository or any(
             getattr(getattr(self, name), "__func__", None) is not original

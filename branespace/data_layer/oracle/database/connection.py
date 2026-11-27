@@ -17,12 +17,12 @@ from threading import get_ident
 
 import oracledb
 
-from branespace.data_layer.oracle.database.statements import execute, row
-from branespace.data_layer.transactions.connections.leased_handles import (
+from branespace.data_layer.common.transactions.connections.leased_handles import (
     LeaseConnection,
     LeaseHandleCleanupError,
 )
-from branespace.data_layer.transport.security import certificate_bytes
+from branespace.data_layer.common.transport.security import certificate_bytes
+from branespace.data_layer.oracle.database.statements import execute, row
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
 _NATIVE_CALL_TIMEOUT_MS = 5_000
@@ -420,8 +420,8 @@ class OracleConnectionOwner:
     """One lazy selected-runtime owner; every borrower renews private binding and guards."""
 
     def __init__(self, destination, *, expected_revision=None, expected_history=None):
+        from branespace.data_layer.common.transactions.connections import ConnectionOwner
         from branespace.data_layer.oracle.database.locks import OracleWriterAdmission
-        from branespace.data_layer.transactions.connections import ConnectionOwner
 
         if type(destination) is not OracleDestination:
             raise TypeError("Oracle physical resources require an exact destination.")

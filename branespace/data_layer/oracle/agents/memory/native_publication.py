@@ -3,13 +3,13 @@
 from dataclasses import dataclass
 from types import SimpleNamespace
 
+from branespace.data_layer.common.relevance.vectors.records import space_from_row
 from branespace.data_layer.oracle.agents.memory.native_indexes import recipe_identity
 from branespace.data_layer.oracle.agents.memory.native_journal import MemoryLayoutJournal
 from branespace.data_layer.oracle.agents.memory.native_layout import layout_name
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.data_layer.oracle.models.native_vector_values import from_native
 from branespace.data_layer.oracle.substrate.events import OracleEventStore
-from branespace.data_layer.relevance.vectors.records import space_from_row
 from branespace.kernel.ports.memory.corpus import MemoryCorpusStorageError
 
 

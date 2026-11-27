@@ -85,7 +85,7 @@ _CONNECTION_FIELDS = (
 
 
 def setup_fields(*, personal=False):
-    from branespace.data_layer.transport.security import setup_fields as security_fields
+    from branespace.data_layer.common.transport.security import setup_fields as security_fields
 
     return _CONNECTION_FIELDS + security_fields(personal=personal)
 

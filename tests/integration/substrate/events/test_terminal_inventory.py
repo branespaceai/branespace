@@ -258,7 +258,7 @@ class SQLiteTerminalInventoryTests(TerminalInventoryContract, unittest.TestCase)
 
     def test_parent_query_uses_the_sqlite_index(self):
         self.arrange()
-        from branespace.data_layer.agent_custody.graph_sets import events as selected
+        from branespace.data_layer.common.agent_custody.graph_sets import events as selected
 
         observed, query = [], selected._query
 

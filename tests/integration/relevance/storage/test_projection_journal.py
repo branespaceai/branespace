@@ -9,8 +9,8 @@ from functools import wraps
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.data_layer.relevance.current.phase import CurrentOperationReader
-from branespace.data_layer.transactions.connections import ConnectionOwner
+from branespace.data_layer.common.relevance.current.phase import CurrentOperationReader
+from branespace.data_layer.common.transactions.connections import ConnectionOwner
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RELEVANCE_HOST_PROJECTION_JOB_TYPE,
     RelevanceHostProjectionCoverageState,
