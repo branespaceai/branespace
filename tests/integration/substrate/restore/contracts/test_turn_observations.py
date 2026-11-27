@@ -716,6 +716,43 @@ class MySQLTurnObservationTests(TurnObservationContract, MySQLRestoreFixture):
 class OracleTurnObservationTests(TurnObservationContract, OracleRestoreFixture):
     dialect = "oracle"
 
+    def test_queue_writer_reads_current_conversation_without_unusable_entry_pages(self):
+        from branespace.app.services.agents.sessions.personal.storage import (
+            PersonalExecutionStorage,
+            personal_turn_session,
+        )
+        from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
+
+        turn = self.create()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            history = session.admitted_history
+        execution = PersonalExecutionStorage(self.storage, expected_history=history)
+        private = PersonalConversationRead(turn.conversation_id, queue="claim")
+        with personal_turn_session(execution, readonly=True) as initial:
+            self.assertEqual(initial.principal_scope, self.principal)
+        for readonly in (True, False):
+            with (
+                self.subTest(readonly=readonly),
+                personal_turn_session(
+                    execution,
+                    readonly=readonly,
+                    admitted_writer=True,
+                    atomic=True,
+                    wait_for_locks=False,
+                    private_read=private,
+                    worker_read=True,
+                ) as current,
+            ):
+                entry = current.session.transactions._storage_phase.observation
+                self.assertEqual(entry.worker_candidates is not None, readonly)
+                self.assertEqual(entry.private_session is not None, readonly)
+                self.assertEqual(
+                    current.session.personal_turns.active_for_conversation(
+                        turn.conversation_id, **self.args(current.scope)
+                    ),
+                    turn,
+                )
+
 
 class SQLServerTurnObservationTests(TurnObservationContract, SQLServerRestoreFixture):
     dialect = "sqlserver"

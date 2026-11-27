@@ -267,21 +267,25 @@ class _CurrentPhaseReads:
             runtime, profile = self.runtime_hint, self.profile_hint
             private = None
             selection = self.owner._selection_namespace
-            if self.owner._private_read is not None:
-                from branespace.data_layer.common.agent_custody.turns.private_visit import (
-                    private_visit,
-                )
-
-                private = private_visit(session, self.owner._private_read)
-                if self.owner._private_read.selection_history:
-                    selection = self.owner._private_read.conversation_id
-            if selection is not None and self.writer:
+            request, worker_requested = self.owner._private_read, self.owner._worker_read
+            if self.writer and (request is not None or worker_requested or selection is not None):
                 from branespace.data_layer.common.transactions.observations import (
                     fixed_writer_reads_excluded,
                 )
 
+                # Without writer exclusion these readers must query current rows
+                # again. Joining their pages to storage admission only adds work.
                 if not fixed_writer_reads_excluded(session):
-                    selection = None
+                    request = selection = None
+                    worker_requested = False
+            if request is not None:
+                from branespace.data_layer.common.agent_custody.turns.private_visit import (
+                    private_visit,
+                )
+
+                private = private_visit(session, request)
+                if request.selection_history:
+                    selection = request.conversation_id
             worker = None
             tool_readback = None
             if self.owner._tool_readback_id is not None:
@@ -290,7 +294,7 @@ class _CurrentPhaseReads:
                 )
 
                 tool_readback = selected_readback(session, *self.owner._tool_readback_id)
-            if self.owner._worker_read or (
+            if worker_requested or (
                 private is not None
                 and private.request.queue in ("submission", "inventory", "claim")
             ):
