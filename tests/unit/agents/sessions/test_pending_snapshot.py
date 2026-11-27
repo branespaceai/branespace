@@ -18,6 +18,7 @@ from branespace.kernel.ports.agents.personal_pending_inputs import (
     PersonalQueueControl,
     PersonalQueueSnapshotFacts,
 )
+from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
 
 
 class PendingSnapshotTests(unittest.TestCase):
@@ -118,7 +119,11 @@ class PendingSnapshotTests(unittest.TestCase):
         phases = []
 
         @contextmanager
-        def transaction(*, readonly=False):
+        def transaction(*, private_read, readonly=False):
+            self.assertEqual(
+                private_read,
+                PersonalConversationRead(observed.session.conversation_id, queue="inventory"),
+            )
             phases.append(readonly)
             yield SimpleNamespace(session=SimpleNamespace(structured_content=None)), store
 
@@ -159,7 +164,11 @@ class PendingSnapshotTests(unittest.TestCase):
         )
 
         @contextmanager
-        def transaction(*, readonly=False):
+        def transaction(*, private_read, readonly=False):
+            self.assertEqual(
+                private_read,
+                PersonalConversationRead(observed.session.conversation_id, queue="inventory"),
+            )
             yield SimpleNamespace(session=SimpleNamespace(structured_content=None)), store
 
         inputs = object.__new__(PendingInputs)
