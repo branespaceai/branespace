@@ -41,7 +41,7 @@ class NotificationPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(directory.cleanup)
         self.home = Path(directory.name)
         initialize_selected_core(self.home)
-        self.provider = select_core_storage(self.home).conversation_storage()
+        self.provider = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.path = database_path(self.home)
 
     def notices(self):

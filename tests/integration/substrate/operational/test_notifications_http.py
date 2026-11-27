@@ -192,17 +192,18 @@ class NotificationPersistenceHttpTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
             initialize_selected_core(home)
-            provider = select_core_storage(home).conversation_storage()
-            notices = [
-                publish_core_notification(
-                    "test.owner",
-                    f"fact-{index}",
-                    "Work completed",
-                    "Safe owner fact.",
-                    storage_provider=provider,
-                )
-                for index in range(3)
-            ]
+            with select_core_storage(home) as selected:
+                provider = selected.conversation_storage()
+                notices = [
+                    publish_core_notification(
+                        "test.owner",
+                        f"fact-{index}",
+                        "Work completed",
+                        "Safe owner fact.",
+                        storage_provider=provider,
+                    )
+                    for index in range(3)
+                ]
             client = _client(AppNotificationCenterEndpoint(app_home=home))
             first = client.get(INBOX + "?limit=2", headers=AUTH)
             self.assertEqual(first.status_code, 200, first.text)

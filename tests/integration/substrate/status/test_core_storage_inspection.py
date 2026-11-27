@@ -33,7 +33,7 @@ class CoreStorageInspectionTests(unittest.TestCase):
         cls.addClassCleanup(cls.directory.cleanup)
         cls.home = Path(cls.directory.name).resolve() / "personal"
         initialize_selected_core(cls.home)
-        cls.selected = select_core_storage(cls.home)
+        cls.selected = cls.enterClassContext(select_core_storage(cls.home))
 
     def client(self, reader):
         return TestClient(

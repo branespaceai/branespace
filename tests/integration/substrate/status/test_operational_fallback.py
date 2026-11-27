@@ -786,13 +786,14 @@ class OperationalFallbackTests(unittest.TestCase):
                     SQLiteEventStore(connection), manifest, load_manifest(manifest)
                 )
         for _ in range(2):
-            result = load_plugin_runtime_providers(home=self.home, plugin_source_roots=(root,))
-        self.assertEqual(
-            [item.state.value for item in result.plugin_results], ["failed_entrypoint", "loaded"]
-        )
-        self.assertEqual(len(self.active()), 1)
-        self.assertEqual(self.active()[0].revision, 1)
-        self.assertEqual(self.active()[0].operation, "plugin.runtime.load")
+            with load_plugin_runtime_providers(
+                home=self.home, plugin_source_roots=(root,)
+            ) as result:
+                states = [item.state.value for item in result.plugin_results]
+                self.assertEqual(states, ["failed_entrypoint", "loaded"])
+        (issue,) = self.active()
+        self.assertEqual(issue.revision, 1)
+        self.assertEqual(issue.operation, "plugin.runtime.load")
 
 
 if __name__ == "__main__":
