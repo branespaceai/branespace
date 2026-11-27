@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import { createRecordPreparationMonitor } from "./recordPreparationMonitor";
+import { claimPreparationRecovery, createRecordPreparationMonitor } from "./recordPreparationMonitor";
 
 const requestId = "10000000-0000-4000-8000-000000000005";
 const attemptId = "10000000-0000-4000-8000-000000000006";
@@ -10,6 +10,18 @@ const preparing = { request_id: requestId, phase: "preparing", completed: 2, tot
 function reply(value: unknown) { return new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } }); }
 
 describe("native database preparation monitor", () => {
+  test("only a verified claim response can open the preparation monitor", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
+      request_id: requestId, monitor_token: receipt.monitorToken, plugin_id: "ai.test.cutroom", version: "0.8.0",
+    }), { headers: { "Content-Type": "application/json" } }));
+    await expect(claimPreparationRecovery("x".repeat(43), new AbortController().signal, fetcher)).rejects.toThrow();
+    expect(fetcher).toHaveBeenCalledOnce();
+    const [path, init] = fetcher.mock.calls[0];
+    expect(path).toBe("/api/v1/plugins/record-preparation/claim");
+    expect(init).toMatchObject({ credentials: "omit", mode: "same-origin", redirect: "error", referrerPolicy: "no-referrer" });
+    expect(new Headers(init?.headers).has("Idempotency-Key")).toBe(false);
+  });
+
   test("coalesces concurrent reads and fences explicit commands to the displayed attempt", async () => {
     const fetcher = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(reply(preparing))

@@ -229,6 +229,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "bridge/governance/authority/browserBindingClient.ts",
                 "bridge/governance/authority/shellAuthorityClient.ts",
                 "bridge/governance/authority/trustedShellSession.ts",
+                # ADR-175/164: one native update's recovery claim and monitor.
+                "bridge/governance/preparation/recordPreparationMonitor.ts",
                 # ADR-175: distinct, temporary pre-Core setup authority.
                 "bridge/onboarding/storageSetupAuthority.ts",
             ),
@@ -246,6 +248,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 # ADR-159 exact computer-artifact approval and Run submission.
                 "bridge/functionTools/execution/computerArtifactApprovalClient.ts",
                 "bridge/functionTools/execution/functionToolRunClient.ts",
+                # Stop and resume are fenced to the displayed preparation attempt.
+                "bridge/governance/preparation/recordPreparationMonitor.ts",
                 "bridge/memory/memoryRebuildClient.ts",
                 "bridge/onboarding/onboardingClient.ts",
                 "bridge/records/domainRecordClient.ts",

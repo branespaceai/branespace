@@ -12,6 +12,43 @@ function failureReason(value: Record<string, unknown>): RecordPreparationFailure
   throw new TypeError("The database preparation failure reason is invalid.");
 }
 
+type PreparationAction = "claim" | "status" | "stop" | "resume";
+
+function postPreparation(action: PreparationAction, token: string, signal: AbortSignal, fetchImpl: typeof fetch, fence?: string) {
+  return postJsonWithoutBody<Record<string, unknown>>(`/api/v1/plugins/record-preparation/${action}`, {
+    headers: { Authorization: `Bearer ${token}`, ...(fence ? { "Idempotency-Key": fence } : {}) },
+    acceptedStatuses: [200], maxResponseBytes: 1_024, signal,
+    fetchImpl: async (input, init) => {
+      const response = await fetchImpl(input, { ...init, mode: "same-origin", redirect: "error", referrerPolicy: "no-referrer" });
+      if (response.ok && (response.status !== 200 || response.redirected
+        || !/^application\/json(?:\s*;|$)/i.test(response.headers.get("Content-Type") ?? "")
+        || !response.headers.get("Cache-Control")?.split(",").some(directive => directive.trim().toLowerCase() === "no-store"))) {
+        throw new TypeError("The database preparation response is invalid.");
+      }
+      return response;
+    },
+  });
+}
+
+export interface PreparationRecoverySession {
+  readonly pluginId: string;
+  readonly version: string;
+  readonly monitor: RecordPreparationMonitor;
+}
+
+export async function claimPreparationRecovery(claim: string, signal: AbortSignal, fetchImpl: typeof fetch = fetch): Promise<PreparationRecoverySession> {
+  const result = await postPreparation("claim", claim, AbortSignal.any([signal, AbortSignal.timeout(8_000)]), fetchImpl);
+  if (!result || Object.keys(result).length !== 4 || typeof result.plugin_id !== "string"
+    || result.plugin_id.length > 128 || !/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/.test(result.plugin_id)
+    || typeof result.version !== "string" || result.version.length > 128 || !/^\d+\.\d+\.\d+$/.test(result.version)) {
+    throw new TypeError("The plugin update could not be identified.");
+  }
+  return {
+    pluginId: result.plugin_id, version: result.version,
+    monitor: createRecordPreparationMonitor(preparationReceipt(result.request_id, result.monitor_token), fetchImpl),
+  };
+}
+
 export async function restorePreparationMonitor(hold: ManagedRuntimeHoldRecord | undefined, fetchImpl?: typeof fetch) {
   if (!hold?.preparation) return;
   const monitor = createRecordPreparationMonitor(hold.preparation, fetchImpl);
@@ -32,19 +69,7 @@ export function createRecordPreparationMonitor(
     const controller = new AbortController();
     const clear = startRequestDeadline(controller, 8_000);
     try {
-      const value = await postJsonWithoutBody<Record<string, unknown>>(`/api/v1/plugins/record-preparation/${action}`, {
-        headers: { Authorization: `Bearer ${receipt.monitorToken}`, ...(fence ? { "Idempotency-Key": fence } : {}) },
-        fetchImpl: async (input, init) => {
-          const response = await fetchImpl(input, { ...init, mode: "same-origin", redirect: "error", referrerPolicy: "no-referrer" });
-          if (response.ok && (response.status !== 200 || response.redirected
-            || !/^application\/json(?:\s*;|$)/i.test(response.headers.get("Content-Type") ?? "")
-            || !response.headers.get("Cache-Control")?.split(",").some((directive) => directive.trim().toLowerCase() === "no-store"))) {
-            throw new TypeError("The database preparation response is invalid.");
-          }
-          return response;
-        },
-        acceptedStatuses: [200], maxResponseBytes: 1_024, signal: controller.signal,
-      });
+      const value = await postPreparation(action, receipt.monitorToken, controller.signal, fetchImpl, fence);
       if (!value || typeof value !== "object" || Object.keys(value).length !== (Object.hasOwn(value, "reason") ? 8 : 7)
         || (requestId !== undefined && value.request_id !== requestId)
         || typeof value.phase !== "string" || !phases.has(value.phase) || typeof value.stop_requested !== "boolean"
