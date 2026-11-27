@@ -66,7 +66,7 @@ export async function createScenePost(
   if (backend !== "webgpu") return undefined;
   try {
     const [
-      { PostProcessing },
+      { RenderPipeline },
       {
         float, int, length, luminance, max, min, mix, pass, screenCoordinate, screenSize, sin,
         smoothstep, uniform, uniformArray, uv, vec2, vec4,
@@ -136,8 +136,8 @@ export async function createScenePost(
     const scanned = lit.mul(
       float(1).sub(sin(scanPhase).mul(float(0.5)).add(float(0.5)).mul(float(SCANLINE_INTENSITY))),
     );
-    const post = new PostProcessing(
-      renderer as unknown as ConstructorParameters<typeof PostProcessing>[0],
+    const post = new RenderPipeline(
+      renderer as unknown as ConstructorParameters<typeof RenderPipeline>[0],
     );
     // The overlay's render target holds premultiplied color, so it composites
     // "over" the optics without a second alpha multiply.
