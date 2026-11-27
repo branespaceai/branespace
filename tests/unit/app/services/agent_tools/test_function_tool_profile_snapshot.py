@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import unittest
 from contextlib import contextmanager
-from dataclasses import fields, replace
+from dataclasses import fields, is_dataclass, replace
+from enum import Enum
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
+from typing import get_args, get_type_hints
 from unittest.mock import patch
 
 from branespace.app.services.agents.tools.preparation import snapshot as subject
@@ -261,6 +263,79 @@ def _fixture():
 
 
 class ProfileMetadataSnapshotTests(unittest.TestCase):
+    def test_all_declared_manifest_value_types_have_an_explicit_snapshot_shape(self):
+        from branespace.kernel.domain.extensions.plugins import PluginManifest
+
+        pending = [PluginManifest]
+        visited = set()
+        schema = subject._schema_index()
+        while pending:
+            annotation = pending.pop()
+            if annotation in visited:
+                continue
+            visited.add(annotation)
+            pending.extend(get_args(annotation))
+            if isinstance(annotation, type) and (
+                is_dataclass(annotation) or issubclass(annotation, Enum)
+            ):
+                with self.subTest(annotation=annotation):
+                    self.assertIn(id(annotation), schema, annotation.__qualname__)
+                if is_dataclass(annotation):
+                    pending.extend(get_type_hints(annotation).values())
+
+    def test_workspace_and_file_preview_declarations_survive_profile_permission_preparation(self):
+        from branespace.kernel.domain.extensions.plugin_views import (
+            PluginViewAgentAccess,
+            PluginViewFileSubject,
+            PluginViewResourceDeclaration,
+            PluginViewTypeDeclaration,
+        )
+
+        workspace = PluginViewTypeDeclaration(
+            view_type_id="scene.workspace.v1",
+            title="Studio",
+            description="Edit a scene.",
+            script_path="web/studio.js",
+            record_access=(),
+            bridge_version=6,
+            resources=(PluginViewResourceDeclaration("palette", "web/palette.json", "data"),),
+            agent_access=PluginViewAgentAccess("scene.describe.v1", "scene.propose.v1"),
+        )
+        preview = PluginViewTypeDeclaration(
+            view_type_id="scene.preview.v1",
+            title="Preview",
+            description="View a scene.",
+            script_path="web/preview.js",
+            record_access=(),
+            bridge_version=7,
+            placement="contextual",
+            subject_access=(
+                PluginViewFileSubject(
+                    "file_version", "application/octet-stream", (".scene",), "SCENE", 1024
+                ),
+            ),
+        )
+        original = _fixture()
+        object.__setattr__(original[7][0].manifest, "view_types", (workspace, preview))
+        for retained in (True, False):
+            with self.subTest(retained=retained):
+                snapshot = subject.capture_profile_metadata(*original, retained=retained)
+                acquired = snapshot.materialize()
+                studio, card = acquired[7][0].manifest.view_types
+                snapshot.require_matches(*acquired)
+                for actual, expected, field in (
+                    (studio.resources[0], workspace.resources[0], "path"),
+                    (studio.agent_access, workspace.agent_access, "propose"),
+                    (card.subject_access[0], preview.subject_access[0], "magic"),
+                ):
+                    self.assertEqual(actual, expected)
+                    self.assertIsNot(actual, expected)
+                    object.__setattr__(actual, field, "changed")
+                    with self.assertRaises(subject._ProfileMetadataUnavailable):
+                        snapshot.require_matches(*acquired)
+                    object.__setattr__(actual, field, getattr(expected, field))
+                snapshot.require_matches(*original)
+
     def test_contextual_view_metadata_is_detached_and_changes_are_detected(self):
         from branespace.kernel.domain.capabilities.contract_declarations import (
             CapabilityContractReference,

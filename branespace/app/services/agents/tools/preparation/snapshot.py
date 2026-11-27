@@ -129,8 +129,11 @@ def _schema():
         DomainRecordVersionReferenceDeclaration,
     )
     from branespace.kernel.domain.extensions.plugin_views import (
+        PluginViewAgentAccess,
+        PluginViewFileSubject,
         PluginViewOperationDeclaration,
         PluginViewRecordAccessDeclaration,
+        PluginViewResourceDeclaration,
         PluginViewSubjectAccessDeclaration,
         PluginViewToolResultAccessDeclaration,
         PluginViewTypeDeclaration,
@@ -254,8 +257,11 @@ def _schema():
         PluginViewTypeDeclaration,
         PluginViewRecordAccessDeclaration,
         PluginViewSubjectAccessDeclaration,
+        PluginViewFileSubject,
         PluginViewOperationDeclaration,
         PluginViewToolResultAccessDeclaration,
+        PluginViewResourceDeclaration,
+        PluginViewAgentAccess,
         SemanticFacetDeclaration,
         RelevanceRouteDeclaration,
         PluginSkillDeclaration,
