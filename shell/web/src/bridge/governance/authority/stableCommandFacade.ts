@@ -5,8 +5,9 @@ import type {
   AgenticViewOperations,
 } from "../../../contracts/agents/agentic";
 import type { TrustedCommandOperations } from "./trustedShellSession";
-import type { PluginLifecycleOperation } from "../../../contracts/plugins/pluginLifecycle";
+import type { PluginLifecycleMutationOptions, PluginLifecycleMutationResult, PluginLifecycleOperation } from "../../../contracts/plugins/pluginLifecycle";
 import type { AgenticViewReceiptBinding, AgenticViewReceiptCustody } from "../../agents/agenticClient";
+import { ApiClientError } from "../../transport/apiClient";
 
 export interface ResolvedOperations<T extends object> {
   readonly generation: number;
@@ -197,4 +198,28 @@ export function captureOperationShape(value: object, label: string): OperationSh
 
 function isOperationRecord(value: unknown): value is OperationRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function isDefiniteCommandRejection(error: unknown): boolean {
+  return error instanceof ApiClientError && error.status !== undefined
+    && [400, 401, 403, 404, 405, 409, 413, 415, 422].includes(error.status);
+}
+
+export function dispatchPluginLifecycleMutation(
+  commands: TrustedCommandOperations,
+  operation: PluginLifecycleOperation,
+  options: PluginLifecycleMutationOptions,
+): Promise<PluginLifecycleMutationResult> {
+  switch (operation) {
+    case "install":
+      return commands.installPlugin(options);
+    case "enable":
+      return commands.enablePlugin(options);
+    case "uninstall":
+      return commands.uninstallPlugin(options);
+    case "disable":
+      return commands.disablePlugin(options);
+    case "activate":
+      return commands.activatePlugin(options);
+  }
 }

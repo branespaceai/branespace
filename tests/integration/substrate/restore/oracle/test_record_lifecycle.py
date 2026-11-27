@@ -111,8 +111,33 @@ class OracleRecordPreparationTests(OracleRestoreFixture):
         with self.provider().session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.record_fields.require_prepared(request), first)
         revised = replace(request, plugin_version="1.0.1", manifest_digest="sha256:" + "b" * 64)
-        second = self.prepare(revised)
+        with patch.object(
+            native_preparation.SchemaJournal,
+            "perform_step",
+            side_effect=AssertionError("settled layout entered the DDL dispatch loop"),
+        ):
+            second = self.prepare(revised)
         self.assertNotEqual(first, second)
+
+        from branespace.data_layer.oracle.extensions.record_recovery import (
+            SchemaCatalog,
+            read_record_objects,
+        )
+
+        with (
+            open_connection(self.operator) as connection,
+            patch.object(
+                SchemaCatalog,
+                "native_states",
+                autospec=True,
+                side_effect=SchemaCatalog.native_states,
+            ) as inspect,
+        ):
+            inventory = read_record_objects(connection)
+        self.assertEqual(len(inventory), 2)
+        self.assertEqual(inspect.call_count, 1)
+        self.assertEqual(inventory[0]["states"], inventory[1]["states"])
+        self.assertIsNot(inventory[0]["states"][0], inventory[1]["states"][0])
 
     def test_lost_ddl_acknowledgement_reconciles_exact_effect_without_replay(self):
         from branespace.data_layer.oracle.extensions import record_preparation as native

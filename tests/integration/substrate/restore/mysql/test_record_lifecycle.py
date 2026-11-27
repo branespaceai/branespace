@@ -52,6 +52,11 @@ class MySQLRecordPreparationTests(MySQLRestoreFixture):
     def test_exact_receipt_and_native_role_checks_survive_reuse(self):
         from branespace.data_layer.mysql.database.connection import open_connection
         from branespace.data_layer.mysql.database.statements import rows
+        from branespace.data_layer.mysql.extensions.record_preparation import SchemaJournal
+        from branespace.data_layer.mysql.extensions.record_recovery import (
+            SchemaCatalog,
+            read_record_objects,
+        )
         from branespace.data_layer.mysql.runtime.privileges import grant_runtime_access
 
         request = self.request()
@@ -69,9 +74,26 @@ class MySQLRecordPreparationTests(MySQLRestoreFixture):
             self.assertEqual({value["privilege"] for value in actual}, {"SELECT", "INSERT"})
         with self.provider().session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.record_fields.require_prepared(request), first)
+
         revised = replace(request, plugin_version="1.0.1", manifest_digest="sha256:" + "b" * 64)
-        second = self.prepare(revised)
+        with patch.object(
+            SchemaJournal, "perform_step", side_effect=AssertionError("replayed DDL")
+        ):
+            second = self.prepare(revised)
         self.assertNotEqual(first, second)
+        with (
+            open_connection(self.operator) as connection,
+            patch.object(
+                SchemaCatalog,
+                "native_states",
+                autospec=True,
+                side_effect=SchemaCatalog.native_states,
+            ) as inspect,
+        ):
+            inventory = read_record_objects(connection, runtime=self.runtime)
+        self.assertEqual(len(inventory), 2)
+        self.assertEqual(inspect.call_count, 1)
+        self.assertEqual(inventory[0]["states"], inventory[1]["states"])
 
     def test_lost_ddl_acknowledgement_reconciles_exact_effect_without_replay(self):
         from branespace.data_layer.mysql.extensions import record_preparation as native

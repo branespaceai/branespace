@@ -170,6 +170,55 @@ describe("reviewed local plugin update batches", () => {
     expect(h.execute).toHaveBeenCalledOnce();
   });
 
+  test("resuming a stopped native attempt leaves subsequent plugins paused until Continue updates", async () => {
+    const h = harness([plugin("studio"), plugin("editor")]);
+    const apply = h.execute.getMockImplementation()!;
+    h.execute.mockImplementation(async (entry, operation) => {
+      if (entry.pluginId === "studio" && operation === "activate") h.batch.stopPreparation();
+      return apply(entry, operation);
+    });
+    await h.batch.start();
+    expect(h.batch.state()).toMatchObject({ phase: "stopped", canContinue: true });
+    expect(h.execute).toHaveBeenCalledTimes(5);
+    await h.batch.start();
+    expect(h.batch.state()?.phase).toBe("complete");
+    expect(h.execute.mock.calls.slice(5).map(([p, operation]) => [p.pluginId, operation])).toEqual([["editor", "activate"]]);
+  });
+
+  test("resuming from Core requires an explicit reviewed activation without reinstalling", async () => {
+    const h = harness([plugin("studio"), plugin("editor")]);
+    const apply = h.execute.getMockImplementation()!;
+    let paused = false;
+    h.execute.mockImplementation(async (entry, operation) => {
+      if (!paused && entry.pluginId === "studio" && operation === "activate") {
+        paused = true;
+        h.batch.preparationInterrupted("studio", "stopped");
+        return undefined;
+      }
+      return apply(entry, operation);
+    });
+    await h.batch.start();
+    expect(h.batch.state()).toMatchObject({ phase: "stopped", canContinue: true, resumePreparation: true });
+    expect(h.execute).toHaveBeenCalledTimes(5);
+    await h.batch.start();
+    expect(h.batch.state()?.phase).toBe("complete");
+    expect(h.execute.mock.calls.slice(5).map(([p, op]) => [p.pluginId, op])).toEqual([["studio", "activate"], ["editor", "activate"]]);
+  });
+
+  test("a changed approval stops the old batch and requires a fresh review", async () => {
+    const h = harness([plugin("studio")]);
+    const apply = h.execute.getMockImplementation()!;
+    h.execute.mockImplementation(async (entry, operation) => {
+      if (operation !== "activate") return apply(entry, operation);
+      h.batch.preparationInterrupted(entry.pluginId, "failed", true);
+      return undefined;
+    });
+    await h.batch.start();
+    expect(h.batch.state()).toMatchObject({ phase: "stopped", canContinue: false, resumePreparation: false, interruptedPluginId: "studio" });
+    await h.batch.start();
+    expect(h.execute).toHaveBeenCalledTimes(3);
+  });
+
   test("an inventory that does not prove the interrupted operation cannot advance it", async () => {
     const h = harness([plugin("interrupted")]);
     h.execute.mockResolvedValue(undefined);

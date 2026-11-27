@@ -1,6 +1,10 @@
 """Atomic MySQL target claim, recoverable DDL receipts and canonical identity."""
 
-from branespace.data_layer.mysql.database.connection import _SUBSTRATE_TABLES, open_connection
+from branespace.data_layer.mysql.database.connection import (
+    _SUBSTRATE_TABLES,
+    allow_migration_statements,
+    open_connection,
+)
 from branespace.data_layer.mysql.database.locks import session_lock
 from branespace.data_layer.mysql.database.migrations import (
     load_migrations,
@@ -102,6 +106,7 @@ def initialize_mysql_core(destination, identity):
         open_connection(destination, namespace_required=False) as connection,
         _initialization_lock(connection, destination.database) as lease,
     ):
+        allow_migration_statements(connection)
         migrations = load_migrations()
         _claim(connection, identity, migrations)
         if (

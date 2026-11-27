@@ -25,6 +25,7 @@ export interface PluginUpdateBatchState {
   readonly stopRequested: boolean;
   readonly interruptedPluginId?: string;
   readonly canContinue?: boolean;
+  readonly resumePreparation?: boolean;
 }
 
 export function localPluginUpdates(inventory: PluginInventory | undefined): readonly PluginLifecycleProjection[] {
@@ -70,6 +71,7 @@ export function createPluginUpdateBatch(options: {
 }) {
   const [state, setState] = createSignal<PluginUpdateBatchState>();
   let cancelled = false;
+  let pauseAfterPreparation = false;
   let disposed = false;
   const changed = new Set<string>();
   const plan = new Map<string, ReviewedUpdate>();
@@ -81,6 +83,7 @@ export function createPluginUpdateBatch(options: {
     const candidates = localPluginUpdates(inventory);
     if (candidates.length === 0) return;
     cancelled = false;
+    pauseAfterPreparation = false;
     pending = undefined;
     plan.clear();
     for (const plugin of candidates) plan.set(plugin.pluginId, { original: plugin, current: plugin });
@@ -194,7 +197,8 @@ export function createPluginUpdateBatch(options: {
   async function start(): Promise<void> {
     const review = state();
     if (disposed || !review || (review.phase !== "review" && !(review.phase === "stopped" && review.canContinue))) return;
-    setState({ ...review, phase: "running", message: undefined, canContinue: false, interruptedPluginId: undefined });
+    cancelled = false;
+    setState({ ...review, phase: "running", stopRequested: false, message: undefined, canContinue: false, resumePreparation: false, interruptedPluginId: undefined });
     async function read(): Promise<PluginInventory> {
       if (cancelled || disposed) throw new Error("Updates stopped. Completed changes remain applied; no remaining command was sent.");
       const inventory = validate(await options.readInventory());
@@ -206,9 +210,16 @@ export function createPluginUpdateBatch(options: {
       pending = { plugin, operation };
       updateItem(pluginId, operation === "install" ? "Installing reviewed release…" : operation === "enable" ? "Restoring enabled state…" : "Restoring activation…");
       const result = await options.execute(plugin, operation);
+      if (state()?.resumePreparation) return;
       if (!result) throw new Error("The last operation could not be verified. Remaining updates were stopped. Inspect the plugin status before making another change; no command was retried.");
       announceVerified(pluginId);
       accept(result, plugin, operation);
+      if (pauseAfterPreparation && operation === "activate") {
+        pauseAfterPreparation = false;
+        if ([...plan.values()].every((item) => item.completed === finalOperation(item.original))) finish(result);
+        else setState((current) => current && { ...current, phase: "stopped", canContinue: true,
+          message: "The plugin is active. Continue when you’re ready to update the remaining plugins." });
+      }
     }
     try {
       for (const [id, item] of plan) {
@@ -225,15 +236,27 @@ export function createPluginUpdateBatch(options: {
         const eligible = inventory.entries.find((entry) => activate.has(entry.pluginId) && entry.preflightState === "eligible");
         if (!eligible) throw new Error("Updated plugins could not pass activation checks. Review their prerequisites before activating them; completed changes remain applied.");
         await apply(eligible.pluginId, "activate", inventory);
+        if (state()?.phase !== "running") return;
         activate.delete(eligible.pluginId);
       }
       finish(await read());
     } catch (error) {
-      stop(error);
+      if (state()?.phase === "running") stop(error);
     }
   }
   function preparing(pluginId: string): void {
     if (state()?.phase === "running" && pending?.plugin.pluginId === pluginId) updateItem(pluginId, "Preparing database · waiting for Core to reconnect…");
   }
-  return { state, review, start, close, closeForInspection, settle, recordVerified, preparing, running: () => state()?.phase === "running" };
+  function preparationInterrupted(pluginId: string, phase: "stopped" | "failed", reviewChanged = false): void {
+    if (pending?.plugin.pluginId !== pluginId || pending.operation !== "activate") return;
+    pending = undefined;
+    pauseAfterPreparation = false;
+    updateItem(pluginId, phase === "stopped" ? "Activation stopped" : "Database preparation needs attention");
+    setState((current) => current && { ...current, phase: "stopped", interruptedPluginId: pluginId, resumePreparation: !reviewChanged,
+      canContinue: !reviewChanged, message: reviewChanged ? "The plugin or selected database changed. Review the current release before updating."
+        : "The release is installed and enabled. Resume to finish preparing and activating it." });
+  }
+  return { state, review, start, close, closeForInspection, settle, recordVerified, preparing, preparationInterrupted,
+    stopPreparation: () => { pauseAfterPreparation = true; close(); },
+    running: () => state()?.phase === "running" };
 }

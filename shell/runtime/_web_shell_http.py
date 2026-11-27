@@ -24,6 +24,9 @@ PLUGIN_VIEW_HOST_PATH = "plugin-view-host.html"
 PLUGIN_APP_HOST_PATH = "plugin-app-host.html"
 PLUGIN_WORKER_APP_HOST_PATH = "plugin-worker-app-host.html"
 PLUGIN_APP_BOOTSTRAP_PATH = "plugin-app-bootstrap.js"
+_PLUGIN_ACTIVATION_PATH = re.compile(
+    r"/api/v1/plugins/[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*/activate"
+)
 _FIXED_PLUGIN_PATHS = frozenset(
     {
         PLUGIN_VIEW_HOST_PATH,
@@ -203,6 +206,17 @@ class WebShellRequestHandler(BaseHTTPRequestHandler):
         expected = f"{address}:{port}".lower()
         if len(host_values) != 1 or host_values[0].strip().lower() != expected:
             self._send_text(421, "Misdirected request.")
+            return False
+        # The HTTP parser folds leading slashes. Match the original request target too.
+        tokens = self.headers.get_all("Branespace-Preparation-Token", failobj=[])
+        if tokens and (
+            self.command != "POST"
+            or self.requestline.split()[1] != self.path
+            or not _PLUGIN_ACTIVATION_PATH.fullmatch(self.path)
+            or len(tokens) != 1
+            or not re.fullmatch(r"[A-Za-z0-9_-]{43}", tokens[0])
+        ):
+            self._send_text(400, "Invalid plugin preparation request.")
             return False
         return True
 

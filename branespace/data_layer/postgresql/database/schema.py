@@ -12,6 +12,7 @@ from psycopg import Connection, sql
 from branespace.data_layer.postgresql.database.connection import (
     PostgreSQLDestination,
     _discard_after_custody_failure,
+    allow_migration_statements,
     open_connection,
 )
 from branespace.data_layer.postgresql.database.migrations import (
@@ -178,6 +179,7 @@ def initialize_postgresql_core(
         open_connection(destination, namespace_required=False) as connection,
         _initialization_lock(connection, destination.namespace),
     ):
+        allow_migration_statements(connection)
         _claim(connection, destination, identity)
         # An already canonical store cannot use initialization as maintenance.
         events_exist = connection.execute("SELECT to_regclass('events') AS name").fetchone()["name"]

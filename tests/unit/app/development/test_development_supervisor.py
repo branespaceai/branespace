@@ -15,10 +15,41 @@ from branespace.app.runtime.web_shell import development_supervisor as subject
 from branespace.app.runtime.web_shell.protocol import TrustedWebShellLaunch, WebShellCoreReadyV2
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+from branespace.kernel.domain.domain_records.storage import RecordSchemaPreparationStopped
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 
 class DevelopmentSupervisorTests(unittest.TestCase):
+    def test_unavailable_browser_preserves_recovery_without_printing_the_invitation(self):
+        errors = io.StringIO()
+        with (
+            patch.object(
+                subject.webbrowser, "open", side_effect=subject.webbrowser.Error("hidden-claim")
+            ),
+            redirect_stderr(errors),
+        ):
+            subject._open_update_recovery(
+                "http://127.0.0.1:5173/plugin-update-recovery#hidden-claim"
+            )
+        self.assertIn("waiting for review", errors.getvalue())
+        self.assertNotIn("hidden-claim", errors.getvalue())
+
+    def test_cold_restart_checks_the_retained_operation_before_starting_core(self):
+        child = Mock()
+        child.process.poll.return_value = 0
+        retained = SimpleNamespace(intent=object())
+        with (
+            patch.object(subject, "pending_record_preparation", return_value=retained),
+            patch.object(subject, "complete_record_preparation", return_value="stopped") as recover,
+            patch.object(subject, "receive_record_preparation") as fresh,
+        ):
+            calls, _, _ = self.run_generations([child])
+        recover.assert_called_once()
+        self.assertIs(recover.call_args.kwargs["retained"], retained)
+        self.assertIs(recover.call_args.kwargs["intent"], retained.intent)
+        self.assertTrue(calls[0].kwargs["listener_already_active"])
+        fresh.assert_not_called()
+
     def test_record_preparation_runs_once_after_cleanup_then_replaces_core(self):
         first, second = Mock(), Mock()
         first.process.poll.return_value = 78
@@ -28,6 +59,8 @@ class DevelopmentSupervisorTests(unittest.TestCase):
         def prepare(**kwargs):
             self.assertEqual(self.cleanup, [[first]])
             self.assertIs(kwargs["intent"], captured)
+            self.assertEqual(kwargs["shell_origin"], "http://127.0.0.1:5173")
+            return "completed"
 
         with (
             patch.object(subject, "receive_record_preparation", return_value=captured) as receive,
@@ -56,6 +89,26 @@ class DevelopmentSupervisorTests(unittest.TestCase):
         complete.assert_called_once()
         self.assertNotIn("Plugin preparation completed", output)
         self.assertNotIn("private detail", self.errors.getvalue())
+
+    def test_shutdown_while_waiting_for_resume_exits_cleanly_on_live_and_cold_launch(self):
+        def shutdown(**_):
+            signal.raise_signal(signal.SIGTERM)
+            raise RecordSchemaPreparationStopped
+
+        for cold in (False, True):
+            retained = SimpleNamespace(intent=object()) if cold else None
+            child = Mock()
+            child.process.poll.return_value = 78
+            with (
+                self.subTest(cold=cold),
+                patch.object(subject, "pending_record_preparation", return_value=retained),
+                patch.object(subject, "receive_record_preparation", return_value=object()),
+                patch.object(subject, "complete_record_preparation", side_effect=shutdown) as owner,
+            ):
+                calls, _, _ = self.run_generations([] if cold else [child], expected_exit=0)
+                self.assertEqual(len(calls), 0 if cold else 1)
+                owner.assert_called_once()
+                self.assertEqual(self.errors.getvalue(), "")
 
     def test_missing_preparation_frame_never_accesses_owner_or_restarts(self):
         first = Mock()
@@ -194,6 +247,7 @@ class DevelopmentSupervisorTests(unittest.TestCase):
         cancel_readiness=False,
         storage_setup=False,
         browser_result=True,
+        expected_exit=1,
     ):
         listener = Mock()
         listener.getsockname.return_value = ("127.0.0.1", 49153)
@@ -270,7 +324,7 @@ class DevelopmentSupervisorTests(unittest.TestCase):
                         shell_launch_url="http://127.0.0.1:5173/?session=fixture",
                         storage_setup=storage_setup,
                     ),
-                    0 if cancel_readiness else 1,
+                    0 if cancel_readiness else expected_exit,
                 )
             finally:
                 if not storage_setup or cancel_readiness:

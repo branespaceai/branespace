@@ -1,4 +1,5 @@
 import type { ManagedRuntimeVerificationSubject } from "../bridge/governance/authority/managedRuntimeVerification";
+import { preparationReceipt, validPreparationToken, type RecordPreparationReceipt } from "../contracts/plugins/recordPreparation";
 
 export const BROWSER_BINDING_CREDENTIAL_SCHEMA =
   "shell.browser_binding_credential.ecdsa_p256.v2" as const;
@@ -62,6 +63,7 @@ export interface ManagedRuntimeHoldRecord {
   readonly supervisorLifetimeId: string;
   readonly runtimeGenerationId: string;
   readonly subject: ManagedRuntimeVerificationSubject;
+  readonly preparation?: { readonly monitorToken: string; readonly requestId?: string };
 }
 
 export interface ManagedRuntimeRecoveryNoticeRecord {
@@ -112,7 +114,10 @@ export interface BrowserBindingStore {
     supervisorLifetimeId: string,
     runtimeGenerationId: string,
     subject: ManagedRuntimeVerificationSubject,
+    preparationToken?: string,
   ): Promise<string>;
+  retainPreparationReceipt(binding: ActiveBrowserBindingRecord, holdId: string, supervisorLifetimeId: string, runtimeGenerationId: string, receipt: RecordPreparationReceipt): Promise<void>;
+  loadPreparationHold(binding: ActiveBrowserBindingRecord): Promise<ManagedRuntimeHoldRecord | undefined>;
   clearManagedRuntimeHold(
     binding: ActiveBrowserBindingRecord,
     holdId: string,
@@ -163,6 +168,8 @@ interface PersistedActive extends PersistedBase {
 }
 
 interface PersistedManagedRuntimeHold {
+  readonly preparation_token?: string;
+  readonly preparation_request_id?: string;
   readonly schema: typeof MANAGED_RUNTIME_HOLD_SCHEMA;
   readonly version: 1;
   readonly scope: typeof MANAGED_RUNTIME_HOLD_SCOPE;
@@ -330,8 +337,13 @@ function toPersistedManagedRuntimeHold(
   supervisorLifetimeId: string,
   runtimeGenerationId: string,
   subject: ManagedRuntimeVerificationSubject,
+  preparationToken?: string,
 ): PersistedManagedRuntimeHold {
+  if (preparationToken !== undefined && (subject.operation !== "activate" || !validPreparationToken(preparationToken))) {
+    throw new Error("Database preparation requires an activation hold.");
+  }
   return {
+    ...(preparationToken ? { preparation_token: preparationToken } : {}),
     schema: MANAGED_RUNTIME_HOLD_SCHEMA,
     version: 1,
     scope: MANAGED_RUNTIME_HOLD_SCOPE,
@@ -398,8 +410,11 @@ function parseManagedRuntimeState(
 }
 
 function parseManagedRuntimeHold(value: unknown): PersistedManagedRuntimeHold {
+  const has = (key: string) => typeof value === "object" && value !== null && Object.hasOwn(value, key);
   if (
     !hasExactFields(value, [
+      ...(has("preparation_token") ? ["preparation_token"] : []),
+      ...(has("preparation_request_id") ? ["preparation_request_id"] : []),
       "binding_id",
       "activated",
       "enabled",
@@ -422,11 +437,15 @@ function parseManagedRuntimeHold(value: unknown): PersistedManagedRuntimeHold {
     ]) ||
     value.schema !== MANAGED_RUNTIME_HOLD_SCHEMA ||
     value.version !== 1 ||
-    value.scope !== MANAGED_RUNTIME_HOLD_SCOPE
+    value.scope !== MANAGED_RUNTIME_HOLD_SCOPE ||
+    (has("preparation_token") && (value.operation !== "activate" || !validPreparationToken(value.preparation_token))) ||
+    (has("preparation_request_id") && !has("preparation_token"))
   ) {
     throw new Error("Stored managed runtime reconciliation hold is invalid.");
   }
   const parsed: PersistedManagedRuntimeHold = {
+    ...(validPreparationToken(value.preparation_token) ? { preparation_token: value.preparation_token } : {}),
+    ...(has("preparation_request_id") ? { preparation_request_id: preparationReceipt(value.preparation_request_id, value.preparation_token).requestId } : {}),
     schema: MANAGED_RUNTIME_HOLD_SCHEMA,
     version: 1,
     scope: MANAGED_RUNTIME_HOLD_SCOPE,
@@ -538,6 +557,7 @@ function managedRuntimeHoldFromPersisted(
 ): ManagedRuntimeHoldRecord {
   return Object.freeze({
     holdId: persisted.hold_id,
+    ...(persisted.preparation_token ? { preparation: { monitorToken: persisted.preparation_token, requestId: persisted.preparation_request_id } } : {}),
     bindingId: persisted.binding_id,
     installationId: persisted.installation_id,
     shellOrigin: persisted.shell_origin,

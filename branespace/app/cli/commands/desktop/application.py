@@ -162,6 +162,11 @@ def run_app_command(args) -> int:
                         launch, browser="default"
                     ),
                     setup_launch_sink=lambda url: _open_browser_url(url, browser="default"),
+                    recovery_launch_sink=(
+                        (lambda url: _open_browser_url(url, browser="default"))
+                        if args.action == "open"
+                        else None
+                    ),
                 )
                 if code:
                     raise DesktopServiceError("startup_failed")

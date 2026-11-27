@@ -128,6 +128,7 @@ export function fakeSession(
     supervisorLifetimeId?: string;
     runtimeGenerationId?: string;
     lifecycleMutation?: () => Promise<PluginLifecycleMutationResult>;
+    inspectPluginInventory?: TrustedCommandOperations["inspectPluginInventory"];
   } = {},
 ) {
   let active = true;
@@ -147,6 +148,7 @@ export function fakeSession(
   );
   const commands = {
     queryMemoryItems: async () => label,
+    ...(options.inspectPluginInventory ? { inspectPluginInventory: options.inspectPluginInventory } : {}),
     installPlugin,
     enablePlugin,
     disablePlugin,

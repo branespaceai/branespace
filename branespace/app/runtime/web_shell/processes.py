@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 from collections import deque
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -67,6 +67,27 @@ class WebShellLaunchSpec:
     plugin_source_roots: tuple[Path, ...] = ()
     rebind_origin: bool = False
     storage_setup: bool = False
+
+    def require_valid(self) -> None:
+        path_values = (
+            self.compatibility_record_path,
+            self.compatibility_lock_path,
+            self.shell_archive_path,
+            self.core_wheel_path,
+            self.integration_contract_path,
+            self.app_home,
+            *self.plugin_source_roots,
+        )
+        if any(
+            not isinstance(path, Path)
+            or not path.is_absolute()
+            or path != Path(os.path.normpath(path))
+            or path.parent == path
+            for path in path_values
+        ):
+            raise WebShellLaunchError("Web Shell launch paths must be absolute.")
+        if type(self.rebind_origin) is not bool or type(self.storage_setup) is not bool:
+            raise WebShellLaunchError("Web Shell origin-rebind policy is invalid.")
 
 
 @dataclass(slots=True, repr=False)
@@ -626,20 +647,204 @@ def _spawn_shell(
     return _child("Shell", process, parent_death_write), ready_read
 
 
-def complete_record_preparation(*, home, plugin_source_roots, intent, storage_custody):
-    """Complete one Web request only after the native supervisor settles all children."""
-    from branespace.app.services.extensions.management.lifecycle.record_handoff import (
-        execute_record_preparation_intent,
+def pending_record_preparation(home):
+    from branespace.app.services.extensions.management.lifecycle.preparation_recovery import (
+        load_preparation,
+    )
+
+    if os.name != "posix":
+        return None
+    retained = load_preparation(home)
+    if retained is None or retained.phase == "completed" or retained.runtime_ready:
+        return None
+    return retained
+
+
+def complete_record_preparation(
+    *,
+    home,
+    plugin_source_roots,
+    intent,
+    storage_custody,
+    listener,
+    shell_origin,
+    is_alive,
+    retained=None,
+    recovery_launch_sink=None,
+):
+    """Monitor a settled handoff. A recovered operation requires a new, explicit resume."""
+    from branespace.app.server.features.extensions.plugin_management.preparation_monitor import (
+        PreparationMonitor,
+        serve_preparation_monitor,
+    )
+    from branespace.app.services.extensions.management.lifecycle.preparation_recovery import (
+        retain_preparation,
+        update_preparation,
     )
     from branespace.bootstrap.storage.runtime import StorageRuntimeCustody
-    from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
+    from branespace.kernel.domain.domain_records.storage import (
+        RecordSchemaPreparationStopped,
+        RecordSchemaUnavailable,
+    )
+    from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
     if type(storage_custody) is not StorageRuntimeCustody:
         raise RecordSchemaUnavailable("Native record preparation custody is unavailable.")
-    with storage_custody.maintenance_after_settlement() as custody:
-        return execute_record_preparation_intent(
-            home=home,
-            plugin_source_roots=plugin_source_roots,
-            intent=intent,
-            custody=custody,
-        )
+    recovered = retained is not None
+    if retained is None:
+        retained = retain_preparation(home, intent, shell_origin=shell_origin)
+    if retained.intent != intent or retained.shell_origin != shell_origin:
+        raise RecordSchemaUnavailable("The retained preparation belongs to another launch.")
+    monitor = PreparationMonitor(
+        intent,
+        is_alive=is_alive,
+        home=home,
+        shell_origin=shell_origin,
+        recovery_launch_sink=recovery_launch_sink if recovered else None,
+    )
+    explicit_resume = False
+    with serve_preparation_monitor(listener, shell_origin, monitor):
+        while True:
+            with ExitStack() as owner:
+                try:
+                    custody = owner.enter_context(storage_custody.maintenance_after_settlement())
+                except CoreStorageUnavailable, OSError:
+                    # An additional reader may still own a shared lock. Keep the
+                    # UI reachable and let a person retry exclusive admission.
+                    retained = update_preparation(
+                        home, retained, phase="failed", reason="storage_unavailable"
+                    )
+                else:
+                    return _run_monitored_preparation(
+                        home,
+                        plugin_source_roots,
+                        retained,
+                        monitor,
+                        custody,
+                        recovered=recovered,
+                        explicit_resume=explicit_resume,
+                    )
+            monitor.settled("failed", can_resume=True, reason="storage_unavailable")
+            if not monitor.wait_for_resume():
+                raise RecordSchemaPreparationStopped("Plugin preparation monitoring ended.")
+            recovered = False
+            explicit_resume = True
+
+
+def _preparation_failure_reason(error):
+    from branespace.kernel.domain.domain_records.storage import (
+        RecordSchemaApprovalChanged,
+        RecordSchemaUnavailable,
+    )
+    from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+    from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
+
+    if isinstance(error, RecordSchemaApprovalChanged):
+        return "approval_changed"
+    if isinstance(
+        error, (CoreStorageUnavailable, OSError, TransactionAdmissionBusy)
+    ) and not isinstance(error, RecordSchemaUnavailable):
+        return "storage_unavailable"
+    return "schema_unverified"
+
+
+def _run_monitored_preparation(
+    home, roots, retained, monitor, custody, *, recovered, explicit_resume=False
+):
+    from branespace.app.services.extensions.management.lifecycle.preparation_recovery import (
+        inspect_preparation_recovery,
+        preparation_runtime_ready,
+        update_preparation,
+    )
+    from branespace.app.services.extensions.management.lifecycle.record_handoff import (
+        execute_record_preparation_intent,
+    )
+    from branespace.kernel.domain.domain_records.storage import (
+        RecordSchemaPreparationStopped,
+        RecordSchemaUnavailable,
+    )
+
+    intent = retained.intent
+    arguments = dict(home=home, plugin_source_roots=roots, intent=intent, custody=custody)
+
+    def persist(phase, *, reason=None):
+        nonlocal retained
+        if retained.phase != phase or (reason and reason != retained.reason):
+            retained = update_preparation(home, retained, phase=phase, reason=reason)
+
+    def phase_changed(phase):
+        monitor.phase_changed(phase)
+        if phase in {"preparing", "activating"}:
+            persist(phase)
+
+    attempt = not recovered
+    while True:
+        reason = None
+        inspect_after_error = True
+        if attempt:
+            try:
+                if explicit_resume:
+                    persist("preparing")
+                monitor.phase_changed("checking")
+                disposition = "resumable"
+                if explicit_resume:
+                    # This check is read-only. If it fails, no new action needs
+                    # to be reconciled; a second identical check would add SQL.
+                    inspect_after_error = False
+                    disposition = inspect_preparation_recovery(**arguments)
+                    inspect_after_error = True
+                if disposition == "already_activated":
+                    outcome = "completed"
+                elif disposition == "resumable":
+                    persist("preparing")
+                    execute_record_preparation_intent(
+                        **arguments,
+                        progress=monitor.progress,
+                        phase_changed=phase_changed,
+                        explicit_resume=explicit_resume,
+                    )
+                    outcome = "completed"
+                else:
+                    raise RecordSchemaUnavailable("Plugin update recovery is unconfirmed.")
+            except RecordSchemaPreparationStopped:
+                outcome = "stopped"
+            except Exception as error:
+                outcome = "failed"
+                reason = _preparation_failure_reason(error)
+        else:
+            outcome = "failed" if retained.phase in {"failed", "activating"} else "stopped"
+            reason = retained.reason
+
+        if outcome != "completed" and inspect_after_error:
+            # An interrupted activation may have committed. Only its durable
+            # owner can supply that proof; never dispatch to discover the answer.
+            try:
+                if inspect_preparation_recovery(**arguments) == "already_activated":
+                    outcome = "completed"
+            except Exception as error:
+                observed = _preparation_failure_reason(error)
+                if observed == "approval_changed":
+                    outcome, reason = "failed", observed
+                elif outcome == "failed" and reason is None:
+                    reason = observed
+        reason = (reason or "schema_unverified") if outcome == "failed" else None
+        persist(outcome, reason=reason)
+        if outcome == "completed":
+            monitor.settled("reconnecting")
+            return outcome
+        try:
+            ready = preparation_runtime_ready(home=home, intent=intent, custody=custody) is True
+        except Exception:
+            ready = False
+        if ready:
+            # The ordinary Core still checks live admission on startup. Future
+            # launches can skip this settled update's offline SQL and proxy.
+            update_preparation(home, retained, phase=outcome, runtime_ready=True)
+            monitor.settled(outcome, reason=reason)
+            return outcome
+        monitor.settled(outcome, can_resume=True, reason=reason)
+        if not monitor.wait_for_resume():
+            # Keep exclusive storage fenced on this exit. Cold startup will read
+            # the same protected receipt before trying to start an ordinary Core.
+            raise RecordSchemaPreparationStopped("Plugin preparation monitoring ended.")
+        explicit_resume = attempt = True

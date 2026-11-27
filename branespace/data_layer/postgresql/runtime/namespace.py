@@ -300,7 +300,7 @@ class PostgreSQLManagedNamespace(_RuntimeNamespace):
     @contextmanager
     def maintenance(self, *, repair: bool = False):
         with (
-            open_connection(self._operator) as connection,
+            open_connection(self._operator, migration_statements=True) as connection,
             self._lock(connection, "barrier"),
             self._lock(connection, "control"),
         ):

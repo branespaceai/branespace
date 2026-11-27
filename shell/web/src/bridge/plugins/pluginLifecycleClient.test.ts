@@ -12,6 +12,25 @@ import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 const DIGEST = `sha256:${"a".repeat(64)}`;
 
 describe("plugin lifecycle trusted route client", () => {
+  test("sends the private recovery seed only on the fixed activation route and checks the echo", async () => {
+    const monitorToken = "Q".repeat(43);
+    const requestId = "10000000-0000-4000-8000-000000000009";
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify(preparationResponse({
+      request_id: requestId, monitor_token: monitorToken,
+    })), { status: 202, headers: { "Content-Type": "application/json" } }));
+    const operations = createPluginLifecycleOperations(routeClient((path, options) => postJson(path, { ...options, fetchImpl })));
+    await expect(operations.activatePlugin({ plugin: projection(), preparationToken: monitorToken })).resolves.toMatchObject({
+      preparationReceipt: { requestId, monitorToken },
+    });
+    const [url, request] = fetchImpl.mock.calls[0]!;
+    expect(String(url)).toMatch(/\/api\/v1\/plugins\/ai\.branespace\.example\/activate$/);
+    expect(request?.redirect).toBe("error");
+    expect(new Headers(request?.headers).get("Branespace-Preparation-Token")).toBe(monitorToken);
+    expect(String(request?.body)).not.toContain(monitorToken);
+    await expect(operations.enablePlugin({ plugin: projection(), preparationToken: monitorToken })).rejects.toThrow();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    await expect(operations.activatePlugin({ plugin: projection(), preparationToken: "b".repeat(43) })).rejects.toThrow("match this activation");
+  });
   test.each([null, `sha256:${"b".repeat(64)}`])("keeps HTTP202 preparation acceptance separate from activation success (%s)", async (artifact) => {
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify(preparationResponse({
       runtime_artifact_revision: artifact,

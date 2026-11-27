@@ -4,6 +4,7 @@ import { access, realpath } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { dirname, extname, join, normalize, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { validPreparationHeader } from "./preparationHeader.mjs";
 
 const SCRIPT_DIRECTORY = dirname(fileURLToPath(import.meta.url));
 const DIST_DIRECTORY = resolve(process.env.BRANESPACE_SHELL_DIST || join(SCRIPT_DIRECTORY, "../dist"));
@@ -42,6 +43,7 @@ server.listen(PORT, HOST, () => {
 async function handle(incoming, outgoing) {
   const hostFields = incoming.rawHeaders.filter((_, index, values) => index % 2 === 0 && values[index].toLowerCase() === "host");
   if (hostFields.length !== 1 || !validHost(incoming.headers.host)) return sendText(outgoing, 421, "Misdirected request.");
+  if (!validPreparationHeader(incoming)) return sendText(outgoing, 400, "Invalid plugin preparation request.");
   const url = new URL(incoming.url || "/", `http://${HOST}:${PORT}`);
   if (url.origin !== `http://${HOST}:${PORT}`) return sendText(outgoing, 404, "Not found.");
   if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
@@ -92,7 +94,7 @@ function proxyCore(incoming, outgoing, url) {
   // This claim is authored only after exact external Host validation. The
   // allowlist below deliberately excludes any browser-supplied proxy claim.
   const headers = { "branespace-shell-host": incoming.headers.host };
-  for (const name of ["accept", "authorization", "branespace-presenter-session-id", "content-length", "content-type", "idempotency-key", "origin", "user-agent"]) {
+  for (const name of ["accept", "authorization", "branespace-preparation-token", "branespace-presenter-session-id", "content-length", "content-type", "idempotency-key", "origin", "user-agent"]) {
     const value = incoming.headers[name];
     if (value !== undefined) headers[name] = value;
   }

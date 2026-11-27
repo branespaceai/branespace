@@ -1,7 +1,9 @@
-import { captureAndScrubLaunchFragment, captureAndScrubStorageSetupFragment } from "./launchFragment";
+import { captureAndScrubLaunchFragment, captureAndScrubStorageSetupFragment, captureAndScrubUpdateRecoveryFragment } from "./launchFragment";
 
 const setup = window.location.pathname === "/storage-setup";
-const launch = setup ? undefined : captureAndScrubLaunchFragment(window.location, window.history, document.title);
+const recovery = window.location.pathname === "/plugin-update-recovery";
+const recoveryLaunch = recovery ? captureAndScrubUpdateRecoveryFragment(window.location, window.history, document.title) : undefined;
+const launch = setup || recovery ? undefined : captureAndScrubLaunchFragment(window.location, window.history, document.title);
 const setupLaunch = setup ? captureAndScrubStorageSetupFragment(window.location, window.history, document.title) : undefined;
 
 const root = document.getElementById("root");
@@ -36,5 +38,6 @@ if (root instanceof HTMLElement) {
   root.replaceChildren(shellRoot);
 }
 
-if (setupLaunch) void import("./storageSetupBootstrap").then(({ startStorageSetup }) => startStorageSetup(setupLaunch));
+if (recoveryLaunch) void import("../host/system/plugins/recovery/UpdateRecovery").then(({ startUpdateRecovery }) => startUpdateRecovery(recoveryLaunch));
+else if (setupLaunch) void import("./storageSetupBootstrap").then(({ startStorageSetup }) => startStorageSetup(setupLaunch));
 else if (launch) void import("./startShell").then(({ startShell }) => startShell(launch));

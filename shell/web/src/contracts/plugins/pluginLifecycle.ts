@@ -2,6 +2,7 @@ import type {
   PluginInventoryOperations,
   PluginLifecycleProjection,
 } from "./pluginSystem";
+import type { RecordPreparationFailure, RecordPreparationMonitor, RecordPreparationReceipt } from "./recordPreparation";
 
 export type PluginLifecycleOperation =
   | "install"
@@ -18,6 +19,8 @@ export type RuntimeReconciliation =
 export interface PluginLifecycleMutationOptions {
   readonly plugin: PluginLifecycleProjection;
   readonly signal?: AbortSignal;
+  /** Private nonce committed alongside the browser's activation hold before dispatch. */
+  readonly preparationToken?: string;
 }
 
 export interface PluginLifecycleMutationResult {
@@ -28,6 +31,7 @@ export interface PluginLifecycleMutationResult {
   readonly activated: boolean | null;
   /** Native preparation accepted; activation still requires current runtime proof. */
   readonly preparationAccepted?: true;
+  readonly preparationReceipt?: RecordPreparationReceipt;
   readonly alreadyApplied: boolean;
   readonly manifestDigest: string | null;
   readonly runtimeArtifactRevision: string | null;
@@ -43,6 +47,14 @@ export interface FullRestartRecoveryNotice {
 }
 
 export type ManagedRuntimeMutationOutcome =
+  | {
+      readonly result: undefined;
+      readonly responseLost: boolean;
+      readonly resolution: "preparation_interrupted";
+      readonly phase: "stopped" | "failed";
+      readonly reason?: RecordPreparationFailure;
+      readonly recoveryNotice?: never;
+    }
   | {
       readonly result: PluginLifecycleMutationResult | undefined;
       readonly responseLost: boolean;
@@ -61,7 +73,8 @@ export type ManagedRuntimeReconciliationRequest =
       readonly kind: "mutation";
       readonly operation: PluginLifecycleOperation;
       readonly options: PluginLifecycleMutationOptions;
-      readonly onPreparationAccepted?: () => void;
+      readonly onPreparationAccepted?: (monitor?: RecordPreparationMonitor) => void;
+      readonly onPreparationStop?: () => void;
       readonly verify: (
         inventory: PluginInventoryOperations,
         runtimeGenerationId: string,

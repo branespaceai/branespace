@@ -24,6 +24,7 @@ test("production proxy supplies its validated Host, rejects spoofing and serves 
     received += 1;
     res.setHeader("Content-Type", "application/json");
     res.end(JSON.stringify({ host: req.headers["branespace-shell-host"], origin: req.headers.origin,
+      preparation: req.headers["branespace-preparation-token"] === "z".repeat(43) ? "received" : undefined,
       presenter: req.headers["branespace-presenter-session-id"], other: req.headers["branespace-untrusted"], preference: req.headers.prefer }));
   });
   backend.listen(0, "127.0.0.1");
@@ -59,6 +60,21 @@ test("production proxy supplies its validated Host, rejects spoofing and serves 
     const preference = { Prefer: "include-setup-readiness" };
     expect(JSON.parse((await send(`127.0.0.1:${port}`, reviewPath, "POST", preference)).body).preference).toBe(preference.Prefer);
     expect(JSON.parse((await send(`127.0.0.1:${port}`, "/api/v1/status", "GET", preference)).body).preference).toBeUndefined();
+    const activation = "/api/v1/plugins/ai.branespace.cutroom/activate";
+    const seed = "z".repeat(43);
+    const monitor = (path: string, method: string, value: string | string[] = seed) =>
+      send(`127.0.0.1:${port}`, path, method, { "Branespace-Preparation-Token": value });
+    expect(JSON.parse((await monitor(activation, "POST")).body).preparation).toBe("received");
+    const acceptedRequests = received;
+    for (const [path, method, value] of [
+      [activation, "GET", seed], [activation + "?", "POST", seed],
+      ["/api/v1/plugins/alias/../ai.branespace.cutroom/activate", "POST", seed],
+      ["/api/v1/plugins/ai.branespace.cutroom/enable", "POST", seed],
+      [activation, "POST", [seed, seed]], [activation, "POST", "invalid"],
+    ] as const) {
+      expect((await monitor(path, method, typeof value === "string" ? value : [...value])).status).toBe(400);
+    }
+    expect(received).toBe(acceptedRequests);
     const profile = "/api/v1/agent-run-sequential-function-tool-composition-presets/example";
     for (const [suffix, method] of [["access-status", "GET"], ["grant-requirements/authorize-all", "POST"]] as const) {
       const reply = await send(`127.0.0.1:${port}`, `${profile}/${suffix}`, method,

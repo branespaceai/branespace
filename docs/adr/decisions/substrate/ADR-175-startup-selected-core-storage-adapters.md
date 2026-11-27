@@ -6,6 +6,9 @@ Date: 2026-10-05
 
 Accepted
 
+Amended with ADR-013 and ADR-164 on 2026-11-27 for owner-requested, user-controlled
+record preparation and recovery across supported storage adapters.
+
 Owner-approved 2026-11-25 with ADR-161. The Oracle conversation-search amendment covers provisioning per configured embedding space.
 Owner-approved 2026-11-18 with ADR-159/160: native visit boundaries replace repeated fixed-read witnesses and prompt-time structural audits; direct exit authority and writer predicates stay current.
 The 2026-11-16 prompt-owned change proof replaces the 2026-11-12 timed host-only and 2026-11-15 writer-only limits. Unchanged derived facts need no repeated acquisition or reconstruction.
@@ -299,6 +302,18 @@ nor replay authority. Historical declarations/tables survive uninstall. Recovery
 unresolved intent; prefixes are not admission proof. Native fields/keys commit atomically with content, graph, events, current
 projection and idempotency. Per-declaration custody/deferred activation admit no runtime or generic DDL, plugin-controlled restart,
 private fallback or shared JSON/EAV writer.
+
+An admitted native record preparation has no total-duration cutoff. Each adapter
+can report verified work and honor a stop at a consistent boundary. Transactional
+DDL rolls back its unfinished transaction. An implicitly committing engine settles
+the current named object or grant with its journal before honoring a cooperative
+stop. Following a crash, an explicit resume requires the original authority,
+exclusive ownership, exact step intent and fresh catalog reconciliation. Exact
+present effects can settle. An absent intended effect can be submitted only after
+the previous database owner has settled and the complete relevant catalog and
+journal admit that exact outstanding step. Contradictory evidence blocks further
+effects. Per-step observations convey neither a durable receipt nor activation.
+The GUI offers inspection and explicit recovery from the retained operation.
 
 ### Same-deployment restoration
 

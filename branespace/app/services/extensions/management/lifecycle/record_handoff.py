@@ -6,6 +6,7 @@ existing shared owners and the initiating HTTP actor and command origin.
 """
 
 import hashlib
+import secrets
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from uuid import UUID, uuid4
@@ -13,7 +14,10 @@ from uuid import UUID, uuid4
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.bootstrap.storage.runtime import require_storage_maintenance
-from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
+from branespace.kernel.domain.domain_records.storage import (
+    RecordSchemaApprovalChanged,
+    RecordSchemaUnavailable,
+)
 from branespace.kernel.domain.extensions.plugins import (
     validate_lifecycle_identifier,
     validate_lifecycle_version,
@@ -28,15 +32,17 @@ from branespace.kernel.services.extensions.plugins.activation import (
 from .commands import activate_plugin
 from .dtos import PluginActivationCommandResult, PluginLifecycleExpectedIdentity
 from .record_preparation import (
-    inspect_record_schema_preparation,
+    inspect_web_preparation,
     prepare_record_schema_under_maintenance,
 )
 
-_SCHEMA = "branespace.plugin_record_preparation_intent.v1"
+_SCHEMA = "branespace.plugin_record_preparation_intent.v2"
 _PAYLOAD_KEYS = frozenset(
     {
         "schema",
         "request_id",
+        "monitor_token_digest",
+        "activation_failure_event_id",
         "core_generation_id",
         "command_origin",
         "actor_id",
@@ -45,6 +51,7 @@ _PAYLOAD_KEYS = frozenset(
         "manifest_digest",
         "runtime_artifact_revision",
         "storage_binding_digest",
+        "storage_history_id",
     }
 )
 
@@ -59,11 +66,18 @@ class RecordPreparationIntent:
     manifest_digest: str
     runtime_artifact_revision: str | None
     storage_binding_digest: str
+    storage_history_id: str
+    monitor_token_digest: str
+    activation_failure_event_id: str
     command_origin: str = LOCAL_HTTP_COMMAND_ORIGIN
 
     def __post_init__(self):
         _validate_uuid(self.request_id, version=4)
         _validate_uuid(self.core_generation_id)
+        _validate_uuid(self.activation_failure_event_id)
+        _validate_uuid(self.storage_history_id)
+        if not _is_hex_digest(self.monitor_token_digest):
+            raise ValueError("Preparation monitor identity is invalid.")
         if type(self.command_origin) is not str or self.command_origin != LOCAL_HTTP_COMMAND_ORIGIN:
             raise ValueError("Record preparation requires its initiating HTTP origin.")
         _validate_string(self.actor_id)
@@ -75,12 +89,22 @@ class RecordPreparationIntent:
         _validate_digest(self.manifest_digest)
         if self.runtime_artifact_revision is not None:
             _validate_digest(self.runtime_artifact_revision)
-        if (
-            type(self.storage_binding_digest) is not str
-            or len(self.storage_binding_digest) != 64
-            or any(character not in "0123456789abcdef" for character in self.storage_binding_digest)
-        ):
+        if not _is_hex_digest(self.storage_binding_digest):
             raise ValueError("Record preparation storage identity is invalid.")
+
+    def require_binding(self, selected):
+        if _binding_digest(selected) != self.storage_binding_digest:
+            raise RecordSchemaApprovalChanged(
+                "The selected database changed before plugin preparation."
+            )
+
+    def matches_request(self, request):
+        return request is not None and _request_identity(request) == (
+            self.plugin_id,
+            self.version,
+            self.manifest_digest,
+            self.runtime_artifact_revision,
+        )
 
     def to_payload(self) -> dict[str, object]:
         return {"schema": _SCHEMA, **asdict(self)}
@@ -98,7 +122,14 @@ class RecordPreparationIntent:
 
 
 def capture_record_preparation_intent(
-    *, home, plugin_source_roots, result, core_generation_id, actor_id, selected_storage=None
+    *,
+    home,
+    plugin_source_roots,
+    result,
+    core_generation_id,
+    actor_id,
+    selected_storage=None,
+    monitor_token_digest=None,
 ) -> RecordPreparationIntent:
     """Pin one failed activation while its Core still retains runtime custody."""
     if (
@@ -111,11 +142,12 @@ def capture_record_preparation_intent(
     with (
         nullcontext(selected_storage) if selected_storage is not None else select_core_storage(home)
     ) as selected:
-        request = inspect_record_schema_preparation(
+        request, failure_id, history_id = inspect_web_preparation(
             home=home,
-            plugin_id=result.plugin_id,
             plugin_source_roots=tuple(plugin_source_roots),
             selected=selected,
+            result=result,
+            actor_id=actor_id,
         )
         if request is None or _request_identity(request) != (
             result.plugin_id,
@@ -123,9 +155,13 @@ def capture_record_preparation_intent(
             result.manifest_digest,
             result.runtime_artifact_revision,
         ):
-            raise RecordSchemaUnavailable("The plugin changed after the activation attempt.")
+            raise RecordSchemaApprovalChanged("The plugin changed after the activation attempt.")
         return RecordPreparationIntent(
             request_id=str(uuid4()),
+            monitor_token_digest=(
+                secrets.token_hex(32) if monitor_token_digest is None else monitor_token_digest
+            ),
+            activation_failure_event_id=failure_id,
             core_generation_id=core_generation_id,
             actor_id=actor_id,
             plugin_id=request.plugin_id,
@@ -133,38 +169,47 @@ def capture_record_preparation_intent(
             manifest_digest=request.manifest_digest,
             runtime_artifact_revision=request.runtime_artifact_revision,
             storage_binding_digest=_binding_digest(selected),
+            storage_history_id=history_id,
         )
 
 
-def execute_record_preparation_intent(*, home, plugin_source_roots, intent, custody):
+def execute_record_preparation_intent(
+    *,
+    home,
+    plugin_source_roots,
+    intent,
+    custody,
+    progress=None,
+    phase_changed=None,
+    explicit_resume=False,
+):
     """Prepare and activate exact pins under already-held native maintenance."""
     if type(intent) is not RecordPreparationIntent:
         raise RecordSchemaUnavailable("Record preparation intent is unavailable.")
     home = resolve_home(home)
     require_storage_maintenance(custody, home)
     roots = tuple(plugin_source_roots)
+    if phase_changed is not None:
+        phase_changed("checking")
     with select_core_storage(home) as selected:
-        _require_binding(selected, intent)
-        request = inspect_record_schema_preparation(
-            home=home, plugin_id=intent.plugin_id, plugin_source_roots=roots, selected=selected
+        intent.require_binding(selected)
+        if phase_changed is not None:
+            phase_changed("preparing")
+        prepare_record_schema_under_maintenance(
+            home=home,
+            plugin_id=intent.plugin_id,
+            plugin_source_roots=roots,
+            custody=custody,
+            selected_storage=selected,
+            expected_intent=intent,
+            progress=progress,
+            explicit_resume=explicit_resume,
         )
-        if request is None or _request_identity(request) != (
-            intent.plugin_id,
-            intent.version,
-            intent.manifest_digest,
-            intent.runtime_artifact_revision,
-        ):
-            raise RecordSchemaUnavailable("The plugin changed before record schema preparation.")
-    prepare_record_schema_under_maintenance(
-        home=home,
-        plugin_id=intent.plugin_id,
-        plugin_source_roots=roots,
-        custody=custody,
-        expected_request=request,
-    )
+    if phase_changed is not None:
+        phase_changed("activating")
     require_storage_maintenance(custody, home)
     with select_core_storage(home) as selected:
-        _require_binding(selected, intent)
+        intent.require_binding(selected)
         result = activate_plugin(
             home=home,
             plugin_id=intent.plugin_id,
@@ -197,11 +242,6 @@ def _binding_digest(selected):
     return hashlib.sha256(selected.binding.to_bytes()).hexdigest()
 
 
-def _require_binding(selected, intent):
-    if _binding_digest(selected) != intent.storage_binding_digest:
-        raise RecordSchemaUnavailable("The selected database changed before plugin preparation.")
-
-
 def _validate_uuid(value, *, version=None):
     if type(value) is not str or len(value) != 36:
         raise ValueError("Record preparation identity is invalid.")
@@ -224,3 +264,11 @@ def _validate_digest(value):
     if type(value) is not str:
         raise ValueError("Record preparation artifact identity is invalid.")
     validate_runtime_artifact_digest(value)
+
+
+def _is_hex_digest(value):
+    return (
+        type(value) is str
+        and len(value) == 64
+        and all(character in "0123456789abcdef" for character in value)
+    )

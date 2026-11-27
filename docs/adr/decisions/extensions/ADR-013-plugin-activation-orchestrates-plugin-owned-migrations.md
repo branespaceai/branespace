@@ -10,6 +10,9 @@ Amended by ADR-175 on 2026-10-25 with owner approval, coordinated with ADR-164:
 supervised Web activation may admit pending native record preparation before
 activation success; shared readiness rules retain consumer-specific orchestration.
 Original HTTP authority, exclusive maintenance and no ambiguous replay remain binding.
+Amended with ADR-175 and ADR-164 on 2026-11-27 to support observable progress,
+cooperative interruption and explicit resume of the same approved preparation.
+A completed activation is verified before any further action.
 
 Amended by ADR-175 on 2026-10-17 with owner approval, coordinated with ADR-150:
 activation orchestrates or verifies exact adapter-owned relational record-schema

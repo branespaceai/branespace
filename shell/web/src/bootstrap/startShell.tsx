@@ -6,6 +6,7 @@ import type { CapturedLaunchFragment } from "./launchFragment";
 import { bootstrapShellSession } from "./trustedShellBootstrap";
 import { App } from "../host/app/App";
 import { UiLoadingIndicator } from "../host/ui/UiPrimitives";
+import { DatabasePreparation } from "../host/system/plugins/manager/DatabasePreparation";
 import "../styles/foundation/tokens.css";
 import "../styles/chrome/layout.css";
 import "../styles/setup/registry.css";
@@ -25,31 +26,40 @@ export async function startShell(launch: CapturedLaunchFragment): Promise<void> 
   const existingLoading = root.querySelector<HTMLElement>(
     "[data-shell-bootstrap-loading]",
   );
-  const disposeLoading =
-    existingLoading === null
-      ? render(
-          () => (
-            <div class="shell-root shell-root--product">
-              <main class="shell-main">
-                <section class="workspace-empty" aria-busy="true">
-                  <UiLoadingIndicator
-                    class="workspace-empty__loading"
-                    label={loadingLabel()}
-                    variant="linear"
-                  />
-                </section>
-              </main>
-            </div>
-          ),
-          root,
-        )
-      : undefined;
+  const renderLoading = () => render(
+    () => <div class="shell-root shell-root--product">
+      <main class="shell-main">
+        <section class="workspace-empty" aria-busy="true">
+          <UiLoadingIndicator class="workspace-empty__loading" label={loadingLabel()} variant="linear" />
+        </section>
+      </main>
+    </div>,
+    root,
+  );
+  let disposeLoading = existingLoading === null ? renderLoading() : undefined;
   let bootstrapState: Awaited<ReturnType<typeof bootstrapShellSession>>;
+  let preparationView: { holdId: string; dispose: () => void } | undefined;
   try {
     bootstrapState = await bootstrapShellSession(launch);
     while (bootstrapState.state === "temporarily_unavailable") {
-      setLoadingLabel(RECONNECT_MESSAGE);
-      if (existingLoading !== null) {
+      if (bootstrapState.preparation && preparationView?.holdId !== bootstrapState.preparation.holdId) {
+        preparationView?.dispose();
+        disposeLoading?.();
+        disposeLoading = undefined;
+        root.replaceChildren();
+        const preparation = bootstrapState.preparation;
+        preparationView = { holdId: preparation.holdId, dispose: render(() =>
+          <main class="shell-main"><section class="workspace-empty"><DatabasePreparation monitor={preparation.monitor} /></section></main>, root) };
+      } else if (!bootstrapState.preparation) {
+        if (preparationView) {
+          preparationView.dispose();
+          preparationView = undefined;
+          root.replaceChildren();
+          disposeLoading = renderLoading();
+        }
+        setLoadingLabel(RECONNECT_MESSAGE);
+      }
+      if (!preparationView && existingLoading?.isConnected) {
         const label = existingLoading.querySelector(".ui-loading-indicator__label") ?? existingLoading;
         label.textContent = RECONNECT_MESSAGE;
       }
@@ -59,6 +69,7 @@ export async function startShell(launch: CapturedLaunchFragment): Promise<void> 
       bootstrapState = await bootstrapShellSession({ state: "absent" });
     }
   } finally {
+    preparationView?.dispose();
     disposeLoading?.();
     root.replaceChildren();
   }

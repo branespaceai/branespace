@@ -127,6 +127,7 @@ interface SurfaceHostProps {
   domainRecordAuthorities?: DomainRecordAuthorityOperations | undefined;
   relevanceAuthorizations?: RelevanceAuthorizationOperations | undefined;
   recoveryRegion?: JSX.Element;
+  interruptedPluginId?: string;
   workspaceCommands?: TrustedCommandOperations | undefined;
   workspaceAuthorityState?: "active" | "locked" | "suspended";
   systemModules?: readonly BundledSystemModuleRegistration[];
@@ -278,6 +279,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
   };
 
   onMount(() => {
+    if (props.interruptedPluginId) openPluginDetails(props.interruptedPluginId);
     const url = new URL(window.location.href);
     if (url.searchParams.get("settings") === "profiles") {
       openSystemSection("profiles", undefined, "run");

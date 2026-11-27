@@ -1,6 +1,9 @@
 import { BrowserBindingClientError, registerBrowserBinding, renewBrowserBinding } from "../bridge/governance/authority/browserBindingClient";
 import { createBrowserBindingRecovery, fullRestartRecoveryNotice, type ShellAuthorityRecovery } from "../bridge/governance/authority/browserBindingRecovery";
 import { managedRuntimeSubjectVerified } from "../bridge/governance/authority/managedRuntimeVerification";
+import { interruptedPreparationMatches } from "../bridge/governance/preparation/managedActivationPreparation";
+import { createRecordPreparationMonitor, restorePreparationMonitor } from "../bridge/governance/preparation/recordPreparationMonitor";
+import type { RecordPreparationMonitor } from "../contracts/plugins/recordPreparation";
 import {
   redeemShellAuthorityHandoff,
   redeemShellSessionReattachment,
@@ -51,7 +54,7 @@ interface BootstrapOptions {
 export type ShellBootstrapResult =
   | { readonly state: "absent" }
   | { readonly state: "failed" }
-  | { readonly state: "temporarily_unavailable" }
+  | { readonly state: "temporarily_unavailable"; readonly preparation?: { readonly pluginId: string; readonly holdId: string; readonly monitor: RecordPreparationMonitor } }
   | {
       readonly state: "runtime_restart_required";
       readonly message: string;
@@ -59,6 +62,7 @@ export type ShellBootstrapResult =
   | {
       readonly state: "redeemed";
       readonly session: TrustedShellSession;
+      readonly interruptedPluginId?: string;
       readonly recovery?: ShellAuthorityRecovery;
       readonly recoveryNotice?: FullRestartRecoveryNotice;
     };
@@ -246,6 +250,11 @@ async function bootstrapStoredBrowserBinding(
     ].includes(error.code)) {
       // Retry only proof-of-possession renewal of existing custody. Preserve
       // both the key and any managed-runtime hold while Core is unavailable.
+      if (binding.state === "active") {
+        const hold = await store.loadPreparationHold(binding).catch(() => undefined);
+        const preparation = await restorePreparationMonitor(hold, options.fetchImpl);
+        if (preparation) return { state: "temporarily_unavailable", preparation };
+      }
       return { state: "temporarily_unavailable" };
     }
     if (
@@ -355,6 +364,7 @@ async function renewAndRetainBrowserBinding(
       options,
       pageInstanceId,
       fullRestartRecoveryNotice(active, store, noticeRecord),
+      holdInspection.hold.preparation ? holdInspection.hold.subject.pluginId : undefined,
     );
   }
   if (holdInspection.state === "full_restart_recovery_notice_pending") {
@@ -372,6 +382,10 @@ async function renewAndRetainBrowserBinding(
     holdInspection.state === "stale_binding_held"
   ) {
     renewed.session.invalidate();
+    if (holdInspection.state === "held_same_generation") {
+      const preparation = await restorePreparationMonitor(holdInspection.hold, options.fetchImpl);
+      if (preparation) return { state: "temporarily_unavailable", preparation };
+    }
     return {
       state: "runtime_restart_required",
       message: RUNTIME_RESTART_REQUIRED_MESSAGE,
@@ -383,6 +397,7 @@ async function renewAndRetainBrowserBinding(
     BOOTSTRAP_DEADLINE_MS,
   );
   let verified = false;
+  let interruptedPluginId: string | undefined;
   try {
     const inventory = await renewed.session.commands.inspectPluginInventory({
       signal: verificationController.signal,
@@ -394,6 +409,14 @@ async function renewAndRetainBrowserBinding(
         holdInspection.hold.subject,
         undefined,
       );
+    if (holdInspection.hold.preparation?.requestId || (!verified && holdInspection.hold.preparation)) {
+      const monitor = createRecordPreparationMonitor(holdInspection.hold.preparation, options.fetchImpl);
+      const native = await monitor.read();
+      if (native.phase === "failed" || native.phase === "stopped") {
+        verified = interruptedPreparationMatches(inventory, holdInspection.hold.subject, runtimeGenerationId, native);
+        if (verified) interruptedPluginId = holdInspection.hold.subject.pluginId;
+      }
+    }
   } catch {
     verified = false;
   } finally {
@@ -418,13 +441,7 @@ async function renewAndRetainBrowserBinding(
     renewed.session.invalidate();
     throw error;
   }
-  return redeemedBrowserBinding(
-    renewed.session,
-    active,
-    store,
-    options,
-    pageInstanceId,
-  );
+  return redeemedBrowserBinding(renewed.session, active, store, options, pageInstanceId, undefined, interruptedPluginId);
 }
 
 function redeemedBrowserBinding(
@@ -434,10 +451,12 @@ function redeemedBrowserBinding(
   options: BootstrapOptions,
   pageInstanceId: string,
   recoveryNotice?: FullRestartRecoveryNotice,
+  interruptedPluginId?: string,
 ): ShellBootstrapResult {
   return {
     state: "redeemed",
     session,
+    ...(interruptedPluginId ? { interruptedPluginId } : {}),
     recovery: createBrowserBindingRecovery(active, store, {
       apiBase: options.apiBase,
       fetchImpl: options.fetchImpl,

@@ -1,6 +1,9 @@
 """Owner-only Oracle initialization with an atomic target claim and explicit DDL receipts."""
 
-from branespace.data_layer.oracle.database.connection import open_connection
+from branespace.data_layer.oracle.database.connection import (
+    allow_migration_statements,
+    open_connection,
+)
 from branespace.data_layer.oracle.database.locks import session_lock
 from branespace.data_layer.oracle.database.migrations import (
     load_migrations,
@@ -118,6 +121,7 @@ def initialize_oracle_core(destination, identity):
         open_connection(destination, namespace_required=False) as connection,
         _initialization_lock(connection, destination.namespace) as lease,
     ):
+        allow_migration_statements(connection)
         migrations = load_migrations()
         _claim(connection, identity, migrations)
         has_events = (

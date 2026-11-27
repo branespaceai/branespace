@@ -85,7 +85,11 @@ class RecordPreparationHandoffTests(unittest.TestCase):
             close=Mock(),
         )
         self.select = self._patch("select_core_storage", return_value=self.selected)
-        self.inspect = self._patch("inspect_record_schema_preparation", return_value=self.request)
+        self.decision_id, self.history_id = str(uuid4()), str(uuid4())
+        self.inspect = self._patch(
+            "inspect_web_preparation",
+            return_value=(self.request, self.decision_id, self.history_id),
+        )
         self.prepare = self._patch("prepare_record_schema_under_maintenance")
         self.activate = self._patch("activate_plugin", return_value=self.success)
 
@@ -126,11 +130,14 @@ class RecordPreparationHandoffTests(unittest.TestCase):
         self.assertEqual(
             intent.storage_binding_digest, hashlib.sha256(self.binding_bytes).hexdigest()
         )
+        self.assertEqual(intent.activation_failure_event_id, self.decision_id)
+        self.assertEqual(intent.storage_history_id, self.history_id)
         self.inspect.assert_called_once_with(
             home=self.home,
-            plugin_id=self.failed.plugin_id,
             plugin_source_roots=self.roots,
             selected=self.selected,
+            result=self.failed,
+            actor_id=intent.actor_id,
         )
         self.prepare.assert_not_called()
         self.activate.assert_not_called()
@@ -155,7 +162,7 @@ class RecordPreparationHandoffTests(unittest.TestCase):
             replace(self.request, manifest_digest="sha256:" + "b" * 64),
             replace(self.request, runtime_artifact_revision=None),
         ):
-            self.inspect.return_value = request
+            self.inspect.return_value = request, self.decision_id, self.history_id
             with self.subTest(request=request), self.assertRaises(RecordSchemaUnavailable):
                 self._capture()
         self.prepare.assert_not_called()
@@ -165,7 +172,7 @@ class RecordPreparationHandoffTests(unittest.TestCase):
         intent = self._capture()
         payload = intent.to_payload()
         self.assertEqual(RecordPreparationIntent.from_payload(payload), intent)
-        self.assertEqual(payload["schema"], "branespace.plugin_record_preparation_intent.v1")
+        self.assertEqual(payload["schema"], "branespace.plugin_record_preparation_intent.v2")
         self.assertLess(len(json.dumps(payload).encode()), 4096)
         self.assertEqual(
             set(payload),
@@ -180,6 +187,9 @@ class RecordPreparationHandoffTests(unittest.TestCase):
                 "manifest_digest",
                 "runtime_artifact_revision",
                 "storage_binding_digest",
+                "activation_failure_event_id",
+                "storage_history_id",
+                "monitor_token_digest",
             },
         )
         for candidate in (
@@ -199,6 +209,9 @@ class RecordPreparationHandoffTests(unittest.TestCase):
             pass
 
         invalid = {
+            "storage_history_id": ["", 1],
+            "activation_failure_event_id": ["bad", None],
+            "monitor_token_digest": ["", False, "aa" * 33],
             "request_id": [str(UUID(int=0)), intent.request_id.upper(), uuid4(), False],
             "core_generation_id": ["not-a-uuid", " " + self.generation, None],
             "command_origin": ["local.cli", "local.http ", StringSubclass("local.http")],
@@ -227,7 +240,10 @@ class RecordPreparationHandoffTests(unittest.TestCase):
                 plugin_id=intent.plugin_id,
                 plugin_source_roots=self.roots,
                 custody=custody,
-                expected_request=self.request,
+                selected_storage=self.selected,
+                expected_intent=intent,
+                progress=None,
+                explicit_resume=False,
             )
         self.activate.assert_called_once_with(
             home=self.home,
@@ -244,6 +260,23 @@ class RecordPreparationHandoffTests(unittest.TestCase):
             storage_provider=self.storage_provider,
         )
         self.assertEqual([call[0] for call in operations.mock_calls], ["prepare", "activate"])
+
+    def test_explicit_resume_requires_the_original_user_approval(self):
+        from branespace.app.services.extensions.management.lifecycle.record_preparation import (
+            prepare_record_schema_under_maintenance,
+        )
+
+        with (
+            personal_storage_maintenance(self.home) as custody,
+            self.assertRaisesRegex(RecordSchemaUnavailable, "original approved"),
+        ):
+            prepare_record_schema_under_maintenance(
+                home=self.home,
+                plugin_id=self.request.plugin_id,
+                plugin_source_roots=self.roots,
+                custody=custody,
+                explicit_resume=True,
+            )
 
     def test_execute_requires_live_exact_home_maintenance_before_reading_storage(self):
         intent = self._capture()
@@ -275,24 +308,18 @@ class RecordPreparationHandoffTests(unittest.TestCase):
         self.prepare.assert_not_called()
         self.activate.assert_not_called()
 
-    def test_execute_rederives_each_plugin_pin_before_preparation(self):
+    def test_only_the_exact_rederived_request_matches_the_preparation_intent(self):
         intent = self._capture()
+        self.assertTrue(intent.matches_request(self.request))
         for request in (
             None,
             replace(self.request, plugin_id="ai.branespace.fixture.changed"),
             replace(self.request, plugin_version="99.0.0"),
             replace(self.request, manifest_digest="sha256:" + "b" * 64),
-            replace(self.request, runtime_artifact_revision="sha256:" + "b" * 64),
+            replace(self.request, runtime_artifact_revision=None),
         ):
-            self.inspect.return_value = request
-            with (
-                personal_storage_maintenance(self.home) as custody,
-                self.subTest(request=request),
-                self.assertRaises(RecordSchemaUnavailable),
-            ):
-                self._execute(intent, custody)
-        self.prepare.assert_not_called()
-        self.activate.assert_not_called()
+            with self.subTest(request=request):
+                self.assertFalse(intent.matches_request(request))
 
     def test_uncertain_preparation_is_not_retried_or_followed_by_activation(self):
         intent = self._capture()

@@ -60,6 +60,7 @@ from branespace.surfaces.http.features.extensions.plugin_management.contracts im
     PluginLifecycleCommand,
     PluginListReader,
     PluginPreflightReader,
+    PluginPreparationStatusReader,
     PluginSettingsEndpoint,
     PluginSettingsSchemaCatalogReader,
 )
@@ -242,6 +243,7 @@ class HttpServices:
     permission_grant_reader: PermissionGrantReader | None = None
     plugin_contract_catalog_reader: PluginContractCatalogReader | None = None
     plugin_lifecycle_command: PluginLifecycleCommand | None = None
+    preparation_status_reader: PluginPreparationStatusReader | None = None
     skill_management_endpoint: SkillManagementEndpoint | None = None
     plugin_settings_service: PluginSettingsEndpoint | None = None
     plugin_settings_schema_catalog_reader: PluginSettingsSchemaCatalogReader | None = None

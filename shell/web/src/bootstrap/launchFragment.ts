@@ -16,9 +16,11 @@ export interface LaunchHandoffs {
   presenterHandoff: string;
 }
 
-export type CapturedStorageSetupFragment =
+export type CapturedNativeHandoff =
   | { readonly state: "absent" | "invalid" }
   | { readonly state: "captured"; consume(): string | undefined };
+
+export type CapturedStorageSetupFragment = CapturedNativeHandoff;
 
 /** Distinct native setup ceremony; normal launch grants cannot be substituted. */
 export function captureAndScrubStorageSetupFragment(
@@ -26,11 +28,29 @@ export function captureAndScrubStorageSetupFragment(
   history: Pick<History, "replaceState" | "state">,
   documentTitle: string,
 ): CapturedStorageSetupFragment {
+  return captureNativeHandoff(location, history, documentTitle, "/storage-setup", STORAGE_SETUP_HANDOFF_KEY);
+}
+
+export function captureAndScrubUpdateRecoveryFragment(
+  location: Pick<Location, "hash" | "pathname" | "search">,
+  history: Pick<History, "replaceState" | "state">,
+  documentTitle: string,
+): CapturedNativeHandoff {
+  return captureNativeHandoff(location, history, documentTitle, "/plugin-update-recovery", "branespace_update_recovery");
+}
+
+function captureNativeHandoff(
+  location: Pick<Location, "hash" | "pathname" | "search">,
+  history: Pick<History, "replaceState" | "state">,
+  documentTitle: string,
+  path: string,
+  key: string,
+): CapturedNativeHandoff {
   const raw = location.hash.startsWith("#") ? location.hash.slice(1) : location.hash;
   if (raw) history.replaceState(history.state, documentTitle, `${location.pathname}${location.search}`);
-  if (location.pathname !== "/storage-setup" || location.search) return { state: "invalid" };
+  if (location.pathname !== path || location.search) return { state: "invalid" };
   if (!raw) return { state: "absent" };
-  const prefix = `${STORAGE_SETUP_HANDOFF_KEY}=`;
+  const prefix = `${key}=`;
   if (!raw.startsWith(prefix) || !isCanonicalBase64Url32(raw.slice(prefix.length))) return { state: "invalid" };
   let retained: string | undefined = raw.slice(prefix.length);
   return { state: "captured", consume() { const grant = retained; retained = undefined; return grant; } };

@@ -1,6 +1,7 @@
 """Selected PostgreSQL admission and native forward maintenance under managed custody."""
 
 from branespace.data_layer.common.transactions.fact_retention import remember_event_prefix
+from branespace.data_layer.postgresql.database.connection import allow_migration_statements
 from branespace.data_layer.postgresql.database.migrations import (
     load_migrations,
     manifest_digest,
@@ -169,6 +170,7 @@ def _maintain_selection(connection, *, before, after, migration_digest):
             raise CoreStorageUnavailable("PostgreSQL maintenance predecessor differs.")
         return 0
     require_selected_revision(connection, before, current_schema=False)
+    allow_migration_statements(connection)
     count = run_forward_migrations(connection)
     with transactions.transaction() as scope:
         require_selected_revision(connection, before, current_schema=False)

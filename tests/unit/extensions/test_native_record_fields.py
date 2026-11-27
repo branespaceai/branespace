@@ -96,6 +96,56 @@ def sample_document():
     }
 
 
+class RecordPreparationEvidenceTests(unittest.TestCase):
+    def test_complete_native_states_are_reused_only_for_the_same_layouts_principal_and_phase(self):
+        from unittest.mock import Mock
+
+        from branespace.data_layer.common.domain_record_fields.preparation import (
+            retained_native_states,
+        )
+
+        inspect = Mock(return_value=[["table", "complete", True, "complete", True]])
+        verified = {}
+
+        def read(digest, principal="runtime", complete=True, *, evidence=verified):
+            facts = {"layouts": [{"layout_digest": "layout", "definition_digest": digest}]}
+            return retained_native_states(
+                object(), facts, principal, complete, inspect=inspect, verified=evidence
+            )
+
+        read("first")[0].clear()
+        self.assertEqual(read("first"), inspect.return_value)
+        self.assertEqual(inspect.call_count, 1)
+        read("other")
+        read("first", principal="other")
+        read("first", complete=False)
+        read("first", evidence={})
+        self.assertEqual(inspect.call_count, 5)
+
+    def test_invalid_layout_step_never_reads_unrelated_events(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        from branespace.data_layer.common.domain_record_fields.preparation import (
+            layout_step_evidence,
+        )
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
+
+        table, trigger = SimpleNamespace(kind="table"), SimpleNamespace(kind="trigger")
+        row = dict(ordinal=0, step="object", intent_event_id="enter", completion_event_id=None)
+        store = Mock()
+        for corrupt in (
+            [row, row],
+            [{**row, "ordinal": -1}],
+            [{**row, "ordinal": 2}],
+            [{**row, "step": "unexpected"}],
+            [{**row, "ordinal": 1, "step": "grant"}],
+        ):
+            with self.subTest(rows=corrupt), self.assertRaises(RecordSchemaUnavailable):
+                layout_step_evidence(corrupt, (table, trigger), store)
+        store.get_events.assert_not_called()
+
+
 class NativeRecordFieldLayoutTests(unittest.TestCase):
     def setUp(self):
         self.declaration = record_declaration()
@@ -245,6 +295,47 @@ class PostgreSQLScalarEncodingTests(unittest.TestCase):
 
 
 class OracleRecordDefinitionTests(unittest.TestCase):
+    def test_explicit_resume_requires_a_single_step_owned_by_the_selected_release(self):
+        from branespace.data_layer.common.domain_record_fields.preparation import (
+            missing_step_for_resume,
+        )
+        from branespace.data_layer.oracle.extensions.record_schema import (
+            preparation_facts,
+            schema_plan,
+        )
+        from branespace.kernel.domain.domain_records.storage import (
+            RecordSchemaRequest,
+            RecordSchemaUnavailable,
+        )
+
+        plan = schema_plan(
+            RecordSchemaRequest(
+                PLUGIN, "1.0.0", "sha256:" + "a" * 64, None, (record_declaration(),)
+            )
+        )
+        facts = preparation_facts(plan)
+        first, second = (obj.name for obj in plan.objects[0][:2])
+        entered = [first, "entered", False, "absent", False]
+        selected = {"request": facts, "states": [entered]}
+        self.assertEqual(missing_step_for_resume(plan, facts, [selected]), (first, "object"))
+        verified = {**selected, "states": [[first, "entered", True, "absent", False]]}
+        self.assertIsNone(missing_step_for_resume(plan, facts, [verified]))
+        foreign = {**selected, "request": {**facts, "plugin_version": "2.0.0"}}
+        second_entered = [second, "complete", True, "entered", False]
+        with self.assertRaises(RecordSchemaUnavailable):
+            missing_step_for_resume(plan, facts, [foreign])
+        with self.assertRaises(RecordSchemaUnavailable):
+            missing_step_for_resume(plan, facts, [selected, foreign])
+        for observed in (False, True):
+            second_entered[-1] = observed
+            with (
+                self.subTest(other_effect_present=observed),
+                self.assertRaises(RecordSchemaUnavailable),
+            ):
+                missing_step_for_resume(
+                    plan, facts, [{**selected, "states": [entered, second_entered]}]
+                )
+
     def test_inert_recovery_reconstructs_the_exact_closed_declaration(self):
         from branespace.data_layer.oracle.extensions.record_schema import (
             plan_from_facts,

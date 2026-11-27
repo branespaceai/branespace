@@ -66,6 +66,7 @@ from branespace.bootstrap.home.installed_runtime import (
     replace_installed_runtime_metadata,
 )
 from branespace.bootstrap.storage.runtime import personal_storage_runtime
+from branespace.kernel.domain.domain_records.storage import RecordSchemaPreparationStopped
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 from .core_child import (
@@ -90,6 +91,7 @@ from .processes import (
     _spawn_core,
     _spawn_shell,
     complete_record_preparation,
+    pending_record_preparation,
 )
 from .processes import (
     WebShellLaunchError as WebShellLaunchError,
@@ -105,6 +107,25 @@ WEB_SHELL_CHILD_RESTART_LIMIT = 3
 
 
 WEB_SHELL_CHILD_RESTART_WINDOW_SECONDS = 60.0
+
+
+def _start_shell_proxy(
+    children, *, release, materialized, listener, core_origin, shell_origin, listener_already_active
+):
+    shell, ready = _spawn_shell(
+        release=release,
+        materialized=materialized,
+        listener=listener,
+        core_origin=core_origin,
+        listener_already_active=listener_already_active,
+    )
+    children.append(shell)
+    receive_shell_ready_frame(
+        ready,
+        expected_shell_origin=shell_origin,
+        timeout_seconds=WEB_SHELL_STARTUP_TIMEOUT_SECONDS,
+    )
+    return shell
 
 
 class WebShellSession:
@@ -224,7 +245,7 @@ class WebShellSession:
                         if child.role == "Core" and status == CORE_RECORD_PREPARATION_EXIT_CODE:
                             if self._finish_record_preparation(child):
                                 break
-                            return 1
+                            return 0 if self._shutdown_requested.is_set() else 1
                         planned_rollover = child.role == "Core" and status in {
                             _CORE_RUNTIME_ROLLOVER_EXIT_CODE,
                             _CORE_OPERATOR_RESTART_EXIT_CODE,
@@ -268,11 +289,27 @@ class WebShellSession:
                     self._children = []
                 if self._shutdown_requested.is_set():
                     return False
+                # Only this newly verified static proxy runs during maintenance.
+                # The listener behind it accepts just the scoped monitor requests.
+                proxy = _start_shell_proxy(
+                    self._children,
+                    release=self._release,
+                    materialized=self._materialized,
+                    listener=self._shell_listener,
+                    shell_origin=self._shell_origin,
+                    core_origin=f"http://127.0.0.1:{self._core_listener.getsockname()[1]}",
+                    listener_already_active=True,
+                )
                 complete_record_preparation(
                     home=self._spec.app_home,
                     plugin_source_roots=self._spec.plugin_source_roots,
                     intent=intent,
                     storage_custody=self._native_storage_custody,
+                    listener=self._core_listener,
+                    shell_origin=self._shell_origin,
+                    is_alive=lambda: (
+                        not self._shutdown_requested.is_set() and proxy.process.poll() is None
+                    ),
                 )
                 return self._restart_children_with_custody(consume_restart_budget=False)
             except Exception:
@@ -374,21 +411,17 @@ class WebShellSession:
                 raise WebShellLaunchError("restarted Core readiness is invalid.")
             if self._shutdown_requested.is_set():
                 raise WebShellLaunchError("Web Shell restart was cancelled.")
-            shell, shell_ready_read = _spawn_shell(
+            _start_shell_proxy(
+                new_children,
+                shell_origin=self._shell_origin,
                 release=self._release,
                 materialized=self._materialized,
                 listener=self._shell_listener,
                 core_origin=ready.core_origin,
                 listener_already_active=True,
             )
-            new_children.append(shell)
             if self._shutdown_requested.is_set():
                 raise WebShellLaunchError("Web Shell restart was cancelled.")
-            receive_shell_ready_frame(
-                shell_ready_read,
-                expected_shell_origin=self._shell_origin,
-                timeout_seconds=WEB_SHELL_STARTUP_TIMEOUT_SECONDS,
-            )
             _probe_shell(shell_port)
         except Exception:
             settle_or_preserve(new_children)
@@ -462,6 +495,8 @@ class WebShellSession:
                         WINDOWS_LISTENER_SCHEMA,
                         WINDOWS_RETIREMENT_SCHEMA,
                     }:
+                        if self._update_shutdown is None:
+                            raise WebShellControlError("Windows update custody is unavailable.")
                         with self._lifecycle_lock:
                             if (
                                 self._closed
@@ -565,7 +600,11 @@ class WebShellSession:
         return result
 
     def _handle_update_control(self, request):
-        with self._lifecycle_lock:
+        # The single native control listener must keep servicing desktop Open
+        # and Shutdown while a plugin update is parked for an explicit decision.
+        if not self._lifecycle_lock.acquire(blocking=False):
+            return WebShellUpdateResult.for_request(request, state="unavailable")
+        try:
             if self._closed or self._shutdown_requested.is_set():
                 raise WebShellControlError("Runtime shutdown has already begun.")
             if self._update_shutdown is not None:
@@ -600,6 +639,8 @@ class WebShellSession:
                             self._update_shutdown = None
                             return result
             return update.result(request)
+        finally:
+            self._lifecycle_lock.release()
 
     def _exchange_core_control(
         self,
@@ -639,11 +680,15 @@ def launch_web_shell(
     *,
     trusted_launch_sink: Callable[[TrustedWebShellLaunch], None],
     setup_launch_sink: Callable[[str], None] | None = None,
+    recovery_launch_sink: Callable[[str], None] | None = None,
 ) -> int:
     """Verify, start, disclose once, and supervise one exact Core/Shell pair."""
 
     session = start_web_shell(
-        spec, trusted_launch_sink=trusted_launch_sink, setup_launch_sink=setup_launch_sink
+        spec,
+        trusted_launch_sink=trusted_launch_sink,
+        setup_launch_sink=setup_launch_sink,
+        recovery_launch_sink=recovery_launch_sink,
     )
     if session is None:
         return 0
@@ -680,13 +725,14 @@ def start_web_shell(
     *,
     trusted_launch_sink: Callable[[TrustedWebShellLaunch], None],
     setup_launch_sink: Callable[[str], None] | None = None,
+    recovery_launch_sink: Callable[[str], None] | None = None,
     native_custody: NativeRuntimeCustody | None = None,
 ) -> WebShellSession | None:
     """Start one verified pair and return explicit, idempotent stop custody."""
 
     if type(spec) is not WebShellLaunchSpec or not callable(trusted_launch_sink):
         raise WebShellLaunchError("Web Shell launch configuration is invalid.")
-    _validate_launch_spec(spec)
+    spec.require_valid()
     if sys.platform == "darwin":
         from branespace.app.runtime.custody.homebrew.checkpoint import require_no_handoff
         from branespace.app.runtime.desktop.selection import paths_for
@@ -737,6 +783,9 @@ def start_web_shell(
             runtime_lock = _acquire_installed_runtime_lock(spec.app_home)
             control_listener = bind_installed_runtime_control(spec.app_home)
             installed_runtime = load_installed_runtime_metadata(spec.app_home)
+        retained = pending_record_preparation(spec.app_home)
+        if retained is not None and (spec.rebind_origin or setup_requested):
+            raise WebShellLaunchError("Recover the plugin update at the saved Shell origin first.")
         materialized = materialize_verified_web_shell(release, parent=runtime_parent)
         if spec.rebind_origin:
             if installed_runtime is None:
@@ -781,24 +830,45 @@ def start_web_shell(
         shell_origin = installed_runtime.shell_origin
         expected_core_origin = f"http://127.0.0.1:{core_port}"
 
-        if setup_requested:
-            from branespace.app.server.application.storage_setup import run_storage_setup_server
-
-            shell, shell_ready_read = _spawn_shell(
+        if setup_requested or retained is not None:
+            shell = _start_shell_proxy(
+                children,
+                shell_origin=shell_origin,
                 release=release,
                 materialized=materialized,
                 listener=shell_listener,
                 core_origin=expected_core_origin,
-            )
-            children.append(shell)
-            receive_shell_ready_frame(
-                shell_ready_read,
-                expected_shell_origin=shell_origin,
-                timeout_seconds=WEB_SHELL_STARTUP_TIMEOUT_SECONDS,
+                listener_already_active=native_custody is not None,
             )
             from branespace.app.runtime.storage_setup.native_control import (
                 storage_setup_control,
             )
+
+        if retained is not None:
+            with storage_setup_control(
+                control_listener, shell_origin, allow_open=True
+            ) as cancelled:
+                if setup_launch_sink is not None and recovery_launch_sink is None:
+                    setup_launch_sink(shell_origin)
+                try:
+                    complete_record_preparation(
+                        home=spec.app_home,
+                        plugin_source_roots=spec.plugin_source_roots,
+                        intent=retained.intent,
+                        storage_custody=native_storage_custody,
+                        listener=core_listener,
+                        shell_origin=shell_origin,
+                        retained=retained,
+                        recovery_launch_sink=recovery_launch_sink,
+                        is_alive=lambda: not cancelled.is_set() and shell.process.poll() is None,
+                    )
+                except RecordSchemaPreparationStopped:
+                    if not cancelled.is_set():
+                        raise
+            if cancelled.is_set():
+                return None
+        if setup_requested:
+            from branespace.app.server.application.storage_setup import run_storage_setup_server
 
             try:
                 with storage_setup_control(control_listener, shell_origin) as cancelled:
@@ -823,7 +893,9 @@ def start_web_shell(
             installation_id=installed_runtime.installation_id,
             supervisor_lifetime_id=supervisor_lifetime_id,
             issue_initial_pairing=not installed_runtime.initial_pairing_issued,
-            listener_already_active=setup_requested or native_custody is not None,
+            listener_already_active=setup_requested
+            or retained is not None
+            or native_custody is not None,
         )
         children.append(core)
         ready = receive_core_ready_v2_frame(
@@ -834,19 +906,15 @@ def start_web_shell(
         if ready.core_origin != expected_core_origin:
             raise WebShellLaunchError("Core ready origin differs from its reserved listener.")
 
-        if not setup_requested:
-            shell, shell_ready_read = _spawn_shell(
+        if not setup_requested and retained is None:
+            _start_shell_proxy(
+                children,
+                shell_origin=shell_origin,
                 release=release,
                 materialized=materialized,
                 listener=shell_listener,
                 core_origin=ready.core_origin,
                 listener_already_active=native_custody is not None,
-            )
-            children.append(shell)
-            receive_shell_ready_frame(
-                shell_ready_read,
-                expected_shell_origin=shell_origin,
-                timeout_seconds=WEB_SHELL_STARTUP_TIMEOUT_SECONDS,
             )
         _probe_shell(shell_port)
         initial_launch = ready.initial_trusted_launch
@@ -917,28 +985,6 @@ def start_web_shell(
         with suppress(OSError):
             os.chmod(runtime_parent, 0o700)
             os.rmdir(runtime_parent)
-
-
-def _validate_launch_spec(spec: WebShellLaunchSpec) -> None:
-    path_values = (
-        spec.compatibility_record_path,
-        spec.compatibility_lock_path,
-        spec.shell_archive_path,
-        spec.core_wheel_path,
-        spec.integration_contract_path,
-        spec.app_home,
-        *spec.plugin_source_roots,
-    )
-    if any(
-        not isinstance(path, Path)
-        or not path.is_absolute()
-        or path != Path(os.path.normpath(path))
-        or path.parent == path
-        for path in path_values
-    ):
-        raise WebShellLaunchError("Web Shell launch paths must be absolute.")
-    if type(spec.rebind_origin) is not bool or type(spec.storage_setup) is not bool:
-        raise WebShellLaunchError("Web Shell origin-rebind policy is invalid.")
 
 
 if __name__ == "__main__":

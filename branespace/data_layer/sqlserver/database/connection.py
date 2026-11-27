@@ -420,6 +420,15 @@ def _configure_session(connection):
                 break
 
 
+def allow_migration_statements(connection):
+    """Permit long statements on a dedicated migration handle; lock deadlines remain in force."""
+    if connection._runtime_owned:
+        raise ConversationStorageError(
+            "Migration statements require a dedicated SQL Server connection."
+        )
+    connection._transport.timeout = 0
+
+
 @contextmanager
 def open_connection(
     destination,
@@ -427,13 +436,15 @@ def open_connection(
     cleanup_receipt=None,
     namespace_required=True,
     maintenance=False,
+    migration_statements=False,
     strict_cleanup=False,
 ):
     if (
         type(namespace_required) is not bool
         or type(maintenance) is not bool
+        or type(migration_statements) is not bool
         or type(strict_cleanup) is not bool
-        or (maintenance and not namespace_required)
+        or ((maintenance or migration_statements) and not namespace_required)
     ):
         raise ConversationStorageError("SQL Server maintenance namespace option is invalid.")
     # Maintenance must read the owned original substrate before applying its
@@ -522,6 +533,8 @@ def open_connection(
             }
             if not present >= required_tables:
                 raise ConversationStorageError("Selected SQL Server substrate is incomplete.")
+        if migration_statements:
+            allow_migration_statements(connection)
         exposed = True
         yield connection
     except pyodbc.Error, OSError:

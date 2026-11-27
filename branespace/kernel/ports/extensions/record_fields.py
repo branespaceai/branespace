@@ -1,6 +1,6 @@
 """Host-only native record ports; feature handlers keep the closed record service."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
 from branespace.kernel.domain.domain_records.storage import (
@@ -70,12 +70,17 @@ class RecordSchemaMaintenance(Protocol):
     their own drain/barrier. Construction grants no authority or runtime eligibility.
     """
 
-    def inspect_preparation_inputs(self, plugin_id: str) -> RecordSchemaPreparationInputs:
+    def inspect_preparation_inputs(
+        self, plugin_id: str, *, activation_failure_event_id: str | None = None
+    ) -> RecordSchemaPreparationInputs:
         """Read only closed input facts under explicit maintenance custody.
 
         Full canonical selected revision/history admission is required even when
         ordinary readiness is absent. No callback, runtime session, or effect is
         exposed; prepare independently rechecks its exact maintenance admission.
+        A requested failure ID returns that exact event, the current activation,
+        and at most the first two subsequent lifecycle or activation decisions for
+        this plugin. All are read in this same admitted snapshot.
         """
         ...
 
@@ -84,6 +89,7 @@ class RecordSchemaMaintenance(Protocol):
         request: RecordSchemaRequest,
         *,
         expected_inputs: RecordSchemaPreparationInputs | None = None,
+        progress: Callable[[int, int], None] | None = None,
     ) -> RecordSchemaReceipt:
         """Reuse exact verified objects or prepare missing objects under retained intent.
 
@@ -92,5 +98,8 @@ class RecordSchemaMaintenance(Protocol):
         assumed successful or automatically dropped/rebuilt.
         Supplied preparation facts are reacquired and compared under the same
         native maintenance custody before DDL; they are not an authority token.
+        Native checkpoints report completed and total work units for this attempt.
+        The host can raise RecordSchemaPreparationStopped at a checkpoint. Counts
+        can include transactional work and carry no commit or activation authority.
         """
         ...

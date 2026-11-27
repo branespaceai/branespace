@@ -767,6 +767,16 @@ the choice applies across engines and releases. No new number, normative compani
 or identity retirement is needed. Their existing scopes remain coherent after
 consolidation review; implementation and qualification remain separate.
 
+On 2026-11-27 the owner amended ADR-175's supervised record preparation with
+ADR-013 and ADR-164. An accepted update has no overall time limit. The native
+owner reports measured work and can stop between verified database steps. The
+initiating browser retains access to this single update across reloads. The
+local desktop launcher can reopen a retained update for a fresh browser using
+a one-time scoped handoff. A person can explicitly resume once the owner
+reconciles the original approval, installed release and database journal.
+The previous hard window could expire mid-migration.
+This extends the existing owners, without a new ADR, companion or retired identity.
+
 The owner-approved 2026-10-25 record-preparation handoff amendment, owned by
 ADR-175 with reciprocal ADR-013/164 metadata, admits an exact authenticated Web
 activation as pending native work before activation success. Admission reserves idle custody,

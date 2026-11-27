@@ -7,6 +7,7 @@ wrapped as ordinary runtime admission.
 
 from dataclasses import dataclass, field, replace
 from functools import partial
+from inspect import Parameter, signature
 
 from branespace.app.runtime.storage.managed_history import HistoryBoundStorage
 from branespace.bootstrap.storage.history import CoreHistoryBinding, admitted_history
@@ -80,12 +81,65 @@ class HistoryBoundBrowserBindings(_HistoryCalls):
         return self._call("rebuild_projection")
 
 
+def prepare_with_checkpoints(operation, request, *, expected_inputs, progress=None):
+    """Dispatch once, including for v1 adapters with indivisible preparation."""
+    options = {"expected_inputs": expected_inputs}
+    if progress is not None:
+        try:
+            signature(operation).bind(request, **options, progress=progress)
+        except TypeError, ValueError:
+            progress(0, 1)
+        else:
+            options["progress"] = progress
+    return operation(request, **options)
+
+
 class HistoryBoundRecordPreparation(_HistoryCalls):
-    def inspect_preparation_inputs(self, plugin_id):
+    def inspect_preparation_inputs(self, plugin_id, *, activation_failure_event_id=None):
+        if activation_failure_event_id is not None:
+            return self._call(
+                "inspect_preparation_inputs",
+                plugin_id,
+                activation_failure_event_id=activation_failure_event_id,
+            )
         return self._call("inspect_preparation_inputs", plugin_id)
 
-    def prepare(self, request, *, expected_inputs=None):
-        return self._call("prepare", request, expected_inputs=expected_inputs)
+    def prepare(self, request, *, expected_inputs=None, progress=None):
+        return _call(
+            self.binding,
+            prepare_with_checkpoints,
+            self.native.prepare,
+            request,
+            expected_inputs=expected_inputs,
+            progress=progress,
+        )
+
+    def resume(self, request, *, expected_inputs, progress=None):
+        operation = getattr(self.native, "resume", None)
+        if operation is None:
+            # Transactional adapters resume by verifying their retained intent and
+            # performing any rolled-back work through ordinary preparation.
+            return self.prepare(request, expected_inputs=expected_inputs, progress=progress)
+        return _call(
+            self.binding, operation, request, expected_inputs=expected_inputs, progress=progress
+        )
+
+
+def supports_recoverable_preparation(port):
+    """Require the reviewed activation-evidence contract before shutting down Core."""
+    if isinstance(port, HistoryBoundRecordPreparation):
+        port = port.native
+    inspect_inputs = getattr(port, "inspect_preparation_inputs", None)
+    if not callable(inspect_inputs):
+        return False
+    try:
+        evidence = signature(inspect_inputs).parameters.get("activation_failure_event_id")
+    except TypeError, ValueError:
+        return False
+    return evidence is not None and evidence.kind in {
+        Parameter.POSITIONAL_OR_KEYWORD,
+        Parameter.KEYWORD_ONLY,
+    }
 
 
 class HistoryBoundMessageVectors(_HistoryCalls):

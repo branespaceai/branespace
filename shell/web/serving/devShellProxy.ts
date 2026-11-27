@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { validPreparationHeader } from "./preparationHeader.mjs";
 
 /** Match the installed proxy's Host boundary before Vite forwards any API call. */
 export function validateDevelopmentShellProxy(
@@ -8,6 +9,12 @@ export function validateDevelopmentShellProxy(
 ): void {
   // Never forward a browser-supplied claim about the proxy's external Host.
   delete request.headers["branespace-shell-host"];
+  if (!validPreparationHeader(request)) {
+    response.statusCode = 400;
+    response.setHeader("Cache-Control", "no-store");
+    response.end("Invalid plugin preparation request.");
+    return;
+  }
   const target = new URL(request.url ?? "/", "http://127.0.0.1");
   if (target.pathname !== "/api" && !target.pathname.startsWith("/api/")) {
     next();

@@ -7,6 +7,7 @@ from branespace.data_layer.common.domain_record_fields.preparation import (
     EVENT_SOURCE,
     LAYOUT_BRANE_TYPE,
     PREPARATION_BRANE_TYPE,
+    PreparationSteps,
     digest,
     layout_facts,
     materialization_layouts,
@@ -177,17 +178,22 @@ class SchemaJournal(SchemaCatalog):
                 ),
             )
 
-    def materialize(self, plan):
+    def materialize(self, plan, *, progress=None):
         self.transactions.require_writable(self._connection)
         # SQL Server DDL and grants share the receipt transaction. Pending intent
         # must have no physical objects; unexplained objects are never adopted.
-        before = admitted_catalog(self._connection)
         pending = []
         for layout, objects in zip(plan.layouts, plan.objects, strict=True):
             state = self.layout(layout, objects)
             require(state is not None and state["runtime_user"] == self.runtime.user)
             if state["completion_event_id"] is None:
                 pending.append((layout, objects, state))
+        if not pending:
+            steps = PreparationSteps(1, progress)
+            receipt = self.settle_preparation(plan)
+            steps.advance()
+            return receipt
+        before = admitted_catalog(self._connection)
         ranks = {
             layout.layout_digest: i
             for i, layout in enumerate(materialization_layouts(plan.layouts))
@@ -199,14 +205,17 @@ class SchemaJournal(SchemaCatalog):
         ordered = [obj for obj in objects if obj.name in identities]
         ordered += [obj for obj in objects if obj.name in roots]
         ordered += [obj for obj in objects if obj.name not in identities | roots]
+        new_tables = [obj.name for obj in objects if obj.kind == "table"]
+        steps = PreparationSteps(len(ordered) + len(new_tables) + 1, progress)
         for obj in ordered:
             execute(self._connection, obj.sql)
-        new_tables = [obj.name for obj in objects if obj.kind == "table"]
+            steps.advance()
         for table in new_tables:
             execute(
                 self._connection,
                 f"GRANT SELECT,INSERT ON OBJECT::{qualified(table)} TO {identifier(self.runtime.user)}",
             )
+            steps.advance()
         old_tables = {name for item in before["record_fields"] for name in item["tables"]}
         catalog = read_catalog(
             self._connection, record_tables=tuple(sorted(old_tables | set(new_tables)))
@@ -237,6 +246,11 @@ class SchemaJournal(SchemaCatalog):
                 )
                 == 1
             )
+        receipt = self.settle_preparation(plan)
+        steps.advance()
+        return receipt
+
+    def settle_preparation(self, plan):
         current = self.preparation(plan)
         require(current is not None)
         if current["completion_event_id"] is None:
@@ -260,7 +274,9 @@ class SchemaJournal(SchemaCatalog):
         return self.require_prepared(plan.request)
 
 
-def prepare_under_custody(connection, runtime, request, require_current, *, transactions=None):
+def prepare_under_custody(
+    connection, runtime, request, require_current, *, transactions=None, progress=None
+):
     """Keep native exclusion through record and structural-profile publication."""
     from branespace.data_layer.common.transactions.schema_current.maintenance import (
         begin_profile_change,
@@ -279,9 +295,9 @@ def prepare_under_custody(connection, runtime, request, require_current, *, tran
         change = begin_profile_change(connection, "sqlserver")
         with transactions.transaction():
             require_current(transactions)
-            receipt = journal.materialize(plan)
+            receipt = journal.materialize(plan, progress=progress)
             require_current(transactions)
-        with open_connection(runtime) as check:
+        with open_connection(runtime, migration_statements=True) as check:
             require_runtime_privileges(check, runtime)
         with transactions.transaction() as scope:
             require_current(transactions)
@@ -318,8 +334,8 @@ class SQLServerRecordSchemaMaintenance:
         self.operator, self.runtime, self.revision = operator, runtime, revision
         self.history = expected_history
 
-    def _preparation_inputs(self, session, plugin_id):
-        from branespace.kernel.domain.domain_records.storage import RecordSchemaPreparationInputs
+    def _preparation_inputs(self, session, plugin_id, *, activation_failure_event_id=None):
+        from branespace.data_layer.common.domain_record_fields.preparation import preparation_inputs
 
         history = require_session_admission(
             session._connection,
@@ -328,15 +344,15 @@ class SQLServerRecordSchemaMaintenance:
             expected_history=self.history,
             transactions=session.transactions,
         )
-        return RecordSchemaPreparationInputs(
+        return preparation_inputs(
+            session,
             plugin_id,
             self.revision,
             history,
-            session.lifecycle.get(plugin_id),
-            session.plugin_activity.has_pending_agent_activity(),
+            activation_failure_event_id=activation_failure_event_id,
         )
 
-    def inspect_preparation_inputs(self, plugin_id):
+    def inspect_preparation_inputs(self, plugin_id, *, activation_failure_event_id=None):
         from branespace.data_layer.sqlserver.agents.composition.session import (
             SQLServerConversationSession,
         )
@@ -344,7 +360,7 @@ class SQLServerRecordSchemaMaintenance:
 
         validate_lifecycle_identifier("plugin_id", plugin_id)
         with (
-            open_connection(self.operator) as connection,
+            open_connection(self.operator, migration_statements=True) as connection,
             _initialization_lock(connection, self.operator.namespace) as lease,
         ):
             _require_operator(connection)
@@ -358,9 +374,11 @@ class SQLServerRecordSchemaMaintenance:
             with session.transactions.read_snapshot():
                 lease.require_held()
                 _require_personal_namespace(connection)
-                return self._preparation_inputs(session, plugin_id)
+                return self._preparation_inputs(
+                    session, plugin_id, activation_failure_event_id=activation_failure_event_id
+                )
 
-    def prepare(self, request, *, expected_inputs=None):
+    def prepare(self, request, *, expected_inputs=None, progress=None):
         from branespace.data_layer.common.transactions.connections import (
             fence_local_storage_mutation,
         )
@@ -379,7 +397,7 @@ class SQLServerRecordSchemaMaintenance:
                     and expected_inputs.plugin_id == request.plugin_id
                 )
             with (
-                open_connection(self.operator) as connection,
+                open_connection(self.operator, migration_statements=True) as connection,
                 _initialization_lock(connection, self.operator.namespace) as lease,
             ):
                 _require_operator(connection)
@@ -396,7 +414,12 @@ class SQLServerRecordSchemaMaintenance:
                     _require_personal_namespace(connection)
                     if expected_inputs is not None:
                         require(
-                            self._preparation_inputs(session, request.plugin_id) == expected_inputs
+                            self._preparation_inputs(
+                                session,
+                                request.plugin_id,
+                                activation_failure_event_id=expected_inputs.activation_failure_event_id,
+                            )
+                            == expected_inputs
                         )
                     else:
                         require_session_admission(
@@ -408,5 +431,10 @@ class SQLServerRecordSchemaMaintenance:
                         )
 
                 return prepare_under_custody(
-                    connection, self.runtime, request, current, transactions=session.transactions
+                    connection,
+                    self.runtime,
+                    request,
+                    current,
+                    transactions=session.transactions,
+                    progress=progress,
                 )

@@ -870,7 +870,9 @@ class InstalledEndpointCustodyTests(unittest.TestCase):
         ):
             with (
                 self.subTest(busy=busy),
-                patch.object(installed_endpoints, "os", SimpleNamespace(name="nt")),
+                patch.object(
+                    installed_endpoints, "os", SimpleNamespace(name="nt", getpid=os.getpid)
+                ),
                 patch.object(installed_endpoints, "ensure_home", return_value=self.home),
                 patch("branespace.bootstrap.windows.custody.locked_directory", side_effect=error),
                 self.assertRaises(WebShellLaunchError) as failure,

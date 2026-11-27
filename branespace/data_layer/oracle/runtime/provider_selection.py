@@ -1,6 +1,7 @@
 """Exact Oracle provider, schema and history admission in one owned snapshot."""
 
 from branespace.data_layer.common.transactions.fact_retention import remember_event_prefix
+from branespace.data_layer.oracle.database.connection import allow_migration_statements
 from branespace.data_layer.oracle.database.migrations import (
     load_migrations,
     manifest_digest,
@@ -184,6 +185,7 @@ def _maintain_selection(
         require_selected_revision(
             connection, before, transactions=transactions, current_schema=False
         )
+    allow_migration_statements(connection)
     applied = run_forward_migrations(connection, require_custody=require_custody)
     if upgrade_message_spaces is not None:
         upgrade_message_spaces()

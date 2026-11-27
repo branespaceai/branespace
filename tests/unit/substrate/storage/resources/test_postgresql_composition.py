@@ -8,7 +8,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
+from branespace.data_layer.common.transactions.admission import CurrentStorageObservation
 from branespace.kernel.domain.extensions.preparation_changes import (
+    ProfilePreparationChangeCursor,
     ProfilePreparationChangesUnavailable,
 )
 from branespace.kernel.domain.substrate.storage import (
@@ -155,28 +157,31 @@ class PostgreSQLLogicalPreparationReaderTests(unittest.TestCase):
         from psycopg.pq import TransactionStatus
 
         from branespace.data_layer.postgresql.extensions import preparation_changes
+        from branespace.data_layer.postgresql.runtime import history
 
         self.module = preparation_changes
         self.owner, self.destination = Mock(), object()
         self.active, self.borrows, self.released = [], [], []
         self.cleanup_error = None
 
+        identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "a" * 64)
+        self.observation = CurrentStorageObservation(
+            CoreHistoryAdmission(identity, identity.history_id),
+            None,
+            ProfilePreparationChangeCursor(
+                identity.store_id, identity.history_id, 0, None, None, None
+            ),
+        )
+
         @contextmanager
-        def borrow(destination, **options):
-            self.assertIs(destination, self.destination)
-            self.assertEqual(
-                options,
-                {
-                    "readonly": True,
-                    "connection_owner": self.owner,
-                    "confirmation": True,
-                    "expected_revision": None,
-                    "expected_history": None,
-                },
-            )
+        def borrow(*, cleanup_receipt, confirmation):
+            self.assertTrue(confirmation)
+            self.owner.require_selection.assert_called_with(self.destination, None, None)
             self.assertEqual(self.active, [])
             connection = SimpleNamespace(
-                info=SimpleNamespace(transaction_status=TransactionStatus.INTRANS), close=Mock()
+                info=SimpleNamespace(transaction_status=TransactionStatus.IDLE),
+                autocommit=True,
+                close=Mock(),
             )
             self.borrows.append(connection)
             self.active.append(connection)
@@ -187,20 +192,19 @@ class PostgreSQLLogicalPreparationReaderTests(unittest.TestCase):
                 self.released.append(connection)
                 if self.cleanup_error is not None:
                     raise self.cleanup_error
+                cleanup_receipt.confirmed = cleanup_receipt.retirement()
 
-        @contextmanager
-        def snapshot(connection):
-            self.assertEqual(self.active, [connection])
-            yield
-
-        self.enterContext(patch.object(preparation_changes, "runtime_connection", borrow))
-        self.enterContext(patch.object(preparation_changes, "postgresql_read_snapshot", snapshot))
-        self.read = self.enterContext(patch.object(preparation_changes, "_read"))
+        self.owner._closed_read_connection = borrow
+        self.read = self.enterContext(
+            patch.object(history, "_read_current_admission", return_value=self.observation)
+        )
         self.reader = self.new_reader()
 
     def new_reader(self):
         reader = self.module.PostgreSQLProfilePreparationChangeReader(
-            self.destination, str(uuid4()), connection_owner=self.owner
+            self.destination,
+            self.observation.history.identity.store_id,
+            connection_owner=self.owner,
         )
         self.addCleanup(reader.close)
         return reader
@@ -215,11 +219,22 @@ class PostgreSQLLogicalPreparationReaderTests(unittest.TestCase):
 
     def test_each_read_borrows_and_releases_while_logical_close_preserves_shared_owner(self):
         self.assertEqual(self.borrows, [])
-        first, second = object(), object()
+        first = self.observation
+        later = replace(
+            first.cursor,
+            sequence=1,
+            event_id=str(uuid4()),
+            event_type="fixture",
+            event_source="test",
+        )
+        second = replace(first, cursor=later)
         self.read.side_effect = [first, second]
-        self.assertIs(self.reader.read(), first)
+        initial = self.reader.read()
+        self.assertIs(initial.cursor, first.cursor)
+        self.assertTrue(initial.invalidate_all)
+        self.assertEqual(initial.reason, "initial_snapshot")
         self.assert_released()
-        self.assertIs(self.reader.read(), second)
+        self.assertIs(self.reader.read().cursor, second.cursor)
         self.assert_released()
         self.assertEqual(len(self.borrows), 2)
         self.assertIsNot(self.borrows[0], self.borrows[1])
@@ -232,7 +247,7 @@ class PostgreSQLLogicalPreparationReaderTests(unittest.TestCase):
         self.assertEqual(len(self.borrows), 2)
         self.read.side_effect = None
         sibling = self.new_reader()
-        self.assertIs(sibling.read(), self.read.return_value)
+        self.assertIs(sibling.read().cursor, self.observation.cursor)
         self.assertIsNone(sibling._connection)
         self.assertEqual(len(self.borrows), 3)
         self.assert_released()
@@ -245,7 +260,7 @@ class PostgreSQLLogicalPreparationReaderTests(unittest.TestCase):
         self.assertEqual(self.read.call_count, 1)
         self.assert_released()
         self.read.side_effect = None
-        self.assertIs(self.reader.read(), self.read.return_value)
+        self.assertIs(self.reader.read().cursor, self.observation.cursor)
         self.assertEqual(len(self.borrows), 2)
         self.assert_released()
 

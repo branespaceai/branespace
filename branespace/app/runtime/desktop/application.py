@@ -178,7 +178,11 @@ def open_running(
         origin = management.start(paths)["origin"]
     if origin is None:
         return False
-    open_url(origin)
+    from branespace.app.services.extensions.management.lifecycle.preparation_claim import (
+        native_preparation_launch,
+    )
+
+    open_url(native_preparation_launch(paths.home, shell_origin=origin) or origin)
     return True
 
 

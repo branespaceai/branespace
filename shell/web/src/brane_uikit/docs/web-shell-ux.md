@@ -387,9 +387,18 @@ Run the approved lifecycle actions sequentially through the existing command
 controls. Each action retains its own reconciliation hold and exact generation
 verification before the next action starts. Stop on a rejection or uncertain
 outcome, preserve completed results, and offer the existing inspection/recovery
-action. When Core accepts offline database preparation, show that step while
-waiting for the replacement runtime. If verification is interrupted, checking
-again only reads the current state. Once the exact operation is verified, offer
+action. For accepted offline database preparation, display the native phase
+and completed preparation steps when the adapter reports a total. The migration
+has no elapsed-time cutoff. **Stop update** asks the native owner to stop at a
+safe database step and stops the rest of the batch. **Resume update** requires
+an explicit click and the current recovery receipt. Reloading a paired browser
+restores these controls for its exact held operation. If Core has already
+returned with the release installed and inactive, open its activation review.
+If the reviewed release or database changed, show the current plugin for a
+fresh review. A completed preparation ends progress polling. The separate
+generation and mounted-release checks determine whether activation succeeded.
+If verification is interrupted, checking again only reads the current state.
+Once the exact operation is verified, offer
 **Continue updates** for outstanding steps in the same review. Recheck the
 reviewed releases and their current states before sending the next command.
 Do not replay a mutation, roll back completed updates, or treat page

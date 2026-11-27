@@ -21,6 +21,7 @@ from branespace.kernel.domain.extensions.plugins import (
     validate_lifecycle_version,
 )
 from branespace.kernel.domain.extensions.runtime_artifacts import validate_runtime_artifact_digest
+from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
     CoreStorageRevision,
@@ -36,6 +37,14 @@ class RecordSchemaUnavailable(CoreStorageUnavailable):
     """Exact native preparation is absent, unsupported, unsettled or inconsistent."""
 
 
+class RecordSchemaApprovalChanged(RecordSchemaUnavailable):
+    """The selected release, installation or database differs from the approved update."""
+
+
+class RecordSchemaPreparationStopped(RecordSchemaUnavailable):
+    """The native owner honored an explicit stop at a preparation checkpoint."""
+
+
 @dataclass(frozen=True, slots=True)
 class RecordSchemaPreparationInputs:
     """Closed operator observation; neither runtime readiness nor DDL authority."""
@@ -45,6 +54,9 @@ class RecordSchemaPreparationInputs:
     history: CoreHistoryAdmission
     lifecycle_record: PluginLifecycleRecord | None
     has_pending_agent_activity: bool
+    activation_event: Event | None = None
+    activation_failure: Event | None = None
+    subsequent_decisions: tuple[Event, ...] = ()
 
     def __post_init__(self):
         validate_lifecycle_identifier("plugin_id", self.plugin_id)
@@ -53,6 +65,21 @@ class RecordSchemaPreparationInputs:
             or type(self.history) is not CoreHistoryAdmission
             or self.history.identity != self.revision.identity
             or type(self.has_pending_agent_activity) is not bool
+            or type(self.subsequent_decisions) is not tuple
+            or len(self.subsequent_decisions) > 2
+            or None in self.subsequent_decisions
+            or (self.subsequent_decisions and self.activation_failure is None)
+            or any(
+                type(event) is not Event or event.payload.get("plugin_id") != self.plugin_id
+                for event in (
+                    self.activation_event,
+                    self.activation_failure,
+                    *self.subsequent_decisions,
+                )
+                if event is not None
+            )
+            or self.activation_event is not None
+            and self.lifecycle_record is None
             or self.lifecycle_record is not None
             and (
                 type(self.lifecycle_record) is not PluginLifecycleRecord
@@ -60,6 +87,16 @@ class RecordSchemaPreparationInputs:
             )
         ):
             raise RecordSchemaUnavailable("Record preparation input identity is invalid.")
+        if self.subsequent_decisions:
+            sequence = self.activation_failure.sequence
+            for event in self.subsequent_decisions:
+                if event.sequence <= sequence:
+                    raise RecordSchemaUnavailable("Plugin preparation decisions are out of order.")
+                sequence = event.sequence
+
+    @property
+    def activation_failure_event_id(self) -> str | None:
+        return self.activation_failure.id if self.activation_failure is not None else None
 
 
 @dataclass(frozen=True, slots=True)

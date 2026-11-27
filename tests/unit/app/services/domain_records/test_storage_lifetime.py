@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.runtime.storage.personal_history import prepare_with_checkpoints
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.domain_records import authority, commands, queries
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -14,6 +15,66 @@ from branespace.kernel.ports.agents.conversation_storage import ConversationStor
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from tests.integration.domain_records import test_domain_record_commands as fixture
 from tests.support.plugins.lifecycle import initialized_home, install_enable_activate_plugin
+
+
+class RecordPreparationProgressTests(unittest.TestCase):
+    def test_recovery_admission_checks_raw_and_history_bound_native_signatures(self):
+        from types import SimpleNamespace
+
+        from branespace.app.runtime.storage.personal_history import (
+            HistoryBoundRecordPreparation,
+            supports_recoverable_preparation,
+        )
+
+        def declared(plugin_id, *, activation_failure_event_id=None):
+            self.fail("Capability inspection must not perform a storage operation")
+
+        def legacy(plugin_id, **unreviewed_options):
+            self.fail("Capability inspection must not perform a storage operation")
+
+        for method, eligible in ((declared, True), (legacy, False), (None, False)):
+            native = SimpleNamespace(inspect_preparation_inputs=method)
+            for port in (native, HistoryBoundRecordPreparation(None, native)):
+                with self.subTest(method=method, wrapper=type(port).__name__):
+                    self.assertEqual(supports_recoverable_preparation(port), eligible)
+
+    def test_older_storage_adapter_can_finish_or_stop_before_its_indivisible_operation(self):
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaPreparationStopped
+
+        effects = []
+        checkpoints = []
+
+        def native(request, *, expected_inputs):
+            effects.append((request, expected_inputs))
+            return "native receipt"
+
+        def stop(completed, total):
+            checkpoints.append((completed, total))
+            raise RecordSchemaPreparationStopped
+
+        with self.assertRaises(RecordSchemaPreparationStopped):
+            prepare_with_checkpoints(native, "request", expected_inputs="pins", progress=stop)
+        self.assertEqual(effects, [])
+        self.assertEqual(checkpoints, [(0, 1)])
+        result = prepare_with_checkpoints(
+            native, "request", expected_inputs="pins", progress=lambda *_: None
+        )
+        self.assertEqual(result, "native receipt")
+        self.assertEqual(effects, [("request", "pins")])
+
+    def test_progress_capable_adapter_type_error_after_dispatch_is_preserved_once(self):
+        effects = []
+
+        def native(request, *, expected_inputs, progress):
+            progress(0, 1)
+            effects.append((request, expected_inputs))
+            raise TypeError("lost native response")
+
+        with self.assertRaisesRegex(TypeError, "lost native response"):
+            prepare_with_checkpoints(
+                native, "request", expected_inputs="pins", progress=lambda *_: None
+            )
+        self.assertEqual(effects, [("request", "pins")])
 
 
 class RecordStorageLifetimeTests(unittest.TestCase):

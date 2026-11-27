@@ -8,6 +8,7 @@ import type {
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import { createSkillOperations } from "../agents/skillsClient";
 import { ApiClientError } from "../transport/apiClient";
+import { preparationReceipt, validPreparationToken } from "../../contracts/plugins/recordPreparation";
 
 const MAX_RESPONSE_BYTES = 16_384;
 const PLUGIN_ID = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
@@ -41,6 +42,9 @@ async function mutatePlugin(
   options: PluginLifecycleMutationOptions,
 ): Promise<PluginLifecycleMutationResult> {
   const pluginId = requirePluginId(options.plugin.pluginId);
+  if (options.preparationToken !== undefined && (operation !== "activate" || !validPreparationToken(options.preparationToken))) {
+    throw new TypeError("Database preparation requires an activation hold.");
+  }
   let response: unknown;
   try {
     response = await client.post(
@@ -53,6 +57,7 @@ async function mutatePlugin(
           expected_lifecycle_state: options.plugin.lifecycleState,
         },
         signal: options.signal,
+        ...(options.preparationToken ? { headers: { "Branespace-Preparation-Token": options.preparationToken }, redirect: "error" } : {}),
         maxResponseBytes: MAX_RESPONSE_BYTES,
         errorDetails: { 422: [PLUGIN_AGENT_ACTIVITY_CODE] },
       },
@@ -69,7 +74,11 @@ async function mutatePlugin(
     }
     throw error;
   }
-  return parseMutationResult(response, operation, options.plugin);
+  const result = parseMutationResult(response, operation, options.plugin);
+  if (result.preparationReceipt && options.preparationToken && result.preparationReceipt.monitorToken !== options.preparationToken) {
+    throw new TypeError("Database preparation response does not match this activation.");
+  }
+  return result;
 }
 
 function parseMutationResult(
@@ -186,9 +195,11 @@ function parseMutationResult(
   }
 
   if (Object.hasOwn(record, "preparation_accepted")) {
+    const hasMonitor = Object.hasOwn(record, "request_id") || Object.hasOwn(record, "monitor_token");
     requireExactKeys(record, [
       "plugin_id", "name", "version", "manifest_digest",
       "runtime_artifact_revision", "preparation_accepted", "runtime_reconciliation",
+      ...(hasMonitor ? ["request_id", "monitor_token"] : []),
     ]);
     requireString(record.name);
     const version = requireString(record.version);
@@ -206,6 +217,7 @@ function parseMutationResult(
     return {
       operation, pluginId, version, state: null, activated: null,
       preparationAccepted: true, alreadyApplied: false,
+      ...(hasMonitor ? { preparationReceipt: preparationReceipt(record.request_id, record.monitor_token) } : {}),
       manifestDigest, runtimeArtifactRevision, runtimeReconciliation: "managed_reconnect",
       failureCode: null, failureDetail: null,
     };

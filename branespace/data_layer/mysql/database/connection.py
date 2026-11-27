@@ -383,6 +383,13 @@ def resolve_runtime_binding(destination):
     return MySQLRuntimeBinding(password, trust, context)
 
 
+def allow_migration_statements(connection):
+    """Permit long statements on a dedicated migration handle; lock deadlines remain in force."""
+    # PyMySQL reapplies this value to its socket on every response read.
+    connection._read_timeout = None
+    execute(connection, "SET SESSION max_execution_time = 0")
+
+
 @contextmanager
 def open_connection(
     destination: MySQLDestination,
@@ -390,6 +397,7 @@ def open_connection(
     cleanup_receipt: MySQLCleanupReceipt | None = None,
     namespace_required: bool = True,
     maintenance: bool = False,
+    migration_statements: bool = False,
     select_database: bool = True,
     runtime_binding: MySQLRuntimeBinding | None = None,
     strict_cleanup: bool = False,
@@ -397,7 +405,9 @@ def open_connection(
     if (
         type(namespace_required) is not bool
         or type(maintenance) is not bool
-        or (maintenance and not namespace_required)
+        or type(migration_statements) is not bool
+        or ((maintenance or migration_statements) and not namespace_required)
+        or (migration_statements and runtime_binding is not None)
     ):
         raise ConversationStorageError("MySQL maintenance namespace option is invalid.")
     # Maintenance must read the owned original substrate before applying its
@@ -474,6 +484,8 @@ def open_connection(
             }
             if not present >= required_tables:
                 raise ConversationStorageError("Selected MySQL substrate is incomplete.")
+        if migration_statements:
+            allow_migration_statements(connection)
         yielded = True
         yield connection
     except pymysql.Error:

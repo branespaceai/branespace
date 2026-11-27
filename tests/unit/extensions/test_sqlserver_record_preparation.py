@@ -1,7 +1,7 @@
 """SQL Server operator custody and preparation ordering; native DDL needs its fixture."""
 
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from importlib.util import find_spec
 from types import SimpleNamespace
@@ -20,7 +20,9 @@ from tests.unit.extensions.test_native_record_fields import PLUGIN, record_decla
 @unittest.skipUnless(find_spec("pyodbc"), "requires the optional SQL Server driver")
 class SQLServerRecordPreparationTests(unittest.TestCase):
     def setUp(self):
+        from branespace.data_layer.common.transactions.schema_current import maintenance
         from branespace.data_layer.sqlserver.extensions import record_preparation
+        from branespace.data_layer.sqlserver.runtime import privileges
 
         self.native = record_preparation
         self.connection = object()
@@ -53,6 +55,40 @@ class SQLServerRecordPreparationTests(unittest.TestCase):
 
         self.transactions = Mock()
         self.transactions.transaction = transaction
+        self.change = object()
+        self.runtime_connection = object()
+        self.enterContext(
+            patch.object(
+                self.native, "open_connection", return_value=nullcontext(self.runtime_connection)
+            )
+        )
+
+        def begin(connection, dialect):
+            self.assertIs(connection, self.connection)
+            self.assertEqual(dialect, "sqlserver")
+            self.events.append(("invalidate_profile", self.phase))
+            return self.change
+
+        def complete(connection, dialect, change, *, transactions, scope):
+            self.assertIs(connection, self.connection)
+            self.assertEqual(dialect, "sqlserver")
+            self.assertIs(change, self.change)
+            self.assertIs(transactions, self.transactions)
+            self.assertEqual(scope, "scope")
+            self.events.append(("publish_profile", self.phase))
+
+        def check_privileges(connection, runtime):
+            self.assertIs(connection, self.runtime_connection)
+            self.assertIs(runtime, self.runtime)
+            self.events.append(("verify_runtime", self.phase))
+
+        self.enterContext(patch.object(maintenance, "begin_profile_change", side_effect=begin))
+        self.enterContext(
+            patch.object(maintenance, "complete_profile_change", side_effect=complete)
+        )
+        self.enterContext(
+            patch.object(privileges, "require_runtime_privileges", side_effect=check_privileges)
+        )
         self.enterContext(
             patch.object(self.native, "SQLServerUnitOfWork", return_value=self.transactions)
         )
@@ -64,7 +100,7 @@ class SQLServerRecordPreparationTests(unittest.TestCase):
         )
         self.receipt = object()
 
-        def materialize(plan):
+        def materialize(plan, *, progress=None):
             self.events.append(("ddl_and_receipt", self.phase))
             return self.receipt
 
@@ -88,11 +124,17 @@ class SQLServerRecordPreparationTests(unittest.TestCase):
                 ("intent", 1),
                 ("custody", 1),
                 ("commit", 1),
+                ("invalidate_profile", 1),
                 ("begin", 2),
                 ("custody", 2),
                 ("ddl_and_receipt", 2),
                 ("custody", 2),
                 ("commit", 2),
+                ("verify_runtime", 2),
+                ("begin", 3),
+                ("custody", 3),
+                ("publish_profile", 3),
+                ("commit", 3),
             ],
         )
         for call in self.require_current.call_args_list:
@@ -283,7 +325,14 @@ class SQLServerMaterializationTests(unittest.TestCase):
             "completion_event_id": "settled",
         }
         self.journal.preparation.return_value = {"completion_event_id": "settled"}
-        self.assertEqual(self.journal.materialize(self.plan), "receipt")
+        steps = []
+        self.assertEqual(
+            self.journal.materialize(self.plan, progress=lambda *step: steps.append(step)),
+            "receipt",
+        )
+        self.assertEqual(steps, [(0, 1), (1, 1)])
+        self.journal.require_prepared.assert_called_once_with(self.request)
+        self.catalog.assert_not_called()
         self.execute.assert_not_called()
         self.grants.assert_not_called()
         self.journal.append.assert_not_called()

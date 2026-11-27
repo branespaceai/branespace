@@ -764,6 +764,11 @@ class OracleCleanupReceipt:
     transactions: object = None
 
 
+def allow_migration_statements(connection):
+    """Permit long statements on a dedicated migration handle; lock deadlines remain in force."""
+    connection.call_timeout = 0
+
+
 @contextmanager
 def open_connection(
     destination: OracleDestination,
@@ -771,6 +776,7 @@ def open_connection(
     cleanup_receipt: OracleCleanupReceipt | None = None,
     namespace_required: bool = True,
     maintenance: bool = False,
+    migration_statements: bool = False,
     connection_owner: OracleConnectionOwner | None = None,
     readonly: bool = False,
     confirmation: bool = False,
@@ -781,14 +787,15 @@ def open_connection(
     if (
         type(namespace_required) is not bool
         or type(maintenance) is not bool
-        or (maintenance and not namespace_required)
+        or type(migration_statements) is not bool
+        or ((maintenance or migration_statements) and not namespace_required)
     ):
         raise ConversationStorageError("Oracle maintenance namespace option is invalid.")
     if connection_owner is not None:
         owner = require_connection_owner(
             connection_owner, destination, expected_revision, expected_history
         )
-        if not namespace_required or maintenance or cleanup_receipt is None:
+        if not namespace_required or maintenance or migration_statements or cleanup_receipt is None:
             raise ConversationStorageError("Oracle ordinary lease requires cleanup custody.")
         cleanup_receipt.confirmed = False
         cleanup_receipt.transactions = None
@@ -850,6 +857,8 @@ def open_connection(
             destination,
             required_tables=required_tables if namespace_required else None,
         )
+        if migration_statements:
+            allow_migration_statements(connection)
         yield connection
     except oracledb.Error as error:
         primary = ConversationStorageError("Oracle storage is unavailable.")

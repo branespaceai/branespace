@@ -307,6 +307,31 @@ class WebShellRuntimeTests(unittest.TestCase):
             [f"127.0.0.1:{self.shell.server_address[1]}"],
         )
 
+    def test_preparation_credential_is_forwarded_only_for_one_exact_activation(self) -> None:
+        path = "/api/v1/plugins/ai.branespace.cutroom/activate"
+        header = "Branespace-Preparation-Token"
+        seed = "p" * 42 + "A"
+        self.assertEqual(self._request("POST", path, headers={header: seed})[0].status, 201)
+        captured = _CoreHandler.captures.get(timeout=1)
+        self.assertEqual(captured["headers"][header], seed)
+        for method, target, tokens in (
+            ("GET", path, [seed]),
+            ("POST", "/" + path, [seed]),
+            ("POST", path + "?", [seed]),
+            ("POST", "/api/v1/plugins/alias/../ai.branespace.cutroom/activate", [seed]),
+            ("GET", "/plugin-app-host.html", [seed]),
+            ("POST", path, [seed, seed]),
+            ("POST", path, ["short"]),
+        ):
+            with self.subTest(method=method, path=target, count=len(tokens)):
+                fields = "".join(f"{header}: {value}\r\n" for value in tokens)
+                raw = (
+                    f"{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{self.shell.server_port}\r\n"
+                    f"{fields}Content-Length: 0\r\n\r\n"
+                )
+                self.assertTrue(self._raw_exchange(raw.encode("ascii")).startswith(b"HTTP/1.1 400"))
+        self.assertTrue(_CoreHandler.captures.empty())
+
     def test_rejections_close_before_unread_body_can_be_reparsed(self) -> None:
         expected_host = f"127.0.0.1:{self.shell.server_address[1]}"
         smuggled = (

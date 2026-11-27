@@ -27,6 +27,7 @@ from branespace.app.runtime.web_shell.processes import (
     _Child,
     _close_quietly,
     complete_record_preparation,
+    pending_record_preparation,
 )
 from branespace.app.runtime.web_shell.protocol import (
     CORE_RECORD_PREPARATION_EXIT_CODE,
@@ -45,6 +46,7 @@ from branespace.app.server.application.shell_launch import shell_origin_from_lau
 from branespace.app.server.application.storage_setup import run_storage_setup_server
 from branespace.bootstrap.home.paths import ensure_home, resolve_home
 from branespace.bootstrap.storage.runtime import personal_storage_runtime
+from branespace.kernel.domain.domain_records.storage import RecordSchemaPreparationStopped
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,8 +55,21 @@ class DevelopmentCoreLaunchSpec:
     plugin_source_roots: tuple[Path, ...]
 
 
-class _ReadinessCancelled(Exception):
-    """The launch owner stopped a pending readiness wait."""
+class _LaunchCancelled(Exception):
+    """The launch owner stopped readiness or a parked preparation monitor."""
+
+
+def _open_update_recovery(url):
+    try:
+        opened = webbrowser.open(url, new=2, autoraise=True)
+    except OSError, webbrowser.Error:
+        opened = False
+    if not opened:
+        print(
+            "The update is waiting for review. Reopen the original Shell tab, "
+            "or restart this development Core with a browser available.",
+            file=sys.stderr,
+        )
 
 
 def run_development_server(
@@ -119,7 +134,7 @@ def _run_development_server(
     def request_stop(_signal: int, _frame: FrameType | None) -> None:
         stop.set()
         if waiting_for_ready:
-            raise _ReadinessCancelled
+            raise _LaunchCancelled
 
     try:
         binding = prepare_development_shell_binding(app_home=spec.app_home, shell_url=shell_origin)
@@ -137,6 +152,9 @@ def _run_development_server(
         lifetime_id = str(uuid4())
         for number in (signal.SIGINT, signal.SIGTERM):
             prior_handlers[number] = signal.signal(number, request_stop)
+        retained = pending_record_preparation(spec.app_home)
+        if retained is not None and storage_setup:
+            raise WebShellLaunchError("Recover the plugin update at the saved Shell origin first.")
         if storage_setup:
             try:
                 continued = run_storage_setup_server(
@@ -153,6 +171,28 @@ def _run_development_server(
             if not continued or stop.is_set():
                 return 0
             storage_custody = runtime_stack.enter_context(personal_storage_runtime(app_home))
+
+        def prepare(intent, *, retained=None):
+            try:
+                return complete_record_preparation(
+                    home=spec.app_home,
+                    plugin_source_roots=spec.plugin_source_roots,
+                    intent=intent,
+                    storage_custody=storage_custody,
+                    listener=listener,
+                    shell_origin=shell_origin,
+                    is_alive=lambda: not stop.is_set(),
+                    retained=retained,
+                    recovery_launch_sink=_open_update_recovery if retained is not None else None,
+                )
+            except Exception as error:
+                if isinstance(error, RecordSchemaPreparationStopped) and stop.is_set():
+                    raise _LaunchCancelled from None
+                print("Native record preparation needs attention; launch stopped.", file=sys.stderr)
+                return None
+
+        if retained is not None and prepare(retained.intent, retained=retained) is None:
+            return 1
         first_generation = True
         while not stop.is_set():
             child, ready_descriptor = _spawn_core(
@@ -162,7 +202,9 @@ def _run_development_server(
                 installation_id=binding.installation_id,
                 supervisor_lifetime_id=lifetime_id,
                 issue_initial_pairing=first_generation,
-                listener_already_active=storage_setup or not first_generation,
+                listener_already_active=storage_setup
+                or retained is not None
+                or not first_generation,
                 development_mode=True,
             )
             children.append(child)
@@ -228,20 +270,12 @@ def _run_development_server(
             if stop.is_set():
                 return 0
             if intent is not None:
-                try:
-                    complete_record_preparation(
-                        home=spec.app_home,
-                        plugin_source_roots=spec.plugin_source_roots,
-                        intent=intent,
-                        storage_custody=storage_custody,
-                    )
-                except Exception:
-                    print(
-                        "Native record preparation needs attention; launch stopped.",
-                        file=sys.stderr,
-                    )
+                outcome = prepare(intent)
+                if outcome is None:
                     return 1
-                print("Plugin preparation completed; the Web Shell will reconnect.", flush=True)
+                if stop.is_set():
+                    return 0
+                print(f"Plugin preparation {outcome}; the Web Shell will reconnect.", flush=True)
                 continue
             if status not in {_CORE_RUNTIME_ROLLOVER_EXIT_CODE, _CORE_OPERATOR_RESTART_EXIT_CODE}:
                 print(
@@ -253,7 +287,7 @@ def _run_development_server(
                 lifetime_id = str(uuid4())
             print("Restarting Branespace; the Web Shell will reconnect.", flush=True)
         return 0
-    except _ReadinessCancelled:
+    except _LaunchCancelled:
         return 0
     except OSError, WebShellProtocolError:
         raise WebShellLaunchError(

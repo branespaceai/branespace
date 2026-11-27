@@ -360,6 +360,31 @@ class DesktopApplicationTests(unittest.TestCase):
             self.assertTrue(application.open_running(paths, selected.spec, open_url=opener))
         opener.assert_called_once_with("http://127.0.0.1:49152")
 
+    def test_only_native_open_delivers_the_pending_update_invitation_to_the_browser(self):
+        from branespace.app.services.extensions.management.lifecycle import preparation_claim
+
+        paths, selected = prepared(self)
+        opener = Mock()
+        origin = "http://127.0.0.1:49152"
+        with (
+            patch.object(application, "running_origin", return_value=origin),
+            patch.object(
+                application.management,
+                "status",
+                return_value={"state": "running", "reason": "", "start_at_login": True},
+            ),
+            patch.object(DesktopSelection, "verify_release") as verified,
+            patch.object(
+                preparation_claim, "native_preparation_launch", return_value=object()
+            ) as issue,
+        ):
+            self.assertEqual(application.observation(paths, selected.spec)["state"], "running")
+            issue.assert_not_called()
+            self.assertTrue(application.open_running(paths, selected.spec, open_url=opener))
+        verified.assert_called_once()
+        issue.assert_called_once_with(paths.home, shell_origin=origin)
+        opener.assert_called_once_with(issue.return_value)
+
     def test_status_of_absent_or_empty_home_does_not_initialize_it(self):
         paths, selected = self.unregistered()
         fresh = paths.home.parent / "new-instance"

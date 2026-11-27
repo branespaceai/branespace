@@ -1,6 +1,10 @@
 """Atomic SQLServer target claim, recoverable DDL receipts and canonical identity."""
 
-from branespace.data_layer.sqlserver.database.connection import _SUBSTRATE_TABLES, open_connection
+from branespace.data_layer.sqlserver.database.connection import (
+    _SUBSTRATE_TABLES,
+    allow_migration_statements,
+    open_connection,
+)
 from branespace.data_layer.sqlserver.database.locks import session_lock
 from branespace.data_layer.sqlserver.database.migrations import (
     load_migrations,
@@ -118,6 +122,7 @@ def initialize_sqlserver_core(destination, identity):
         open_connection(destination, namespace_required=False) as connection,
         _initialization_lock(connection, destination.namespace) as lease,
     ):
+        allow_migration_statements(connection)
         migrations = load_migrations()
         _claim(connection, identity, migrations)
         if (

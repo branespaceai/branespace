@@ -1,6 +1,7 @@
 """Exact MySQL provider, schema and history admission in one owned snapshot."""
 
 from branespace.data_layer.common.transactions.fact_retention import remember_event_prefix
+from branespace.data_layer.mysql.database.connection import allow_migration_statements
 from branespace.data_layer.mysql.database.migrations import (
     load_migrations,
     manifest_digest,
@@ -181,6 +182,7 @@ def _maintain_selection(connection, *, before, after, migration_digest, require_
         require_selected_revision(
             connection, before, transactions=transactions, current_schema=False
         )
+    allow_migration_statements(connection)
     applied = run_forward_migrations(connection, require_custody=require_custody)
     with transactions.transaction() as scope:
         require_custody()

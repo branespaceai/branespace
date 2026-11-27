@@ -144,6 +144,7 @@ from ..features.extensions.plugin_management.composition import (
     AppPluginPreflightReader,
     AppPluginSettingsService,
 )
+from ..features.extensions.plugin_management.preparation import PreparationStatusReader
 from ..features.extensions.plugin_management.settings_schemas import (
     AppPluginSettingsSchemaCatalogReader,
 )
@@ -634,6 +635,9 @@ def create_server_app(
             storage_close=selected_storage.close,
         )
         services = HttpServices(
+            preparation_status_reader=PreparationStatusReader.for_supervisor(
+                app_home, trusted_shell_origin, core_port, record_preparation
+            ),
             core_storage_reader=AppCoreStorageReader(selected_storage),
             local_identity_reader=LocalIdentityReader(storage_provider=conversation_storage),
             managed_context_endpoint=managed_local.contexts,

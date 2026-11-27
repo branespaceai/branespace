@@ -107,6 +107,20 @@
   max-width: none;
 }
 
+.database-preparation {
+  display: grid;
+  gap: var(--br-space-3);
+  min-width: 0;
+}
+.database-preparation h3, .database-preparation p { margin: 0; }
+.database-preparation__actions { display: flex; flex-wrap: wrap; gap: var(--br-space-2); }
+.plugin-update-batch__items { display: grid; gap: var(--br-space-3); }
+@media (min-height: 32rem) {
+  .plugin-update-batch__preparing { display: flex; flex-direction: column; gap: var(--br-space-4); overflow: hidden; }
+  .plugin-update-batch__preparing > .database-preparation { flex: none; }
+  .plugin-update-batch__preparing > .plugin-update-batch__items { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+}
+
 .plugin-update-check__loading {
   margin-top: 10px;
 }

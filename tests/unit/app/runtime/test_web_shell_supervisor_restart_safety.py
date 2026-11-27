@@ -540,6 +540,26 @@ class WebShellStorageSetupTransitionTests(unittest.TestCase):
                 setup_launch_sink=self.setup.append,
             )
 
+    def test_recovered_plugin_update_opens_the_saved_shell_before_starting_core(self):
+        from types import SimpleNamespace
+
+        (self.spec.app_home / "config" / "supervisor-fixture").touch()
+        retained = SimpleNamespace(intent=object())
+        prefix = "branespace.app.runtime.web_shell.supervisor."
+        with (
+            patch(prefix + "pending_record_preparation", return_value=retained),
+            patch(
+                prefix + "complete_record_preparation",
+                side_effect=lambda **_: self.order.append("recovery") or "completed",
+            ) as recovery,
+        ):
+            session = self._start(True)
+        self.assertEqual(self.order, ["shell", "recovery", "core"])
+        self.assertEqual(self.setup, ["http://127.0.0.1:49152"])
+        self.assertIs(recovery.call_args.kwargs["retained"], retained)
+        self.assertIs(recovery.call_args.kwargs["listener"], self.core_listener)
+        session.stop()
+
     def test_blank_setup_continues_with_same_listeners_and_new_core_pairing(self):
         session = self._start(True)
         self.assertIsNotNone(session)
@@ -552,6 +572,29 @@ class WebShellStorageSetupTransitionTests(unittest.TestCase):
             self.assertIs(session._shell_listener, self.shell_listener)
         finally:
             session.stop()
+
+    def test_desktop_shutdown_while_cold_monitor_waits_does_not_start_core(self):
+        from types import SimpleNamespace
+
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaPreparationStopped
+
+        def shutdown(**kwargs):
+            result = request_installed_runtime_control(
+                self.spec.app_home, WebShellControlRequest.create("shutdown")
+            )
+            self.assertEqual(result.state, "ok")
+            self.assertFalse(kwargs["is_alive"]())
+            raise RecordSchemaPreparationStopped
+
+        (self.spec.app_home / "config" / "supervisor-fixture").touch()
+        prefix = "branespace.app.runtime.web_shell.supervisor."
+        with (
+            patch(prefix + "pending_record_preparation", return_value=SimpleNamespace(intent=1)),
+            patch(prefix + "complete_record_preparation", side_effect=shutdown),
+        ):
+            self.assertIsNone(self._start(True))
+        self.spawn_core.assert_not_called()
+        self.assertTrue(self.core_listener.closed and self.shell_listener.closed)
 
     def test_stopped_setup_does_not_start_core_or_disclose_pairing(self):
         self.assertIsNone(self._start(False))

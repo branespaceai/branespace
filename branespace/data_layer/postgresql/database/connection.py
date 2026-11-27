@@ -180,6 +180,14 @@ def _resolved_tls_root(binding, custody):
     return str(snapshot)
 
 
+def allow_migration_statements(connection):
+    """Permit long statements on a dedicated migration handle; lock deadlines remain in force."""
+    connection.execute(
+        "SELECT set_config('statement_timeout','0',false), "
+        "set_config('idle_in_transaction_session_timeout','0',false)"
+    ).close()
+
+
 @contextmanager
 def open_connection(
     destination: PostgreSQLDestination,
@@ -187,6 +195,7 @@ def open_connection(
     namespace_required: bool = True,
     readonly: bool = False,
     wait_for_locks: bool = True,
+    migration_statements: bool = False,
     cleanup_receipt: PostgreSQLCleanupReceipt | None = None,
 ) -> Iterator[Connection]:
     with _open_connection(
@@ -194,6 +203,7 @@ def open_connection(
         namespace_required=namespace_required,
         readonly=readonly,
         wait_for_locks=wait_for_locks,
+        migration_statements=migration_statements,
         cleanup_receipt=cleanup_receipt,
     ) as connection:
         yield connection
@@ -231,7 +241,12 @@ def _open_connection(
     cleanup_receipt=None,
     namespace_pin=None,
     resolved_binding=None,
+    migration_statements=False,
 ):
+    if type(migration_statements) is not bool or (
+        migration_statements and (resolved_binding is not None or not namespace_required)
+    ):
+        raise ConversationStorageError("PostgreSQL migration session selection is invalid.")
     if namespace_pin is not None and (
         type(namespace_pin) is not RefreshNamespacePin
         or (namespace_pin.database, namespace_pin.namespace)
@@ -270,12 +285,16 @@ def _open_connection(
             options=(
                 # PostgreSQL zero disables lock_timeout. Its minimum positive
                 # bound covers opening/schema reads as well as writer admission.
-                f"-c statement_timeout=5000 -c lock_timeout={5000 if wait_for_locks else 1} "
-                "-c idle_in_transaction_session_timeout=10000 -c standard_conforming_strings=on"
+                "-c statement_timeout=5000 "
+                f"-c lock_timeout={5000 if wait_for_locks else 1} "
+                "-c idle_in_transaction_session_timeout=10000 "
+                "-c standard_conforming_strings=on"
             ),
         )
         if cleanup_receipt is not None:
             cleanup_receipt.opened = True
+        if migration_statements:
+            allow_migration_statements(connection)
         if namespace_required and namespace_pin is None:
             with connection.execute(
                 "SELECT oid FROM pg_namespace WHERE nspname = %s", (destination.namespace,)

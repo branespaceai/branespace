@@ -1358,6 +1358,16 @@ Branespace is currently a local-first, same-user, trusted-host system:
   automatic retry or rollback. Native schema intent and partial outcomes remain with
   the selected adapter. No plugin-controlled restart, generic DDL or online exception
   is introduced; ordinary runtime credentials retain no schema-changing authority.
+- For an admitted update, the supervisor serves progress while Core is offline.
+  The Shell binds a random credential to that update and its original origin.
+  Stop and Resume also require the current attempt or resume identifier. The
+  native desktop's Open action can issue a short-lived, single-use handoff to
+  a fresh browser for the same retained update. The first-party page removes
+  the fragment before exchanging it. The native recovery files retain only
+  credential verifiers. Opening the page reads status. Resuming requires an
+  explicit action and checks the original approval, release, storage identity,
+  exclusive custody and journal before any further database effects. Stop
+  takes effect at an adapter checkpoint, after the current statement settles.
 - System → Restart is a fixed, authenticated operator command with explicit
   confirmation and an exact expected Core generation. It reuses graceful
   shutdown and settlement; it cannot force termination, repair storage, select

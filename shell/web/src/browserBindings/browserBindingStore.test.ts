@@ -243,6 +243,25 @@ describe("durable browser-binding key custody", () => {
     });
   });
 
+  test("pins recovery before activation and only attaches a receipt to its exact hold and secret", async () => {
+    const binding = await activeBinding();
+    const durable = managedRuntimeDatabase(binding, undefined);
+    vi.stubGlobal("indexedDB", { open: () => immediateIdbRequest(durable.database) });
+    const store = createBrowserBindingStore();
+    const { subject } = decodeManagedRuntimeHoldRecord(persistedManagedRuntimeHold());
+    const monitorToken = "a".repeat(43);
+    const receipt = { monitorToken, requestId: NOTICE_ID };
+    const holdId = await store.armManagedRuntimeHold(binding, SUPERVISOR_LIFETIME_ID, RUNTIME_GENERATION_ID, subject, monitorToken);
+    expect((await store.loadPreparationHold(binding))?.preparation?.monitorToken).toBe(monitorToken);
+    await expect(store.retainPreparationReceipt(binding, OTHER_HOLD_ID, SUPERVISOR_LIFETIME_ID, RUNTIME_GENERATION_ID, receipt)).rejects.toThrow();
+    await expect(store.retainPreparationReceipt(binding, holdId, SUPERVISOR_LIFETIME_ID, RUNTIME_GENERATION_ID, { ...receipt, monitorToken: "b".repeat(43) })).rejects.toThrow();
+    await store.retainPreparationReceipt(binding, holdId, SUPERVISOR_LIFETIME_ID, RUNTIME_GENERATION_ID, receipt);
+    expect((await store.loadPreparationHold(binding))?.preparation).toEqual(receipt);
+    await expect(store.retainPreparationReceipt(binding, holdId, SUPERVISOR_LIFETIME_ID, RUNTIME_GENERATION_ID, { ...receipt, requestId: OTHER_HOLD_ID })).rejects.toThrow();
+    await store.clearManagedRuntimeHold(binding, holdId, SUPERVISOR_LIFETIME_ID, RUNTIME_GENERATION_ID);
+    expect(await store.loadPreparationHold(binding)).toBeUndefined();
+  });
+
   test("decodes one exact durable full-restart recovery notice", () => {
     expect(
       decodeManagedRuntimeRecoveryNoticeRecord(

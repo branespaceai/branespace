@@ -42,6 +42,7 @@ export interface JsonRequestOptions {
 
 export interface JsonPostRequestOptions extends JsonRequestOptions {
   body: unknown;
+  redirect?: "error";
   headers?: Record<string, string>;
 }
 
@@ -190,6 +191,7 @@ export async function postJson<T>(
   try {
     response = await (options.fetchImpl ?? fetch)(url, {
       method: "POST",
+      ...(options.redirect ? { redirect: options.redirect } : {}),
       credentials: "omit",
       cache: "no-store",
       headers: {

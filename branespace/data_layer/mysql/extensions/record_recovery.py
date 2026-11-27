@@ -8,7 +8,9 @@ from branespace.data_layer.common.domain_record_fields.preparation import (
     LAYOUT_BRANE_TYPE,
     PREPARATION_BRANE_TYPE,
     layout_facts,
+    layout_step_evidence,
     object_facts,
+    retained_native_states,
 )
 from branespace.data_layer.mysql.database.connection import open_connection
 from branespace.data_layer.mysql.database.statements import execute, row, rows
@@ -241,14 +243,18 @@ class SchemaCatalog:
         self.events = MySQLEventStore(connection, transactions)
         self.event_ids = set()
 
-    def _events(self, current, phase, brane_id, facts):
+    def _events(self, current, phase, brane_id, facts, *, observed_events=None):
         self.transactions.require_readable(self.connection)
         previous = None
         for suffix, key in (("entered", "intent_event_id"), ("settled", "completion_event_id")):
             if current[key] is None:
                 require(suffix == "settled")
                 continue
-            event = self.events.get_event(current[key])
+            event = (
+                self.events.get_event(current[key])
+                if observed_events is None
+                else observed_events.get(current[key])
+            )
             require(
                 event is not None
                 and event.source == EVENT_SOURCE
@@ -384,15 +390,32 @@ class SchemaCatalog:
             )
         return value
 
-    def native_states(self, plan, runtime_account):
+    def _layout_steps(self, layout, objects, current):
+        retained = rows(
+            self.connection,
+            "SELECT ordinal,step,intent_event_id,completion_event_id "
+            "FROM plugin_record_field_steps WHERE layout_digest=%(1)s LIMIT %(2)s",
+            (layout.layout_digest, 2 * len(objects) + 1),
+        )
+        steps, events = layout_step_evidence(retained, objects, self.events)
+        for (ordinal, step), item in steps.items():
+            facts = self.step_facts(layout, objects, ordinal, step, current["runtime_account"])
+            self._events(item, step, current["layout_brane_id"], facts, observed_events=events)
+        return steps
+
+    def native_states(self, plan, runtime_account, *, require_settled=False, checkpoints=None):
+        triggers = rows(self.connection, "CALL core_trigger_inventory()")
         states = []
         for layout, objects in zip(plan.layouts, plan.objects, strict=True):
             current = self.layout(layout, objects)
             require(current is not None and current["runtime_account"] == runtime_account)
+            if require_settled:
+                require(current["completion_event_id"] is not None)
+            steps = self._layout_steps(layout, objects, current)
             complete = True
             for ordinal, obj in enumerate(objects):
-                present = inspect_object(self.connection, obj)
-                entered = self.step(layout, objects, ordinal, "object", current)
+                present = inspect_object(self.connection, obj, triggers=triggers)
+                entered = steps.get((ordinal, "object"))
                 require(
                     (not present)
                     if entered is None
@@ -406,7 +429,7 @@ class SchemaCatalog:
                 granted = False
                 grant_state = "absent"
                 if obj.kind == "table":
-                    grant = self.step(layout, objects, ordinal, "grant", current)
+                    grant = steps.get((ordinal, "grant"))
                     granted = (
                         inspect_grants(self.grant_connection, obj.name, runtime_account)
                         if self.captured_grants is None
@@ -430,28 +453,28 @@ class SchemaCatalog:
                     obj.kind != "table" or grant_state == "complete"
                 )
                 states.append([obj.name, state, present, grant_state, granted])
+                if checkpoints is not None:
+                    checkpoints.advance()
             require(current["completion_event_id"] is None or complete)
         return sorted(states)
 
     def require_prepared(self, request):
-        plan = schema_plan(request)
+        return self._verified_receipt(schema_plan(request))
+
+    def _verified_receipt(self, plan, *, checkpoints=None):
         with self.transactions.coherent_read():
             current = self.preparation(plan)
             require(current is not None and current["completion_event_id"] is not None)
-            states = self.native_states(plan, current["runtime_account"])
+            states = self.native_states(
+                plan, current["runtime_account"], require_settled=True, checkpoints=checkpoints
+            )
             require(
                 all(
                     value[1] == "complete" and (value[3] == "complete" or value[3] == "absent")
                     for value in states
                 )
             )
-            require(
-                all(
-                    self.layout(layout, objects)["completion_event_id"] is not None
-                    for layout, objects in zip(plan.layouts, plan.objects, strict=True)
-                )
-            )
-            return RecordSchemaReceipt(request.digest, current["completion_event_id"])
+            return RecordSchemaReceipt(plan.request.digest, current["completion_event_id"])
 
 
 def read_record_objects(
@@ -496,26 +519,31 @@ def read_record_objects(
     )
     require(len(preps) <= 1024)
     layouts = set()
+    verified_states = {}
     result = []
     for current in preps:
         event = journal.events.get_event(current["intent_event_id"])
         require(event is not None)
         plan = plan_from_facts(event.payload)
         require(plan.digest == current["request_digest"] and journal.preparation(plan) == current)
-        states = journal.native_states(plan, current["runtime_account"])
-        for layout, objects in zip(plan.layouts, plan.objects, strict=True):
-            retained = journal.layout(layout, objects)
-            require(
-                current["completion_event_id"] is None
-                or retained["completion_event_id"] is not None
-            )
-            layouts.add(layout.layout_digest)
+        facts = preparation_facts(plan)
+        runtime_account = current["runtime_account"]
+        complete = current["completion_event_id"] is not None
+        states = retained_native_states(
+            plan,
+            facts,
+            runtime_account,
+            complete,
+            inspect=journal.native_states,
+            verified=verified_states,
+        )
+        layouts.update(layout.layout_digest for layout in plan.layouts)
         result.append(
             {
-                "request": preparation_facts(plan),
-                "runtime_account": current["runtime_account"],
+                "request": facts,
+                "runtime_account": runtime_account,
                 "states": states,
-                "complete": current["completion_event_id"] is not None,
+                "complete": complete,
             }
         )
     require(

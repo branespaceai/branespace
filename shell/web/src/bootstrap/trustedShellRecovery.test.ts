@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { createPendingBrowserBinding } from "../browserBindings/browserBindingStore";
 import { bootstrapShellSession } from "./trustedShellBootstrap";
 import {
@@ -18,6 +18,69 @@ import {
 
 describe("trusted Web Shell bootstrap", () => {
   setupTrustedShellBootstrapFixtures();
+
+  test.each([true, false])("restores native progress on reload while Core is offline (202 retained: %s)", async (retained) => {
+    const fixtures = memoryBrowserBindingStore();
+    const active = await activeBrowserBinding();
+    fixtures.set(active);
+    const monitorToken = "Q".repeat(43);
+    const requestId = "10000000-0000-4000-8000-000000000007";
+    const holdId = await fixtures.store.armManagedRuntimeHold(active, SUPERVISOR_LIFETIME_A, RUNTIME_GENERATION_A, managedRuntimeSubject(), monitorToken);
+    if (retained) await fixtures.store.retainPreparationReceipt(active, holdId, SUPERVISOR_LIFETIME_A, RUNTIME_GENERATION_A, { monitorToken, requestId });
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      if (String(input).endsWith("/status")) return jsonResponse({ request_id: requestId, phase: "stopped", completed: 2, total: 9,
+        stop_requested: true, attempt_id: null, resume_id: requestId }, 200);
+      return new Response("Core is unavailable.", { status: 502, headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" } });
+    });
+    const result = await bootstrapShellSession({ state: "absent" }, { fetchImpl, shellOrigin: SHELL_ORIGIN, browserBindingStore: fixtures.store });
+    expect(result.state).toBe("temporarily_unavailable");
+    if (result.state !== "temporarily_unavailable") throw new Error("Expected an offline migration");
+    expect(result.preparation?.pluginId).toBe(managedRuntimeSubject().pluginId);
+    expect(await result.preparation!.monitor.read()).toMatchObject({ phase: "stopped", completed: 2, total: 9, resumeId: requestId });
+    expect(fetchImpl.mock.calls.every(([url]) => !String(url).endsWith("/resume") && !String(url).endsWith("/activate"))).toBe(true);
+    expect(fixtures.managedRuntimeHold()?.holdId).toBe(holdId);
+  });
+
+  test.each(["stopped", "different source", "unknown receipt", "offline resume", "approval changed", "approved source removed",
+    "mounted after change", "later mounted original", "completed without activation"])
+  ("verifies an interrupted activation on a fresh Core (%s)", async (scenario) => {
+    const bound = memoryBrowserBindingStore();
+    const active = await activeBrowserBinding();
+    bound.set(active);
+    const subject = managedRuntimeSubject();
+    const monitorToken = "Q".repeat(43);
+    const requestId = "10000000-0000-4000-8000-000000000007";
+    const holdId = await bound.store.armManagedRuntimeHold(active, SUPERVISOR_LIFETIME_A, RUNTIME_GENERATION_A, subject, monitorToken);
+    await bound.store.retainPreparationReceipt(active, holdId, SUPERVISOR_LIFETIME_A, RUNTIME_GENERATION_A, { monitorToken, requestId });
+    const changed = ["approval changed", "approved source removed", "mounted after change", "later mounted original"].includes(scenario);
+    const core = renewalOnlyFetch(active.bindingId, RUNTIME_GENERATION_B, SUPERVISOR_LIFETIME_A,
+      ["different source", "approved source removed"].includes(scenario) ? "ai.branespace.other" : subject.pluginId, active.installationId,
+      { runtimeState: ["mounted after change", "later mounted original"].includes(scenario) ? "loaded" : "skipped_not_activated" });
+    const fetchImpl = vi.fn<typeof fetch>(async (path, init) => {
+      if (String(path).endsWith("/status")) {
+        if (scenario === "unknown receipt") return Response.json({}, { status: 404 });
+        return jsonResponse({ request_id: requestId, ...(changed ? { phase: "failed", reason: "approval_changed" } : { phase: scenario === "completed without activation" ? "completed" : "stopped" }), completed: 2, total: 5, stop_requested: true,
+          attempt_id: null, resume_id: scenario === "offline resume" ? requestId : null }, 200);
+      }
+      const result = await core(path, init);
+      if (changed && scenario !== "later mounted original" && String(path).endsWith("/api/v1/plugins")) {
+        const body = await result.json();
+        body.entries[0].source_manifest_digest = "sha256:" + "b".repeat(64);
+        return jsonResponse(body, 200);
+      }
+      return result;
+    });
+    const result = await bootstrapShellSession({ state: "absent" }, { fetchImpl, shellOrigin: SHELL_ORIGIN, browserBindingStore: bound.store });
+    if (["stopped", "approval changed", "approved source removed"].includes(scenario)) {
+      expect(result).toMatchObject({ state: "redeemed", interruptedPluginId: subject.pluginId });
+      expect(bound.managedRuntimeHold()).toBeUndefined();
+      if (result.state === "redeemed") result.session.invalidate();
+    } else {
+      expect(result.state).toBe("runtime_restart_required");
+      expect(bound.managedRuntimeHold()?.holdId).toBe(holdId);
+    }
+    expect(fetchImpl.mock.calls.map(([url]) => String(url))).not.toContain("/api/v1/plugins/record-preparation/resume");
+  });
 
   test("keeps a reload fail closed when its durable hold names the renewed runtime generation", async () => {
     const browserBinding = memoryBrowserBindingStore();

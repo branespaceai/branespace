@@ -121,6 +121,10 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
             "preserved HTTP actor/Origin authority",
             "never substitute CLI authority",
             "ambiguity grants no retry",
+            "no total-duration cutoff",
+            "honor a stop at a consistent boundary",
+            "explicit resume requires the original authority, exclusive ownership",
+            "Contradictory evidence blocks further effects",
         ):
             self.assertIn(clause, storage)
         for clause in (
@@ -129,12 +133,21 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
             "Lost or cancelled responses and ambiguous settlement never authorize automatic replay",
             "Only durable activation outcome and verified new-runtime correspondence prove success",
             "marks the request only after durable lifecycle success",
+            "one-use recovery handoff for the retained operation and original Shell origin",
+            "Neither opening a page nor restarting a host resumes database work",
         ):
             self.assertIn(clause, rollover)
-        register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
+        spine = markdown_section(
+            (ADR_DIRECTORY / "README.md").read_text(), "Current Decision Spine"
+        )
+        register = " ".join(spine.split())
         self.assertIn("owner-approved 2026-10-25 record-preparation handoff amendment", register)
         self.assertIn("Post-response proven shutdown releases shared runtime custody", register)
         self.assertIn("consumer-specific custody orchestration", register)
+        self.assertIn("On 2026-11-27 the owner amended ADR-175", register)
+        for number in ("013", "164", "175"):
+            with self.subTest(number=number):
+                self.assertIn("2026-11-27", markdown_section(records[number], "Status"))
 
     def test_selected_database_does_not_forbid_optional_external_plugin_databases(self):
         records = {number: text for number, _, text in adr_records()}

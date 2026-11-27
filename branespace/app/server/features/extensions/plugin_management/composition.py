@@ -49,6 +49,9 @@ from branespace.app.services.extensions.management.lifecycle.queries import (
     configuration_facts_for_home,
     project_plugin_list,
 )
+from branespace.app.services.extensions.management.lifecycle.record_preparation import (
+    RecordPreparationRecoveryUnsupported,
+)
 from branespace.app.services.extensions.management.settings import (
     PluginSettingsCommandValidationError,
     PluginSettingsNotFoundError,
@@ -584,6 +587,7 @@ class AppPluginLifecycleCommand:
         expected_source_manifest_digest: str | None,
         expected_lifecycle_version: str | None,
         expected_lifecycle_state: str | None,
+        monitor_token: str | None = None,
     ) -> PluginActivationCommandProjection | PluginRecordPreparationProjection:
         try:
             with self._lifecycle_admission.plugin_change():
@@ -609,11 +613,18 @@ class AppPluginLifecycleCommand:
                 and self._record_preparation is not None
             ):
                 return self._record_preparation.prepare(
+                    monitor_token=monitor_token,
                     home=self._app_home,
                     plugin_source_roots=self._plugin_source_roots,
                     result=result,
                     actor_id=LOCAL_HTTP_PLUGIN_LIFECYCLE_ACTOR_ID,
                 )
+        except RecordPreparationRecoveryUnsupported as exc:
+            return replace(
+                plugin_activation_command_projection(result),
+                runtime_artifact_revision=None,
+                failure_detail=str(exc),
+            )
         except RecordSchemaUnavailable, ServerUpdatePreparationUnavailable:
             raise PluginLifecycleCommandRejected from None
         except PluginLifecycleAdmissionUnavailable:

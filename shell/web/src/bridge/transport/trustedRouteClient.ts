@@ -8,6 +8,7 @@ export interface TrustedRouteRequestOptions {
 
 export interface TrustedRoutePostOptions extends TrustedRouteRequestOptions {
   body: unknown;
+  redirect?: "error";
 }
 
 export interface TrustedRouteBinaryPostOptions

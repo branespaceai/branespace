@@ -5,8 +5,10 @@ from branespace.data_layer.common.domain_record_fields.preparation import (
     EVENT_SOURCE,
     LAYOUT_BRANE_TYPE,
     PREPARATION_BRANE_TYPE,
+    PreparationSteps,
     layout_facts,
     materialization_layouts,
+    missing_step_for_resume,
     object_facts,
 )
 from branespace.data_layer.mysql.database.connection import open_connection
@@ -49,6 +51,7 @@ class SchemaJournal(SchemaCatalog):
     def __init__(self, connection, transactions, runtime, observer):
         super().__init__(connection, transactions, observer)
         self.runtime = runtime
+        self.missing_step = None
         self.runtime_account = runtime.user + "@" + runtime.account_host
         self.registry = BraneRegistryService(
             branes=MySQLBraneStore(connection, transactions),
@@ -65,15 +68,20 @@ class SchemaJournal(SchemaCatalog):
             payload={"brane_id": brane_id, **facts},
         )
 
-    def enter(self, plan, scope):
+    def enter(self, plan, scope, *, explicit_resume=False):
         current = self.preparation(plan)
+        if current is None or explicit_resume:
+            # Check for unowned objects and inconsistent history before issuing DDL.
+            verified = read_record_objects(
+                self.connection,
+                transactions=self.transactions,
+                grant_connection=self.grant_connection,
+            )
+            if explicit_resume:
+                self.missing_step = missing_step_for_resume(plan, preparation_facts(plan), verified)
         if current is not None:
             require(current["runtime_account"] == self.runtime_account)
             return
-        # No object may be adopted merely because its name is deterministic.
-        read_record_objects(
-            self.connection, transactions=self.transactions, grant_connection=self.grant_connection
-        )
         names = {
             value["object_name"]
             for value in rows(
@@ -175,7 +183,7 @@ class SchemaJournal(SchemaCatalog):
             if step == "object"
             else (lambda: inspect_grants(self.grant_connection, obj.name, self.runtime_account))
         )
-        entered_here = False
+        dispatch = False
         with self.transactions.transaction():
             require_current()
             current = self.layout(layout, objects)
@@ -196,15 +204,18 @@ class SchemaJournal(SchemaCatalog):
                         intent_event_id=event.id,
                     ),
                 )
-                entered_here = True
+                dispatch = True
             elif retained["completion_event_id"] is not None:
                 require(present)
                 return
             elif not present:
-                raise RecordSchemaUnavailable(
-                    "Native record DDL outcome is unresolved; absence does not authorize replay."
-                )
-        if entered_here:
+                if self.missing_step != (obj.name, step):
+                    raise RecordSchemaUnavailable(
+                        "Native record DDL outcome is unresolved; absence does not authorize replay."
+                    )
+                self.missing_step = None
+                dispatch = True
+        if dispatch:
             require(not in_transaction(self.connection))
             statement = (
                 obj.sql
@@ -223,11 +234,22 @@ class SchemaJournal(SchemaCatalog):
                 (event.id, layout.layout_digest, ordinal, step),
             )
 
-    def materialize(self, plan, require_current):
+    def materialize(self, plan, require_current, *, progress=None):
+        # An unchanged layout already has durable object and grant receipts.
+        # Only unfinished layouts can dispatch DDL. All layouts, including reused
+        # ones, still undergo exact native verification before their receipt commits.
+        pending = []
+        with self.transactions.transaction():
+            require_current()
+            for layout, objects in zip(plan.layouts, plan.objects, strict=True):
+                current = self.layout(layout, objects)
+                require(current is not None and current["runtime_account"] == self.runtime_account)
+                if current["completion_event_id"] is None:
+                    pending.append((layout, objects))
         work = [
-            (layout, objects, i)
-            for layout, objects in zip(plan.layouts, plan.objects, strict=True)
-            for i, obj in enumerate(objects)
+            (layout, objects, ordinal)
+            for layout, objects in pending
+            for ordinal in range(len(objects))
         ]
         ranks = {
             layout.layout_digest: i
@@ -239,14 +261,17 @@ class SchemaJournal(SchemaCatalog):
         ordered = [item for item in work if item[1][item[2]].name in identities]
         ordered.extend(item for item in work if item[1][item[2]].name in roots)
         ordered.extend(item for item in work if item[1][item[2]].name not in identities | roots)
+        grants = [item for item in ordered if item[1][item[2]].kind == "table"]
+        steps = PreparationSteps(len(ordered) + len(grants) + sum(map(len, plan.objects)), progress)
         for layout, objects, ordinal in ordered:
             self.perform_step(layout, objects, ordinal, "object", require_current)
-        for layout, objects, ordinal in ordered:
-            if objects[ordinal].kind == "table":
-                self.perform_step(layout, objects, ordinal, "grant", require_current)
+            # The journal and implicit DDL settle together before honoring a stop.
+            steps.advance()
+        for layout, objects, ordinal in grants:
+            self.perform_step(layout, objects, ordinal, "grant", require_current)
+            steps.advance()
         with self.transactions.transaction():
             require_current()
-            self.native_states(plan, self.runtime_account)
             for layout, objects in zip(plan.layouts, plan.objects, strict=True):
                 current = self.layout(layout, objects)
                 if current["completion_event_id"] is None:
@@ -272,10 +297,22 @@ class SchemaJournal(SchemaCatalog):
                     "UPDATE plugin_record_schema_preparations SET completion_event_id=%(1)s WHERE request_digest=%(2)s",
                     (event.id, plan.digest),
                 )
-            return self.require_prepared(plan.request)
+            receipt = self._verified_receipt(
+                plan, checkpoints=steps if progress is not None else None
+            )
+        return receipt
 
 
-def prepare_under_custody(connection, runtime, request, require_current, *, transactions=None):
+def prepare_under_custody(
+    connection,
+    runtime,
+    request,
+    require_current,
+    *,
+    transactions=None,
+    progress=None,
+    explicit_resume=False,
+):
     from branespace.data_layer.common.transactions.schema_current.maintenance import (
         begin_profile_change,
         complete_profile_change,
@@ -284,7 +321,7 @@ def prepare_under_custody(connection, runtime, request, require_current, *, tran
     plan = schema_plan(request)
     _require_operator(connection, runtime.database)
     transactions = transactions or MySQLUnitOfWork(connection)
-    with open_connection(runtime) as observer:
+    with open_connection(runtime, migration_statements=True) as observer:
         require_runtime_privileges(observer, runtime)
         require(
             row(connection, "SELECT DATABASE() AS db") == row(observer, "SELECT DATABASE() AS db")
@@ -292,9 +329,11 @@ def prepare_under_custody(connection, runtime, request, require_current, *, tran
         journal = SchemaJournal(connection, transactions, runtime, observer)
         with transactions.transaction() as scope:
             require_current(transactions)
-            journal.enter(plan, scope)
+            journal.enter(plan, scope, explicit_resume=explicit_resume)
         change = begin_profile_change(connection, "mysql")
-        receipt = journal.materialize(plan, lambda: require_current(transactions))
+        receipt = journal.materialize(
+            plan, lambda: require_current(transactions), progress=progress
+        )
         require_runtime_privileges(observer, runtime)
         with transactions.transaction() as scope:
             require_current(transactions)
@@ -332,8 +371,8 @@ class MySQLRecordSchemaMaintenance:
         self.operator, self.runtime, self.revision = operator, runtime, revision
         self.history = expected_history
 
-    def _preparation_inputs(self, session, plugin_id):
-        from branespace.kernel.domain.domain_records.storage import RecordSchemaPreparationInputs
+    def _preparation_inputs(self, session, plugin_id, *, activation_failure_event_id=None):
+        from branespace.data_layer.common.domain_record_fields.preparation import preparation_inputs
 
         history = require_session_admission(
             session._connection,
@@ -342,15 +381,15 @@ class MySQLRecordSchemaMaintenance:
             expected_history=self.history,
             transactions=session.transactions,
         )
-        return RecordSchemaPreparationInputs(
+        return preparation_inputs(
+            session,
             plugin_id,
             self.revision,
             history,
-            session.lifecycle.get(plugin_id),
-            session.plugin_activity.has_pending_agent_activity(),
+            activation_failure_event_id=activation_failure_event_id,
         )
 
-    def inspect_preparation_inputs(self, plugin_id):
+    def inspect_preparation_inputs(self, plugin_id, *, activation_failure_event_id=None):
         from branespace.data_layer.mysql.agents.composition.session import (
             MySQLConversationSession,
         )
@@ -358,7 +397,7 @@ class MySQLRecordSchemaMaintenance:
 
         validate_lifecycle_identifier("plugin_id", plugin_id)
         with (
-            open_connection(self.operator) as connection,
+            open_connection(self.operator, migration_statements=True) as connection,
             _initialization_lock(connection, self.operator.database) as lease,
         ):
             _require_operator(connection, self.operator.database)
@@ -372,9 +411,18 @@ class MySQLRecordSchemaMaintenance:
             with session.transactions.read_snapshot():
                 lease.require_held()
                 _require_personal_namespace(connection)
-                return self._preparation_inputs(session, plugin_id)
+                return self._preparation_inputs(
+                    session, plugin_id, activation_failure_event_id=activation_failure_event_id
+                )
 
-    def prepare(self, request, *, expected_inputs=None):
+    def prepare(self, request, *, expected_inputs=None, progress=None):
+        return self._prepare(request, expected_inputs, progress, explicit_resume=False)
+
+    def resume(self, request, *, expected_inputs, progress=None):
+        require(expected_inputs is not None)
+        return self._prepare(request, expected_inputs, progress, explicit_resume=True)
+
+    def _prepare(self, request, expected_inputs, progress, *, explicit_resume):
         from branespace.data_layer.common.transactions.connections import (
             fence_local_storage_mutation,
         )
@@ -393,7 +441,7 @@ class MySQLRecordSchemaMaintenance:
                     and expected_inputs.plugin_id == request.plugin_id
                 )
             with (
-                open_connection(self.operator) as connection,
+                open_connection(self.operator, migration_statements=True) as connection,
                 _initialization_lock(connection, self.operator.database) as lease,
             ):
                 _require_operator(connection, self.operator.database)
@@ -410,7 +458,12 @@ class MySQLRecordSchemaMaintenance:
                     _require_personal_namespace(connection)
                     if expected_inputs is not None:
                         require(
-                            self._preparation_inputs(session, request.plugin_id) == expected_inputs
+                            self._preparation_inputs(
+                                session,
+                                request.plugin_id,
+                                activation_failure_event_id=expected_inputs.activation_failure_event_id,
+                            )
+                            == expected_inputs
                         )
                     else:
                         require_session_admission(
@@ -422,5 +475,11 @@ class MySQLRecordSchemaMaintenance:
                         )
 
                 return prepare_under_custody(
-                    connection, self.runtime, request, current, transactions=session.transactions
+                    connection,
+                    self.runtime,
+                    request,
+                    current,
+                    transactions=session.transactions,
+                    progress=progress,
+                    explicit_resume=explicit_resume,
                 )

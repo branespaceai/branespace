@@ -150,6 +150,25 @@ describe("Vite browser-binding proxy boundary", () => {
     expect(next).toHaveBeenCalledOnce();
   });
 
+  test("Vite passes one preparation credential only on exact plugin activation", () => {
+    const activation = "/api/v1/plugins/ai.branespace.cutroom/activate";
+    const header = "branespace-preparation-token";
+    const seed = "p".repeat(42) + "A";
+    for (const [url, method, values, allowed] of [
+      [activation, "POST", [seed], true], [activation, "GET", [seed], false],
+      [activation + "?", "POST", [seed], false], ["/plugin-app-host.html", "GET", [seed], false],
+      [activation, "POST", [seed, seed], false], [activation, "POST", ["short"], false],
+    ] as const) {
+      const incoming = request("127.0.0.1:5173");
+      Object.assign(incoming, { url, method, headersDistinct: { [header]: values } });
+      incoming.headers[header] = values.join(", ");
+      const outgoing = response(), next = vi.fn();
+      validateDevelopmentShellProxy(incoming, outgoing, next);
+      expect(next).toHaveBeenCalledTimes(allowed ? 1 : 0);
+      expect(outgoing.statusCode).toBe(allowed ? 200 : 400);
+    }
+  });
+
   test.each(["localhost:5173", "127.0.0.1:5174", "example.com:5173"])(
     "rejects %s before forwarding or trusting the caller's proxy claim", (host) => {
       const incoming = request(host);

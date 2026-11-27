@@ -122,6 +122,8 @@ class PluginActivationCommandResponse(BaseModel):
 
 
 class PluginRecordPreparationResponse(BaseModel):
+    request_id: str
+    monitor_token: str = Field(repr=False)
     plugin_id: str
     name: str
     version: str
@@ -133,6 +135,8 @@ class PluginRecordPreparationResponse(BaseModel):
     @classmethod
     def from_projection(cls, projection: PluginRecordPreparationProjection):
         return cls(
+            request_id=projection.request_id,
+            monitor_token=projection.monitor_token,
             plugin_id=projection.plugin_id,
             name=projection.name,
             version=projection.version,

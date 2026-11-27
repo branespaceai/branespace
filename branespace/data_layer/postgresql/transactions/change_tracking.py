@@ -2,6 +2,7 @@
 
 from psycopg import sql
 
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 CLOCK_TABLE = "postgresql_storage_changes"
@@ -21,7 +22,7 @@ def require_physical_mutation_profile(connection, destination):
 
     head = _head(connection, "postgresql")
     if head["complete"] != 1:
-        raise TransactionScopeError("PostgreSQL schema profile is incomplete.")
+        raise CoreStorageUnavailable("PostgreSQL schema preparation is incomplete.")
     source = next(item.source for item in load_migrations() if item.version == "0032")
     body = source.split("$clock$")[1].strip()
     records = connection.execute(

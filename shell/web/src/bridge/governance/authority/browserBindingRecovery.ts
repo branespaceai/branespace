@@ -1,8 +1,10 @@
-import type { ActiveBrowserBindingRecord, BrowserBindingStore, ManagedRuntimeRecoveryNoticeRecord } from "../../../browserBindings/browserBindingStore";
+import type { ActiveBrowserBindingRecord, BrowserBindingStore, ManagedRuntimeHoldRecord, ManagedRuntimeRecoveryNoticeRecord } from "../../../browserBindings/browserBindingStore";
 import type { FullRestartRecoveryNotice } from "../../../contracts/plugins/pluginLifecycle";
 import { BrowserBindingClientError, renewBrowserBinding } from "./browserBindingClient";
 import type { ManagedRuntimeVerificationSubject } from "./managedRuntimeVerification";
 import type { TrustedShellSession } from "./trustedShellSession";
+import type { RecordPreparationMonitor, RecordPreparationReceipt } from "../../../contracts/plugins/recordPreparation";
+import { restorePreparationMonitor } from "../preparation/recordPreparationMonitor";
 
 const RECOVERY_RENEWAL_DEADLINE_MS = 10_000;
 export const FULL_RESTART_RECOVERY_MESSAGE =
@@ -27,7 +29,9 @@ export interface ShellAuthorityRecovery {
     supervisorLifetimeId: string,
     runtimeGenerationId: string,
     subject: ManagedRuntimeVerificationSubject,
+    preparationToken?: string,
   ): Promise<string>;
+  retainPreparationReceipt?(holdId: string, supervisor: string, generation: string, receipt: RecordPreparationReceipt): Promise<void>;
   clearManagedRuntimeHold(
     holdId: string,
     supervisorLifetimeId: string,
@@ -43,7 +47,7 @@ export interface ShellAuthorityRecovery {
 }
 
 export class ShellAuthorityRecoveryError extends Error {
-  constructor(readonly disposition: ShellAuthorityRecoveryDisposition) {
+  constructor(readonly disposition: ShellAuthorityRecoveryDisposition, readonly preparation?: RecordPreparationMonitor) {
     super(`Shell authority recovery failed (${disposition}).`);
     this.name = "ShellAuthorityRecoveryError";
   }
@@ -64,6 +68,13 @@ export function createBrowserBindingRecovery(
   let inFlight: Promise<ShellAuthorityRenewal> | undefined;
   let inFlightController: AbortController | undefined;
   let pendingRenewalRequestId: string | undefined;
+  let sharedPreparation: Awaited<ReturnType<typeof restorePreparationMonitor>>;
+  async function siblingMonitor(hold: ManagedRuntimeHoldRecord | undefined) {
+    if (!hold || sharedPreparation?.holdId !== hold.holdId) {
+      sharedPreparation = await restorePreparationMonitor(hold, options.fetchImpl);
+    }
+    return sharedPreparation?.monitor;
+  }
 
   async function renew(renewalOptions: {
     readonly ownedManagedRuntimeHoldId?: string;
@@ -158,7 +169,8 @@ export function createBrowserBindingRecovery(
         ) {
           renewed.session.invalidate();
           pendingRenewalRequestId = undefined;
-          throw new ShellAuthorityRecoveryError("managed_runtime_held");
+          const monitor = inspection.state === "stale_binding_held" ? undefined : await siblingMonitor(inspection.hold);
+          throw new ShellAuthorityRecoveryError("managed_runtime_held", monitor);
         }
         pendingRenewalRequestId = undefined;
         return { session: renewed.session };
@@ -169,6 +181,12 @@ export function createBrowserBindingRecovery(
           throw new ShellAuthorityRecoveryError("security_failure");
         }
         const disposition = recoveryDisposition(error);
+        if (!renewalOptions.ownedManagedRuntimeHoldId && disposition === "transient" && error instanceof BrowserBindingClientError
+          && error.status === 502) {
+          const hold = await Promise.resolve(store.loadPreparationHold(binding)).catch(() => undefined);
+          const monitor = await siblingMonitor(hold);
+          if (monitor && !disposed) throw new ShellAuthorityRecoveryError("managed_runtime_held", monitor);
+        }
         if (
           !(error instanceof BrowserBindingClientError) ||
           error.code !== "transport_failure"
@@ -203,6 +221,7 @@ export function createBrowserBindingRecovery(
       supervisorLifetimeId: string,
       runtimeGenerationId: string,
       subject: ManagedRuntimeVerificationSubject,
+      preparationToken?: string,
     ) {
       if (disposed) {
         throw new ShellAuthorityRecoveryError("security_failure");
@@ -212,8 +231,11 @@ export function createBrowserBindingRecovery(
         supervisorLifetimeId,
         runtimeGenerationId,
         subject,
+        preparationToken,
       );
     },
+    retainPreparationReceipt: (holdId: string, supervisor: string, generation: string, receipt: RecordPreparationReceipt) =>
+      store.retainPreparationReceipt(binding, holdId, supervisor, generation, receipt),
     async clearManagedRuntimeHold(
       holdId: string,
       supervisorLifetimeId: string,

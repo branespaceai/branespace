@@ -187,6 +187,40 @@ class OracleConstraintInspectionTests(unittest.TestCase):
             )
             self.assertEqual(queries.call_count, 6)
 
+    def test_invisible_trigger_checks_its_schema_in_the_same_metadata_query(self):
+        trigger = SimpleNamespace(name="NATIVE_GUARD", kind="trigger", table="ROWS", body="NULL;")
+        definition = (
+            "<ROWSET><ROW><TRIGGER_T><SCHEMA_OBJ><NAME>NATIVE_GUARD</NAME>"
+            "<OWNER_NAME>CORE</OWNER_NAME><TYPE_NUM>12</TYPE_NUM><STATUS>1</STATUS>"
+            "</SCHEMA_OBJ></TRIGGER_T></ROW></ROWSET>"
+        )
+        owner = "CORE"
+
+        def read(connection, statement, parameters):
+            if "FROM user_objects " in statement or "FROM user_errors " in statement:
+                return ()
+            if "FROM user_triggers " in statement:
+                return (
+                    dict(
+                        trigger_name=trigger.name,
+                        table_name=trigger.table,
+                        trigger_type="BEFORE EACH ROW",
+                        triggering_event="INSERT OR UPDATE OR DELETE",
+                        when_clause=None,
+                        status="ENABLED",
+                        trigger_body=trigger.body,
+                    ),
+                )
+            self.assertIn("FROM plugin_record_object_metadata ", statement)
+            self.assertIn("SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS current_owner", statement)
+            return (dict(object_name=trigger.name, definition=definition, current_owner=owner),)
+
+        with patch.object(self.native, "_native_rows", side_effect=read):
+            self.assertTrue(self.native.inspect_object(object(), trigger))
+            owner = "ANOTHER_SCHEMA"
+            with self.assertRaises(RecordSchemaUnavailable):
+                self.native.inspect_object(object(), trigger)
+
     def test_foreign_batch_rows_and_duplicate_objects_are_rejected(self):
         with (
             patch.object(

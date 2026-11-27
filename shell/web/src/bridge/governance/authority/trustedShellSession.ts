@@ -397,6 +397,7 @@ export function createTrustedShellSession(
           signal: requestOptions.signal,
           headers: authorizedHeaders(requestOptions.headers),
           body: requestOptions.body,
+          redirect: requestOptions.redirect,
           acceptedStatuses: requestOptions.acceptedStatuses,
           maxResponseBytes: requestOptions.maxResponseBytes,
           errorDetails: requestOptions.errorDetails,

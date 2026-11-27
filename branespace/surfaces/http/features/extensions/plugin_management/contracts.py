@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 
@@ -469,11 +469,22 @@ class PluginActivationCommandProjection:
 
 @dataclass(frozen=True)
 class PluginRecordPreparationProjection:
+    request_id: str
+    monitor_token: str = field(repr=False)
     plugin_id: str
     name: str
     version: str
     manifest_digest: str
     runtime_artifact_revision: str | None
+
+
+class PluginPreparationStatusReader(Protocol):
+    shell_origin: str
+    listener_host: str
+
+    def status(self, token: str) -> dict | None: ...
+
+    def claim(self, token: str) -> dict | None: ...
 
 
 class PluginLifecycleCommand(Protocol):
@@ -525,4 +536,5 @@ class PluginLifecycleCommand(Protocol):
         expected_source_manifest_digest: str | None,
         expected_lifecycle_version: str | None,
         expected_lifecycle_state: str | None,
+        monitor_token: str | None = None,
     ) -> PluginActivationCommandProjection | PluginRecordPreparationProjection: ...

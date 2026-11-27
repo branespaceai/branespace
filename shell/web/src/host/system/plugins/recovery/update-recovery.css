@@ -1,0 +1,19 @@
+.plugin-update-recovery {
+  box-sizing: border-box;
+  width: min(32rem, calc(100% - 2rem));
+  margin: 12vh auto 2rem;
+  padding: clamp(1.25rem, 4vw, 2rem);
+  display: grid;
+  gap: 1rem;
+  border: 1px solid var(--br-border);
+  border-radius: var(--br-radius-panel);
+  background: var(--br-surface);
+}
+.plugin-update-recovery__mark { width: 2.25rem; height: 2.25rem; }
+.plugin-update-recovery h1, .plugin-update-recovery h3, .plugin-update-recovery p { margin: 0; }
+.plugin-update-recovery h1 { font-size: 1.4rem; }
+.plugin-update-recovery h3 { font-size: 1rem; }
+.plugin-update-recovery p { line-height: 1.5; color: var(--br-text-secondary); overflow-wrap: anywhere; }
+.plugin-update-recovery section { display: grid; gap: .75rem; }
+.plugin-update-recovery button, .plugin-update-recovery a { justify-self: start; }
+.plugin-update-recovery a { color: var(--br-accent); text-underline-offset: .2em; }

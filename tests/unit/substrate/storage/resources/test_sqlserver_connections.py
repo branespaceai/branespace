@@ -12,6 +12,7 @@ from branespace.data_layer.sqlserver.database.connection import (
     SQLServerCleanupReceipt,
     SQLServerConnection,
     SQLServerDestination,
+    allow_migration_statements,
 )
 from branespace.data_layer.sqlserver.transactions import ownership
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
@@ -107,6 +108,19 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
     def credential(self):
         self.binding_reads += 1
         return self.secret
+
+    def test_migration_duration_keeps_the_operator_handle_owned_and_rejects_runtime(self):
+        native = _Native()
+        native.timeout = 5
+        operator = SQLServerConnection(native, self.destination)
+        allow_migration_statements(operator)
+        self.assertEqual(native.timeout, 0)
+        self.assertFalse(operator._raw_exposed)
+        native.timeout = 5
+        operator._runtime_owned = True
+        with self.assertRaises(ConversationStorageError):
+            allow_migration_statements(operator)
+        self.assertEqual(native.timeout, 5)
 
     def test_provider_factories_withhold_failed_native_cleanup_and_preserve_body(self):
         from contextlib import suppress

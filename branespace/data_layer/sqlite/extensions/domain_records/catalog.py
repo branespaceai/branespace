@@ -159,7 +159,9 @@ class SchemaCatalog:
         return row[4], row[6]
 
     def require_prepared(self, request):
-        plan = schema_plan(request)
+        return self._verified_receipt(schema_plan(request))
+
+    def _verified_receipt(self, plan, *, checkpoints=None):
         current = self.preparation(plan)
         if current is None or current[1] is None:
             raise RecordSchemaUnavailable("Native record schema preparation is required.")
@@ -168,4 +170,6 @@ class SchemaCatalog:
             if state is None or state[1] is None:
                 raise RecordSchemaUnavailable("Native record field preparation is unsettled.")
             inspect_objects(self._connection, objects)
-        return RecordSchemaReceipt(request.digest, current[1])
+            if checkpoints is not None:
+                checkpoints.advance()
+        return RecordSchemaReceipt(plan.request.digest, current[1])

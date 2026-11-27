@@ -34,6 +34,20 @@ class PostgreSQLRecordMaintenanceTests(unittest.TestCase):
         test_personal_backup.PostgreSQLPersonalBackupTests.setUp(self)
         self.addCleanup(self.selected.close)
 
+    def test_user_can_stop_at_a_native_checkpoint_then_resume(self):
+        from tests.integration.substrate.restore.contracts.record_maintenance import (
+            require_checkpoint_stop_and_resume,
+        )
+
+        require_checkpoint_stop_and_resume(self)
+
+    def test_one_migration_statement_can_exceed_the_runtime_limit(self):
+        from tests.integration.substrate.restore.contracts.record_maintenance import (
+            require_long_migration_statement,
+        )
+
+        require_long_migration_statement(self, dialect="postgresql")
+
     def test_portable_final_profile_failure_reconciles_without_new_events(self):
         from tests.integration.substrate.restore.contracts.record_maintenance import (
             require_interrupted_record_retry,

@@ -308,6 +308,28 @@ def get_plugin_settings_schemas(
 plugins_router = APIRouter(prefix="/api/v1", tags=["plugins"])
 
 
+@plugins_router.post("/plugins/record-preparation/status", include_in_schema=False)
+@plugins_router.post("/plugins/record-preparation/claim", include_in_schema=False)
+async def post_preparation_status(
+    request: Request, services: Annotated[HttpServices, Depends(get_http_services)]
+) -> Response:
+    from .preparation_monitor import preparation_monitor_error, preparation_monitor_token
+
+    reader = services.preparation_status_reader
+    if reader is None:
+        return preparation_monitor_error(404)
+    token = await preparation_monitor_token(
+        request, listener_host=reader.listener_host, shell_origin=reader.shell_origin
+    )
+    if isinstance(token, Response):
+        return token
+    operation = reader.claim if request.url.path.endswith("/claim") else reader.status
+    status = await run_in_threadpool(operation, token)
+    if status is None:
+        return preparation_monitor_error(404)
+    return JSONResponse(status, headers=NO_STORE_HEADERS)
+
+
 @plugins_router.get("/plugins", response_model=PluginListResponse)
 def get_plugins(
     services: Annotated[HttpServices, Depends(get_http_services)],
@@ -532,12 +554,19 @@ async def post_plugin_activate(
     authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
 ) -> JSONResponse:
     require_authority(services, authorization)
+    monitor_headers = request.headers.getlist("branespace-preparation-token")
+    if monitor_headers and (
+        len(monitor_headers) != 1
+        or re.fullmatch(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]", monitor_headers[0]) is None
+    ):
+        raise_http_error(422, "Invalid preparation monitor credential.")
     validated_plugin_id = require_plugin_id(plugin_id)
     identity = await parse_plugin_lifecycle_identity(request)
     command = require_plugin_lifecycle_command(services)
     try:
         projection, cancellation = await _run_lifecycle_command_to_settlement(
             command.activate,
+            **({"monitor_token": monitor_headers[0]} if monitor_headers else {}),
             plugin_id=validated_plugin_id,
             **plugin_lifecycle_identity_arguments(identity),
         )

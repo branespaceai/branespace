@@ -3,6 +3,8 @@ import {
   createCommandFacade,
   assertCompatibleOperationSet,
   captureOperationShape,
+  dispatchPluginLifecycleMutation,
+  isDefiniteCommandRejection,
 } from "./stableCommandFacade";
 import type {
   TrustedCommandOperations,
@@ -12,18 +14,17 @@ import type {
   FullRestartRecoveryNotice,
   ManagedRuntimeMutationOutcome,
   ManagedRuntimeReconciliationRequest,
-  PluginLifecycleMutationOptions,
   PluginLifecycleMutationResult,
-  PluginLifecycleOperation,
 } from "../../../contracts/plugins/pluginLifecycle";
 import type { PluginInventoryOperations } from "../../../contracts/plugins/pluginSystem";
-import { ApiClientError } from "../../transport/apiClient";
 import {
   ShellAuthorityRecoveryError,
   type ShellAuthorityRecovery,
   type ShellAuthorityRenewal,
 } from "./browserBindingRecovery";
 import { managedRuntimeVerificationSubject } from "./managedRuntimeVerification";
+import { ManagedActivationPreparation, verifiedInterruptedPreparation } from "../preparation/managedActivationPreparation";
+import type { RecordPreparationMonitor } from "../../../contracts/plugins/recordPreparation";
 
 export {
   ManagedRuntimeCoordinationRequiredError,
@@ -42,6 +43,7 @@ export interface ShellAuthoritySnapshot {
   readonly preferenceScope?: string;
   readonly recoveryNotice?: FullRestartRecoveryNotice;
   readonly recoveryGuidance?: ShellAuthorityRecoveryGuidance;
+  readonly preparation?: RecordPreparationMonitor;
 }
 
 export interface ShellAuthorityRecoveryGuidance {
@@ -73,8 +75,6 @@ const MANAGED_ROLLOVER_FIRST_RENEWAL_DELAY_MS = 250;
 // One bounded wait for the old Core to drain and its replacement to start.
 // Successful renewal of the old generation does not restart this window.
 const MANAGED_RECOVERY_WINDOW_MS = 75_000;
-// Native record preparation runs offline between the two Core generations.
-const MANAGED_PREPARATION_RECOVERY_WINDOW_MS = 5 * 60_000;
 const MANAGED_VERIFICATION_RETRY_DELAYS_MS = [250, 1_000, 2_500, 5_000] as const;
 const MANAGED_RUNTIME_HELD_GUIDANCE = Object.freeze({
   kind: "managed_runtime_held" as const,
@@ -149,6 +149,8 @@ export function createStableShellAuthorityController(
   let heldSupervisorLifetimeId: string | undefined;
   let heldRuntimeGenerationId: string | undefined;
   let heldMutationResult: PluginLifecycleMutationResult | undefined;
+  let preparation: ManagedActivationPreparation | undefined;
+  let siblingPreparation: RecordPreparationMonitor | undefined;
   let heldMutationResponseLost = false;
   let pendingRecoveryNotice: FullRestartRecoveryNotice | undefined;
   let recoveryGuidance: ShellAuthorityRecoveryGuidance | undefined;
@@ -159,6 +161,7 @@ export function createStableShellAuthorityController(
     return Object.freeze({
       generation,
       state,
+      ...(preparation?.available || siblingPreparation ? { preparation: preparation?.available ?? siblingPreparation } : {}),
       ...(active?.session.preferenceScope === undefined ? {} : { preferenceScope: active.session.preferenceScope }),
       ...(pendingRecoveryNotice === undefined
         ? {}
@@ -256,9 +259,9 @@ export function createStableShellAuthorityController(
   }
 
   function startManagedRecoveryWindow(): number {
+    if (heldMutationResult?.preparationAccepted || preparation?.confirmed || siblingPreparation) return Infinity;
     if (managedRecoveryDeadline === undefined) {
-      const windowMs = heldMutationResult?.preparationAccepted
-        ? MANAGED_PREPARATION_RECOVERY_WINDOW_MS : MANAGED_RECOVERY_WINDOW_MS;
+      const windowMs = MANAGED_RECOVERY_WINDOW_MS;
       managedRecoveryDeadline = performance.now() + windowMs;
       managedRecoveryDeadlineTimer = window.setTimeout(expireManagedRecovery, windowMs);
     }
@@ -312,6 +315,16 @@ export function createStableShellAuthorityController(
     managedRecoveryExpiryError = undefined;
     let renewal: Promise<ShellAuthorityRenewal> | undefined;
     try {
+      if (preparation && (heldMutationResponseLost || preparation.available)) {
+        const previous = preparation;
+        const offline = await previous.check().catch(() => false);
+        if (epoch !== recoveryEpoch || state !== "reconnecting" || preparation !== previous) return;
+        if (previous.confirmed) clearManagedRecoveryDeadline();
+        if (offline) {
+          beginManagedRolloverRecovery(2_000);
+          return;
+        }
+      }
       renewal = recovery.renew({
         ...(heldRuntimeHoldId === undefined
           ? {}
@@ -342,7 +355,14 @@ export function createStableShellAuthorityController(
         (error.disposition === "transient" ||
           error.disposition === "managed_runtime_held")
       ) {
-        if (error.disposition === "managed_runtime_held") startManagedRecoveryWindow();
+        if (error.disposition === "managed_runtime_held") {
+          if (siblingPreparation !== error.preparation) {
+            siblingPreparation = error.preparation;
+            clearManagedRecoveryDeadline();
+            publish();
+          }
+          startManagedRecoveryWindow();
+        }
         const delay =
           RECOVERY_RETRY_DELAYS_MS[
             Math.min(attempt, RECOVERY_RETRY_DELAYS_MS.length - 1)
@@ -391,6 +411,7 @@ export function createStableShellAuthorityController(
       unsubscribeInvalidation: () => undefined,
     };
     active = installed;
+    siblingPreparation = undefined;
     recoveryGuidance = undefined;
     if (!managedActivationHeld) clearManagedRecoveryDeadline();
     if (!managedActivationHeld && recoveryNotice !== undefined) {
@@ -477,11 +498,19 @@ export function createStableShellAuthorityController(
       let result: PluginLifecycleMutationResult;
       state = "reconnecting";
       publish();
+      const subject = managedRuntimeVerificationSubject(request.options.plugin, request.operation);
+      if (request.operation === "activate" && recovery.retainPreparationReceipt) {
+        preparation = new ManagedActivationPreparation(subject, (monitor) => {
+          try { request.onPreparationAccepted?.(monitor); } catch { /* The observer is disposable. */ }
+          publish();
+        }, request.onPreparationStop);
+      }
       try {
         const holdId = await recovery.armManagedRuntimeHold(
           startingSupervisorLifetimeId,
           startingGenerationId,
-          managedRuntimeVerificationSubject(request.options.plugin, request.operation),
+          subject,
+          ...(preparation ? [preparation.token] : []),
         );
         if (!managedActivationHeld) {
           throw new ManagedRuntimeHoldUnavailableError();
@@ -502,7 +531,7 @@ export function createStableShellAuthorityController(
         result = await dispatchPluginLifecycleMutation(
           starting.session.commands,
           request.operation,
-          request.options,
+          preparation ? { ...request.options, preparationToken: preparation.token } : request.options,
         );
       } catch (error) {
         managedMutationInFlight = false;
@@ -538,16 +567,20 @@ export function createStableShellAuthorityController(
       }
 
       heldRuntimeGenerationId = startingGenerationId;
-      heldMutationResult = result;
+      const { preparationReceipt, ...publicResult } = result;
+      heldMutationResult = publicResult;
       heldMutationResponseLost = false;
       if (result.preparationAccepted) {
         // Invalidation can start the ordinary reconnect timer before the receipt arrives.
         clearManagedRecoveryDeadline();
         managedRecoveryError = undefined;
-        try {
-          request.onPreparationAccepted?.();
-        } catch {
-          // A progress observer cannot interrupt verification of an accepted command.
+        if (preparation) {
+          if (preparationReceipt && heldRuntimeHoldId) {
+            await recovery.retainPreparationReceipt?.(heldRuntimeHoldId, startingSupervisorLifetimeId, startingGenerationId, preparationReceipt).catch(() => undefined);
+          }
+          preparation.accept(preparationReceipt);
+        } else {
+          try { request.onPreparationAccepted?.(); } catch { /* Verification still owns settlement. */ }
         }
       }
       retireActiveForManagedRecovery();
@@ -620,6 +653,16 @@ export function createStableShellAuthorityController(
         );
       }
       try {
+        if (preparation?.confirmed) {
+          const interruption = await verifiedInterruptedPreparation(preparation.monitor, preparation.subject,
+            candidate.session.commands, candidateRuntimeGenerationId);
+          if (interruption === false) throw new ManagedRuntimeReconciliationPendingError("The interrupted plugin update could not be verified.");
+          if (interruption && state === "reconnecting" && active === candidate && candidate.session.isActive()) {
+            const responseLost = heldMutationResponseLost;
+            await releaseManagedRuntimeHold();
+            return { resolution: "preparation_interrupted", ...interruption, result: undefined, responseLost };
+          }
+        }
         verified = await verify(
           candidate.session.commands,
           candidateRuntimeGenerationId,
@@ -820,6 +863,8 @@ export function createStableShellAuthorityController(
     heldSupervisorLifetimeId = undefined;
     heldRuntimeGenerationId = undefined;
     heldMutationResult = undefined;
+    preparation = undefined;
+    siblingPreparation = undefined;
     heldMutationResponseLost = false;
     managedRecoveryError = undefined;
   }
@@ -943,31 +988,4 @@ export function createStableShellAuthorityController(
     suspend,
     dispose,
   });
-}
-
-function isDefiniteCommandRejection(error: unknown): boolean {
-  return (
-    error instanceof ApiClientError &&
-    error.status !== undefined &&
-    [400, 401, 403, 404, 405, 409, 413, 415, 422].includes(error.status)
-  );
-}
-
-function dispatchPluginLifecycleMutation(
-  commands: TrustedCommandOperations,
-  operation: PluginLifecycleOperation,
-  options: PluginLifecycleMutationOptions,
-): Promise<PluginLifecycleMutationResult> {
-  switch (operation) {
-    case "install":
-      return commands.installPlugin(options);
-    case "enable":
-      return commands.enablePlugin(options);
-    case "uninstall":
-      return commands.uninstallPlugin(options);
-    case "disable":
-      return commands.disablePlugin(options);
-    case "activate":
-      return commands.activatePlugin(options);
-  }
 }

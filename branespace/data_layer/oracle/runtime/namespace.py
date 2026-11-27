@@ -285,7 +285,7 @@ class OracleManagedNamespace(_RuntimeNamespace):
         if type(repair) is not bool:
             raise NamespaceAdmissionError("Maintenance repair selection is invalid.")
         with (
-            open_connection(self._operator) as connection,
+            open_connection(self._operator, migration_statements=True) as connection,
             self._lock(connection, "barrier") as barrier,
             self._lock(connection, "control") as control,
         ):

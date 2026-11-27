@@ -124,5 +124,5 @@ class PostgreSQLPhysicalClockProfileTests(unittest.TestCase):
             self.audit(self.record())
         self.privileges.side_effect = None
         self.head.return_value = {"complete": 0}
-        with self.assertRaises(TransactionScopeError):
+        with self.assertRaises(CoreStorageUnavailable):
             self.audit(self.record())

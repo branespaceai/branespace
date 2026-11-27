@@ -4,14 +4,21 @@ The installed lifecycle coordinator may invoke this while Core is stopped. It is
 not an HTTP DDL endpoint or an extra user-facing maintenance command.
 """
 
+from contextlib import nullcontext
+
 from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
+)
+from branespace.app.runtime.storage.personal_history import (
+    prepare_with_checkpoints,
+    supports_recoverable_preparation,
 )
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.bootstrap.storage.runtime import require_storage_maintenance
 from branespace.kernel.domain.domain_records.storage import (
+    RecordSchemaApprovalChanged,
     RecordSchemaPreparationInputs,
     RecordSchemaRequest,
     RecordSchemaUnavailable,
@@ -26,6 +33,10 @@ from branespace.kernel.services.extensions.plugins.activation_preflight import (
 )
 
 
+class RecordPreparationRecoveryUnsupported(RecordSchemaUnavailable):
+    """The selected storage package cannot prove a safe supervised recovery."""
+
+
 def prepare_record_schema_under_maintenance(
     *,
     home,
@@ -34,46 +45,124 @@ def prepare_record_schema_under_maintenance(
     custody,
     vault=None,
     expected_request=None,
+    selected_storage=None,
+    expected_intent=None,
+    progress=None,
+    explicit_resume=False,
 ):
     home = resolve_home(home)
     require_storage_maintenance(custody, home)
-    with select_core_storage(home, vault=vault) as selected:
+    if explicit_resume and expected_intent is None:
+        raise RecordSchemaUnavailable("Resuming requires the original approved plugin update.")
+    with (
+        nullcontext(selected_storage)
+        if selected_storage is not None
+        else select_core_storage(home, vault=vault)
+    ) as selected:
+        if expected_intent is not None:
+            from .record_handoff import RecordPreparationIntent
+
+            if type(expected_intent) is not RecordPreparationIntent:
+                raise RecordSchemaUnavailable("The approved preparation is unavailable.")
+            expected_intent.require_binding(selected)
         port = selected.record_schema_maintenance()
         if port is None:
             raise RecordSchemaUnavailable(
                 "The selected adapter cannot prepare native record schemas."
             )
-        inputs = port.inspect_preparation_inputs(plugin_id)
+        inputs = (
+            port.inspect_preparation_inputs(
+                plugin_id, activation_failure_event_id=expected_intent.activation_failure_event_id
+            )
+            if expected_intent is not None
+            else port.inspect_preparation_inputs(plugin_id)
+        )
         if (
             type(inputs) is not RecordSchemaPreparationInputs
             or inputs.plugin_id != plugin_id
             or inputs.revision != selected.binding.admitted_revision
         ):
-            raise RecordSchemaUnavailable("Record preparation input selection differs.")
-        request = _preparation_request(
-            home, plugin_id, plugin_source_roots, selected, maintenance_inputs=inputs
+            raise RecordSchemaApprovalChanged("Record preparation input selection differs.")
+        request = inspect_record_schema_preparation(
+            home=home,
+            plugin_id=plugin_id,
+            plugin_source_roots=plugin_source_roots,
+            selected=selected,
+            maintenance_inputs=inputs,
         )
+        if expected_intent is not None:
+            from .preparation_decision import preparation_decision_from_inputs
+
+            if (
+                not expected_intent.matches_request(request)
+                or preparation_decision_from_inputs(inputs, expected_intent) != "resumable"
+            ):
+                raise RecordSchemaApprovalChanged("The approved preparation decision changed.")
         if expected_request is not None and request != expected_request:
-            raise RecordSchemaUnavailable("The plugin changed before record schema preparation.")
+            raise RecordSchemaApprovalChanged(
+                "The plugin changed before record schema preparation."
+            )
         if request is None:
             return None
         # This receipt is not activation. Activation repeats current candidate and
         # artifact admission and verifies this exact native receipt in its writer.
-        return port.prepare(request, expected_inputs=inputs)
+        operation = getattr(port, "resume", port.prepare) if explicit_resume else port.prepare
+        return prepare_with_checkpoints(
+            operation, request, expected_inputs=inputs, progress=progress
+        )
 
 
-def inspect_record_schema_preparation(*, home, plugin_id, plugin_source_roots, selected):
-    """Capture exact inert preparation inputs before an installed service stops.
-
-    The caller retains ordinary runtime custody. Immutable local artifact staging
-    conveys no DDL authority; the coordinator checks the preceding exact attempt.
-    """
-    return _preparation_request(resolve_home(home), plugin_id, plugin_source_roots, selected)
-
-
-def _preparation_request(
-    home, plugin_id, plugin_source_roots, selected, *, maintenance_inputs=None
+def inspect_record_schema_preparation(
+    *, home, plugin_id, plugin_source_roots, selected, maintenance_inputs=None
 ):
+    """Capture the exact installed release without requiring runtime admission during recovery."""
+    if maintenance_inputs is None:
+        with (
+            selected.conversation_storage().runtime_session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            lifecycle = session.lifecycle.list_records()
+            pending = session.plugin_activity.has_pending_agent_activity()
+    else:
+        record = maintenance_inputs.lifecycle_record
+        lifecycle = () if record is None else (record,)
+        pending = maintenance_inputs.has_pending_agent_activity
+    return _preparation_request(home, plugin_id, plugin_source_roots, selected, lifecycle, pending)
+
+
+def inspect_web_preparation(*, home, plugin_source_roots, selected, result, actor_id):
+    """Capture lifecycle, the initiating decision and pending work in one runtime snapshot."""
+    from .preparation_decision import preparation_decision_id
+
+    if not supports_recoverable_preparation(selected.record_schema_maintenance()):
+        raise RecordPreparationRecoveryUnsupported(
+            "Update the selected storage adapter to enable recoverable plugin updates."
+        )
+    with (
+        selected.conversation_storage().runtime_session(readonly=True) as session,
+        session.read_snapshot(),
+    ):
+        lifecycle = session.lifecycle.list_records()
+        pending = session.plugin_activity.has_pending_agent_activity()
+        history_id = session.admitted_history.history_id
+        decision_id = preparation_decision_id(
+            session=session,
+            plugin_id=result.plugin_id,
+            version=result.version,
+            manifest_digest=result.manifest_digest,
+            runtime_artifact_revision=result.runtime_artifact_revision,
+            actor_id=actor_id,
+        )
+    return (
+        _preparation_request(
+            home, result.plugin_id, plugin_source_roots, selected, lifecycle, pending
+        ),
+        decision_id,
+        history_id,
+    )
+
+
+def _preparation_request(home, plugin_id, plugin_source_roots, selected, lifecycle, pending):
     from .commands import (
         activation_runtime_artifact_phase_is_current,
         activation_runtime_artifact_phase_result,
@@ -83,24 +172,12 @@ def _preparation_request(
     candidates = discover_activation_manifest_candidates(discovery)
     candidate = activation_candidate_for(plugin_id, candidates)
     if candidate is None or candidate.manifest is None:
-        raise RecordSchemaUnavailable("Record preparation requires an exact installed candidate.")
+        raise RecordSchemaApprovalChanged(
+            "Record preparation requires an exact installed candidate."
+        )
     manifest = candidate.manifest
     if not manifest.domain_record_types:
         return None
-    if maintenance_inputs is None:
-        with (
-            selected.conversation_storage().runtime_session(readonly=True) as session,
-            session.read_snapshot(),
-        ):
-            lifecycle = session.lifecycle.list_records()
-            pending = session.plugin_activity.has_pending_agent_activity()
-    else:
-        lifecycle = (
-            ()
-            if maintenance_inputs.lifecycle_record is None
-            else (maintenance_inputs.lifecycle_record,)
-        )
-        pending = maintenance_inputs.has_pending_agent_activity
     preflight = preflight_record_for(
         plugin_id,
         build_activation_preflight_report(
@@ -110,7 +187,7 @@ def _preparation_request(
         ),
     )
     if not preflight.eligible or preflight.skipped:
-        raise RecordSchemaUnavailable("The plugin is not eligible for record preparation.")
+        raise RecordSchemaApprovalChanged("The plugin is not eligible for record preparation.")
     # Active work is never stopped implicitly by preparing a schema.
     if pending:
         raise RecordSchemaUnavailable("Active work postpones record schema preparation.")
@@ -118,7 +195,7 @@ def _preparation_request(
     if port is None:
         raise RecordSchemaUnavailable("The selected adapter cannot prepare native record schemas.")
     phase = activation_runtime_artifact_phase_result(
-        app_home=home,
+        app_home=resolve_home(home),
         plugin_id=plugin_id,
         activation_candidates=candidates,
     )
@@ -126,7 +203,7 @@ def _preparation_request(
         phase is None
         or not activation_runtime_artifact_phase_is_current(app_home=home, phase=phase)
     ):
-        raise RecordSchemaUnavailable("Record preparation requires verified plugin artifacts.")
+        raise RecordSchemaApprovalChanged("Record preparation requires verified plugin artifacts.")
     return RecordSchemaRequest(
         manifest.id,
         manifest.version,

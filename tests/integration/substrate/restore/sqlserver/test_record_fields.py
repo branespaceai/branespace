@@ -215,6 +215,17 @@ class SQLServerNativeRecordFieldTests(unittest.TestCase):
                 receipt,
             )
             self.assertEqual(row(connection, "SELECT COUNT_BIG(*) AS n FROM events")["n"], before)
+            revised = replace(request, plugin_version="1.0.1", manifest_digest="sha256:" + "b" * 64)
+            progress = []
+            revised_receipt = prepare_under_custody(
+                connection,
+                fixture.runtime,
+                revised,
+                require_current,
+                progress=lambda completed, total: progress.append((completed, total)),
+            )
+            self.assertNotEqual(revised_receipt, receipt)
+            self.assertEqual(progress, [(0, 1), (1, 1)])
         provider = SQLServerConversationProofProvider(
             fixture.runtime, fixture.identity.store_id, connections=fixture.connections
         )
@@ -222,6 +233,7 @@ class SQLServerNativeRecordFieldTests(unittest.TestCase):
             with session.read_snapshot():
                 require_runtime_privileges(session._connection, fixture.runtime)
                 self.assertEqual(session.record_fields.require_prepared(request), receipt)
+                self.assertEqual(session.record_fields.require_prepared(revised), revised_receipt)
             with session.transaction() as scope:
                 identity = initialize_local_identity_in_session(session, scope=scope)
                 principal = PrincipalScope(identity.principal_id, identity.private_space_id)

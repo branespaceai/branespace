@@ -336,6 +336,8 @@ describe("browser-binding v2 client", () => {
       claimPending: vi.fn(),
       promote: vi.fn(),
       armManagedRuntimeHold: vi.fn(),
+      retainPreparationReceipt: vi.fn(),
+      loadPreparationHold: vi.fn(),
       clearManagedRuntimeHold: vi.fn(),
       inspectManagedRuntimeHold: vi.fn(),
       retireManagedRuntimeHoldAfterSupervisorRestart: vi.fn(),
@@ -355,6 +357,20 @@ describe("browser-binding v2 client", () => {
     });
     expect(fetchImpl).toHaveBeenCalledOnce();
     expect(store.clearIfMatches).not.toHaveBeenCalled();
+  });
+
+  test("exposes only the matching sibling preparation on an authenticated Shell outage", async () => {
+    const active = await activeBinding();
+    const hold = { ...managedRuntimeHold(active), preparation: { monitorToken: "Q".repeat(43), requestId: GENERATION_ID } };
+    const store = recoveryStore({ state: "held_same_generation", hold });
+    store.loadPreparationHold.mockResolvedValue(hold);
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response("Core is unavailable.", { status: 502,
+      headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" } }));
+    const recovery = createBrowserBindingRecovery(active, store, { fetchImpl, pageInstanceId: PAGE_ID });
+    await expect(recovery.renew()).rejects.toMatchObject({ disposition: "managed_runtime_held", preparation: { read: expect.any(Function) } });
+    expect(store.loadPreparationHold).toHaveBeenCalledWith(active);
+    expect(store.clearManagedRuntimeHold).not.toHaveBeenCalled();
+    expect(store.armManagedRuntimeHold).not.toHaveBeenCalled();
   });
 
   test("rejects a renewed session while a sibling owns the same-supervisor hold", async () => {
@@ -436,6 +452,8 @@ describe("browser-binding v2 client", () => {
         claimPending: vi.fn(),
         promote: vi.fn(),
         armManagedRuntimeHold: vi.fn(),
+        retainPreparationReceipt: vi.fn(),
+        loadPreparationHold: vi.fn(),
         clearManagedRuntimeHold: vi.fn(),
         inspectManagedRuntimeHold: vi.fn(),
         retireManagedRuntimeHoldAfterSupervisorRestart: vi.fn(),
@@ -499,6 +517,8 @@ describe("browser-binding v2 client", () => {
       claimPending: vi.fn(),
       promote: vi.fn(),
       armManagedRuntimeHold: vi.fn(),
+      retainPreparationReceipt: vi.fn(),
+      loadPreparationHold: vi.fn(),
       clearManagedRuntimeHold: vi.fn(),
       inspectManagedRuntimeHold: vi.fn(),
       retireManagedRuntimeHoldAfterSupervisorRestart: vi.fn(),
@@ -757,6 +777,8 @@ function recoveryStore(inspection: ManagedRuntimeHoldInspection) {
     claimPending: vi.fn(),
     promote: vi.fn(),
     armManagedRuntimeHold: vi.fn(),
+    retainPreparationReceipt: vi.fn(),
+    loadPreparationHold: vi.fn(),
     clearManagedRuntimeHold: vi.fn(),
     inspectManagedRuntimeHold: vi.fn(async () => inspection),
     retireManagedRuntimeHoldAfterSupervisorRestart: vi.fn(),

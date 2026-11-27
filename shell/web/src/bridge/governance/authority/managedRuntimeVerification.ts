@@ -38,24 +38,18 @@ export function managedRuntimeVerificationSubject(
   });
 }
 
+export function managedRuntimeInventoryHealthy(inventory: PluginInventory | undefined): inventory is PluginInventory {
+  return inventory?.runtimeStarted === true && inventory.sourceErrorCount === 0 && inventory.sourceConflictCount === 0
+    && inventory.lifecycleError === null && inventory.activationError === null && inventory.runtimeSourceErrorCount === 0
+    && inventory.runtimeSourceConflictCount === 0 && inventory.runtimeLifecycleError === null && inventory.runtimeActivationError === null;
+}
+
 export function managedRuntimeSubjectVerified(
   inventory: PluginInventory | undefined,
   requestedPlugin: ManagedRuntimeVerificationSubject,
   result: PluginLifecycleMutationResult | undefined,
 ): boolean {
-  if (
-    inventory?.runtimeStarted !== true ||
-    inventory.sourceErrorCount !== 0 ||
-    inventory.sourceConflictCount !== 0 ||
-    inventory.lifecycleError !== null ||
-    inventory.activationError !== null ||
-    inventory.runtimeSourceErrorCount !== 0 ||
-    inventory.runtimeSourceConflictCount !== 0 ||
-    inventory.runtimeLifecycleError !== null ||
-    inventory.runtimeActivationError !== null
-  ) {
-    return false;
-  }
+  if (!managedRuntimeInventoryHealthy(inventory)) return false;
   const plugin = inventory.entries.find(
     (entry) => entry.pluginId === requestedPlugin.pluginId,
   );

@@ -222,7 +222,7 @@ function renewalOnlyFetch(
   inventoryPluginId = "ai.branespace.example",
   installationId = "80000000-0000-4000-8000-000000000008",
   inventoryOptions: {
-    readonly runtimeState?: "loaded" | "skipped_no_runtime_entrypoint";
+    readonly runtimeState?: "loaded" | "skipped_no_runtime_entrypoint" | "skipped_not_activated";
     readonly artifactRevision?: string | null;
   } = {},
 ) {
@@ -283,12 +283,13 @@ function managedRuntimeInventoryDocuments(
   runtimeGenerationId: string,
   pluginId: string,
   options: {
-    readonly runtimeState?: "loaded" | "skipped_no_runtime_entrypoint";
+    readonly runtimeState?: "loaded" | "skipped_no_runtime_entrypoint" | "skipped_not_activated";
     readonly artifactRevision?: string | null;
   } = {},
 ): Record<string, unknown> {
   const manifestDigest = `sha256:${"a".repeat(64)}`;
   const runtimeState = options.runtimeState ?? "loaded";
+  const activated = runtimeState !== "skipped_not_activated";
   const artifactRevision =
     options.artifactRevision === undefined
       ? `sha256:${"b".repeat(64)}`
@@ -318,7 +319,7 @@ function managedRuntimeInventoryDocuments(
           lifecycle_version: "1.0.0",
           lifecycle_state: "enabled",
           enabled: true,
-          activated: true,
+          activated,
           runtime_loaded: runtimeState === "loaded",
           runtime_reconciliation_required: false,
         },
@@ -358,7 +359,7 @@ function managedRuntimeInventoryDocuments(
       lifecycle_error: null,
       activation_error: null,
       loaded_plugin_count: runtimeState === "loaded" ? 1 : 0,
-      skipped_not_activated_count: 0,
+      skipped_not_activated_count: activated ? 0 : 1,
       skipped_no_runtime_entrypoint_count:
         runtimeState === "skipped_no_runtime_entrypoint" ? 1 : 0,
       failed_import_count: 0,
@@ -368,7 +369,7 @@ function managedRuntimeInventoryDocuments(
       provider_handler_count: 0,
       provider_contract_sidecar_count: 0,
       provider_contract_sidecar_omitted_count: 0,
-      activated_plugin_count: 1,
+      activated_plugin_count: activated ? 1 : 0,
       activated_plugin_omitted_count: 0,
       app_lifecycle_hook_count: 0,
       started: true,
@@ -393,13 +394,13 @@ function managedRuntimeInventoryDocuments(
       ],
       active_providers: [],
       provider_contract_sidecars: [],
-      activated_plugins: [
+      activated_plugins: activated ? [
         {
           plugin_id: pluginId,
           manifest_digest: manifestDigest,
           runtime_artifact_revision: artifactRevision,
         },
-      ],
+      ] : [],
       app_lifecycle_hooks: [],
     },
   };
@@ -472,12 +473,14 @@ function memoryBrowserBindingStore() {
       supervisorLifetimeId,
       runtimeGenerationId,
       subject,
+      preparationToken,
     ) {
       requireActive(binding);
       if (managedRuntimeState !== undefined) {
         throw new Error("managed runtime hold or recovery notice already armed");
       }
       managedRuntimeState = Object.freeze({
+        ...(preparationToken ? { preparation: { monitorToken: preparationToken } } : {}),
         holdId: MANAGED_HOLD_ID,
         bindingId: binding.bindingId,
         installationId: binding.installationId,
@@ -487,6 +490,17 @@ function memoryBrowserBindingStore() {
         subject: Object.freeze({ ...subject }),
       });
       return MANAGED_HOLD_ID;
+    },
+    async retainPreparationReceipt(binding, holdId, supervisor, generation, receipt) {
+      requireActive(binding);
+      if (!managedRuntimeState || isRecoveryNotice(managedRuntimeState) || managedRuntimeState.holdId !== holdId ||
+        managedRuntimeState.supervisorLifetimeId !== supervisor || managedRuntimeState.runtimeGenerationId !== generation ||
+        managedRuntimeState.preparation?.monitorToken !== receipt.monitorToken) throw new Error("managed runtime hold changed");
+      managedRuntimeState = Object.freeze({ ...managedRuntimeState, preparation: receipt });
+    },
+    async loadPreparationHold(binding) {
+      requireActive(binding);
+      if (managedRuntimeState && !isRecoveryNotice(managedRuntimeState) && managedRuntimeState.preparation) return managedRuntimeState;
     },
     async clearManagedRuntimeHold(
       binding,

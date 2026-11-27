@@ -16,7 +16,9 @@ from branespace.app.runtime.web_shell.control import (
 
 
 @contextmanager
-def storage_setup_control(listener: RuntimeControlListener, shell_origin: str):
+def storage_setup_control(
+    listener: RuntimeControlListener, shell_origin: str, *, allow_open: bool = False
+):
     """Use the existing owner-only endpoint, without granting Core or setup access.
 
     Shutdown acknowledges the request, not settlement. The caller fences setup,
@@ -41,14 +43,15 @@ def storage_setup_control(listener: RuntimeControlListener, shell_origin: str):
                         receive_control_payload(connection)
                     )
                     shutdown = request.operation == "shutdown"
+                    available = shutdown or (allow_open and request.operation in {"open", "status"})
                     if shutdown:
                         cancelled.set()
                     result = WebShellControlResult(
                         request_id=request.request_id,
                         operation=request.operation,
-                        state="ok" if shutdown else "error",
+                        state="ok" if available else "error",
                         shell_origin=shell_origin,
-                        error_code=None if shutdown else "operation_unavailable",
+                        error_code=None if available else "operation_unavailable",
                     )
                     send_control_payload(connection, result.to_payload())
                 except OSError, WebShellControlError:

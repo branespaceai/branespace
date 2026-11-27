@@ -4,6 +4,7 @@ import sqlite3
 from contextlib import closing
 
 from branespace.data_layer.common.domain_record_fields.layout import COMPILER_ID
+from branespace.data_layer.common.domain_record_fields.preparation import PreparationSteps
 from branespace.data_layer.common.transactions.schema_current.maintenance import (
     begin_profile_change,
     complete_profile_change,
@@ -136,7 +137,7 @@ class SchemaJournal(SchemaCatalog):
             ),
         )
 
-    def settle(self, plan):
+    def settle(self, plan, *, checkpoints=None):
         current = self.preparation(plan)
         if current is None:
             raise RecordSchemaUnavailable("Native record preparation intent is missing.")
@@ -144,7 +145,6 @@ class SchemaJournal(SchemaCatalog):
             state = self.layout(layout, objects)
             if state is None:
                 raise RecordSchemaUnavailable("Native field intent is missing.")
-            inspect_objects(self._connection, objects)
             if state[1] is None:
                 event = self._append("layout_settled", state[0], layout_facts(layout, objects))
                 self._connection.execute(
@@ -159,7 +159,7 @@ class SchemaJournal(SchemaCatalog):
                 "WHERE request_digest=? AND completion_event_id IS NULL",
                 (event.id, plan.digest),
             )
-        return self.require_prepared(plan.request)
+        return self._verified_receipt(plan, checkpoints=checkpoints)
 
 
 class SQLiteRecordSchemaMaintenance:
@@ -167,25 +167,25 @@ class SQLiteRecordSchemaMaintenance:
         self.path, self.revision = path, revision
         self.history = expected_history
 
-    def _preparation_inputs(self, connection, plugin_id):
+    def _preparation_inputs(self, connection, plugin_id, *, activation_failure_event_id=None):
+        from branespace.data_layer.common.domain_record_fields.preparation import preparation_inputs
         from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
             SQLiteConversationSession,
         )
-        from branespace.kernel.domain.domain_records.storage import RecordSchemaPreparationInputs
 
         session = SQLiteConversationSession(
             connection, self.revision.identity, self.revision, expected_history=self.history
         )
         history = session.history.require_current(self.history)
-        return RecordSchemaPreparationInputs(
+        return preparation_inputs(
+            session,
             plugin_id,
             self.revision,
             history,
-            session.lifecycle.get(plugin_id),
-            session.plugin_activity.has_pending_agent_activity(),
+            activation_failure_event_id=activation_failure_event_id,
         )
 
-    def inspect_preparation_inputs(self, plugin_id):
+    def inspect_preparation_inputs(self, plugin_id, *, activation_failure_event_id=None):
         from branespace.kernel.domain.extensions.plugins import validate_lifecycle_identifier
 
         validate_lifecycle_identifier("plugin_id", plugin_id)
@@ -197,24 +197,26 @@ class SQLiteRecordSchemaMaintenance:
             connection.execute("BEGIN EXCLUSIVE")
             try:
                 self._require_current(connection)
-                return self._preparation_inputs(connection, plugin_id)
+                return self._preparation_inputs(
+                    connection, plugin_id, activation_failure_event_id=activation_failure_event_id
+                )
             finally:
                 connection.rollback()
 
-    def prepare(self, request, *, expected_inputs=None):
+    def prepare(self, request, *, expected_inputs=None, progress=None):
         from branespace.data_layer.common.transactions.connections import (
             fence_local_storage_mutation,
         )
 
         with fence_local_storage_mutation(self.revision.identity):
             try:
-                return self._prepare(request, expected_inputs=expected_inputs)
+                return self._prepare(request, expected_inputs=expected_inputs, progress=progress)
             except sqlite3.Error as exc:
                 # Unknown commit/rollback outcomes have distinct transaction errors
                 # and deliberately do not enter this sanitized native-error branch.
                 raise RecordSchemaUnavailable("Native record preparation is unavailable.") from exc
 
-    def _prepare(self, request, *, expected_inputs=None):
+    def _prepare(self, request, *, expected_inputs=None, progress=None):
         plan = schema_plan(request)
         _require_target_file(self.path)
         with closing(connect_existing_database(self.path)) as connection:
@@ -241,7 +243,11 @@ class SQLiteRecordSchemaMaintenance:
 
                     if (
                         type(expected_inputs) is not RecordSchemaPreparationInputs
-                        or self._preparation_inputs(connection, request.plugin_id)
+                        or self._preparation_inputs(
+                            connection,
+                            request.plugin_id,
+                            activation_failure_event_id=expected_inputs.activation_failure_event_id,
+                        )
                         != expected_inputs
                     ):
                         raise RecordSchemaUnavailable("Record preparation inputs changed.")
@@ -249,15 +255,22 @@ class SQLiteRecordSchemaMaintenance:
                 journal.enter(plan, scope)
             with transactions.transaction() as scope:
                 self._require_current(connection)
+                pending = []
                 for layout, objects in zip(plan.layouts, plan.objects, strict=True):
                     state = journal.layout(layout, objects)
                     if state is None:
                         raise RecordSchemaUnavailable("Native record layout intent is missing.")
-                    present = inspect_objects(connection, objects, allow_missing=state[1] is None)
+                    if state[1] is None:
+                        pending.append(objects)
+                steps = PreparationSteps(sum(map(len, pending)) + len(plan.layouts), progress)
+                for objects in pending:
+                    present = inspect_objects(connection, objects, allow_missing=True)
                     for obj in objects:
                         if obj.name not in present:
                             connection.execute(obj.sql)
-                receipt = journal.settle(plan)
+                        steps.advance()
+                # Settlement verifies every retained and new native object before commit.
+                receipt = journal.settle(plan, checkpoints=steps if progress is not None else None)
                 complete_profile_change(
                     connection, "sqlite", profile_change, transactions=transactions, scope=scope
                 )

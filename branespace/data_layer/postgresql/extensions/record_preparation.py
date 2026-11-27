@@ -7,6 +7,7 @@ from branespace.data_layer.common.domain_record_fields.preparation import (
     EVENT_SOURCE,
     LAYOUT_BRANE_TYPE,
     PREPARATION_BRANE_TYPE,
+    PreparationSteps,
     digest,
     layout_facts,
     materialization_layouts,
@@ -153,16 +154,21 @@ class SchemaJournal(SchemaCatalog):
                 ],
             )
 
-    def materialize(self, plan):
+    def materialize(self, plan, *, progress=None):
         # PostgreSQL DDL is transactional. A pending intent must have no objects:
         # present objects without completion cannot be adopted or retried blindly.
-        read_catalog(self._connection)
         pending = []
         for layout, objects in zip(plan.layouts, plan.objects, strict=True):
             row = self.layout(layout, objects)
             require(row is not None and row["runtime_user"] == self.runtime.user)
             if row["completion_event_id"] is None:
                 pending.append((layout, objects, row))
+        if not pending:
+            steps = PreparationSteps(1, progress)
+            receipt = self.settle_preparation(plan)
+            steps.advance()
+            return receipt
+        read_catalog(self._connection)
         ranks = {
             layout.layout_digest: i
             for i, layout in enumerate(materialization_layouts(plan.layouts))
@@ -174,8 +180,12 @@ class SchemaJournal(SchemaCatalog):
         ordered = [obj for obj in objects if obj.name in identities]
         ordered += [obj for obj in objects if obj.name in roots]
         ordered += [obj for obj in objects if obj.name not in identities | roots]
+        # Grants are issued together for each pending layout. The last unit
+        # verifies the resulting native catalog and receipt before commit.
+        steps = PreparationSteps(len(ordered) + len(pending) + 1, progress)
         for obj in ordered:
             self._connection.execute(obj.sql)
+            steps.advance()
         for _, objects, _ in pending:
             tables = [obj.name for obj in objects if obj.kind == "table"]
             self._connection.execute(
@@ -184,6 +194,7 @@ class SchemaJournal(SchemaCatalog):
                     sql.Identifier(self.runtime.user),
                 )
             )
+            steps.advance()
         catalog = read_catalog(self._connection, verify_record_fields=False)
         for layout, objects, row in pending:
             observed = record_catalog(catalog, object_facts(objects))
@@ -207,6 +218,11 @@ class SchemaJournal(SchemaCatalog):
                 "WHERE layout_digest=%s AND completion_event_id IS NULL",
                 (catalog_digest, event.id, layout.layout_digest),
             )
+        receipt = self.settle_preparation(plan)
+        steps.advance()
+        return receipt
+
+    def settle_preparation(self, plan):
         current = self.preparation(plan)
         require(current is not None)
         if current["completion_event_id"] is None:
@@ -223,7 +239,7 @@ class SchemaJournal(SchemaCatalog):
         return self.require_prepared(plan.request)
 
 
-def prepare_under_custody(connection, runtime, request, require_current):
+def prepare_under_custody(connection, runtime, request, require_current, *, progress=None):
     """Internal adapter entry; its caller retains native maintenance exclusion."""
     plan = schema_plan(request)
     transactions = PostgreSQLUnitOfWork(connection)
@@ -235,10 +251,12 @@ def prepare_under_custody(connection, runtime, request, require_current):
             journal.enter(plan, scope)
         with transactions.transaction():
             require_current()
-            receipt = journal.materialize(plan)
+            receipt = journal.materialize(plan, progress=progress)
         # Retain maintenance exclusion while the actual runtime principal checks
         # its committed view. A failed/unknown DDL or grant outcome stays non-ready.
-        with open_connection(runtime, readonly=True) as runtime_connection:
+        with open_connection(
+            runtime, readonly=True, migration_statements=True
+        ) as runtime_connection:
             runtime_transactions = PostgreSQLUnitOfWork(runtime_connection)
             with postgresql_read_snapshot(runtime_connection):
                 runtime_receipt = SchemaCatalog(
@@ -281,11 +299,11 @@ class PostgreSQLRecordSchemaMaintenance:
         self.operator, self.runtime, self.revision = operator, runtime, revision
         self.history = expected_history
 
-    def _preparation_inputs(self, connection, plugin_id):
+    def _preparation_inputs(self, connection, plugin_id, *, activation_failure_event_id=None):
+        from branespace.data_layer.common.domain_record_fields.preparation import preparation_inputs
         from branespace.data_layer.postgresql.agents.composition.session import (
             PostgreSQLConversationSession,
         )
-        from branespace.kernel.domain.domain_records.storage import RecordSchemaPreparationInputs
 
         history = require_session_admission(
             connection,
@@ -299,34 +317,36 @@ class PostgreSQLRecordSchemaMaintenance:
             expected_revision=self.revision,
             expected_history=history,
         )
-        return RecordSchemaPreparationInputs(
+        return preparation_inputs(
+            session,
             plugin_id,
             self.revision,
             history,
-            session.lifecycle.get(plugin_id),
-            session.plugin_activity.has_pending_agent_activity(),
+            activation_failure_event_id=activation_failure_event_id,
         )
 
-    def inspect_preparation_inputs(self, plugin_id):
+    def inspect_preparation_inputs(self, plugin_id, *, activation_failure_event_id=None):
         from branespace.kernel.domain.extensions.plugins import validate_lifecycle_identifier
 
         validate_lifecycle_identifier("plugin_id", plugin_id)
         with (
-            open_connection(self.operator, readonly=True) as connection,
+            open_connection(self.operator, readonly=True, migration_statements=True) as connection,
             _initialization_lock(connection, self.operator.namespace),
             postgresql_read_snapshot(connection),
         ):
             _require_personal_namespace(connection)
-            return self._preparation_inputs(connection, plugin_id)
+            return self._preparation_inputs(
+                connection, plugin_id, activation_failure_event_id=activation_failure_event_id
+            )
 
-    def prepare(self, request, *, expected_inputs=None):
+    def prepare(self, request, *, expected_inputs=None, progress=None):
         from branespace.data_layer.common.transactions.connections import (
             fence_local_storage_mutation,
         )
 
         with (
             fence_local_storage_mutation(self.revision.identity),
-            open_connection(self.operator) as connection,
+            open_connection(self.operator, migration_statements=True) as connection,
             _initialization_lock(connection, self.operator.namespace),
         ):
 
@@ -345,8 +365,14 @@ class PostgreSQLRecordSchemaMaintenance:
 
                     require(
                         type(expected_inputs) is RecordSchemaPreparationInputs
-                        and self._preparation_inputs(connection, request.plugin_id)
+                        and self._preparation_inputs(
+                            connection,
+                            request.plugin_id,
+                            activation_failure_event_id=expected_inputs.activation_failure_event_id,
+                        )
                         == expected_inputs
                     )
 
-            return prepare_under_custody(connection, self.runtime, request, require_current)
+            return prepare_under_custody(
+                connection, self.runtime, request, require_current, progress=progress
+            )

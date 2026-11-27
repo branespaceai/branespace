@@ -1,4 +1,4 @@
-import { BraneMark, Button } from "@brane-uikit";
+import { BraneMark, Button, DialogWindow } from "@brane-uikit";
 import {
   For,
   Show,
@@ -33,6 +33,8 @@ import { PermissionGrantAuditPanel } from "../permissions/PermissionGrantAuditPa
 import { PermissionPromptabilityPanel } from "../permissions/PermissionPromptabilityPanel";
 import { ProductSurfaceHost } from "./SurfaceHost";
 import { RestartDialog } from "./RestartDialog";
+import { DatabasePreparation } from "../system/plugins/manager/DatabasePreparation";
+import type { RecordPreparationMonitor } from "../../contracts/plugins/recordPreparation";
 import { UiAlert, UiLoadingIndicator } from "../ui/UiPrimitives";
 
 interface ShellRootProps {
@@ -82,6 +84,7 @@ export function ShellRoot(props: ShellRootProps) {
           runtimeKind: import.meta.env.DEV ? "development" : "installed",
         });
   const initialAuthoritySnapshot = authority?.snapshot();
+  const [preparation, setPreparation] = createSignal(initialAuthoritySnapshot?.preparation);
   const [preferenceScope, setPreferenceScope] = createSignal(initialAuthoritySnapshot?.preferenceScope);
   const [authorityState, setAuthorityState] = createSignal<ShellAuthorityState>(
     initialAuthoritySnapshot?.state ?? "unpaired",
@@ -103,6 +106,7 @@ export function ShellRoot(props: ShellRootProps) {
     if (authority !== undefined) {
       unsubscribeAuthority = authority.subscribe((snapshot) => {
         setAuthorityState(snapshot.state);
+        setPreparation(snapshot.preparation);
         setPreferenceScope(snapshot.preferenceScope);
         setRecoveryGuidance(snapshot.recoveryGuidance);
         if (snapshot.recoveryNotice !== undefined) {
@@ -135,6 +139,7 @@ export function ShellRoot(props: ShellRootProps) {
 
   const recoveryRegion = () => (
     <ShellRecoveryRegion
+      preparation={preparation()}
       bootstrapUnavailable={session === undefined}
       manualReconnect={authorityState() === "reconnecting" && recovery === undefined}
       guidance={recoveryGuidance()}
@@ -151,6 +156,7 @@ export function ShellRoot(props: ShellRootProps) {
       />
     ) : (
       <ProductShell
+        interruptedPluginId={props.bootstrap.state === "redeemed" ? props.bootstrap.interruptedPluginId : undefined}
         restartRuntime={restartRuntime}
         commands={commandOperations()}
         preferenceScope={preferenceScope()}
@@ -164,6 +170,7 @@ export function ShellRoot(props: ShellRootProps) {
 }
 
 interface ShellRecoveryRegionProps {
+  preparation?: RecordPreparationMonitor;
   bootstrapUnavailable: boolean;
   manualReconnect: boolean;
   guidance: ShellAuthorityRecoveryGuidance | undefined;
@@ -173,8 +180,16 @@ interface ShellRecoveryRegionProps {
 }
 
 function ShellRecoveryRegion(props: ShellRecoveryRegionProps) {
+  const [showProgress, setShowProgress] = createSignal(false);
   return (
     <div class="shell-recovery-region">
+      <Show when={props.preparation}>{(monitor) => <div class="status-message">
+        <span>A plugin update is in progress.</span>
+        <Button variant="quiet" onClick={() => setShowProgress(true)}>View update progress</Button>
+        <Show when={showProgress()}><DialogWindow title="Plugin update" onClose={() => setShowProgress(false)}>
+          <DatabasePreparation monitor={monitor()} onVerify={() => window.location.reload()} />
+        </DialogWindow></Show>
+      </div>}</Show>
       <Show when={props.bootstrapUnavailable}>
         <div data-shell-connect-browser>
           <UiAlert severity="warning" role="alert"
@@ -253,6 +268,7 @@ interface ShellApplicationProps {
 }
 
 interface ProductShellProps extends ShellApplicationProps {
+  interruptedPluginId?: string;
   restartRuntime: (signal?: AbortSignal) => Promise<void>;
   preferenceScope?: string;
   reconcileManagedRuntime: ManagedRuntimeReconciler | undefined;
@@ -268,6 +284,7 @@ function ProductShell(props: ProductShellProps) {
     <div class="shell-root shell-root--product">
       <main class="shell-main">
         <ProductSurfaceHost
+          interruptedPluginId={props.interruptedPluginId}
           restartRuntime={props.restartRuntime}
           runControls={runControls.source}
           runControlOperations={props.commands ? runControls.operations : undefined}

@@ -83,6 +83,8 @@ import {
 } from "../plugins/manager/pluginRuntimeReconciliation";
 import { type PluginLifecycleNotice, pluginActivationRepair } from "../plugins/manager/pluginLifecyclePresentation";
 import { PluginUpdateBatchDialog } from "../plugins/manager/PluginUpdateCheckPanel";
+import { DatabasePreparation, preparationFailureMessage } from "../plugins/manager/DatabasePreparation";
+import type { RecordPreparationMonitor } from "../../../contracts/plugins/recordPreparation";
 import { createPluginUpdateBatch, localPluginUpdates } from "./pluginUpdateBatch";
 
 const MANAGED_RUNTIME_GENERATION_UNCHANGED_MESSAGE =
@@ -178,6 +180,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
     createSignal<string>();
   const [lifecycleError, setLifecycleError] = createSignal<string>();
   const [lifecycleStatus, setLifecycleStatus] = createSignal<PluginLifecycleNotice>();
+  const [preparationMonitor, setPreparationMonitor] = createSignal<RecordPreparationMonitor>();
   const [lifecycleFeedbackPluginId, setLifecycleFeedbackPluginId] =
     createSignal<string>();
   const [managedRuntimeReconciliationPending, setManagedRuntimeReconciliationPending] =
@@ -400,6 +403,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
       MUTATION_DEADLINE_MS,
     );
     setLifecycleBusyPluginId(plugin.pluginId);
+    setPreparationMonitor(undefined);
     setActivationConfirmation(undefined);
     setLifecycleFeedbackPluginId(undefined);
     setLifecycleError(undefined);
@@ -485,15 +489,24 @@ export function SystemSurface(props: SystemSurfaceProps) {
           kind: "mutation",
           operation,
           options: { plugin, signal: controller.signal },
-          onPreparationAccepted: () => {
+          onPreparationStop: reviewedBatch ? updateBatch.stopPreparation : undefined,
+          onPreparationAccepted: (monitor) => {
             if (sequence !== lifecycleSequence) return;
             preparationAccepted = true;
+            setPreparationMonitor(monitor);
             setLifecycleStatus({ kind: "progress", message: `Preparing the database for ${plugin.name}. Waiting for Core to reconnect…` });
             if (reviewedBatch) updateBatch.preparing(plugin.pluginId);
           },
           verify,
         });
         setManagedRuntimeReconciliationPending(false);
+        if (outcome.resolution === "preparation_interrupted") {
+          setLifecycleStatus({ kind: "info", message: outcome.phase === "failed" ? preparationFailureMessage(outcome.reason, true)
+            : "Preparation was stopped. The release is installed and enabled. Choose Activate to resume." });
+          if (reviewedBatch) updateBatch.preparationInterrupted(plugin.pluginId, outcome.phase, outcome.reason === "approval_changed");
+          await refreshSystem();
+          return;
+        }
         result = outcome.result;
         responseLost = outcome.responseLost;
         runtimeResolution = outcome.resolution;
@@ -589,6 +602,18 @@ export function SystemSurface(props: SystemSurfaceProps) {
                 kind: "verification",
                 verify,
               });
+              if (outcome.resolution === "preparation_interrupted") {
+                keepManagedHold = false;
+                setManagedRuntimeReconciliationPending(false);
+                setManagedRuntimeRetryAvailable(false);
+                retryManagedRuntimeVerification = undefined;
+                setPreparationMonitor(undefined);
+                setLifecycleStatus({ kind: "info", message: outcome.phase === "failed" ? preparationFailureMessage(outcome.reason, true)
+                  : "Preparation was stopped. Choose Activate to resume." });
+                if (reviewedBatch) updateBatch.preparationInterrupted(plugin.pluginId, outcome.phase, outcome.reason === "approval_changed");
+                await refreshSystem();
+                return;
+              }
               if (reviewedBatch && outcome.resolution === "verified" && verifiedInventory) {
                 updateBatch.recordVerified(plugin.pluginId, verifiedInventory);
               }
@@ -650,6 +675,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
       }
       if (!keepManagedHold) setManagedRuntimeReconciliationPending(false);
       if (sequence === lifecycleSequence) {
+        if (!keepManagedHold) setPreparationMonitor(undefined);
         setLifecycleBusyPluginId(undefined);
       }
     }
@@ -749,6 +775,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
       </SystemPanel>
 
       <SystemPanel id="plugins" active={props.visible !== false && section() === "plugins"}>
+        <Show when={!updateBatch.state() && preparationMonitor()}>{(monitor) => <DatabasePreparation monitor={monitor()} />}</Show>
         <SystemPluginTabs detailsRequestId={pluginDetailsRequest()?.id} skillsRequestId={skillsRequest()}
           skillsAvailable={props.pluginLifecycle?.skills !== undefined}
           skills={<Show when={props.pluginLifecycle?.skills}>{(operations) =>
@@ -918,6 +945,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
       </SystemPanel>
       <Show when={updateBatch.state()}>{(batch) => <PluginUpdateBatchDialog
         state={batch()} onConfirm={() => void updateBatch.start()} onClose={updateBatch.close}
+        preparation={preparationMonitor()}
         lifecycleError={batchFeedbackCurrent() ? lifecycleError() : undefined}
         lifecycleStatus={batchFeedbackCurrent() && lifecycleBusyPluginId() !== undefined ? lifecycleStatus()?.message : undefined}
         verificationAvailable={batchFeedbackCurrent() && managedRuntimeRetryAvailable()}
