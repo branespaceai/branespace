@@ -29,6 +29,7 @@ interface ContextualViewHostOptions {
   readonly overlayOwner: HTMLElement;
   readonly contextualOwner: HTMLElement;
   readonly onLayoutChanged?: () => void;
+  readonly onInteractiveCardsChanged?: () => void;
   readonly pluginViews: () => PluginViewOperations | undefined;
   readonly domainRecords: () => DomainRecordOperations | undefined;
   readonly authorities: () => DomainRecordAuthorityOperations | undefined;
@@ -41,6 +42,7 @@ interface Instance {
   readonly surface: ReturnType<typeof createContextualViewSurface>;
   readonly abort: AbortController;
   readonly epoch: number;
+  readonly stillRequested?: () => boolean;
   view?: PluginViewTypeDescriptor;
   authority?: DomainRecordAuthority;
   grant?: string;
@@ -49,9 +51,22 @@ interface Instance {
   proposalPending: boolean;
   mounting: boolean;
   uncertain: boolean;
+  /** Only trusted status and recovery controls remain after a terminal failure. */
+  failed?: boolean;
 }
 
 const MAX_ACTIVE_VIEWS = 3;
+
+/** Card order is a saved preference per logical record, independent of a renderer or record revision. */
+function recordOrderKey(target: ContextualViewTarget): string {
+  const { declaringPluginId, recordTypeId } = target.reference;
+  return JSON.stringify(["record", declaringPluginId, target.authorityId, recordTypeId, target.recordId]);
+}
+
+function viewKey(target: ContextualViewTarget): string {
+  return JSON.stringify([recordOrderKey(target), target.reference.declarationDigest, target.authorityScopeDigest,
+    target.observedRevision, target.versionBraneId]);
+}
 
 /**
  * Source-bound mini-apps live independently of ranking snapshots. A renderer
@@ -89,18 +104,30 @@ export class ContextualPluginViewHost implements Disposable {
     this.#resize = typeof ResizeObserver === "undefined" ? undefined :
       new ResizeObserver(() => options.onLayoutChanged?.());
     this.#resize?.observe(this.#dock);
+    const cardsChanged = () => {
+      this.updateVisibility();
+      options.onInteractiveCardsChanged?.();
+    };
     this.#toolResults = new ToolResultViewHost({ owner: this.#dock, pluginViews: options.pluginViews,
       feedback: options.toolResultFeedback,
-      onChanged: () => this.updateVisibility(), capacity: () => MAX_ACTIVE_VIEWS - this.#instances.size - this.#files.size });
+      onChanged: cardsChanged, capacity: () => MAX_ACTIVE_VIEWS - this.#instances.size - this.#files.size });
     this.#files = new FilePreviewHost({
       owner: this.#dock, slot: options.filePreviewSlot ?? new FilePreviewSlot(), operations: options.pluginViews,
       hasCapacity: () => this.#instances.size + this.#toolResults.size < MAX_ACTIVE_VIEWS,
-      changed: () => this.updateVisibility(),
+      changed: cardsChanged,
     });
     this.#operationHost = new PluginOperationHost({ authority: options.pluginViews, onPendingChanged: () => this.showOutstandingActions() });
   }
 
   refreshToolResults(): void { this.#toolResults.invalidateResults(); }
+
+  cardsForTurn(conversationId: string, turnId: string): readonly HTMLElement[] {
+    return [...this.#toolResults.cardsForTurn(conversationId, turnId), ...this.#files.cardsForTurn(conversationId, turnId)];
+  }
+
+  fileCardsForTurn(conversationId: string, turnId: string, versionIds: ReadonlySet<string>): readonly HTMLElement[] {
+    return this.#files.cardsForTurn(conversationId, turnId, versionIds);
+  }
 
   setFileSources(active: boolean, turns: readonly PreviewTurn[], catalogRevision = 0): void {
     if (this.#fileCatalogRevision !== catalogRevision) {
@@ -151,6 +178,7 @@ export class ContextualPluginViewHost implements Disposable {
         if (this.#disposed || this.#epoch !== epoch || this.#fileCatalogRevision !== revision) return;
         if (operations !== this.options.pluginViews()) throw new Error();
         this.#toolResults.setConversation(this.#conversation);
+        this.#toolResults.setCatalog(catalog?.viewTypes ?? []);
         this.#fileCatalogReady = true;
         this.#files.setCatalog(catalog?.viewTypes ?? []);
         this.#catalog = catalog?.viewTypes.filter((view) => view.bridgeVersion === 3 && view.placement === "contextual") ?? [];
@@ -174,8 +202,20 @@ export class ContextualPluginViewHost implements Disposable {
     finally { this.#refresh = undefined; this.scheduleRefresh(); }
   }
 
-  async open(target: ContextualViewTarget): Promise<boolean> {
-    return this.openTarget(target, false);
+  /** The owned article includes consent and terminal status for this exact record request. */
+  cardForRecord(target: ContextualViewTarget): HTMLElement | undefined {
+    const instance = this.#instances.get(viewKey(target));
+    if (!instance || instance.epoch !== this.#epoch || !this.hasView(target.reference)) return;
+    const record = instance.record;
+    if (!instance.failed && (instance.abort.signal.aborted ||
+      (instance.view && !this.#catalog.some(view => samePluginViewCoordinate(view, instance.view!))) ||
+      (record && (record.revision !== target.observedRevision || record.versionBraneId !== target.versionBraneId)))) return;
+    const article = instance.surface.element;
+    return article.isConnected && !article.closest("[inert], [hidden]") ? article : undefined;
+  }
+
+  async open(target: ContextualViewTarget, stillRequested?: () => boolean): Promise<boolean> {
+    return this.openTarget(target, false, stillRequested);
   }
 
   /** One discovery offer per conversation; ranking never cycles through a queue. */
@@ -188,20 +228,23 @@ export class ContextualPluginViewHost implements Disposable {
   private async openTarget(target: ContextualViewTarget, automatic: boolean, stillEligible?: () => boolean): Promise<boolean> {
     if (this.#disposed || !this.#conversation) return false;
     const epoch = this.#epoch;
+    const previousFocus = document.activeElement;
     await this.refreshCatalog();
-    if (this.#epoch !== epoch || !this.hasView(target.reference)) return false;
-    if (automatic && !stillEligible?.()) return false;
-    const key = JSON.stringify([this.#conversation, target.reference, target.authorityId, target.recordId]);
-    if (automatic && this.#dismissed.has(key)) {
-      this.#automaticTarget ??= key;
+    if (this.#epoch !== epoch || !this.hasView(target.reference) || stillEligible?.() === false) return false;
+    const key = viewKey(target);
+    const subject = recordOrderKey(target);
+    if (automatic && this.#dismissed.has(subject)) {
+      this.#automaticTarget ??= subject;
       return false;
     }
-    if (automatic && this.#automaticTarget !== undefined && this.#automaticTarget !== key) return false;
+    if (automatic && this.#automaticTarget !== undefined && this.#automaticTarget !== subject) return false;
+    const takeFocus = !automatic && document.activeElement === previousFocus;
     const existing = this.#instances.get(key);
     if (existing) {
-      if (automatic) this.#automaticTarget = key;
-      if (!automatic) existing.surface.focus();
-      return true;
+      if (!this.cardForRecord(target)) return false;
+      if (automatic) this.#automaticTarget = subject;
+      if (takeFocus) existing.surface.focus();
+      return !existing.failed;
     }
     if (this.#instances.size + this.#toolResults.size + this.#files.size >= MAX_ACTIVE_VIEWS) {
       if (!automatic) {
@@ -210,28 +253,33 @@ export class ContextualPluginViewHost implements Disposable {
       }
       return false;
     }
-    if (automatic) this.#automaticTarget = key;
-    else this.#dismissed.delete(key);
+    if (automatic) this.#automaticTarget = subject;
+    else this.#dismissed.delete(subject);
     this.showOutstandingActions();
-    const previousFocus = document.activeElement;
     this.options.contextualOwner.hidden = false;
+    // A second live revision keeps the first editor's draft and its saved ordering slot.
+    const usedSlots = new Set([...this.#instances.values()].map(item => item.surface.element.dataset.orderKey));
+    let orderKey = subject;
+    for (let slot = 2; usedSlots.has(orderKey); slot++) orderKey = `${subject}#${slot}`;
     const surface = createContextualViewSurface({
       owner: this.#dock, title: target.title,
-      orderKey: JSON.stringify(["record", target.reference.declaringPluginId, target.authorityId, target.reference.recordTypeId, target.recordId]),
+      orderKey,
       onClose: () => this.close(key, true),
       onRevoke: () => this.revoke(key),
-      focusOnOpen: !automatic,
+      focusOnOpen: takeFocus,
       onLayoutChanged: this.options.onLayoutChanged,
       kind: "record",
       record: { recordTypeId: target.reference.recordTypeId, recordId: target.recordId, revision: target.observedRevision },
     });
-    const instance: Instance = { key, target, surface, abort: new AbortController(), epoch, proposalPending: false, mounting: false, uncertain: false };
+    const instance: Instance = { key, target, surface, abort: new AbortController(), epoch,
+      stillRequested: automatic ? undefined : stillEligible, proposalPending: false, mounting: false, uncertain: false };
     this.#instances.set(key, instance);
     this.updateVisibility();
-    if (!automatic && document.activeElement === previousFocus) {
+    this.options.onInteractiveCardsChanged?.();
+    if (takeFocus && document.activeElement === previousFocus) {
       // The containing Related layer may become visible in the scheduled layout.
       window.requestAnimationFrame(() => {
-        if (this.alive(instance) && document.activeElement === previousFocus) surface.focus();
+        if (this.alive(instance) && stillEligible?.() !== false && document.activeElement === previousFocus) surface.focus();
       });
     }
     const candidates = this.matchingViews(target.reference);
@@ -241,7 +289,7 @@ export class ContextualPluginViewHost implements Disposable {
       for (const view of candidates) surface.body.append(action(view.title, () => void this.prepare(instance, view)));
     }
     this.scheduleRefresh();
-    return true;
+    return !instance.failed;
   }
 
   invalidate(): void {
@@ -339,7 +387,7 @@ export class ContextualPluginViewHost implements Disposable {
           read: async (signal) => {
             if (!await this.isCurrent(instance)) throw new Error("Context is no longer available.");
             const current = await this.read(instance, signal);
-            instance.record = current;
+            this.noteRecord(instance, current);
             instance.surface.status.textContent = `Revision ${current.revision}`;
             return { subject, record: current,
               host: { theme: window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light", displayMode: instance.surface.displayMode() } };
@@ -356,7 +404,7 @@ export class ContextualPluginViewHost implements Disposable {
                 isCurrent: () => this.isCurrent(instance), signal,
                 onRecordsChanged: this.options.onRecordsChanged,
               });
-              if (result.record) instance.record = result.record;
+              if (result.record) this.noteRecord(instance, result.record);
               if (result.outcome === "outcome_unknown") instance.uncertain = true;
               if (this.alive(instance)) instance.surface.status.textContent = result.outcome === "completed" ? "Saved" :
                 result.outcome === "conflict" ? "Record changed — draft kept" :
@@ -378,6 +426,13 @@ export class ContextualPluginViewHost implements Disposable {
   private expectedAuthority(authority: DomainRecordAuthority) {
     if (!authority.authorityScopeDigest) throw new Error("Record source is unavailable.");
     return { modeId: authority.selectedModeId, settingsRevision: authority.settingsRevision, scopeDigest: authority.authorityScopeDigest };
+  }
+
+  private noteRecord(instance: Instance, record: DomainRecord): void {
+    const previous = instance.record;
+    instance.record = record;
+    if (previous?.revision !== record.revision || previous.versionBraneId !== record.versionBraneId)
+      this.options.onInteractiveCardsChanged?.();
   }
 
   private async read(instance: Instance, signal: AbortSignal): Promise<DomainRecord> {
@@ -427,19 +482,32 @@ export class ContextualPluginViewHost implements Disposable {
     text.textContent = message;
     instance.surface.body.append(text);
     instance.surface.status.textContent = "Unavailable";
+    instance.failed = true;
+    this.options.onInteractiveCardsChanged?.();
   }
 
   private close(key: string, rememberDismissal = false): void {
     const instance = this.#instances.get(key);
     if (!instance) return;
-    if (rememberDismissal) this.#dismissed.add(key);
+    const subject = recordOrderKey(instance.target);
+    if (rememberDismissal) this.#dismissed.add(subject);
+    const ownedFocus = instance.surface.element.contains(document.activeElement);
     this.#instances.delete(key);
+    if (instance.surface.element.dataset.orderKey === subject) {
+      const remaining = [...this.#instances.values()].find(item => recordOrderKey(item.target) === subject);
+      if (remaining) remaining.surface.element.dataset.orderKey = subject;
+    }
     instance.abort.abort();
     instance.controller?.dispose();
+    this.options.onInteractiveCardsChanged?.();
     instance.surface.dispose();
     this.showOutstandingActions();
-    if (instance.target.trigger?.isConnected) instance.target.trigger.focus();
-    else this.#dock.querySelector<HTMLElement>("button")?.focus();
+    if (ownedFocus && rememberDismissal) {
+      const trigger = instance.target.trigger;
+      if (trigger?.isConnected && !trigger.closest("[hidden], [inert]") && instance.stillRequested?.() !== false)
+        trigger.focus({ preventScroll: true });
+      else this.#dock.querySelector<HTMLElement>("button:not([hidden])")?.focus({ preventScroll: true });
+    }
   }
 
   private revoke(key: string): void {

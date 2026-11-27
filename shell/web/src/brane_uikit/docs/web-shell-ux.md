@@ -687,8 +687,10 @@ results, secrets or context selection cross it.
   a record also threads it to the module card it came from, the way a reply
   threads to its provider.
 - **Source focus.** Opening a source shows up to eight items at a time.
-  The range and page controls expose the full loaded group. On the last page,
-  “Load more related items” appears when more results can be fetched. New results join
+  Beneath the compass, the list shows the source title and the text of each
+  message, with its speaker on a separate line. Long text wraps and the list
+  scrolls. Page controls appear when the loaded group spans multiple pages.
+  On the last page, “Load more related items” appears when more results can be fetched. New results join
   the group without reordering surviving items. Existing source bearings
   stay stable as sources arrive. Opening an item pins its inspector while
   the pointer moves. Closing the inspector returns to that source page and
@@ -751,8 +753,11 @@ results, secrets or context selection cross it.
 - **The instrument frame** makes the scene read as a console rather than a
   picture. A readout in the top-left corner shows the camera's bearing around
   the orbit pivot (azimuth, elevation and distance, with a compass needle)
-  and what the frame really renders: messages, related particles and other
-  sources. The renderer publishes it only when a rounded value changes and
+  and the counts of visible messages and related particles. The source counts
+  include the current conversation, each distinct saved conversation represented
+  by a related message, and each module represented by a matching record.
+  Closing a workspace tab does not remove its saved conversation from related
+  results. The renderer publishes the readout only when a displayed value changes and
   clears it in the reader; it is `aria-hidden` because it changes with every
   orbit step and repeats counts the reader and the Related dock already
   expose. Around the globe a billboarded chronometer dial carries one tick
@@ -819,6 +824,15 @@ For files acquired during a run, the current reply also offers “Preview
 acquired file” or “Preview acquired files.” The conversation opens its
 viewer at the first eligible file from that turn. Closing it returns to the
 spatial view. “Show in conversation” opens the reply in the reader.
+Selecting an assistant reply in the current conversation also brings its
+existing interactive card into the lower-right inspector. When a turn has
+several cards, the chooser identifies its tool results and files. The
+inspector reuses the conversation's card, including its current filters,
+file face and access controls. Selecting a user message with an attached
+file can show its existing file card when the attachment version matches.
+Returning to the source leaves the plugin's frame in place. Hovering shows
+the message excerpt. A selected record with an available interactive view
+offers “Open interactive view” and uses the same access review as the reader.
 Excerpts are plain words everywhere: markdown syntax is stripped before any
 tile, pane, dock item or panel shows them. In the full scene a click selects and reads a
 particle in place; leaving the scene for its conversation ("Open

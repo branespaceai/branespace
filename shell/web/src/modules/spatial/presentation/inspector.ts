@@ -20,7 +20,8 @@ import {
   renderSpatialMediaStrip,
   semanticProviderLabel,
 } from "./dom";
-import type { SpatialViewProjection } from "./projection";
+import type { DomainRecordSpatialTarget, SpatialViewProjection } from "./projection";
+import { InspectorResults } from "../instruments/inspectorResults";
 
 interface Preview {
   readonly key: string;
@@ -36,8 +37,9 @@ interface Preview {
   readonly note: string;
   readonly feedbackId?: string;
   /** The explicit jump out of the scene; never taken by a hover or a click. */
-  readonly action?: { readonly label: string; readonly run: () => void };
+  readonly action?: { readonly label: string; readonly run: (trigger: HTMLElement) => void };
   readonly acquisition?: { readonly label: string; readonly query: SpatialAcquiredFilePreviewQuery };
+  readonly interactiveCards?: readonly HTMLElement[];
   /** Builds the exact preview query for one of this message's artifacts. */
   readonly artifactQuery?: (versionId: string, trigger: HTMLElement) => SpatialSemanticArtifactPreviewQuery;
 }
@@ -58,12 +60,16 @@ export interface SpatialInspectorMedia {
 export interface SpatialInspectorActions {
   readonly openPrimary?: (item: SpatialSemanticItem) => void;
   readonly openSatellite?: (node: SpatialSemanticNeighborhoodNode) => void;
+  readonly recordViewFor?: (record: DomainRecordSpatialTarget) => { article?: HTMLElement } | undefined;
+  readonly openInteractiveRecord?: (id: string, trigger: HTMLElement, stillSelected: () => boolean) => void;
   /** Closing the panel also leaves the focused state it belongs to. */
   readonly onDismiss?: () => void;
   readonly restoreSourceFocus?: () => boolean;
   /** Opens the conversation's own file preview for one exact artifact. */
   readonly previewArtifact?: (query: SpatialSemanticArtifactPreviewQuery) => void;
   readonly previewAcquiredFile?: (query: SpatialAcquiredFilePreviewQuery) => void;
+  readonly interactiveCardsFor?: (item: SpatialSemanticItem, files: readonly SpatialSemanticFilePreview[]) => readonly HTMLElement[];
+  readonly beforeInspectCard?: () => void;
 }
 
 /**
@@ -83,9 +89,10 @@ export class SpatialInspector {
   readonly #chips = element("div");
   readonly #note = element("p", "spatial-inspector__note");
   readonly #actions = element("div", "spatial-inspector__actions");
+  readonly #results: InspectorResults;
   readonly #action = button("", "spatial-inspector__open");
   #acquired: HTMLButtonElement | undefined;
-  #actionRun: (() => void) | undefined;
+  #actionRun: ((trigger: HTMLElement) => void) | undefined;
   #artifactQuery: Preview["artifactQuery"];
   readonly #signal: AbortSignal;
   #chipsKey = "";
@@ -109,6 +116,7 @@ export class SpatialInspector {
     private readonly actions: SpatialInspectorActions = {},
   ) {
     this.#signal = signal;
+    this.#results = new InspectorResults(root, () => this.dismiss(), actions.beforeInspectCard);
     const close = button("", "br-icon-button spatial-inspector__close");
     close.dataset.size = "small";
     close.dataset.variant = "quiet";
@@ -119,7 +127,7 @@ export class SpatialInspector {
     this.#label.prepend(this.#glyph);
     this.#header.append(this.#label, close);
     this.#action.dataset.size = "small";
-    this.#action.addEventListener("click", () => this.#actionRun?.(), { signal });
+    this.#action.addEventListener("click", () => this.#actionRun?.(this.#action), { signal });
     this.#actions.append(this.#action);
     close.addEventListener("click", () => this.dismiss(), { signal });
     root.addEventListener("pointerenter", () => {
@@ -187,7 +195,7 @@ export class SpatialInspector {
 
   private dismiss(): void {
     this.#dismissedKey = this.#current?.key;
-    const focused = this.root.contains(document.activeElement);
+    const focused = this.root.contains(document.activeElement) || this.#results.containsFocus();
     this.hide();
     this.actions.onDismiss?.();
     if (focused && !this.actions.restoreSourceFocus?.()) this.returnFocus.focus({ preventScroll: true });
@@ -195,6 +203,7 @@ export class SpatialInspector {
 
   private hide(): void {
     this.cancelHide();
+    this.#results.set([]);
     this.root.hidden = true;
     this.root.replaceChildren();
     this.#current = undefined;
@@ -214,6 +223,7 @@ export class SpatialInspector {
         this.#chips,
         this.#note,
         this.#actions,
+        this.#results.chooser,
       );
     }
     this.root.dataset.spatialInspectorState = preview.state;
@@ -286,6 +296,7 @@ export class SpatialInspector {
     this.#actions.hidden = preview.action === undefined && !preview.acquisition && this.#feedback === undefined;
     this.#current = preview;
     this.root.hidden = false;
+    this.#results.set(preview.interactiveCards ?? []);
   }
 
   /** Thumbnails are the preview triggers: one click opens the exact file. */
@@ -344,6 +355,7 @@ export class SpatialInspector {
       const open = this.actions.openPrimary;
       const turn = projection.turnFacts?.find(fact => (!item.target || fact.turnId === item.target.turnId)
         && (fact.submittedMessageBraneId === item.braneId || fact.outputMessageBraneId === item.braneId));
+      const files = this.media.filesForItem?.(item) ?? [];
       return {
         key: `primary:${item.id}`,
         state: interaction.selectedPrimaryId === item.id ? "selected" : "preview",
@@ -351,8 +363,11 @@ export class SpatialInspector {
         label: `${plainSpatialText(item.title)} · ${formatSpatialTime(item.createdAt)}`,
         title: headline.lead,
         summary: headline.rest,
+        interactiveCards: interaction.selectedPrimaryId === item.id &&
+          (item.role === "assistant" || (item.role === "user" && files.length > 0))
+          ? this.actions.interactiveCardsFor?.(item, files) : undefined,
         media: this.media.forItem?.(item) ?? [],
-        files: this.media.filesForItem?.(item) ?? [],
+        files,
         chips: [["Type", humanizeType(item.type)], ...turnFactChips(turn)],
         note: "",
         ...(open === undefined || item.target === undefined
@@ -409,19 +424,28 @@ export class SpatialInspector {
       };
     }
     const record = projection.domainRecordFreshness === "current" && projection.domainRecordTargetById.get(satelliteId ?? "");
-    if (record) return {
-      key: `record:${record.id}`,
-      state: interaction.selectedSatelliteId === record.id ? "selected" : "preview",
-      glyph: "layers",
-      label: `Record · ${record.typeLabel}`,
-      title: plainSpatialText(record.node.label),
-      summary: plainSpatialText(record.node.summary),
-      media: [],
-      files: [],
-      chips: [["Revision", String(record.node.revision)]],
-      note: `Related by ${semanticProviderLabel(projection.domainRecordNeighborhood?.providerPluginId ?? "Core")}`,
-      feedbackId: record.id,
-    };
+    if (record) {
+      const selected = interaction.selectedSatelliteId === record.id;
+      const view = selected ? this.actions.recordViewFor?.(record) : undefined;
+      const key = `record:${record.id}`;
+      return {
+        key, state: selected ? "selected" : "preview",
+        glyph: "layers",
+        label: `Record · ${record.typeLabel}`,
+        title: plainSpatialText(record.node.label),
+        summary: plainSpatialText(record.node.summary),
+        media: [], files: [],
+        chips: [["Revision", String(record.node.revision)]],
+        note: `Related by ${semanticProviderLabel(projection.domainRecordNeighborhood?.providerPluginId ?? "Core")}`,
+        feedbackId: record.id,
+        interactiveCards: view?.article ? [view.article] : undefined,
+        ...(view && !view.article && this.actions.openInteractiveRecord && { action: {
+          label: "Open interactive view",
+          run: (trigger: HTMLElement) => this.actions.openInteractiveRecord!(record.id, trigger,
+            () => this.#current?.key === key && this.#current.state === "selected"),
+        } }),
+      };
+    }
     return undefined;
   }
 }

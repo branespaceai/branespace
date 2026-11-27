@@ -1,6 +1,7 @@
-import type { SpatialRendererProjection, SpatialRendererSatellite } from "../host/contracts";
+import type { SpatialRendererPrimary, SpatialRendererProjection, SpatialRendererSatellite } from "../host/contracts";
 import { compareOpaqueSpatialIds } from "../../geometry/spatialIdentityOrder";
 import type { SpatialSourceKind } from "../../geometry/spatialClusterLayout";
+import { plainSpatialText, spatialHeadline } from "../../../text/spatialText";
 
 export const SOURCE_PAGE_SIZE = 8;
 
@@ -9,6 +10,17 @@ export interface SourceMember {
   readonly id: string;
   readonly kind: "primary" | "satellite";
   readonly title: string;
+  readonly summary: string;
+  readonly speaker?: "You" | "Assistant";
+}
+
+function navigationText(item: SpatialRendererPrimary | SpatialRendererSatellite, fallback: string) {
+  const speaker = item.role === "user" ? "You" as const : item.role === "assistant" ? "Assistant" as const : undefined;
+  // A related chat message can carry its conversation's title. The panel already displays that title.
+  const sourceLabel = speaker && item.sourceTitle === item.title && item.summary.trim() !== "";
+  const { lead, rest } = spatialHeadline(sourceLabel ? "" : item.title, item.summary, 96, 160);
+  const file = item.files?.[0]?.displayName ?? item.media?.[0]?.displayName;
+  return { title: lead || plainSpatialText(file ?? "") || fallback, summary: rest, speaker };
 }
 
 export function satelliteSource(item: SpatialRendererSatellite): string {
@@ -41,7 +53,7 @@ export function sourceMembers(projection: SpatialRendererProjection, sourceId: s
     title ||= item.sourceTitle?.trim() || "Current conversation";
     const key = `primary:${item.id}`;
     if (!members.has(key)) members.set(key, {
-      key, id: item.id, kind: "primary", title: item.title || item.summary || "Message", streamOrder: 0, rank: index + 1,
+      key, id: item.id, kind: "primary", ...navigationText(item, "Message"), streamOrder: 0, rank: index + 1,
     });
   }
   const order = sourceRelationOrder(projection);
@@ -52,7 +64,7 @@ export function sourceMembers(projection: SpatialRendererProjection, sourceId: s
     title ||= item.sourceTitle?.trim() || (item.sessionId === undefined ? "Related source" : "Conversation");
     const key = `satellite:${item.id}`;
     if (!members.has(key)) members.set(key, {
-      key, id: item.id, kind: "satellite", title: item.title || item.summary || "Related item", ...rank,
+      key, id: item.id, kind: "satellite", ...navigationText(item, "Related item"), ...rank,
     });
   }
   return { title, kind, members: [...members.values()].sort((left, right) =>

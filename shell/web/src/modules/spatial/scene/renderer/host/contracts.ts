@@ -160,8 +160,8 @@ export interface SpatialRendererReadout {
   readonly distance: number;
   readonly messages: number;
   readonly related: number;
-  /** Other sources rendered around the read conversation. */
-  readonly sources: number;
+  /** One entry per source card on the map, including the current conversation. */
+  readonly sources: Readonly<Record<SpatialSourceKind, number>>;
   /** Core still has relevance work pending for this view. */
   readonly indexing: boolean;
 }

@@ -580,7 +580,7 @@ function sameAsset(
     left.contentDigest === right.contentDigest;
 }
 
-function viewKey(view: Pick<PluginViewTypeDescriptor, "declaringPluginId" | "viewTypeId">): string {
+export function viewKey(view: Pick<PluginViewTypeDescriptor, "declaringPluginId" | "viewTypeId">): string {
   return JSON.stringify([view.declaringPluginId, view.viewTypeId]);
 }
 

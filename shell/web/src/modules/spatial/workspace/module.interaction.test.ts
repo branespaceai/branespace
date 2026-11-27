@@ -595,7 +595,8 @@ describe("Spatial semantic surface interaction", () => {
       expect.objectContaining({
         id: "brane-related",
         sourceId: "conversation:session-related",
-        sourceTitle: "Related answer",
+        sourceTitle: "Conversation session-…",
+        title: "Related answer",
         sourceKind: "conversation",
       }),
     );

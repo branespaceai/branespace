@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { FeedbackAssessment } from "../../../contracts/feedback/feedback";
-import type { SpatialSemanticItem } from "../../../contracts/relevance/spatial";
+import type { SpatialSemanticFilePreview, SpatialSemanticItem } from "../../../contracts/relevance/spatial";
 import type { SpatialMediaPreview } from "../media/types";
 import { feedbackControls } from "../records/feedbackControls";
+import { createContextualViewSurface } from "../../../host/contextualViews/contextualViewSurface";
 import { SpatialInspector } from "./inspector";
 import type { SpatialViewProjection } from "./projection";
 
@@ -37,6 +38,54 @@ function setup() {
 }
 
 describe("interactive semantic preview", () => {
+  test("offers a selected record's native interactive view and keeps its frame under the original owner", () => {
+    const { root, mode, projection, abort } = setup();
+    const node = { recordTypeId: "record.type", recordId: "r", revision: 3, versionBraneId: "v3",
+      label: "Design notes", summary: "Draft", updatedAt: "2026-09-25T00:00:00Z", sourceEventSequence: 4 };
+    const record = { id: "record:r:3", typeLabel: "Notes", declaringPluginId: "example", sourceTitle: "Records", node };
+    const snapshot = { ...projection, domainRecordFreshness: "current" as const,
+      domainRecordTargetById: new Map([[record.id, record]]) };
+    const owner = document.createElement("aside");
+    document.body.append(owner);
+    const native = createContextualViewSurface({ owner, title: node.label, kind: "record",
+      onClose: vi.fn(), onRevoke: vi.fn(), focusOnOpen: false });
+    const frame = document.createElement("iframe");
+    native.body.append(frame);
+    cleanup.push(() => { native.dispose(); owner.remove(); });
+    const recordViewFor = vi.fn((_record: typeof record): { article?: HTMLElement } | undefined => ({}));
+    const openInteractiveRecord = vi.fn((_id: string, _trigger: HTMLElement, _stillSelected: () => boolean) => {});
+    const inspector = new SpatialInspector(root, mode, () => document.createElement("div"), abort.signal, {},
+      { recordViewFor, openInteractiveRecord });
+    mode.focus();
+    inspector.render(snapshot, { hoveredSatelliteId: record.id }, true);
+    expect(recordViewFor).not.toHaveBeenCalled();
+    expect(root.querySelector<HTMLButtonElement>(".spatial-inspector__open")!.hidden).toBe(true);
+    const selected = { selectedSatelliteId: record.id };
+    inspector.render(snapshot, selected, true);
+    const open = root.querySelector<HTMLButtonElement>(".spatial-inspector__open")!;
+    expect(open.textContent).toBe("Open interactive view");
+    expect(open.hidden).toBe(false);
+    expect(openInteractiveRecord).not.toHaveBeenCalled();
+    open.click();
+    expect(openInteractiveRecord).toHaveBeenCalledExactlyOnceWith(record.id, open, expect.any(Function));
+    const stillSelected = openInteractiveRecord.mock.calls[0]![2];
+    expect(stillSelected()).toBe(true);
+    recordViewFor.mockReturnValue({ article: native.element });
+    inspector.render(snapshot, selected, true);
+    expect(root.parentElement).toBe(native.element);
+    expect(frame.parentElement).toBe(native.body);
+    expect(native.element.parentElement).toBe(owner);
+    expect(open.hidden).toBe(true);
+    expect(document.activeElement).toBe(mode);
+    inspector.render({ ...snapshot, domainRecordFreshness: "refreshing" }, selected, true);
+    expect(stillSelected()).toBe(false);
+    expect(root.parentElement).not.toBe(native.element);
+    expect(frame.parentElement).toBe(native.body);
+    recordViewFor.mockReturnValue(undefined);
+    inspector.render(snapshot, selected, true);
+    expect(open.hidden).toBe(true);
+    expect(openInteractiveRecord).toHaveBeenCalledOnce();
+  });
   test("is hidden without an active particle and clears a hover after the handoff window", async () => {
     const { root, inspector, projection } = setup();
     inspector.render(projection, {}, true);
@@ -148,6 +197,96 @@ describe("spatial inspector artifact previews", () => {
   const disposers: (() => void)[] = [];
   afterEach(() => {
     disposers.splice(0).forEach((item) => item());
+  });
+
+  test("a pinned reply shares the live card with its reader and releases it on Back or removal", () => {
+    const { projection: base } = setup();
+    const host = document.createElement("section");
+    host.classList.add("spatial-enhancement--full");
+    const dock = document.createElement("div");
+    const root = document.createElement("aside");
+    const mode = document.createElement("button");
+    host.append(root, mode, dock);
+    document.body.append(host);
+    const abort = new AbortController();
+    disposers.push(() => { abort.abort(); host.remove(); });
+    const view = (title: string, kind: "tool-result" | "file-version") => createContextualViewSurface({
+      owner: dock, title, kind, onClose: vi.fn(), onRevoke: vi.fn(), focusOnOpen: false,
+    });
+    const cube = view("Scene", "tool-result"), later = view("Scene", "tool-result"), file = view("Document", "file-version");
+    const frame = document.createElement("iframe");
+    cube.body.append(frame);
+    const frameWindow = frame.contentWindow;
+    const item: SpatialSemanticItem = { id: "reply", braneId: "reply", type: "conversation.message",
+      role: "assistant", title: "Assistant", summary: "Here is your scene.", element: document.createElement("article") };
+    const projection = { ...base, items: [item], itemById: new Map([[item.id, item]]) };
+    const results = vi.fn(() => [cube.element, file.element, later.element]);
+    const onDismiss = vi.fn();
+    const inspector = new SpatialInspector(root, mode, () => document.createElement("div"), abort.signal,
+      {}, { interactiveCardsFor: results, onDismiss });
+    const pin = () => inspector.render(projection, { selectedPrimaryId: item.id }, true);
+    mode.focus();
+    inspector.render(projection, { hoveredPrimaryId: item.id }, true);
+    expect(results).not.toHaveBeenCalled();
+    pin();
+    expect(cube.element.dataset.spatialInstrument).toBe("inspected");
+    expect(root.parentElement).toBe(cube.element);
+    expect(cube.element.parentElement).toBe(dock);
+    expect(document.activeElement).toBe(mode);
+    const chooser = root.querySelector("select")!;
+    expect([...chooser.options].map(option => option.textContent)).toEqual(["Scene (1 of 2)", "Scene (2 of 2)", "Document"]);
+    cube.setExpanded(true);
+    chooser.value = "2";
+    chooser.dispatchEvent(new Event("change"));
+    expect(later.element.dataset.spatialInstrument).toBe("inspected");
+    expect(cube.element.classList.contains("contextual-view--expanded")).toBe(false);
+    expect(cube.element.querySelector('[aria-label="Expand Scene"]')?.getAttribute("aria-expanded")).toBe("false");
+    chooser.value = "1";
+    chooser.dispatchEvent(new Event("change"));
+    pin();
+    expect(file.element.dataset.spatialInstrument).toBe("inspected");
+    expect(cube.element.dataset.spatialInstrument).toBe("tile");
+    expect(document.activeElement).toBe(chooser);
+    expect(frame.contentWindow).toBe(frameWindow);
+    const expand = file.element.querySelector<HTMLButtonElement>('[aria-label="Expand Document"]')!;
+    expand.focus();
+    expand.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(onDismiss).toHaveBeenCalledOnce();
+    expect(file.element.dataset.spatialInstrument).toBe("tile");
+    expect(root.nextElementSibling).toBe(mode);
+    expect(document.activeElement).toBe(mode);
+    inspector.render(projection, {}, true);
+    pin();
+    cube.element.remove();
+    results.mockReturnValue([]);
+    pin();
+    expect(root.parentElement).toBe(host);
+    expect(root.hidden).toBe(false);
+    expect(chooser.hidden).toBe(true);
+    expect(file.element.dataset.spatialInstrument).toBe("tile");
+  });
+
+  test("a pinned user message offers only attachments already described by the media lane", () => {
+    const { root, mode, projection, abort } = setup();
+    const target = { sessionId: "session", turnId: "turn", messageBraneId: "question" };
+    const item: SpatialSemanticItem = { id: "input", braneId: "question", type: "conversation.message", role: "user",
+      title: "Scene", summary: "Inspect this scene", element: document.createElement("article"), sourceRevision: 3, target };
+    const snapshot = { ...projection, items: [item], itemById: new Map([[item.id, item]]) };
+    const files = [{ versionId: "scene-version", displayName: "chairs.shumbark", mediaType: "application/x-scene" }];
+    const filesForItem = vi.fn((_item: SpatialSemanticItem): readonly SpatialSemanticFilePreview[] => files);
+    const interactiveCardsFor = vi.fn(() => []);
+    const previewArtifact = vi.fn();
+    const inspector = new SpatialInspector(root, mode, () => document.createElement("div"), abort.signal,
+      { filesForItem }, { interactiveCardsFor, previewArtifact });
+    inspector.render(snapshot, { hoveredPrimaryId: item.id }, true);
+    expect(interactiveCardsFor).not.toHaveBeenCalled();
+    filesForItem.mockReturnValueOnce([]);
+    inspector.render(snapshot, { selectedPrimaryId: item.id }, true);
+    expect(interactiveCardsFor).not.toHaveBeenCalled();
+    inspector.render(snapshot, { selectedPrimaryId: item.id }, true);
+    expect(interactiveCardsFor).toHaveBeenCalledExactlyOnceWith(item, files);
+    expect(filesForItem).toHaveBeenLastCalledWith(item);
+    expect(previewArtifact).not.toHaveBeenCalled();
   });
 
   test("opens the conversation's file preview from a thumbnail or a file row with the exact query", () => {

@@ -7,6 +7,7 @@ import {
   SpatialRelevanceQueryBusy,
   SpatialRelevanceIndexingPending,
   type SpatialSemanticFocus,
+  type SpatialSemanticFilePreview,
   type SpatialSemanticItem,
   type SpatialTurnFact,
   type SpatialSemanticNeighborhood,
@@ -16,7 +17,7 @@ import {
   type SpatialSemanticRecordOperations
 } from "../../../contracts/relevance/spatial";
 import { DomainRecordPresentationHost } from "../../../host/recordPresentations/domainRecordPresentationHost";
-import { ContextualPluginViewHost } from "../../../host/contextualViews/ContextualPluginViewHost";
+import { ContextualPluginViewHost, type ContextualViewTarget } from "../../../host/contextualViews/ContextualPluginViewHost";
 import type { ToolResultFeedback } from "../../../host/contextualViews/ToolResultViewHost";
 import { semanticProviderLabel } from "../presentation/dom";
 import type {
@@ -86,7 +87,7 @@ export class SpatialRecordNeighborhood {
   ) { }
 
   mount(toolbar: HTMLElement, overlayOwner: HTMLElement, contextualOwner: HTMLElement,
-    onContextualLayout: () => void): void {
+    onContextualLayout: () => void, onInteractiveCardsChanged?: () => void): void {
     this.#domainRecordHost = new DomainRecordPresentationHost({
       toolbar,
       overlayOwner,
@@ -100,6 +101,7 @@ export class SpatialRecordNeighborhood {
       filePreviewSlot: this.options.filePreviewSlot,
       toolResultFeedback: this.toolResultFeedback,
       onLayoutChanged: onContextualLayout,
+      onInteractiveCardsChanged,
       pluginViews: () => this.options.pluginViews?.(),
       domainRecords: () => this.options.domainRecords?.(),
       authorities: () => this.options.domainRecordAuthorities?.(),
@@ -143,6 +145,29 @@ export class SpatialRecordNeighborhood {
   }
 
   refreshFeedbackVisibility(): void { this.#contextualViewHost?.refreshFeedbackVisibility(); }
+
+  interactiveCardsFor(item: SpatialSemanticItem, files: readonly SpatialSemanticFilePreview[] = []): readonly HTMLElement[] {
+    const { focus, active, items, turnFacts } = this.#context;
+    const target = item.target;
+    if (this.#disposed || !active || !focus || focus.archived || !target ||
+      target.sessionId !== focus.sessionId || (item.role !== "user" && item.role !== "assistant") ||
+      item.braneId !== target.messageBraneId || item.sourceRevision === undefined ||
+      !Number.isSafeInteger(item.sourceRevision) || item.sourceRevision <= 0) return [];
+    const current = items.some(candidate => candidate.id === item.id && candidate.role === item.role &&
+      candidate.braneId === item.braneId && candidate.sourceRevision === item.sourceRevision &&
+      candidate.target?.sessionId === target.sessionId && candidate.target.turnId === target.turnId &&
+      candidate.target.messageBraneId === target.messageBraneId);
+    const turn = turnFacts?.find(fact => fact.turnId === target.turnId);
+    if (!current || !turn || turn.submittedMessageBraneId === turn.outputMessageBraneId) return [];
+    if (item.role === "user") {
+      if (turn.submittedMessageBraneId !== target.messageBraneId || turn.attachmentCount < 1 || !files.length) return [];
+      return this.#contextualViewHost?.fileCardsForTurn(
+        target.sessionId, target.turnId, new Set(files.map(file => file.versionId)),
+      ) ?? [];
+    }
+    return turn.outputMessageBraneId === target.messageBraneId
+      ? this.#contextualViewHost?.cardsForTurn(target.sessionId, target.turnId) ?? [] : [];
+  }
 
   private syncFileSources(context: RecordQueryContext): void {
     const active = context.active && !!context.focus && !context.focus.archived;
@@ -193,12 +218,12 @@ export class SpatialRecordNeighborhood {
       this.interactiveSourceAvailable(target!.node, reference.declaringPluginId);
   }
 
-  async openInteractive(identity: string, trigger?: HTMLElement, automatic = false): Promise<boolean> {
-    if (!this.supportsInteractive(identity)) return false;
+  private contextualTarget(identity: string, trigger?: HTMLElement): ContextualViewTarget | undefined {
+    if (!this.supportsInteractive(identity)) return;
     const target = this.#domainRecordTargetById.get(identity)!;
     const reference = this.#domainRecordHost!.recordType(target.node.recordTypeId)!;
     const provenance = this.domainRecordProvenance(target.node);
-    const contextualTarget = {
+    return {
       reference,
       recordId: target.node.recordId,
       observedRevision: target.node.revision,
@@ -210,11 +235,28 @@ export class SpatialRecordNeighborhood {
       title: target.node.label,
       ...(trigger === undefined ? {} : { trigger }),
     };
-    return automatic
-      ? await this.#contextualViewHost?.offer(contextualTarget, () =>
-        this.supportsInteractive(identity) && this.#domainRecordTargetById.get(identity)?.node === target.node &&
-        this.stillEligibleForAutomaticOffer?.(identity) === true) ?? false
-      : await this.#contextualViewHost?.open(contextualTarget) ?? false;
+  }
+
+  recordViewFor(record: DomainRecordSpatialTarget): { article?: HTMLElement } | undefined {
+    const { active, focus } = this.#context;
+    if (!active || !focus || focus.archived || this.#domainRecordNeighborhood?.focusSessionId !== focus.sessionId ||
+      this.#domainRecordTargetById.get(record.id)?.node !== record.node) return;
+    const target = this.contextualTarget(record.id);
+    return target ? { article: this.#contextualViewHost?.cardForRecord(target) } : undefined;
+  }
+
+  async openInteractive(identity: string, trigger?: HTMLElement, automatic = false, stillRequested?: () => boolean): Promise<boolean> {
+    const contextualTarget = this.contextualTarget(identity, trigger);
+    const record = this.#domainRecordTargetById.get(identity);
+    if (!contextualTarget || !record) return false;
+    const conversation = this.#context.focus?.sessionId;
+    const current = () => this.supportsInteractive(identity) && this.#domainRecordTargetById.get(identity)?.node === record.node;
+    if (automatic) return await this.#contextualViewHost?.offer(contextualTarget, () =>
+      current() && this.stillEligibleForAutomaticOffer?.(identity) === true) ?? false;
+    if (stillRequested) return await this.#contextualViewHost?.open(contextualTarget, () =>
+      this.#context.active && !!conversation && this.#context.focus?.sessionId === conversation &&
+      !this.#context.focus.archived && current() && stillRequested()) ?? false;
+    return await this.#contextualViewHost?.open(contextualTarget) ?? false;
   }
 
   private domainRecordProvenance(target: SpatialSemanticRecordNode) {
@@ -514,7 +556,8 @@ export class SpatialRecordNeighborhood {
         node,
         typeLabel: read?.title ?? recordType.recordTypeId,
         declaringPluginId: recordType.declaringPluginId,
-        sourceTitle: semanticProviderLabel(recordType.declaringPluginId),
+        sourceTitle: this.options.sourceName?.(recordType.declaringPluginId)?.trim() ||
+          semanticProviderLabel(recordType.declaringPluginId),
       });
     }
     void this.offerContextualCard();

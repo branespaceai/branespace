@@ -10,6 +10,7 @@ import { domainRecordTargetIdentity } from "../records/neighborhoodPages";
 import { spatialHeadline } from "../text/spatialText";
 import { semanticSourceNotice } from "./sourceNotice";
 import { SpatialCards } from "./cards";
+import { compactSemanticIdentity } from "./dom";
 import { filesForItem, filesForSatellite, mediaForItem, mediaForSatellite } from "./media";
 import type { SpatialViewProjection } from "./projection";
 
@@ -17,7 +18,8 @@ export function rendererProjection(
   view: SpatialViewProjection,
   surface: AgenticSpatialSurfaceV3,
   cards: SpatialCards,
-  media: SpatialPresentationMedia
+  media: SpatialPresentationMedia,
+  conversationName?: (sessionId: string) => string | undefined,
 ): SpatialRendererProjection {
   const primary: SpatialRendererPrimary[] = [];
   const primaryIdByBraneId = new Map<string, string>();
@@ -69,7 +71,7 @@ export function rendererProjection(
       accent: accentForRole(node.role),
       sessionId: node.sessionId,
       sourceId: `conversation:${node.sessionId}`,
-      sourceTitle: node.title,
+      sourceTitle: conversationName?.(node.sessionId)?.trim() || `Conversation ${compactSemanticIdentity(node.sessionId)}`,
       sourceKind: "conversation" as const,
       media: spatialRendererMedia(mediaForSatellite(media, view, node)),
       files: spatialRendererFiles(filesForSatellite(media, view, node)),

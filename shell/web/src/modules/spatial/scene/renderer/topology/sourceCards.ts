@@ -100,6 +100,7 @@ export class SpatialSourceCards {
     }
     this.#sourceIds.clear();
     const memberByKey = new Map<string, SpatialSourceCardMember>();
+    const readSourceId = projection.primary[0]?.sourceId ?? "conversation:current";
     for (const item of projection.primary) memberByKey.set(`primary:${item.id}`, item);
     for (const item of projection.satellites ?? []) memberByKey.set(`satellite:${item.id}`, item);
     const items: SpatialConversationItem[] = sources.map((source) => {
@@ -111,7 +112,7 @@ export class SpatialSourceCards {
       updateSourceCard(
         card,
         source,
-        sourceCardPresentation(source, memberByKey),
+        sourceCardPresentation(source, memberByKey, readSourceId),
       );
       let internalKey = this.#internalKeys.get(source.sourceId);
       if (internalKey === undefined) {
@@ -390,6 +391,7 @@ function sourceCardFace(side: "front" | "back"): HTMLSpanElement {
 function sourceCardPresentation(
   source: SpatialSourcePlacement,
   memberByKey: ReadonlyMap<string, SpatialSourceCardMember>,
+  readSourceId: string,
 ): SpatialSourceCardPresentation {
   const members = source.memberKeys.flatMap((key) => {
     const member = memberByKey.get(key);
@@ -397,7 +399,7 @@ function sourceCardPresentation(
   });
   return {
     kind: source.kind === "conversation"
-      ? "Conversation"
+      ? (source.sourceId === readSourceId ? "Current conversation" : "Related conversation")
       : source.kind === "module"
         ? "Module"
         : "Source",

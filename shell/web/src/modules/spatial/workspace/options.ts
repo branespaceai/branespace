@@ -17,6 +17,8 @@ export interface SpatialModuleOptions {
   readonly subscribeFeedbackInvalidation?: (listener: () => void) => Disposable;
   readonly catalogRevision?: () => number;
   readonly sourceName?: (pluginId: string) => string | undefined;
+  /** Name in the workspace's already-loaded conversation catalog. */
+  readonly conversationName?: (sessionId: string) => string | undefined;
   readonly onOpenOperationalStatus?: () => void;
   readonly onOpenPlugins?: () => void;
   readonly onOpenIndexing?: () => void;

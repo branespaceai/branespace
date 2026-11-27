@@ -171,6 +171,48 @@ describe("source inspection", () => {
     };
   }
 
+  test("gives each message its own text and speaker, keeps a full conversation title, and hides single-page controls", async () => {
+    const fake = renderer();
+    vi.mocked(mountThreeSpatialRenderer).mockResolvedValueOnce(fake);
+    const { chrome, owner, callbacks, abort } = fixture();
+    await vi.waitFor(() => expect(fake.syncProjection).toHaveBeenCalled());
+    const title = "Preparing a Checkerboard Cube in Shumbark Studio and reviewing how the individual materials look";
+    const original = sourceProjection(0);
+    const primary = [{ role: "user" as const, title: "You", summary: "Can you make a **Checkerboard Cube**?" },
+      { role: "assistant" as const, title: "Assistant", summary:
+        "I prepared an interactive Checkerboard Cube in Shumbark. Rotate the cube to inspect the light and dark squares." },
+      { role: "user" as const, title: "You", summary: "Can you soften the reflections?" },
+      { role: "assistant" as const, title: "Assistant", summary: "I softened the reflections." },
+    ].map((text, index) => ({ ...original.primary[0]!, ...text, id: `m${index}`, sourceId: "scene", sourceTitle: title }));
+    owner.syncProjection({ ...original, primary });
+    owner.toggleMode();
+    vi.mocked(mountThreeSpatialRenderer).mock.calls[0]![1]!.onSourceFocus?.("scene");
+    const nav = chrome.root.querySelector<HTMLElement>('nav[aria-label="Source items"]')!;
+    expect(nav.parentElement).toBe(chrome.readout.parentElement);
+    expect(nav.querySelector("strong")!.textContent).toBe(title);
+    expect(nav.querySelector('[role="status"]')!.textContent).toBe("4 messages");
+    for (const label of ["Next page", "Previous page"]) {
+      expect(nav.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.hidden).toBe(true);
+    }
+    expect(owner.sourceItemButton("m0")!.getAttribute("aria-label")).toBe("Can you make a Checkerboard Cube?");
+    const answer = owner.sourceItemButton("m1")!;
+    expect(answer.querySelector(".spatial-source-navigation__speaker")!.textContent).toBe("Assistant");
+    expect(answer.getAttribute("aria-label")).toBe("I prepared an interactive Checkerboard Cube in Shumbark.");
+    expect(answer.querySelector(".spatial-source-navigation__excerpt")!.textContent).toMatch(/Rotate the cube/);
+    answer.click();
+    expect(callbacks.selectPrimary).toHaveBeenCalledWith("m1");
+    const list = nav.querySelector("ol")!;
+    vi.spyOn(list, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 20, 240, 90));
+    vi.spyOn(answer, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 70, 240, 140));
+    owner.focusSourceMemberControl();
+    expect(list.scrollTop).toBe(50); // Keep the beginning of a row taller than the available space readable.
+    expect(document.activeElement).toBe(answer);
+    owner.syncProjection({ ...original, primary });
+    expect(owner.sourceItemButton("m1")).toBe(answer);
+    abort.abort();
+    owner.dispose();
+  });
+
   test("loads one existing continuation only when asked and shows its newly reachable page", async () => {
     const fake = renderer(), pending = deferred<boolean>();
     vi.mocked(mountThreeSpatialRenderer).mockResolvedValueOnce(fake);
@@ -182,7 +224,8 @@ describe("source inspection", () => {
     owner.toggleMode();
     vi.mocked(mountThreeSpatialRenderer).mock.calls[0]![1]!.onSourceFocus?.("documents");
     const nav = chrome.root.querySelector<HTMLElement>('nav[aria-label="Source items"]')!;
-    const byText = (text: string) => [...nav.querySelectorAll("button")].find(button => button.textContent === text)!;
+    const byText = (text: string) => [...nav.querySelectorAll("button")].find(
+      button => (button.getAttribute("aria-label") ?? button.textContent) === text)!;
     const more = byText("Load more related items");
     expect(more.hidden).toBe(true);
     byText("Next page").click();
@@ -214,7 +257,7 @@ describe("source inspection", () => {
     owner.toggleMode();
     vi.mocked(mountThreeSpatialRenderer).mock.calls[0]![1]!.onSourceFocus?.("documents");
     const nav = chrome.root.querySelector<HTMLElement>('nav[aria-label="Source items"]')!;
-    const next = [...nav.querySelectorAll("button")].find(button => button.textContent === "Next page")!;
+    const next = nav.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!;
     const range = nav.querySelector('[role="status"]')!;
     expect(nav.hidden).toBe(false);
     expect(nav.querySelectorAll("li")).toHaveLength(8);

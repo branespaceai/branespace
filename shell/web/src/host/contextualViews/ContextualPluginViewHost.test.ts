@@ -100,6 +100,98 @@ describe("contextual plugin view ownership", () => {
     expect(document.querySelector(".contextual-view--expanded")).not.toBeNull();
   });
 
+  test("finds a record's native article by its exact version and authority without opening it or reading data", async () => {
+    const target = { reference, recordId: "record-1", observedRevision: 1, versionBraneId: "version-record-1",
+      authorityId: "example.app/local", authorityScopeDigest: digest("e"), title: "Record" };
+    expect(instance.host.cardForRecord(target)).toBeUndefined();
+    await instance.open();
+    const article = instance.contextualOwner.querySelector<HTMLElement>("article")!;
+    const before = instance.pluginViews.listPluginViewTypes.mock.calls.length;
+    expect(instance.host.cardForRecord({ ...target, title: "Renamed label" })).toBe(article);
+    for (const changed of [
+      { recordId: "record-2" }, { observedRevision: 2 }, { versionBraneId: "different-version" },
+      { authorityId: "example.app/other" }, { authorityScopeDigest: digest("f") },
+      { reference: { ...reference, declarationDigest: digest("f") } },
+      { reference: { ...reference, recordTypeId: "other" } }, { reference: { ...reference, declaringPluginId: "other" } },
+    ]) expect(instance.host.cardForRecord({ ...target, ...changed })).toBeUndefined();
+    expect(instance.pluginViews.listPluginViewTypes.mock.calls.length).toBe(before);
+    expect(instance.domainRecords.readDomainRecord).not.toHaveBeenCalled();
+    expect(captured.controllers).toHaveLength(0);
+    click("Allow in this conversation"); await settle();
+    const frame = article.querySelector("iframe");
+    instance.setRecord({ ...record(), revision: 2 });
+    await instance.host.open({ ...target, observedRevision: 2 });
+    const second = instance.host.cardForRecord({ ...target, observedRevision: 2 });
+    expect(second).toBeInstanceOf(HTMLElement);
+    expect(second).not.toBe(article);
+    expect(captured.controllers).toHaveLength(2);
+    expect(frame).toBe(article.querySelector("iframe"));
+    await captured.controllers[0]!.options.contextual!.read(new AbortController().signal);
+    expect(instance.host.cardForRecord(target)).toBeUndefined();
+    instance.host.setConversation("another");
+    expect(instance.host.cardForRecord({ ...target, observedRevision: 2 })).toBeUndefined();
+  });
+
+  test("keeps existing saved record positions across revisions and preserves an older open editor", async () => {
+    const storageKey = "branespace.contextual-card-order.v1:conversation-1";
+    const saved = JSON.stringify(["record", reference.declaringPluginId, "example.app/local", reference.recordTypeId, "record-1"]);
+    const order = JSON.stringify(["another card", saved]);
+    localStorage.setItem(storageKey, order);
+    try {
+      instance.host.setConversation("other"); instance.host.setConversation("conversation-1");
+      await instance.open(); click("Allow in this conversation"); await settle();
+      const first = instance.contextualOwner.querySelector<HTMLElement>("article")!;
+      const before = first.querySelector("iframe");
+      expect(first.dataset.orderKey).toBe(saved);
+      expect(first.style.getPropertyValue("--contextual-card-order")).toBe("1");
+      const newer = { reference, recordId: "record-1", authorityId: "example.app/local", authorityScopeDigest: digest("e"),
+        versionBraneId: "version-record-1", observedRevision: 2, title: "Record" };
+      instance.setRecord({ ...record(), revision: 2 });
+      await instance.host.open(newer);
+      const second = instance.host.cardForRecord(newer)!;
+      const frame = second.querySelector("iframe");
+      expect(first.querySelector("iframe")).toBe(before);
+      expect(second.dataset.orderKey).not.toBe(saved);
+      first.querySelector<HTMLButtonElement>('button[aria-label^="Close "]')!.click();
+      expect(second.dataset.orderKey).toBe(saved);
+      expect(second.style.getPropertyValue("--contextual-card-order")).toBe("1");
+      expect(second.querySelector("iframe")).toBe(frame);
+      expect(localStorage.getItem(storageKey)).toBe(order);
+    } finally { localStorage.removeItem(storageKey); }
+  });
+
+  test("pending explicit opens respect a changed selection and leave intervening keyboard focus alone", async () => {
+    const target = { reference, recordId: "record-1", observedRevision: 1, versionBraneId: "version-record-1", title: "Record" };
+    const trigger = document.createElement("button");
+    const composer = document.createElement("textarea");
+    document.body.append(trigger, composer);
+    let release!: () => void;
+    const delay = () => instance.pluginViews.listPluginViewTypes.mockImplementationOnce(() => new Promise(resolve => {
+      release = () => resolve({ schemaVersion: 1, viewTypes: [view] });
+    }));
+    let selected = true;
+    delay();
+    trigger.focus();
+    const obsolete = instance.host.open(target, () => selected);
+    selected = false;
+    composer.focus();
+    release();
+    expect(await obsolete).toBe(false);
+    expect(instance.contextualOwner.querySelector("article")).toBeNull();
+    expect(document.activeElement).toBe(composer);
+
+    delay();
+    trigger.focus();
+    const current = instance.host.open(target, () => true);
+    composer.focus();
+    release();
+    expect(await current).toBe(true);
+    expect(document.activeElement).toBe(composer);
+    instance.host.invalidate();
+    expect(document.activeElement).toBe(composer);
+    trigger.remove(); composer.remove();
+  });
+
   test("revoking a renderer closes all its instances and requires new consent", async () => {
     await instance.open(); click("Allow in this conversation"); await settle();
     await instance.open("record-2");
@@ -220,10 +312,20 @@ describe("contextual plugin view ownership", () => {
 
   test("a connection replacement before opening cannot bind a cloned subject from another dataset", async () => {
     instance.setAuthority({ ...authority, authorityScopeDigest: digest("f") });
-    await instance.open();
+    expect(await instance.open()).toBe(false);
     expect(document.body.textContent).not.toContain("Allow in this conversation");
     expect(instance.domainRecords.readDomainRecord).not.toHaveBeenCalled();
     expect(captured.controllers).toHaveLength(0);
+    const target = { reference, recordId: "record-1", observedRevision: 1, versionBraneId: "version-record-1",
+      authorityId: "example.app/local", authorityScopeDigest: digest("e"), title: "Record" };
+    const failed = instance.host.cardForRecord(target);
+    expect(failed?.textContent).toContain("record source could not be verified");
+    expect(failed?.querySelector("iframe")).toBeNull();
+    expect(instance.host.cardForRecord({ ...target, authorityScopeDigest: digest("f") })).toBeUndefined();
+    click("Close");
+    instance.setAuthority(authority);
+    expect(await instance.open()).toBe(true);
+    expect(instance.host.cardForRecord(target)?.textContent).toContain("Allow in this conversation");
   });
 
   test("leaving the conversation destroys frames and disclosure grants", async () => {

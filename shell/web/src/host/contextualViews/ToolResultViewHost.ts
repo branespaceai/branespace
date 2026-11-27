@@ -1,7 +1,7 @@
 import type { Disposable } from "../../composition/contracts";
 import type { FeedbackSubject } from "../../contracts/feedback/feedback";
-import type { PluginToolResultOffer, PluginViewOperations } from "../../contracts/plugins/pluginViews";
-import { samePluginViewCoordinate } from "../../bridge/plugins/pluginViewClient";
+import type { PluginToolResultOffer, PluginViewOperations, PluginViewTypeDescriptor } from "../../contracts/plugins/pluginViews";
+import { samePluginViewCoordinate, viewKey } from "../../bridge/plugins/pluginViewClient";
 import { SandboxedPluginViewController } from "../pluginViews/sandboxedPluginView";
 import { action, createContextualViewSurface } from "./contextualViewSurface";
 import { AutomaticViewPreference } from "./automaticViewPreference";
@@ -15,6 +15,7 @@ export interface ToolResultFeedback {
 }
 interface Instance {
   offer: PluginToolResultOffer;
+  readonly operations: PluginViewOperations;
   readonly surface: ReturnType<typeof createContextualViewSurface>;
   readonly abort: AbortController;
   controls?: HTMLElement;
@@ -24,7 +25,13 @@ interface Instance {
   automatic: boolean;
   manualGrant: boolean;
   paused: boolean;
+  unavailable: boolean;
   preferenceUnsaved: boolean;
+}
+
+function catalogContains(catalog: ReadonlyMap<string, PluginViewTypeDescriptor>, view: PluginViewTypeDescriptor) {
+  const active = catalog.get(viewKey(view));
+  return active !== undefined && samePluginViewCoordinate(active, view);
 }
 
 /** Completed query evidence is independent of fuzzy relevance/index readiness. */
@@ -37,6 +44,7 @@ export class ToolResultViewHost implements Disposable {
     this.openAutomaticViews();
   };
   #conversation: string | undefined;
+  #catalog?: ReadonlyMap<string, PluginViewTypeDescriptor>;
   #epoch = 0;
   #refresh: Promise<void> | undefined;
   #refreshAgain = false;
@@ -53,11 +61,38 @@ export class ToolResultViewHost implements Disposable {
   get size(): number { return [...this.#instances.values()].filter(item => item.controller || item.mounting).length; }
   get visibleSize(): number { return [...this.#instances.values()].filter(item => !item.surface.element.hidden).length; }
 
+  /** Existing Shell surfaces only. Reading this list never fetches data or opens a view. */
+  cardsForTurn(conversationId: string, turnId: string): readonly HTMLElement[] {
+    if (this.#disposed || conversationId !== this.#conversation) return [];
+    const operations = this.options.pluginViews();
+    return [...this.#instances.values()]
+      .filter(instance => instance.operations === operations && instance.offer.turnId === turnId &&
+        !instance.unavailable && this.options.owner.contains(instance.surface.element) &&
+        !instance.surface.element.matches("[hidden], [inert]") && !this.options.feedback?.suppresses(this.subject(instance)))
+      .map(instance => instance.surface.element);
+  }
+
   setConversation(conversationId: string | undefined): void {
     if (this.#conversation === conversationId) return;
     this.invalidate();
     this.#conversation = conversationId;
     if (conversationId) this.invalidateResults();
+  }
+
+  setCatalog(views: readonly PluginViewTypeDescriptor[]): void {
+    const current = new Map(views.filter(view => view.bridgeVersion === 4).map(view => [viewKey(view), view]));
+    const previous = this.#catalog;
+    const same = previous !== undefined && previous.size === current.size &&
+      [...current.values()].every(view => catalogContains(previous, view));
+    if (same) return;
+    this.#catalog = current;
+    let retired = false;
+    for (const instance of this.#instances.values()) {
+      if (catalogContains(current, instance.offer.view)) continue;
+      this.remove(instance.offer.resultId);
+      retired = true;
+    }
+    if (current.size && (retired || previous !== undefined)) this.invalidateResults();
   }
 
   invalidateResults(): void {
@@ -66,17 +101,24 @@ export class ToolResultViewHost implements Disposable {
   }
 
   async refresh(): Promise<void> {
-    if (this.#disposed || !this.#conversation) return;
+    if (this.#disposed || !this.#conversation || this.#catalog?.size === 0) return;
     if (this.#refresh) return;
     const operations = this.options.pluginViews();
     if (!operations?.listPluginViewToolResults || !operations.readPluginViewToolResult) return;
-    const conversationId = this.#conversation, epoch = this.#epoch;
+    const conversationId = this.#conversation, epoch = this.#epoch, atDispatch = this.#catalog;
     this.#refresh = (async () => {
       try {
-        const offers = await operations.listPluginViewToolResults!({ conversationId });
+        const listed = await operations.listPluginViewToolResults!({ conversationId });
         if (this.#disposed || epoch !== this.#epoch || operations !== this.options.pluginViews()) return;
+        // A result offer cannot restore a release dropped by the installed catalog.
+        const currentCatalog = this.#catalog;
+        const offers = !currentCatalog ? listed :
+          listed.filter(offer => catalogContains(currentCatalog, offer.view));
+        if (currentCatalog?.size && currentCatalog !== atDispatch && offers.length < listed.length) this.#refreshAgain = true;
         for (const instance of [...this.#instances.values()]) {
-          if (!offers.some(offer => offer.resultId === instance.offer.resultId &&
+          if (instance.operations !== operations || !offers.some(offer => offer.resultId === instance.offer.resultId &&
+              offer.conversationId === conversationId && offer.turnId === instance.offer.turnId &&
+              offer.capturedAt === instance.offer.capturedAt &&
               offer.sourceBindingDigest === instance.offer.sourceBindingDigest &&
               samePluginViewCoordinate(offer.view, instance.offer.view))) this.remove(instance.offer.resultId);
         }
@@ -88,12 +130,12 @@ export class ToolResultViewHost implements Disposable {
             existing.offer = offer;
             this.syncPreference(existing);
             if (subjectChanged) existing.controls?.dispatchEvent(new Event("feedbackrefresh"));
-          } else this.offer(offer);
+          } else this.offer(offer, operations);
         }
         this.publishSubjects();
         this.refreshFeedbackVisibility();
       } catch {
-        if (epoch !== this.#epoch || this.#disposed) return;
+        if (epoch !== this.#epoch || this.#disposed || operations !== this.options.pluginViews()) return;
         // An unverifiable current source cannot keep releasing data to a frame.
         for (const instance of [...this.#instances.values()]) this.fail(instance);
       }
@@ -128,7 +170,7 @@ export class ToolResultViewHost implements Disposable {
     for (const instance of this.#instances.values()) {
       const hidden = this.options.feedback?.suppresses(this.subject(instance)) ?? false;
       if (hidden === instance.surface.element.hidden) continue;
-      if (hidden) this.collapse(instance);
+      if (hidden && !instance.unavailable) this.collapse(instance);
       instance.surface.element.hidden = hidden;
       changed = true;
     }
@@ -156,6 +198,7 @@ export class ToolResultViewHost implements Disposable {
     if (automatic === instance.automatic) return;
     instance.automatic = automatic;
     instance.manualGrant = false;
+    if (instance.unavailable) return;
     if (!automatic) this.collapse(instance);
     else if (instance.controller || instance.mounting) instance.surface.setRevocable(false);
     else this.preview(instance);
@@ -172,7 +215,7 @@ export class ToolResultViewHost implements Disposable {
     instance.surface.focus();
   }
 
-  private offer(offer: PluginToolResultOffer): void {
+  private offer(offer: PluginToolResultOffer, operations: PluginViewOperations): void {
     const surface = createContextualViewSurface({ owner: this.options.owner,
       title: offer.view.title, capturedAt: offer.capturedAt,
       orderKey: `result:${offer.resultId}`,
@@ -185,7 +228,7 @@ export class ToolResultViewHost implements Disposable {
       },
       automaticView: { enabled: () => this.#preferences.enabled(offer), change: enabled => this.changeAutomatic(instance, enabled) },
     });
-    const instance: Instance = { offer, surface, abort: new AbortController(), mounting: false, generation: 0,
+    const instance: Instance = { offer, operations, surface, abort: new AbortController(), mounting: false, generation: 0, unavailable: false,
       automatic: this.#preferences.enabled(offer), manualGrant: false, paused: false, preferenceUnsaved: false };
     this.#instances.set(offer.resultId, instance);
     instance.controls = this.options.feedback?.controls(() => this.subject(instance), instance.abort.signal);
@@ -202,11 +245,12 @@ export class ToolResultViewHost implements Disposable {
     explanation.textContent = granted
       ? "Explore the captured result in the plugin’s interactive interface."
       : `${instance.offer.view.description} Open the installed interface to explore this query snapshot. It receives this result only and cannot change records. Access lasts for this particle and interface release.`;
-    instance.surface.body.replaceChildren(explanation, action(granted ? "Open interactive view" : "Allow and open interactive view", () => {
+    const open = action(granted ? "Open interactive view" : "Allow and open interactive view", () => {
       instance.manualGrant = true;
       instance.paused = false;
-      void this.mount(instance);
-    }));
+      void this.mount(instance, open);
+    });
+    instance.surface.body.replaceChildren(explanation, open);
     this.status(instance, "Interactive query result available");
   }
 
@@ -226,8 +270,8 @@ export class ToolResultViewHost implements Disposable {
     this.options.onChanged();
   }
 
-  private async mount(instance: Instance): Promise<void> {
-    if (!this.alive(instance) || !this.permitted(instance) || instance.controller || instance.mounting || instance.surface.element.hidden) return;
+  private async mount(instance: Instance, trigger?: HTMLButtonElement): Promise<void> {
+    if (!this.alive(instance) || instance.unavailable || !this.permitted(instance) || instance.controller || instance.mounting || instance.surface.element.hidden) return;
     if (this.size >= (this.options.capacity?.() ?? 3)) {
       this.status(instance, "Close an open interface, then open this result.");
       return;
@@ -235,8 +279,15 @@ export class ToolResultViewHost implements Disposable {
     instance.mounting = true;
     const generation = ++instance.generation;
     const current = () => this.alive(instance) && generation === instance.generation;
+    // The frame replaces this button after its assets arrive. Hand focus to
+    // the persistent, labelled article now so a later Tab is always respected.
+    const article = instance.surface.element;
+    if (trigger && article.ownerDocument.activeElement === trigger) {
+      article.tabIndex = -1;
+      article.focus({ preventScroll: true });
+    }
     const operations = this.options.pluginViews();
-    if (!operations?.readPluginViewToolResult) return this.fail(instance);
+    if (operations !== instance.operations || !operations.readPluginViewToolResult) return this.fail(instance);
     instance.surface.setCompact(false);
     instance.surface.setRevocable(instance.manualGrant && !instance.automatic);
     this.status(instance, "Opening query snapshot…");
@@ -245,7 +296,7 @@ export class ToolResultViewHost implements Disposable {
         presentations: { presentCreate: async () => "unavailable", presentUpdate: async () => "unavailable", presentDelete: async () => "unavailable" },
         toolResult: { resultId: instance.offer.resultId, conversationId: instance.offer.conversationId,
           read: async (signal, includeRecordLabels) => {
-            if (!current() || !this.permitted(instance)) throw new Error();
+            if (!current() || operations !== this.options.pluginViews() || !this.permitted(instance)) throw new Error();
             const value = await operations.readPluginViewToolResult!({ offer: instance.offer, signal,
               ...(includeRecordLabels ? { includeRecordLabels } : {}) });
             if (!current() || operations !== this.options.pluginViews() || !this.permitted(instance)) throw new Error();
@@ -267,6 +318,7 @@ export class ToolResultViewHost implements Disposable {
 
   private fail(instance: Instance): void {
     if (!this.alive(instance)) return;
+    instance.unavailable = true;
     instance.manualGrant = false;
     this.collapse(instance);
     const explanation = document.createElement("p");

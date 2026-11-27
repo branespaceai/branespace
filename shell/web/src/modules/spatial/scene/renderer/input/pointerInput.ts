@@ -4,7 +4,7 @@ import type { SpatialRendererPick } from "../host/contracts";
 import { READER_INTERACTIVE_SELECTOR } from "../host/readerExclusions";
 
 const SOURCE_SHELL_CLICK_SLOP_PX = 5;
-const OVERLAY_SELECTOR = ".spatial-toolbar, .spatial-alternative";
+const OVERLAY_SELECTOR = ".spatial-toolbar, .spatial-alternative, .spatial-inspector, .contextual-view";
 /**
  * A hover outlives a miss for this long, so the pointer can cross the gap
  * between a brane and its callout plates without the stack vanishing.
@@ -135,13 +135,13 @@ export class SpatialPointerInput {
         const sourceShellPress = this.#sourceShellPointerDown;
         this.#sourceShellPointerDown = undefined;
         if (event.detail === 0) return;
+        const eventTarget = event.target instanceof Element ? event.target : undefined;
+        if (eventTarget?.closest(OVERLAY_SELECTOR)) return;
         if (host.rejectClick(event)) {
           event.preventDefault();
           event.stopImmediatePropagation();
           return;
         }
-        const eventTarget = event.target instanceof Element ? event.target : undefined;
-        if (eventTarget?.closest(OVERLAY_SELECTOR)) return;
         const callout = host.pickCallout(event.clientX, event.clientY);
         if (callout !== undefined) {
           event.preventDefault();

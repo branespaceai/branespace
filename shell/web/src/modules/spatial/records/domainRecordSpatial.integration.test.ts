@@ -112,7 +112,11 @@ describe("generic record spatial projection", () => {
       catalogRevision: () => 1,
       onOpenRelevancePermissions,
       onOpenIndexing,
-      sourceName: id => ({ "example.customers": "Customer records", "example.inventory": "Inventory" })[id],
+      sourceName: id => ({
+        "example.customers": "Customer records", "example.inventory": "Inventory",
+        "ai.example.records": "Research archive",
+      })[id],
+      conversationName: id => id === "session-2" ? "Project notes" : undefined,
       subscribeRelevanceAuthorizationInvalidation(listener) {
         notifyRelevanceAuthorizationChange = listener;
         return { dispose() {} };
@@ -375,9 +379,13 @@ describe("generic record spatial projection", () => {
       .toBe(true);
     expect(rendererState.projections.some((projection) =>
       projection.satellites?.some((item) =>
+        item.id === "message-brane-related" && item.sourceTitle === "Project notes")))
+      .toBe(true);
+    expect(rendererState.projections.some((projection) =>
+      projection.satellites?.some((item) =>
         item.id.startsWith("domain-record:") &&
         item.sourceId === "module:ai.example.records" &&
-        item.sourceTitle === "Records" &&
+        item.sourceTitle === "Research archive" &&
         item.sourceKind === "module"
       )))
       .toBe(true);

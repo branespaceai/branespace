@@ -151,6 +151,7 @@ export function ShellCompositionWorkspace(
           }),
           catalogRevision: () => props.coreConfigurationRevision ?? 0,
           sourceName: pluginId => props.sourceName?.(pluginId),
+          conversationName: sessionId => sessions.sessionSummaries().get(sessionId)?.title,
           onOpenRelevancePermissions: props.onOpenRelevancePermissions,
           onOpenOperationalStatus: props.onOpenOperationalStatus,
           onOpenPlugins: props.onOpenPlugins,

@@ -560,6 +560,8 @@ describe("Spatial semantic surface interaction", () => {
 
   test("does not render semantic targets attributed to another provider plugin", async () => {
     vi.useFakeTimers();
+    // The related-status dialog restores scroll on close; jsdom has no viewport.
+    vi.spyOn(window, "scrollTo").mockImplementation(() => {});
     let contribution: ExtensionContribution<AgenticSpatialSurfaceV3> | undefined;
     const module = createSpatialModule();
     const runtime = await module.activate({

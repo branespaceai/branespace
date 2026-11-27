@@ -1,4 +1,6 @@
 import { button, element } from "../presentation/dom";
+import { createIconElement } from "@brane-uikit";
+import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import type { SpatialRendererProjection, SpatialSourcePage } from "../scene/renderer/host/contracts";
 import { SOURCE_PAGE_SIZE, sourceMembers, type SourceMember } from "../scene/renderer/topology/sourceMembership";
 import type { SpatialSourceKind } from "../scene/geometry/spatialClusterLayout";
@@ -10,9 +12,9 @@ export class SourceNavigator {
   readonly root = element("nav", "spatial-source-navigation");
   readonly #title = element("strong", "spatial-source-navigation__title");
   readonly #range = element("span", "spatial-source-navigation__range");
-  readonly #previous = button("Previous page", "spatial-control");
-  readonly #next = button("Next page", "spatial-control");
-  readonly #back = button("Back", "spatial-control");
+  readonly #previous = pagerButton("Previous page", "left");
+  readonly #next = pagerButton("Next page", "right");
+  readonly #back = button("Back", "spatial-control spatial-source-navigation__back");
   readonly #more = button("Load more related items", "spatial-control");
   readonly #list = element("ol", "spatial-source-navigation__items");
   readonly #buttons = new Map<string, HTMLButtonElement>();
@@ -36,11 +38,12 @@ export class SourceNavigator {
     this.#range.setAttribute("role", "status");
     const controls = element("div", "spatial-source-navigation__controls");
     const header = element("div", "spatial-source-navigation__header");
-    this.#back.setAttribute("aria-label", "Back to overview");
+    this.#back.prepend(createIconElement("left"));
+    this.setPinned(false);
     this.#back.addEventListener("click", back);
-    header.append(this.#title, this.#back);
-    controls.append(this.#previous, this.#range, this.#next);
-    this.root.append(header, controls, this.#list, this.#more);
+    header.append(this.#back, this.#title);
+    controls.append(this.#range, this.#previous, this.#next, this.#more);
+    this.root.append(header, this.#list, controls);
     this.#more.addEventListener("click", () => void this.loadMore());
     this.#previous.addEventListener("click", () => this.movePage(-1));
     this.#next.addEventListener("click", () => this.movePage(1));
@@ -54,7 +57,10 @@ export class SourceNavigator {
   get sourceId() { return this.#sourceId; }
 
   setPinned(pinned: boolean) {
-    this.#back.setAttribute("aria-label", pinned ? "Back to source" : "Back to overview");
+    const label = pinned ? "Back to source" : "Back to overview";
+    if (this.#back.getAttribute("aria-label") === label) return;
+    this.#back.setAttribute("aria-label", label);
+    setUiTooltip(this.#back, label);
   }
 
   get page(): SpatialSourcePage | undefined {
@@ -114,7 +120,7 @@ export class SourceNavigator {
   focusMemberControl(): boolean {
     const control = (this.#activeKey ? this.#buttons.get(this.#activeKey) : undefined)
       ?? this.#buttons.values().next().value;
-    control?.focus({ preventScroll: true });
+    if (control) this.focusRow(control);
     return control !== undefined;
   }
 
@@ -147,7 +153,7 @@ export class SourceNavigator {
       }
       this.#activeKey = member.key;
       this.render();
-      this.#buttons.get(member.key)?.focus({ preventScroll: true });
+      this.focusRow(this.#buttons.get(member.key)!);
       this.preview(member);
       event.preventDefault();
       return true;
@@ -167,6 +173,7 @@ export class SourceNavigator {
     const hadRowFocus = this.#list.contains(focused);
     this.#pageIndex = next;
     this.#activeKey = undefined;
+    this.#list.scrollTop = 0;
     this.render();
     this.pageChanged();
     if (hadRowFocus || (focused === this.#next && this.#next.disabled) ||
@@ -206,6 +213,14 @@ export class SourceNavigator {
   private lastPage() { return Math.max(0, Math.ceil(this.#members.length / SOURCE_PAGE_SIZE) - 1); }
   private visible() { return this.#members.slice(this.#pageIndex * SOURCE_PAGE_SIZE, (this.#pageIndex + 1) * SOURCE_PAGE_SIZE); }
 
+  private focusRow(control: HTMLButtonElement) {
+    control.focus({ preventScroll: true });
+    const row = control.getBoundingClientRect();
+    const list = this.#list.getBoundingClientRect();
+    if (row.top < list.top || row.height > list.height) this.#list.scrollTop += row.top - list.top;
+    else if (row.bottom > list.bottom) this.#list.scrollTop += row.bottom - list.bottom;
+  }
+
   private render() {
     const visible = this.#refreshing ? [] : this.visible();
     const moreAvailable = this.#sourceKind && this.continuation?.(this.#sourceKind) !== undefined &&
@@ -216,9 +231,13 @@ export class SourceNavigator {
     this.root.hidden = false;
     this.#previous.disabled = this.#refreshing || this.#pageIndex === 0;
     this.#next.disabled = this.#refreshing || this.#pageIndex >= this.lastPage();
+    this.#previous.hidden = this.#next.hidden = this.lastPage() === 0;
     const start = this.#pageIndex * SOURCE_PAGE_SIZE + 1;
+    const total = this.#members.length;
+    const noun = this.#members.every(member => member.speaker) ? "message" : "item";
+    const range = this.lastPage() === 0 ? `${total} ${noun}${total === 1 ? "" : "s"}` : `${start}–${start + visible.length - 1} of ${total}`;
     this.#range.textContent = this.#refreshing ? "Refreshing items…" :
-      `${start}–${start + visible.length - 1} of ${this.#members.length}${moreAvailable || this.#loadRequest ? " loaded" : ""}`;
+      range + (moreAvailable || this.#loadRequest ? " loaded" : "");
     this.#range.title = `Page ${this.#pageIndex + 1} of ${this.lastPage() + 1}`;
     this.#list.start = start;
     const keys = new Set(visible.map(item => item.key));
@@ -230,17 +249,32 @@ export class SourceNavigator {
     visible.forEach((member, index) => {
       let control = this.#buttons.get(member.key);
       if (!control) {
-        control = button(member.title, "spatial-source-navigation__item");
+        control = button("", "spatial-source-navigation__item");
+        control.append(element("span", "spatial-source-navigation__speaker"),
+          element("span", "spatial-source-navigation__name"), element("span", "spatial-source-navigation__excerpt"));
         control.dataset.memberKey = member.key;
         const row = element("li");
         row.append(control);
         this.#buttons.set(member.key, control);
       }
-      if (control.textContent !== member.title) control.textContent = member.title;
-      control.title = member.title;
+      const content = [member.speaker ?? "", member.title, member.summary];
+      for (const [part, text] of content.entries()) {
+        const label = control.children[part]!;
+        if (label.textContent !== text) label.textContent = text;
+      }
+      control.setAttribute("aria-label", member.title);
+      control.setAttribute("aria-description", [member.speaker, member.summary].filter(Boolean).join(". "));
       control.setAttribute("aria-current", String(member.key === this.#activeKey));
       const row = control.parentElement!;
       if (this.#list.children[index] !== row) this.#list.insertBefore(row, this.#list.children[index] ?? null);
     });
   }
+}
+
+function pagerButton(label: string, icon: "left" | "right") {
+  const control = button("", "spatial-control spatial-source-navigation__page");
+  control.setAttribute("aria-label", label);
+  setUiTooltip(control, label);
+  control.append(createIconElement(icon));
+  return control;
 }

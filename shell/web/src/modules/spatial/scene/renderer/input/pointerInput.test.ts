@@ -45,6 +45,25 @@ function fakeHost() {
 }
 
 describe("spatial pointer input", () => {
+  test("a projected application keeps its controls even when a pickable particle is behind it", () => {
+    const { host, state, calls, container } = fakeHost();
+    new SpatialPointerInput({ ...host, rejectClick: () => true });
+    state.satellite = { satelliteId: "under-panel", anchorId: "p1" };
+    const article = document.createElement("article");
+    article.className = "contextual-view";
+    const control = document.createElement("button");
+    article.append(control);
+    container.append(article);
+    const ownClick = vi.fn();
+    control.addEventListener("click", ownClick);
+    for (const type of ["pointerdown", "pointermove", "click"]) {
+      const event = new PointerEvent(type, { bubbles: true, cancelable: true, detail: 1 });
+      expect(control.dispatchEvent(event)).toBe(true);
+    }
+    expect(ownClick).toHaveBeenCalledOnce();
+    expect(calls).toEqual([]);
+  });
+
   test("a callout plate keeps the brane's hover, takes the click, and a miss ends the hover only after a grace", () => {
     const { host, state, calls, container } = fakeHost();
     const input = new SpatialPointerInput(host);

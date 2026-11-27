@@ -11,7 +11,7 @@ import { SpatialPresentationMedia } from "../media/presentationMedia";
 import type { SpatialRendererInteraction } from "../scene/renderer/host/contracts";
 import { SpatialChrome } from "./chrome";
 import { semanticSourceNotice } from "./sourceNotice";
-import { SpatialInspector } from "./inspector";
+import { SpatialInspector, type SpatialInspectorActions } from "./inspector";
 import {
   button,
   compactSemanticIdentity,
@@ -34,6 +34,7 @@ import { filesForItem, filesForSatellite, mediaForItem, mediaForSatellite } from
 import {
   combinedSemanticFreshness,
   readerSemanticFallbackVisible,
+  type DomainRecordSpatialTarget,
   type SpatialViewProjection
 } from "./projection";
 import { MAX_SUMMARY_LENGTH } from "../workspace/validation";
@@ -58,9 +59,12 @@ interface CardInteractions {
   /** Shows one exact artifact in the conversation's own file preview dialog. */
   readonly previewArtifact: (query: SpatialSemanticArtifactPreviewQuery) => Promise<boolean>;
   readonly previewAcquiredFile?: (query: SpatialAcquiredFilePreviewQuery) => Promise<boolean>;
+  readonly interactiveCardsFor?: SpatialInspectorActions["interactiveCardsFor"];
+  readonly beforeInspectCard?: () => void;
   readonly selectDomainRecord: (identity: string, trigger?: HTMLElement) => Promise<void>;
   readonly supportsInteractiveRecord: (identity: string) => boolean;
-  readonly openInteractiveRecord: (identity: string, trigger?: HTMLElement) => Promise<void>;
+  readonly recordViewFor?: (record: DomainRecordSpatialTarget) => { article?: HTMLElement } | undefined;
+  readonly openInteractiveRecord: (identity: string, trigger?: HTMLElement, stillSelected?: () => boolean) => Promise<void>;
   readonly preview: (identity: string) => void;
   readonly clearPreview: (identity: string) => void;
   readonly toggleSelection: (identity: string) => void;
@@ -97,10 +101,14 @@ export class SpatialCards {
     }, {
       openPrimary: (item) => void callbacks.openPrimary(item.id),
       openSatellite: (node) => void callbacks.openSatellite(node.braneId),
+      recordViewFor: callbacks.recordViewFor,
+      openInteractiveRecord: callbacks.openInteractiveRecord,
       onDismiss: () => callbacks.clearSelection(),
       restoreSourceFocus: callbacks.restoreSourceFocus,
       previewArtifact: (query) => void callbacks.previewArtifact(query),
       previewAcquiredFile: callbacks.previewAcquiredFile,
+      interactiveCardsFor: callbacks.interactiveCardsFor,
+      beforeInspectCard: callbacks.beforeInspectCard,
     });
   }
 

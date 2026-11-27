@@ -417,7 +417,7 @@ describe("ThreeSpatialRenderer", () => {
       ".spatial-source-card__face--front",
     )!;
     expect(front.querySelector(".spatial-source-card__kind")?.textContent)
-      .toBe("Conversation");
+      .toBe("Current conversation");
     expect(front.querySelector(".spatial-source-card__title")?.textContent)
       .toBe("John von Neumann printable brief");
     expect(front.querySelector(".spatial-source-card__summary")?.textContent)

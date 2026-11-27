@@ -150,3 +150,45 @@
   width: auto;
   height: auto;
 }
+
+/* The existing result article becomes the lower-right panel. Its frame keeps
+   its original parent; only the message's inspector joins the card chrome. */
+.spatial-enhancement--full .contextual-view[data-spatial-instrument="inspected"]:not(.contextual-view--expanded) {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 46;
+  width: min(430px, calc(100vw - 32px));
+  max-height: min(80dvh, 680px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  background: var(--spatial-panel);
+  box-shadow: var(--br-shadow-panel);
+}
+
+.spatial-enhancement--full [data-spatial-instrument="inspected"] > .spatial-inspector {
+  position: static;
+  flex: 0 1 auto;
+  width: auto;
+  max-height: min(30dvh, 220px);
+  border: 0;
+  border-bottom: 1px solid var(--br-border);
+  border-radius: 0;
+  box-shadow: none;
+  touch-action: pan-y;
+}
+
+.spatial-enhancement--full [data-spatial-instrument="inspected"]:not(.contextual-view--expanded) > .contextual-view__body {
+  flex: 0 0 auto;
+}
+
+.spatial-enhancement--full [data-spatial-instrument="inspected"]:not(.contextual-view--expanded) > .contextual-view__body:has(iframe) {
+  height: clamp(130px, 32dvh, 310px);
+}
+
+.spatial-inspector__results:not([hidden]) {
+  width: 100%;
+  margin-top: .5rem;
+  font: inherit;
+}

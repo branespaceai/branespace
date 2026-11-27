@@ -2,7 +2,8 @@
 export function calloutViewport(field: HTMLElement) {
   const bounds = field.getBoundingClientRect();
   const inspector = field.closest(".spatial-enhancement")?.querySelector<HTMLElement>(".spatial-inspector");
-  const rect = inspector?.hidden === false ? inspector.getBoundingClientRect() : undefined;
+  const panel = inspector?.closest('[data-spatial-instrument="inspected"]') ?? inspector;
+  const rect = inspector?.hidden === false ? panel?.getBoundingClientRect() : undefined;
   return {
     width: bounds.width,
     height: bounds.height,

@@ -143,7 +143,7 @@ export async function mountThreeSpatialRenderer(
   };
   let renderedSatelliteIds = new Set<string>();
   const layoutHistory = new SpatialLayoutHistory();
-  let visibleCounts = { messages: 0, sources: 0 };
+  let visibleCounts = { messages: 0, sources: { conversation: 0, module: 0, source: 0 } };
   const readout = new ReadoutPublisher();
   const sourceCards = new SpatialSourceCards();
   const sourceShellRaycaster = new THREE.Raycaster();
@@ -749,8 +749,9 @@ export async function mountThreeSpatialRenderer(
     renderedSatelliteIds = new Set(semanticStatus.renderedSatelliteIds);
     const plan = currentTopology();
     const visiblePrimary = keys ? projection.primary.filter(item => keys.has(`primary:${item.id}`)) : projection.primary;
-    const primarySources = new Set(projection.primary.map(item => item.sourceId ?? "conversation:current"));
-    visibleCounts = { messages: visiblePrimary.length, sources: plan.sources.filter(source => !primarySources.has(source.sourceId)).length };
+    const sources = { conversation: 0, module: 0, source: 0 };
+    for (const source of plan.sources) sources[source.kind]++;
+    visibleCounts = { messages: visiblePrimary.length, sources };
     const primary: readonly SpatialConversationItem[] = visiblePrimary.map(
       (item) => ({
         ...item,

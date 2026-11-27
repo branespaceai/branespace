@@ -66,6 +66,7 @@ export class SpatialChrome {
   #readerDetailsDialog: ReturnType<typeof createDialogController> | undefined;
   readonly inspector = element("aside", "spatial-inspector");
   readonly readout = element("div", "spatial-readout");
+  readonly hud = element("div", "spatial-hud");
   readonly #readoutNeedle = document.createElementNS("http://www.w3.org/2000/svg", "g");
   readonly #readoutAzimuth = element("span", "spatial-readout__value");
   readonly #readoutElevation = element("span", "spatial-readout__value");
@@ -211,10 +212,11 @@ export class SpatialChrome {
       this.alternativeSourceRefresh, this.alternativeList);
     this.live.setAttribute("aria-live", "polite");
     this.live.setAttribute("aria-atomic", "true");
+    this.hud.prepend(this.readout);
     this.root.append(
       this.atmosphere,
       this.toolbar,
-      this.readout,
+      this.hud,
       this.status,
       this.field,
       this.inspector,
@@ -500,8 +502,10 @@ export class SpatialChrome {
       `${value} ${noun}${value === 1 ? "" : "s"}`;
     this.#readoutCounts.textContent = [
       count(readout.messages, "message"),
-      `${readout.related} related`,
-      count(readout.sources, "source"),
+      `${readout.related} related in view`,
+      count(readout.sources.conversation, "conversation"),
+      ...(readout.sources.module ? [count(readout.sources.module, "module")] : []),
+      ...(readout.sources.source ? [count(readout.sources.source, "other source")] : []),
       ...(readout.indexing ? ["indexing"] : []),
     ].join(" · ");
     this.readout.hidden = false;

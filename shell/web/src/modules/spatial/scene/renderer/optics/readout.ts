@@ -7,7 +7,7 @@ export interface ReadoutSample {
   readonly pivot: THREE.Vector3;
   readonly messages: number;
   readonly related: number;
-  readonly sources: number;
+  readonly sources: SpatialRendererReadout["sources"];
   readonly indexing: boolean;
 }
 
@@ -57,6 +57,8 @@ function sameReadout(a: SpatialRendererReadout, b: SpatialRendererReadout): bool
     a.distance === b.distance &&
     a.messages === b.messages &&
     a.related === b.related &&
-    a.sources === b.sources &&
+    a.sources.conversation === b.sources.conversation &&
+    a.sources.module === b.sources.module &&
+    a.sources.source === b.sources.source &&
     a.indexing === b.indexing;
 }

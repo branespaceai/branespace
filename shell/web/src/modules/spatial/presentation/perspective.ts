@@ -81,7 +81,7 @@ export class SpatialPerspective {
       },
       this.callbacks.sourceContinuation,
     );
-    this.chrome.root.append(this.#source.root);
+    this.chrome.hud.append(this.#source.root);
   }
 
   get fullSpatial(): boolean { return this.#fullSpatial; }

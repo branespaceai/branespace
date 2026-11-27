@@ -98,6 +98,7 @@ class SpatialFallbackController implements Disposable {
   readonly #surfaceSubscription: Disposable;
   readonly chrome: SpatialChrome;
   readonly #cards: SpatialCards;
+  #bay?: SpatialInstrumentBay;
   readonly #reader: SpatialReaderLayout;
   readonly #perspective: SpatialPerspective;
   readonly #records: SpatialRecordNeighborhood;
@@ -192,10 +193,13 @@ class SpatialFallbackController implements Disposable {
       clearSelection: () => this.clearSelection(),
       restoreSourceFocus: () => this.#perspective.focusSourceMemberControl(),
       previewArtifact: (query) => this.previewArtifact(query),
+      interactiveCardsFor: (item, files) => this.#records.interactiveCardsFor(item, files),
+      beforeInspectCard: () => this.#bay?.fold(),
       ...(surface.previewAcquiredFile && { previewAcquiredFile: query => this.previewArtifact(query) }),
       selectDomainRecord: (id, trigger) => this.selectDomainRecord(id, trigger),
       supportsInteractiveRecord: (id) => this.#records.supportsInteractive(id),
-      openInteractiveRecord: (id, trigger) => this.openInteractiveRecord(id, trigger),
+      recordViewFor: record => this.#records.recordViewFor(record),
+      openInteractiveRecord: (id, trigger, stillSelected) => this.openInteractiveRecord(id, trigger, stillSelected),
       preview: (id) => this.preview(id),
       clearPreview: (id) => this.clearPreview(id),
       toggleSelection: (id) => this.toggleSelection(id),
@@ -251,8 +255,9 @@ class SpatialFallbackController implements Disposable {
     // Interactive views rest as instrument tiles while the full scene is up;
     // the abort signal owns the bay's lifetime. A view in hand attaches the
     // scene to the record particle it stands for.
-    new SpatialInstrumentBay(this.chrome.root, this.chrome.readerContextualLayer, this.#abort.signal, {
+    this.#bay = new SpatialInstrumentBay(this.chrome.root, this.chrome.readerContextualLayer, this.#abort.signal, {
       onProjectedChange: (article) => {
+        if (article && this.chrome.inspector.closest('[data-spatial-instrument="inspected"]')) this.clearSelection();
         const satelliteId = article === undefined ? undefined : SpatialInstrumentBay.identityOf(article);
         this.#perspective.setInstrument(
           article === undefined || satelliteId === undefined ? undefined : { satelliteId, element: article },
@@ -260,7 +265,9 @@ class SpatialFallbackController implements Disposable {
       },
     });
     this.#records.mount(this.chrome.toolbar, this.chrome.root,
-      this.chrome.readerContextualLayer, () => this.scheduleLayout());
+      this.chrome.readerContextualLayer, () => this.scheduleLayout(), () => {
+        if (!this.#disposed) this.renderInspector();
+      });
     // Keep related-item details directly below the relevance slider.
     this.chrome.toolbar.append(this.#feedbackVisibility.control, this.chrome.readerSemanticFilter,
       this.chrome.relatedStatusAnchor, this.chrome.relevanceLoading);
@@ -427,7 +434,8 @@ class SpatialFallbackController implements Disposable {
         this.snapshot(),
         this.surface,
         this.#cards,
-        this.#presentationMedia
+        this.#presentationMedia,
+        this.options.conversationName,
       )
     );
   }
@@ -536,7 +544,6 @@ class SpatialFallbackController implements Disposable {
       this.#hoveredSatelliteId = undefined;
     }
     this.rebuildCards();
-    this.renderInspector();
     this.syncRendererProjection();
     this.syncRendererInteraction();
     this.updateStatus();
@@ -546,6 +553,7 @@ class SpatialFallbackController implements Disposable {
     this.announceNeighborhoodFreshness(previousFreshness);
     this.scheduleLayout();
     this.ensureDomainRecordCatalog();
+    this.renderInspector();
   }
 
   private observeReaderGeometry(): void {
@@ -830,11 +838,11 @@ class SpatialFallbackController implements Disposable {
     }
   }
 
-  private async openInteractiveRecord(identity: string, trigger?: HTMLElement): Promise<void> {
+  private async openInteractiveRecord(identity: string, trigger?: HTMLElement, stillSelected?: () => boolean): Promise<void> {
     const target = this.#records.targets.get(identity);
     if (target === undefined) return;
-    const opened = await this.#records.openInteractive(identity, trigger);
-    if (!this.#disposed) this.chrome.announce(opened
+    const opened = await this.#records.openInteractive(identity, trigger, false, stillSelected);
+    if (!this.#disposed && stillSelected?.() !== false) this.chrome.announce(opened
       ? `Opened interactive view: ${target.node.label}.`
       : `Could not open the current interactive view: ${target.node.label}.`);
   }

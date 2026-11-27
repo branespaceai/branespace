@@ -26,9 +26,11 @@ export interface PreviewTurn {
 }
 interface Card {
   offer: PluginFilePreviewOffer;
+  operations: PluginViewOperations;
   surface: ReturnType<typeof createContextualViewSurface>;
   release: (switched: boolean) => void;
   controller?: SandboxedPluginViewController;
+  unavailable: boolean;
 }
 const preferencePrefix = "branespace.filePreview.face.v1:";
 function preferenceKey(offer: PluginFilePreviewOffer) {
@@ -43,6 +45,7 @@ export class FilePreviewHost {
   #turns: readonly PreviewTurn[] = [];
   #views: readonly PluginViewTypeDescriptor[] = [];
   #query = "";
+  #operations?: PluginViewOperations;
   #discoveryFailed = false;
   #request?: AbortController;
   #attempted = false;
@@ -65,6 +68,18 @@ export class FilePreviewHost {
 
   get size() { return this.#active ? 1 : 0; }
   get visibleSize() { return this.#cards.size; }
+
+  /** Returns the owner's existing Text or 3D article for each offered file on this turn. */
+  cardsForTurn(conversationId: string, turnId: string, versionIds?: ReadonlySet<string>): readonly HTMLElement[] {
+    if (conversationId !== this.#id) return [];
+    const operations = this.options.operations();
+    return [...this.#cards.values()]
+      .filter(card => card.operations === operations && card.offer.conversationId === conversationId &&
+        card.offer.turnId === turnId && (versionIds === undefined || versionIds.has(card.offer.versionId)) &&
+        !card.unavailable && this.options.owner.contains(card.surface.element) &&
+        !card.surface.element.closest("[hidden], [inert]"))
+      .map(card => card.surface.element);
+  }
 
   setSources(id: string | undefined, turns: readonly PreviewTurn[]) {
     if (id !== this.#id) {
@@ -98,10 +113,14 @@ export class FilePreviewHost {
       this.#views.map(view => [view.declaringPluginId, view.declarationDigest, view.manifestDigest,
         view.runtimeArtifactRevision, view.activationLifecycleRevision]),
     ]);
-    if (query === this.#query) return;
+    if (query === this.#query && ops === this.#operations) return;
     this.#query = query;
     this.#discoveryFailed = false;
     this.#request?.abort();
+    if (ops !== this.#operations) {
+      this.#operations = ops;
+      for (const key of this.#cards.keys()) this.remove(key);
+    }
     if (!id || !this.#views.length || !this.#turns.length || !ops?.listFilePreviews || !ops.readFilePreview) return;
     const request = new AbortController();
     this.#request = request;
@@ -112,12 +131,14 @@ export class FilePreviewHost {
     try {
       const offers = new Map<string, PluginFilePreviewOffer>();
       for (let i = 0; i < turns.length; i += 8) {
+        const turnIds = turns.slice(i, i + 8);
         const batch = await ops.listFilePreviews!({
-          conversationId: id, turnIds: turns.slice(i, i + 8), signal: request.signal,
+          conversationId: id, turnIds, signal: request.signal,
         });
         if (request.signal.aborted || ops !== this.options.operations()) return;
         for (const offer of batch) {
-          if (!offers.has(offer.versionId) && this.#views.some(view => samePluginViewCoordinate(view, offer.view))) {
+          if (offer.conversationId === id && turnIds.includes(offer.turnId) && !offers.has(offer.versionId) &&
+              this.#views.some(view => samePluginViewCoordinate(view, offer.view))) {
             offers.set(offer.versionId, offer);
           }
         }
@@ -125,12 +146,14 @@ export class FilePreviewHost {
       for (const [key, card] of this.#cards) {
         const next = offers.get(key);
         if (!next || next.turnId !== card.offer.turnId || next.sha256 !== card.offer.sha256 ||
+            next.name !== card.offer.name || next.sizeBytes !== card.offer.sizeBytes ||
+            next.mediaType !== card.offer.mediaType || next.capturedAt !== card.offer.capturedAt ||
             !samePluginViewCoordinate(next.view, card.offer.view)) {
           this.remove(key);
         }
       }
       for (const offer of offers.values()) {
-        if (!this.#cards.has(offer.versionId) && !this.#closed.has(offer.versionId)) this.add(offer);
+        if (!this.#cards.has(offer.versionId) && !this.#closed.has(offer.versionId)) this.add(offer, ops);
       }
       if (!this.#attempted && this.#cards.size) {
         this.#attempted = true;
@@ -140,7 +163,7 @@ export class FilePreviewHost {
       }
       this.options.changed();
     } catch {
-      if (request.signal.aborted) return;
+      if (request.signal.aborted || ops !== this.options.operations()) return;
       for (const key of this.#cards.keys()) this.remove(key);
       this.#discoveryFailed = true;
     }
@@ -162,18 +185,21 @@ export class FilePreviewHost {
     }
   }
 
-  private add(offer: PluginFilePreviewOffer) {
+  private add(offer: PluginFilePreviewOffer, operations: PluginViewOperations) {
     const surface = createContextualViewSurface({
       owner: this.options.owner, kind: "file-version", title: offer.name, capturedAt: offer.capturedAt,
       orderKey: `file:${offer.versionId}`,
       focusOnOpen: false, onLayoutChanged: this.options.changed, onRevoke: () => this.closeFrame(card),
       onClose: () => {
+        if (this.#cards.get(offer.versionId) !== card) return;
         this.#closed.add(offer.versionId);
         this.remove(offer.versionId);
       },
       onFileFace: face => {
+        if (this.#cards.get(offer.versionId) !== card || card.operations !== this.options.operations()) return;
         if (face === "text") {
           this.remember(offer, face);
+          card.unavailable = false;
           this.closeFrame(card);
         } else {
           void this.open(card, false);
@@ -181,7 +207,7 @@ export class FilePreviewHost {
       },
     });
     const card: Card = {
-      offer, surface,
+      offer, operations, surface, unavailable: false,
       release: switched => {
         if (switched) this.remember(offer, "text");
         this.closeFrame(card);
@@ -212,7 +238,7 @@ export class FilePreviewHost {
   private async open(card: Card, automatic: boolean) {
     if (card.controller || this.#cards.get(card.offer.versionId) !== card) return;
     const ops = this.options.operations();
-    if (!ops?.readFilePreview) return;
+    if (ops !== card.operations || !ops.readFilePreview) return;
     if (!this.#active && !this.options.hasCapacity()) {
       card.surface.status.textContent = "Close an interactive card to open this preview.";
       return;
@@ -246,12 +272,19 @@ export class FilePreviewHost {
     card.controller = controller;
     try {
       await controller.mount(card.surface.body);
-      if (card.controller === controller) card.surface.status.textContent = "";
+      if (card.controller === controller) {
+        card.surface.status.textContent = "";
+        if (card.unavailable) {
+          card.unavailable = false;
+          this.options.changed();
+        }
+      }
     } catch {
       if (card.controller === controller) this.unavailable(card);
     }
   }
   private unavailable(card: Card) {
+    card.unavailable = true;
     this.closeFrame(card);
     card.surface.status.textContent = "3D preview unavailable. Select 3D to try again.";
   }
@@ -268,6 +301,7 @@ export class FilePreviewHost {
     this.#id = undefined;
     this.#turns = [];
     this.#query = "";
+    this.#operations = undefined;
     this.#attempted = false;
     this.#discoveryFailed = false;
     this.#closed.clear();

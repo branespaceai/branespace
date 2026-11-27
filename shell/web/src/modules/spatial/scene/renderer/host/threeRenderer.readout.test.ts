@@ -46,7 +46,7 @@ describe("ThreeSpatialRenderer frame readout", () => {
     const settled = onFrameReadout.mock.calls.at(-1)![0]!;
     expect(settled.messages).toBe(2);
     expect(settled.related).toBe(0);
-    expect(settled.sources).toBe(0);
+    expect(settled.sources).toEqual({ conversation: 1, module: 0, source: 0 });
     expect(settled.distance).toBeGreaterThan(0);
     expect(Number.isInteger(settled.azimuthDegrees)).toBe(true);
     expect(Number.isInteger(settled.elevationDegrees)).toBe(true);
@@ -63,6 +63,28 @@ describe("ThreeSpatialRenderer frame readout", () => {
       drainFrames(frameCallbacks);
       expect(onFrameReadout.mock.calls.at(-1)?.[0]?.indexing).toBe(pending);
     }
+
+    const satellites = [
+      { id: "prior-reply", sourceId: "conversation:first", sourceKind: "conversation" as const },
+      { id: "prior-question", sourceId: "conversation:first", sourceKind: "conversation" as const },
+      { id: "another-run", sourceId: "conversation:second", sourceKind: "conversation" as const },
+      { id: "contact", sourceId: "module:crm", sourceKind: "module" as const },
+    ].map(item => ({ ...item, type: "Result", title: "Shared title", summary: "", sourceTitle: "CRM test" }));
+    renderer?.syncProjection({
+      readerRoot: reader, composerRoot: composer, primary, satellites,
+      relations: satellites.map((item, i) => ({
+        anchorId: "prompt", satelliteId: item.id, similarity: 0.9, rank: i + 1,
+      })),
+    });
+    drainFrames(frameCallbacks);
+    const grouped = onFrameReadout.mock.calls.at(-1)?.[0];
+    expect(grouped?.related).toBe(4);
+    expect(grouped?.sources).toEqual({ conversation: 3, module: 1, source: 0 });
+    const labels = rendererState.cssObjects
+      .map(object => (object as { element?: HTMLElement }).element)
+      .filter(element => element?.classList.contains("spatial-source-card"))
+      .map(element => element?.querySelector(".spatial-source-card__kind")?.textContent);
+    expect(labels.sort()).toEqual(["Current conversation", "Module", "Related conversation", "Related conversation"]);
 
     // Moving the orbit pivot changes the bearing, so a new readout is published.
     const controls = rendererState.orbitControls.at(-1) as unknown as { readonly target: { x: number } };

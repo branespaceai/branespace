@@ -36,7 +36,7 @@ describe("SpatialChrome instrument readout", () => {
     chrome.mount();
     expect(chrome.readout.hidden).toBe(true);
     expect(chrome.readout.getAttribute("aria-hidden")).toBe("true");
-    expect(chrome.readout.parentElement).toBe(chrome.root);
+    expect(chrome.hud.contains(chrome.readout)).toBe(true);
 
     chrome.setReadout({
       azimuthDegrees: -348,
@@ -44,23 +44,25 @@ describe("SpatialChrome instrument readout", () => {
       distance: 14.25,
       messages: 12,
       related: 8,
-      sources: 1, indexing: false
+      sources: { conversation: 4, module: 1, source: 0 }, indexing: false
     });
     expect(chrome.readout.hidden).toBe(false);
     const values = [...chrome.readout.querySelectorAll(".spatial-readout__value")].map((node) => node.textContent);
     expect(values).toEqual(["012°", "−15°", "14.3"]);
     expect(chrome.readout.querySelector(".spatial-readout__counts")?.textContent)
-      .toBe("12 messages · 8 related · 1 source");
+      .toBe("12 messages · 8 related in view · 4 conversations · 1 module");
     const needle = chrome.readout.querySelector(".spatial-readout__needle")?.parentElement;
     expect(needle?.getAttribute("transform")).toBe("rotate(12)");
 
-    chrome.setReadout({ azimuthDegrees: 0, elevationDegrees: 4, distance: 9, messages: 1, related: 0, sources: 0, indexing: true });
+    const singleConversation = { azimuthDegrees: 0, elevationDegrees: 4, distance: 9,
+      messages: 1, related: 0, sources: { conversation: 1, module: 0, source: 0 } };
+    chrome.setReadout({ ...singleConversation, indexing: true });
     expect(chrome.readout.querySelector(".spatial-readout__counts")?.textContent).toContain(" · indexing");
-    chrome.setReadout({ azimuthDegrees: 0, elevationDegrees: 4, distance: 9, messages: 1, related: 0, sources: 0, indexing: false });
+    chrome.setReadout({ ...singleConversation, indexing: false });
     expect([...chrome.readout.querySelectorAll(".spatial-readout__value")].map((node) => node.textContent))
       .toEqual(["000°", "+04°", "9.0"]);
     expect(chrome.readout.querySelector(".spatial-readout__counts")?.textContent)
-      .toBe("1 message · 0 related · 0 sources");
+      .toBe("1 message · 0 related in view · 1 conversation");
 
     chrome.setReadout(undefined);
     expect(chrome.readout.hidden).toBe(true);

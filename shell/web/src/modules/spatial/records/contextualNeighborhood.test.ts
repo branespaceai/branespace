@@ -8,9 +8,14 @@ import {
   SPATIAL_RELEVANCE_RECORD_NEIGHBORHOOD_SCHEMA_ID,
   type SpatialRelevanceRecordNeighborhoodV1,
   type SpatialSemanticRecordOperations,
+  type SpatialSemanticItem,
+  type SpatialTurnFact,
 } from "../../../contracts/relevance/spatial";
 
 const contextual = vi.hoisted(() => ({
+  cardForRecord: vi.fn((_target: unknown): HTMLElement | undefined => undefined),
+  cardsForTurn: vi.fn((_conversationId: string, _turnId: string): readonly HTMLElement[] => []),
+  fileCardsForTurn: vi.fn((_conversationId: string, _turnId: string, _versionIds: ReadonlySet<string>): readonly HTMLElement[] => []),
   open: vi.fn(async (_subject: unknown) => true),
   offer: vi.fn(async (_subject: unknown, stillEligible: () => boolean) => stillEligible()),
   hasView: vi.fn((_reference: unknown) => true),
@@ -23,6 +28,9 @@ const contextual = vi.hoisted(() => ({
 }));
 vi.mock("../../../host/contextualViews/ContextualPluginViewHost", () => ({
   ContextualPluginViewHost: class {
+    cardForRecord = contextual.cardForRecord;
+    cardsForTurn = contextual.cardsForTurn;
+    fileCardsForTurn = contextual.fileCardsForTurn;
     open = contextual.open;
     offer = contextual.offer;
     hasView = contextual.hasView;
@@ -128,6 +136,92 @@ describe("contextual record particles", () => {
       versionBraneId: "version-id", authorityId: "selected-authority", title: "Customer forecast", trigger,
       authorityScopeDigest: record.relevance.authorityScopeDigest,
     });
+  });
+
+  test("matches live contextual results only to the selected current conversation's exact reply", () => {
+    const { owner } = harness();
+    const target = { sessionId: "session", turnId: "turn", messageBraneId: "answer" };
+    const item: SpatialSemanticItem = { ...context().items[0]!, id: "reply", braneId: "answer",
+      role: "assistant", sourceRevision: 5, target };
+    const turn: SpatialTurnFact = { turnId: "turn", state: "completed", submittedMessageBraneId: "question",
+      outputMessageBraneId: "answer", modelProviderId: "provider", modelProviderPluginId: "plugin", modelId: "model",
+      attachmentCount: 0, outputArtifactCount: 0, acquiredArtifactCount: 0, providerFailureCode: null,
+      createdAt: "2026-09-25T10:00:00Z", startedAt: null, terminalAt: null, toolActivity: [], awaitingApproval: false };
+    const snapshot = { ...context(), items: [item], turnFacts: [turn] };
+    const article = document.createElement("article");
+    contextual.cardsForTurn.mockReturnValue([article]);
+    owner.sync(snapshot);
+    expect(owner.interactiveCardsFor({ ...item })).toEqual([article]);
+    expect(contextual.cardsForTurn).toHaveBeenCalledExactlyOnceWith("session", "turn");
+    contextual.cardsForTurn.mockClear();
+    const otherItems: SpatialSemanticItem[] = [
+      { ...item, role: "user" }, { ...item, sourceRevision: 4 }, { ...item, id: "different" },
+      { ...item, braneId: "other" }, { ...item, target: { ...target, messageBraneId: "question" } },
+      { ...item, target: { ...target, sessionId: "other" } }, { ...item, target: { ...target, turnId: "other" } },
+    ];
+    for (const previous of otherItems) expect(owner.interactiveCardsFor(previous)).toEqual([]);
+    for (const state of [
+      { ...snapshot, active: false }, { ...snapshot, focus: { ...snapshot.focus, archived: true } },
+      { ...snapshot, items: [] }, { ...snapshot, turnFacts: [] },
+      { ...snapshot, turnFacts: [{ ...turn, submittedMessageBraneId: target.messageBraneId }] },
+      { ...snapshot, turnFacts: [{ ...turn, outputMessageBraneId: "other" }] },
+    ]) {
+      owner.sync(state);
+      expect(owner.interactiveCardsFor(item)).toEqual([]);
+    }
+    expect(contextual.cardsForTurn).not.toHaveBeenCalled();
+  });
+
+  test("matches only the submitted message's known file versions and never looks up tool results for it", () => {
+    const { owner } = harness();
+    const item = { ...context().items[0]!, sourceRevision: 5 };
+    const turn: SpatialTurnFact = { turnId: "turn", state: "completed", submittedMessageBraneId: item.braneId,
+      outputMessageBraneId: "reply", modelProviderId: "provider", modelProviderPluginId: "plugin", modelId: "model",
+      attachmentCount: 2, outputArtifactCount: 0, acquiredArtifactCount: 1, providerFailureCode: null,
+      createdAt: "2026-09-25T10:00:00Z", startedAt: null, terminalAt: null, toolActivity: [], awaitingApproval: false };
+    const snapshot = { ...context(), items: [item], turnFacts: [turn] };
+    const files = [{ versionId: "attached-version", displayName: "Scene", mediaType: "application/x-scene" }];
+    const article = document.createElement("article");
+    contextual.fileCardsForTurn.mockReturnValueOnce([article]);
+    owner.sync(snapshot);
+    expect(owner.interactiveCardsFor(item)).toEqual([]);
+    expect(owner.interactiveCardsFor(item, files)).toEqual([article]);
+    expect(contextual.fileCardsForTurn).toHaveBeenCalledExactlyOnceWith("session", "turn", new Set(["attached-version"]));
+    for (const state of [
+      { ...snapshot, turnFacts: [{ ...turn, submittedMessageBraneId: "elsewhere" }] },
+      { ...snapshot, turnFacts: [{ ...turn, outputMessageBraneId: item.braneId }] },
+      { ...snapshot, turnFacts: [{ ...turn, attachmentCount: 0 }] },
+      { ...snapshot, focus: { ...snapshot.focus, archived: true } },
+    ]) {
+      owner.sync(state);
+      expect(owner.interactiveCardsFor(item, files)).toEqual([]);
+    }
+    expect(contextual.fileCardsForTurn).toHaveBeenCalledOnce();
+    expect(contextual.cardsForTurn).not.toHaveBeenCalled();
+  });
+
+  test("exposes the selected record's native view only for a current source in this active conversation", async () => {
+    const { owner } = harness();
+    owner.sync(context());
+    await vi.waitFor(() => expect(owner.targets.size).toBe(1));
+    const selection = owner.targets.get(identity)!;
+    const article = document.createElement("article");
+    contextual.cardForRecord.mockReturnValueOnce(article);
+    expect(owner.recordViewFor(selection)?.article).toBe(article);
+    expect(contextual.cardForRecord).toHaveBeenCalledExactlyOnceWith({
+      reference: recordType, recordId: record.recordId, observedRevision: record.revision, versionBraneId: record.versionBraneId,
+      authorityId: record.relevance.authorityId, authorityScopeDigest: record.relevance.authorityScopeDigest, title: record.label,
+    });
+    expect(contextual.open).not.toHaveBeenCalled();
+    expect(owner.recordViewFor({ ...selection, node: { ...record, versionBraneId: "other" } })).toBeUndefined();
+    owner.sync({ ...context(), active: false });
+    expect(owner.recordViewFor(selection)).toBeUndefined();
+    const current = context();
+    owner.sync({ ...current, focus: { ...current.focus, archived: true } });
+    expect(owner.recordViewFor(selection)).toBeUndefined();
+    owner.sync(context("another"));
+    expect(owner.recordViewFor(selection)).toBeUndefined();
+    expect(contextual.cardForRecord).toHaveBeenCalledOnce();
   });
 
   test("reconciles settings refreshes without discarding frames and fences authorization changes", async () => {

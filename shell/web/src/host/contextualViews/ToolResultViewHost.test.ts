@@ -5,6 +5,7 @@ import { FeedbackVisibility } from "../../modules/spatial/filtering/feedbackVisi
 import { feedbackControls } from "../../modules/spatial/records/feedbackControls";
 import type { FeedbackAssessment, FeedbackOperations, FeedbackSubject } from "../../contracts/feedback/feedback";
 import { AutomaticViewPreference } from "./automaticViewPreference";
+import { ContextualPluginViewHost } from "./ContextualPluginViewHost";
 import { ToolResultViewHost, type ToolResultFeedback } from "./ToolResultViewHost";
 const captured = vi.hoisted(() => ({ mount: vi.fn<(owner: HTMLElement) => Promise<void>>(), controllers: [] as { options: SandboxedPluginViewOptions; dispose: ReturnType<typeof vi.fn> }[] }));
 vi.mock("../pluginViews/sandboxedPluginView", () => ({ SandboxedPluginViewController: class {
@@ -57,6 +58,56 @@ test("a changed source destroys the old gateway before automatically mounting th
   await host.refresh(); expect(old.dispose).toHaveBeenCalled(); expect(captured.controllers).toHaveLength(2);
   await expect(old.options.toolResult!.read(new AbortController().signal)).rejects.toThrow();
 });
+test("turn inspection exposes only its current ordinary articles without opening or fetching them", async () => {
+  const { host, operations, owner } = setup();
+  await settle();
+  operations.listPluginViewToolResults.mockResolvedValue([
+    offer, { ...offer, resultId: "result-2", turnId: "turn-2" }, { ...offer, resultId: "result-3" },
+  ]);
+  await host.refresh();
+  await settle();
+  const articles = [...owner.querySelectorAll("article")];
+  const frames = [...owner.querySelectorAll("iframe")];
+  const inspect = () => host.cardsForTurn(offer.conversationId, offer.turnId);
+  operations.listPluginViewToolResults.mockClear();
+  expect(inspect()).toEqual([articles[0], articles[2]]);
+  expect(host.cardsForTurn("elsewhere", offer.turnId)).toEqual([]);
+  expect(host.cardsForTurn(offer.conversationId, "turn-2")).toEqual([articles[1]]);
+  expect([...owner.querySelectorAll("iframe")]).toEqual(frames);
+  expect(operations.listPluginViewToolResults).not.toHaveBeenCalled();
+  expect(operations.readPluginViewToolResult).not.toHaveBeenCalled();
+  articles[2]!.hidden = true;
+  expect(inspect()).toEqual([articles[0]]);
+  articles[0]!.setAttribute("inert", "");
+  expect(inspect()).toEqual([]);
+  articles[0]!.removeAttribute("inert");
+  operations.listPluginViewToolResults.mockRejectedValueOnce(new Error("Cannot verify current offers"));
+  await host.refresh();
+  expect(inspect()).toEqual([]);
+  host.invalidate();
+  expect(inspect()).toEqual([]);
+});
+test("an operations replacement cannot expose the old card or admit a new read under its approval", async () => {
+  const owner = document.createElement("div");
+  const previous = { listPluginViewTypes: vi.fn(), readPluginViewAsset: vi.fn(),
+    listPluginViewToolResults: vi.fn(async () => [offer]), readPluginViewToolResult: vi.fn(async () => ({})) };
+  let operations = previous;
+  const host = new ToolResultViewHost({ owner, pluginViews: () => operations, onChanged: vi.fn() });
+  cleanups.push(() => host.dispose());
+  host.setConversation(offer.conversationId);
+  await settle();
+  const oldView = captured.controllers[0]!;
+  const oldCard = host.cardsForTurn(offer.conversationId, offer.turnId)[0]!;
+  operations = { ...previous, listPluginViewToolResults: vi.fn(async () => [{ ...offer, turnId: "another-turn" }]) };
+  expect(host.cardsForTurn(offer.conversationId, offer.turnId)).toEqual([]);
+  await expect(oldView.options.toolResult!.read(new AbortController().signal)).rejects.toThrow();
+  expect(previous.readPluginViewToolResult).not.toHaveBeenCalled();
+  await host.refresh();
+  expect(oldView.dispose).toHaveBeenCalledOnce();
+  expect(host.cardsForTurn(offer.conversationId, offer.turnId)).toEqual([]);
+  expect(host.cardsForTurn(offer.conversationId, "another-turn")).toEqual([owner.querySelector("article")]);
+  expect(owner.querySelector("article")).not.toBe(oldCard);
+});
 test("a compatible plugin update opens the same saved result once with the new chart", async () => {
   const { host, operations, owner } = setup();
   await settle();
@@ -77,6 +128,67 @@ test("a compatible plugin update opens the same saved result once with the new c
   expect(operations.readPluginViewToolResult).toHaveBeenCalledExactlyOnceWith({
     offer: updated, signal: expect.any(AbortSignal),
   });
+});
+test("catalog changes retire old frames and reconcile once without polling identical releases", async () => {
+  const { host, operations, owner } = setup();
+  await settle();
+  host.setCatalog([offer.view]);
+  const old = owner.querySelector("article");
+  const inspect = () => host.cardsForTurn(offer.conversationId, offer.turnId);
+  const next = { ...offer, view: { ...offer.view, pluginVersion: "1.1.0", manifestDigest: digest("f") } };
+  operations.listPluginViewToolResults.mockClear();
+  operations.listPluginViewToolResults.mockResolvedValue([next]);
+  host.setCatalog([next.view]);
+  expect(inspect()).toEqual([]);
+  await settle();
+  expect(inspect()).toEqual([owner.querySelector("article")]);
+  expect(inspect()[0]).not.toBe(old);
+  host.setCatalog([{ ...next.view }]);
+  expect(operations.listPluginViewToolResults).toHaveBeenCalledOnce();
+
+  let reply!: (offers: PluginToolResultOffer[]) => void;
+  operations.listPluginViewToolResults.mockReturnValueOnce(new Promise(resolve => { reply = resolve; }));
+  const pending = host.refresh();
+  host.setCatalog([]);
+  expect(inspect()).toEqual([]);
+  reply([next]);
+  await pending;
+  expect(inspect()).toEqual([]);
+  expect(owner.querySelector("iframe")).toBeNull();
+  operations.listPluginViewToolResults.mockClear();
+  await host.refresh();
+  expect(operations.listPluginViewToolResults).not.toHaveBeenCalled();
+  // Other active interfaces do not admit an old offer, even if its lookup
+  // was dispatched after the retired release disappeared from the catalog.
+  host.setCatalog([{ ...next.view, viewTypeId: "unrelated.context.v1" }]);
+  await settle();
+  expect(inspect()).toEqual([]);
+  expect(operations.listPluginViewToolResults).toHaveBeenCalledOnce();
+});
+test("a general catalog read failure cannot erase an already verified release fence", async () => {
+  const owner = document.createElement("div");
+  document.body.append(owner);
+  const ops = { listPluginViewTypes: vi.fn(async () => ({ schemaVersion: 1 as const, viewTypes: [offer.view] })),
+    readPluginViewAsset: vi.fn(), listPluginViewToolResults: vi.fn(async () => [offer]),
+    readPluginViewToolResult: vi.fn(async () => ({})) };
+  const host = new ContextualPluginViewHost({ overlayOwner: owner, contextualOwner: owner,
+    pluginViews: () => ops, domainRecords: () => undefined, authorities: () => undefined, onRecordsChanged: vi.fn() });
+  cleanups.push(() => host.dispose());
+  host.setConversation(offer.conversationId);
+  await host.refreshCatalog();
+  await settle();
+  const inspect = () => host.cardsForTurn(offer.conversationId, offer.turnId);
+  expect(inspect()).toEqual([owner.querySelector("article")]);
+  ops.listPluginViewTypes.mockResolvedValue({ schemaVersion: 1, viewTypes: [] });
+  await host.refreshCatalog();
+  expect(inspect()).toEqual([]);
+  ops.listPluginViewTypes.mockRejectedValueOnce(new Error("Catalog unavailable"));
+  await host.refreshCatalog();
+  host.refreshToolResults();
+  await settle();
+  expect(inspect()).toEqual([]);
+  expect(ops.listPluginViewToolResults).toHaveBeenCalledOnce();
+  expect(ops.readPluginViewToolResult).not.toHaveBeenCalled();
 });
 test("invalidation recreates automatic views with fresh controllers", async () => {
   const { host } = setup(); await settle();
@@ -282,6 +394,25 @@ test("automatic opening preserves keyboard focus and waits for shared capacity",
   expect(host.size).toBe(1); expect(document.activeElement).toBe(composer);
   click("Close"); await host.refresh(); await settle();
   expect(host.size).toBe(0); expect(captured.controllers).toHaveLength(1);
+});
+test("manual opening retains a keyboard location while the frame loads and respects moving away", async () => {
+  new AutomaticViewPreference().setEnabled(offer, false);
+  const { owner } = setup();
+  const other = document.createElement("button"); owner.after(other);
+  await settle();
+  let finish!: () => void;
+  captured.mount.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const article = owner.querySelector("article")!;
+  const open = article.querySelector<HTMLButtonElement>(".contextual-view__body button")!;
+  open.focus();
+  open.click();
+  expect(open.isConnected).toBe(false);
+  expect(article).toBe(document.activeElement);
+  expect(article.getAttribute("aria-label")).toContain(offer.view.title);
+  other.focus();
+  finish();
+  await settle();
+  expect(document.activeElement).toBe(other);
 });
 test("a terminated frame stays failed during polling until the user retries", async () => {
   const { host } = setup(); await settle();
