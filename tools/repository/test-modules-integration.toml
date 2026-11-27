@@ -709,6 +709,7 @@
 "tests.integration.substrate.objects.test_http_objects" = "integration"
 "tests.integration.substrate.objects.test_object_store" = "integration"
 "tests.integration.substrate.objects.test_object_transfer" = "integration"
+"tests.integration.substrate.operational.test_compaction_reporting" = "integration"
 "tests.integration.substrate.operational.test_http_operational" = "integration"
 "tests.integration.substrate.operational.test_notifications_http" = "integration"
 "tests.integration.substrate.operational_failures.test_channel_receive" = "integration"

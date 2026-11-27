@@ -213,6 +213,13 @@ def _invoke_provider_handler_membrane(
         activity_guard.discard()
         if (
             phase == "provider_handler"
+            and compaction_context is not None
+            and compaction_context.owns_measurement_failure(error)
+        ):
+            # The host journals its own input-measurement failure on the turn.
+            raise
+        if (
+            phase == "provider_handler"
             and native_model_request is not None
             and native_model_request.authority_denied
             and not native_model_request.consumed

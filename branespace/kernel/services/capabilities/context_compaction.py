@@ -8,7 +8,7 @@ service owns local compaction custody, not a second model-admission wrapper.
 """
 
 from collections.abc import Callable, Mapping
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from threading import get_ident
 from uuid import uuid4
 
@@ -34,7 +34,10 @@ from branespace.kernel.domain.model_context.preparation import (
     TokenCountKind,
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like, to_json_compatible
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionError,
+    TransactionOutcomeUnknownError,
+)
 
 
 class CompactionOperation:
@@ -92,6 +95,7 @@ class CompactionOperation:
         self._initial_measurement = None
         self._summaries = []
         self._effect_failure = None
+        self._measurement_failed = False
 
     def run(self, invoke_provider: Callable) -> tuple[ContextUnit, ...]:
         """invoke_provider must dispatch the exact admitted capability binding."""
@@ -137,7 +141,8 @@ class CompactionOperation:
                 )
             return final
         except Exception as error:
-            error = self._effect_failure or error
+            if not isinstance(error, (CompactionOutcomeUnknown, TransactionOutcomeUnknownError)):
+                error = self._effect_failure or error
             phase, reason = CompactionPhase.FAILED, "provider_failed"
             if isinstance(error, (CompactionOutcomeUnknown, TransactionOutcomeUnknownError)):
                 phase, reason = CompactionPhase.OUTCOME_UNKNOWN, "outcome_unknown"
@@ -153,6 +158,8 @@ class CompactionOperation:
                 "invalid_compaction_result",
             }:
                 reason = str(error)
+            elif self.owns_measurement_failure(error):
+                reason = "context_budget_unavailable"
             # Failure reporting must not manufacture successful preparation.
             with suppress(Exception):
                 self._progress(
@@ -171,6 +178,8 @@ class CompactionOperation:
             self._measure = self._summary_fits = self._summarize = None
             self._require_current = self._publish = self._progress = None
             self._policy_configured = None
+            self._effect_failure = None
+            self._measurement_failed = False
 
     def configure_policy(self, policy):
         self._require_live()
@@ -246,6 +255,25 @@ class CompactionOperation:
         units = self._resolved_units(handles)
         return self._measure_units(units)
 
+    def owns_measurement_failure(self, error):
+        """Only the exception retained by this host operation identifies a failed measurement."""
+        return self._measurement_failed and error is self._effect_failure
+
+    @contextmanager
+    def _measuring(self):
+        self._in_effect = True
+        try:
+            yield
+        except Exception as cause:
+            self._measurement_failed = True
+            if isinstance(cause, (ContextBudgetError, TransactionError)):
+                self._effect_failure = cause
+                raise
+            self._effect_failure = ContextBudgetError("context_budget_unavailable")
+            raise self._effect_failure from cause
+        finally:
+            self._in_effect = False
+
     def _measure_units(self, units):
         """The measurement port owns disclosure and result validation, including misses.
 
@@ -254,14 +282,11 @@ class CompactionOperation:
         Private source access and eventual publication/dispatch keep their owners.
         """
         self._require_live()
-        self._in_effect = True
-        try:
+        with self._measuring():
             measured = self._measure(units)
-        finally:
-            self._in_effect = False
+            if type(measured) not in (ModelRequestMeasurement, DeferredContextMeasurement):
+                raise ContextBudgetError("invalid model request measurement")
         self._require_live()
-        if type(measured) not in (ModelRequestMeasurement, DeferredContextMeasurement):
-            raise ContextBudgetError("invalid model request measurement")
         return measured
 
     def measure(self, handles):
@@ -313,14 +338,11 @@ class CompactionOperation:
         """Measure already-admitted units; keep the post-callback authority check."""
         if type(instructions) is not str or not instructions:
             raise ContextBudgetError("invalid summary instructions")
-        self._in_effect = True
-        try:
+        with self._measuring():
             fits = self._summary_fits(units, instructions, max_output_tokens)
-        finally:
-            self._in_effect = False
+            if type(fits) is not bool:
+                raise ContextBudgetError("invalid summary measurement")
         self._guard()
-        if type(fits) is not bool:
-            raise ContextBudgetError("invalid summary measurement")
         return fits
 
     def summarize(self, handles, *, instructions, max_output_tokens):

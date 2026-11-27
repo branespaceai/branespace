@@ -352,6 +352,9 @@ function compactionMessage(payload: Readonly<Record<string, unknown>>): string {
     case "interrupted": return "Context compaction was interrupted. Review the turn before continuing.";
     case "outcome_unknown": return "The compaction outcome could not be confirmed. It will not be repeated automatically.";
     case "failed": {
+      if (payload.reason === "context_budget_unavailable") {
+        return "Core couldn’t verify that this request fits the selected model’s input limit.";
+      }
       if (payload.reason === "protected_context_exceeds_budget") {
         return "The current request, instructions and response reserve exceed the model’s context budget. Choose a larger-context model or review the compaction settings.";
       }

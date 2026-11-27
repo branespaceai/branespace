@@ -110,6 +110,19 @@ describe("Agentic workspace interaction boundary", () => {
     expect(host.textContent).not.toContain("Checking context size…");
   });
 
+  test("explains a model input measurement failure when the turn is reopened", async () => {
+    const turn: AgentSessionTurn = {
+      ...completedSessionTurn(["Continue."], completedSubmission()),
+      state: "failed",
+      contextCompaction: {
+        timestamp: "2026-10-25T10:00:00Z",
+        progress: { operation_id: "operation", phase: "failed", reason: "context_budget_unavailable" },
+      },
+    };
+    const { host } = await renderAgentic({ durableSession: sessionWithTurn(emptySession(), turn) });
+    expect(host.textContent).toContain("Core couldn’t verify that this request fits the selected model’s input limit.");
+  });
+
   test.each([
     [{ input_tokens: 32000, prepared_tokens: 12000, count_kind: "measured" }, "Context compacted:"],
     [{ input_tokens: 1500, prepared_tokens: 1500, count_kind: "measured" }, "Context is ready (no compaction needed)."],

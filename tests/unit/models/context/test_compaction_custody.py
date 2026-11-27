@@ -1,6 +1,7 @@
 import unittest
 from contextlib import suppress
 from hashlib import sha256
+from unittest.mock import Mock
 
 from branespace.kernel.domain.model_context.budgets import (
     ContextBudgetError,
@@ -10,6 +11,7 @@ from branespace.kernel.domain.model_context.budgets import (
     resolve_context_budget,
 )
 from branespace.kernel.domain.model_context.compaction import (
+    CompactionCancelled,
     CompactionOutcomeUnknown,
     CompactionPhase,
     ContextSourceSpan,
@@ -17,6 +19,7 @@ from branespace.kernel.domain.model_context.compaction import (
     canonical_coverage,
 )
 from branespace.kernel.domain.model_context.preparation import ModelRequestMeasurement
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.capabilities.context_compaction import CompactionOperation
 
 
@@ -115,6 +118,51 @@ class CompactionCustodyTests(unittest.TestCase):
                 self.operation().run(provider)
             self.assertEqual(self.progress[-1].reason, expected)
             self.assertFalse(self.published)
+
+    def test_failed_summary_measurement_cannot_be_retried_or_published(self):
+        operation = self.operation()
+        counter = Mock(side_effect=RuntimeError("private measurement details"))
+
+        def provider(request, context):
+            for _ in range(2):
+                with self.assertRaisesRegex(ContextBudgetError, "^context_budget_unavailable$"):
+                    context.summary_fits(("old",), instructions="Summarize", max_output_tokens=100)
+            return {"units": request["units"]}
+
+        operation._summary_fits = counter
+        with self.assertRaisesRegex(ContextBudgetError, "^context_budget_unavailable$"):
+            operation.run(provider)
+        counter.assert_called_once()
+        self.assertFalse(self.calls)
+        self.assertFalse(self.published)
+        self.assertEqual(self.progress[-1].reason, "context_budget_unavailable")
+
+    def test_measurement_preserves_cancellation_and_uncertain_outcomes(self):
+        for error, phase in (
+            (CompactionCancelled(), "cancelled"),
+            (TransactionOutcomeUnknownError(), "outcome_unknown"),
+        ):
+            operation = self.operation()
+            operation._measure = Mock(side_effect=error)
+            with self.subTest(phase=phase), self.assertRaises(type(error)) as raised:
+                operation.run(self.provider)
+            self.assertIs(raised.exception, error)
+            self.assertEqual(self.progress[-1].phase, phase)
+            self.assertFalse(self.published)
+
+    def test_uncertain_outer_result_survives_an_earlier_measurement_failure(self):
+        operation = self.operation()
+
+        def provider(request, context):
+            with self.assertRaises(ContextBudgetError):
+                context.summary_fits(("old",), instructions="Summarize", max_output_tokens=100)
+            raise CompactionOutcomeUnknown()
+
+        operation._summary_fits = Mock(side_effect=ValueError("measurement unavailable"))
+        with self.assertRaises(CompactionOutcomeUnknown):
+            operation.run(provider)
+        self.assertEqual(self.progress[-1].phase, "outcome_unknown")
+        self.assertFalse(self.published)
 
     def test_shared_operation_preserves_coverage_and_protected_content(self):
         result = self.operation().run(self.provider)
