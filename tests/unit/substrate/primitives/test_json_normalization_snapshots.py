@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import unittest
 from collections.abc import Mapping
+from copy import deepcopy
 from types import MappingProxyType
+from typing import get_type_hints
 from unittest.mock import patch
 
 from branespace.kernel.domain.substrate.json_values import (
@@ -17,6 +19,18 @@ from branespace.kernel.domain.substrate.json_values import (
 
 
 class JsonNormalizationSnapshotTests(unittest.TestCase):
+    def test_type_inspection_and_copy_preserve_private_witnesses(self):
+        value = freeze_json_like({"items": [1]})
+        witness = owned_json_witness(value)
+        get_type_hints(FrozenJsonArray)
+        self.assertEqual(deepcopy(value["items"]), [1])
+        self.assertTrue(owned_json_unchanged(witness, value))
+        self.assertIsNotNone(owned_json_witness(value))
+        with patch.object(FrozenJsonArray, "extra_reader", object(), create=True):
+            self.assertFalse(owned_json_unchanged(witness, value))
+            self.assertIsNone(owned_json_witness(value))
+        self.assertTrue(owned_json_unchanged(witness, value))
+
     def test_owned_witness_survives_private_detachment_without_aliasing_source(self):
         value = freeze_json_like({"items": [{"value": 1}]})
         witness = owned_json_witness(value)

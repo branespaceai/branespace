@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterator, Mapping, Sequence
+from copy import copy
 from dataclasses import fields, is_dataclass
 from enum import Enum
+from inspect import get_annotations
 from types import MappingProxyType
 from typing import Any
 
@@ -48,6 +50,10 @@ class FrozenJsonArray(Sequence[Any]):
         return repr(list(self._values))
 
 
+# Python creates class metadata on first annotation lookup and first copy.
+# Populate both before pinning the namespace so ordinary reads preserve witnesses.
+get_annotations(FrozenJsonArray)
+copy(FrozenJsonArray(iter(())))
 _FROZEN_JSON_PROTOCOL = tuple(vars(FrozenJsonArray).items())
 
 
