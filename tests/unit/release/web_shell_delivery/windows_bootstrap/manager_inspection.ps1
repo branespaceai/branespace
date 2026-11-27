@@ -2,6 +2,8 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -cne 'true'){throw 'Hosted diagnostic only.'}
+$timer=[Diagnostics.Stopwatch]::StartNew()
+Write-Host 'Compiling the native Chocolatey inspector.'
 $path=Join-Path $PSScriptRoot '../../../../../tools/web_shell/windows/chocolatey/protected.cs'
 $source=[IO.File]::ReadAllText($path)
 # Keep detailed host ACL facts in this disposable diagnostic, not product errors.
@@ -13,13 +15,15 @@ Add-Type -TypeDefinition $source
 $root=[Environment]::GetEnvironmentVariable('ChocolateyInstall','Machine')
 if(-not $root){$root=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'chocolatey'}
 $report=[ordered]@{qualified=$false;read_only=$true;manager_root=$root;accepted=$false}
+Write-Host ("Inspecting the installed Chocolatey tree ({0:n1}s elapsed)." -f $timer.Elapsed.TotalSeconds)
 try {$held=[Branespace.ChocolateyTools]::new($root);$held.Dispose();$report.accepted=$true}
 catch {
-    $error=$_.Exception.GetBaseException()
-    $report.refusal=$error.Message
-    $report.path=$error.Data['inspected_path']
+    $failure=$_.Exception.GetBaseException()
+    $report.refusal=$failure.Message
+    $report.path=$failure.Data['inspected_path']
 }
 if($report.accepted) {
+    Write-Host ("Checking inventory in the fixed environment ({0:n1}s elapsed)." -f $timer.Elapsed.TotalSeconds)
     $source=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../../../../tools/web_shell/windows/chocolatey/update.ps1'))
     $first=$source.IndexOf('function New-ChocolateyProcess');$last=$source.IndexOf('$managedApplication=')
     if($first -lt 0 -or $last -le $first){throw 'Manager query source differs.'}
@@ -31,6 +35,7 @@ if($report.accepted) {
         $output=$process.StandardOutput.ReadToEndAsync();$errors=$process.StandardError.ReadToEndAsync()
         if(-not $process.WaitForExit(30000) -or -not $output.Wait(2000) -or -not $errors.Wait(2000)){throw 'The read-only inventory query did not settle.'}
         $report.query=@{exit_code=$process.ExitCode;output=$output.Result;errors=$errors.Result;arguments=$start.Arguments}
+        Write-Host ("Checking inventory in the runner environment ({0:n1}s elapsed)." -f $timer.Elapsed.TotalSeconds)
         $report.direct_query=@(& (Join-Path $root 'choco.exe') list --exact chocolatey --limit-output --no-color)
         $report.query.passed=($LASTEXITCODE -eq 0 -and $report.direct_query.Count -eq 1 -and
             $process.ExitCode -eq 0 -and $output.Result.Trim() -ceq $report.direct_query[0])

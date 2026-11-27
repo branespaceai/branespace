@@ -273,8 +273,8 @@ jobs:
     if: ${{ needs.change-scope.outputs.runtime_checks == 'true' && (inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-chocolatey' || inputs.focused_check == 'windows-chocolatey-custody') }}
     name: Windows / Chocolatey lifecycle (unqualified)
     runs-on: windows-2025
-    # The 2-minute custody and 6-minute lifecycle checks run sequentially.
-    # Allow four more minutes for checkout, Python provisioning and cleanup.
+    # The read-only inspection walks the runner's installed Chocolatey tree.
+    # Its duration varies with that inventory and shares the overall job budget.
     timeout-minutes: 12
     steps:
       - name: Check out the exact revision
@@ -284,7 +284,6 @@ jobs:
 
       - name: Inspect native manager custody without installation
         shell: powershell
-        timeout-minutes: 2
         run: ./tests/unit/release/web_shell_delivery/windows_bootstrap/manager_inspection.ps1
 
       - name: Install recipe-rendering Python
