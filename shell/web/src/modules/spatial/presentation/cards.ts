@@ -2,6 +2,7 @@ import { createIconElement } from "@brane-uikit";
 import type {
   SpatialSemanticNeighborhoodFreshness,
   SpatialSemanticArtifactPreviewQuery,
+  SpatialAcquiredFilePreviewQuery,
 } from "../../../contracts/relevance/spatial";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import { createParticleMenu, createParticleResizeGrip, createParticleSizeMenu, type ParticleMenuAction,
@@ -51,10 +52,12 @@ interface CardInteractions {
   readonly openSatellite: (identity: string) => Promise<void>;
   /** The explicit jump from the scene to a current message in the reader. */
   readonly openPrimary: (identity: string) => Promise<void>;
-  /** Leaves the focused state: clears the selection and returns the camera home. */
+  /** Leaves the focused item and restores its parent frame. */
   readonly clearSelection: () => void;
+  readonly restoreSourceFocus?: () => boolean;
   /** Shows one exact artifact in the conversation's own file preview dialog. */
   readonly previewArtifact: (query: SpatialSemanticArtifactPreviewQuery) => Promise<boolean>;
+  readonly previewAcquiredFile?: (query: SpatialAcquiredFilePreviewQuery) => Promise<boolean>;
   readonly selectDomainRecord: (identity: string, trigger?: HTMLElement) => Promise<void>;
   readonly supportsInteractiveRecord: (identity: string) => boolean;
   readonly openInteractiveRecord: (identity: string, trigger?: HTMLElement) => Promise<void>;
@@ -95,7 +98,9 @@ export class SpatialCards {
       openPrimary: (item) => void callbacks.openPrimary(item.id),
       openSatellite: (node) => void callbacks.openSatellite(node.braneId),
       onDismiss: () => callbacks.clearSelection(),
+      restoreSourceFocus: callbacks.restoreSourceFocus,
       previewArtifact: (query) => void callbacks.previewArtifact(query),
+      previewAcquiredFile: callbacks.previewAcquiredFile,
     });
   }
 
@@ -613,6 +618,12 @@ export class SpatialCards {
     void this.callbacks.previewArtifact({
       target: { sessionId: node.sessionId, turnId: node.turnId, messageBraneId: node.braneId },
       sourceWatermark: this.#projection.neighborhood.sourceWatermark, versionId, trigger, signal: this.signal,
+      fallbackFocus: () => {
+        const card = this.#readerSemanticCardById.get(identity);
+        if (card?.dataset.spatialSessionId !== node.sessionId || card.dataset.spatialTurnId !== node.turnId) return undefined;
+        return Array.from(card.querySelectorAll<HTMLButtonElement>("button[data-version-id]"))
+          .find(button => button.dataset.versionId === versionId);
+      },
     });
   }
 

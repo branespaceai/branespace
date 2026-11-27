@@ -11,6 +11,7 @@ import type {
   SpatialConversation,
 } from "../../conversation/spatialConversation";
 import { plainSpatialText } from "../../../text/spatialText";
+import { satelliteSource, sourceRelationOrder, SOURCE_PAGE_SIZE } from "./sourceMembership";
 import {
   branePlaneBasis,
   buildSpatialClusterLayout,
@@ -37,6 +38,24 @@ interface SpatialSourceCardPresentation {
 
 const SOURCE_ITEM_PREFIX = "spatial-source:";
 export const PRIMARY_BRANE_SCALE = 0.58;
+
+/** Keep the last complete spatial arrangement during a transient projection refresh. */
+export class SpatialLayoutHistory {
+  #root?: HTMLElement;
+  #mode?: SpatialRendererMode;
+  #plan?: SpatialClusterLayoutPlan;
+
+  previous(root: HTMLElement, mode: SpatialRendererMode) {
+    return this.#root === root && this.#mode === mode ? this.#plan : undefined;
+  }
+
+  accept(projection: SpatialRendererProjection, mode: SpatialRendererMode, plan: SpatialClusterLayoutPlan) {
+    if (projection.readerRoot !== this.#root || mode !== this.#mode) this.#plan = undefined;
+    this.#root = projection.readerRoot;
+    this.#mode = mode;
+    if (!projection.refreshingSourceKinds?.length && !projection.sourcePage?.refreshing) this.#plan = plan;
+  }
+}
 // Source nodes carry the 1:N topology, so keep them materially larger than a
 // compact label while preserving their true tangent orientation on the shell.
 const SOURCE_CARD_SCALE = 0.9;
@@ -58,6 +77,10 @@ export class SpatialSourceCards {
     return this.#internalKeys.get(sourceId);
   }
 
+  focusControl(sourceId: string): void {
+    this.#cards.get(sourceId)?.focus({ preventScroll: true });
+  }
+
   updateSelection(selectedSourceId: string | undefined): void {
     for (const [sourceId, card] of this.#cards) {
       card.classList.toggle("spatial-source-card--selected", sourceId === selectedSourceId);
@@ -76,6 +99,9 @@ export class SpatialSourceCards {
       this.#internalKeys.delete(sourceId);
     }
     this.#sourceIds.clear();
+    const memberByKey = new Map<string, SpatialSourceCardMember>();
+    for (const item of projection.primary) memberByKey.set(`primary:${item.id}`, item);
+    for (const item of projection.satellites ?? []) memberByKey.set(`satellite:${item.id}`, item);
     const items: SpatialConversationItem[] = sources.map((source) => {
       let card = this.#cards.get(source.sourceId);
       if (card === undefined) {
@@ -85,7 +111,7 @@ export class SpatialSourceCards {
       updateSourceCard(
         card,
         source,
-        sourceCardPresentation(source, projection),
+        sourceCardPresentation(source, memberByKey),
       );
       let internalKey = this.#internalKeys.get(source.sourceId);
       if (internalKey === undefined) {
@@ -114,41 +140,34 @@ export function buildCurrentTopology(
   mode: SpatialRendererMode,
   renderedSatelliteIds: ReadonlySet<string>,
   conversation: Pick<SpatialConversation, "measureSpatialPixelFootprint" | "measureSpatialFootprint">,
+  previous?: SpatialClusterLayoutPlan,
 ): SpatialClusterLayoutPlan {
   const sourceFootprint = conversation.measureSpatialPixelFootprint(
     SOURCE_CARD_WIDTH_PX,
     SOURCE_CARD_HEIGHT_PX,
     SOURCE_CARD_SCALE,
   );
-  const relationOrderBySatellite = new Map<
-    string,
-    { readonly streamOrder: number; readonly rank: number }
-  >();
-  for (const relation of projection.relations ?? []) {
-    const candidate = {
-      streamOrder: relation.streamOrder ?? Number.MAX_SAFE_INTEGER,
-      rank: relation.rank ?? Number.MAX_SAFE_INTEGER,
-    };
-    const current = relationOrderBySatellite.get(relation.satelliteId);
-    if (
-      current === undefined ||
-      candidate.streamOrder < current.streamOrder ||
-      (candidate.streamOrder === current.streamOrder &&
-        candidate.rank < current.rank)
-    ) {
-      relationOrderBySatellite.set(relation.satelliteId, candidate);
-    }
-  }
-  const connectedSatelliteIds = new Set(
-    [...relationOrderBySatellite.keys()].filter((satelliteId) =>
-      renderedSatelliteIds.has(satelliteId)
-    ),
-  );
+  const relationOrderBySatellite = sourceRelationOrder(projection);
+  const page = projection.sourcePage;
+  const pageKeys = page && new Set(page.memberKeys);
   const footprints = new Map(projection.primary.map((item) => [
     item.id,
     conversation.measureSpatialFootprint({ ...item, spatialScale: PRIMARY_BRANE_SCALE }),
   ]));
-  const pairs = pairPrimariesByTurn(projection);
+  const pairs = new Map(pairPrimariesByTurn(projection));
+  if (pageKeys) {
+    for (const [id, pair] of pairs) {
+      if (pageKeys.has(`primary:${pair.promptId}`) !== pageKeys.has(`primary:${pair.replyId}`)) pairs.delete(id);
+    }
+  }
+  const layoutKey = (key: string) => {
+    const pair = key.startsWith("primary:") && pairs.get(key.slice("primary:".length));
+    return pair ? `${PAIR_KEY_PREFIX}${pair.turnId}` : key;
+  };
+  const visibleMemberKeys = new Set([
+    ...projection.primary.map(item => `primary:${item.id}`),
+    ...[...renderedSatelliteIds].map(id => `satellite:${id}`),
+  ].filter(key => !pageKeys || pageKeys.has(key)).map(layoutKey));
   const plan = buildSpatialClusterLayout(
     [
       ...projection.primary.flatMap((item, index) => {
@@ -175,18 +194,14 @@ export function buildCurrentTopology(
         }];
       }),
       ...(projection.satellites ?? [])
-        .filter((item) => connectedSatelliteIds.has(item.id))
+        .filter((item) => relationOrderBySatellite.has(item.id))
         .map((item) => {
           const order = relationOrderBySatellite.get(item.id);
           return {
             key: `satellite:${item.id}`,
             id: item.id,
             kind: "satellite" as const,
-            sourceId: item.sourceId ?? (
-              item.sessionId === undefined
-                ? "source:related"
-                : `conversation:${item.sessionId}`
-            ),
+            sourceId: satelliteSource(item),
             sourceTitle: item.sourceTitle ?? (
               item.sessionId === undefined
                 ? "Related source"
@@ -204,9 +219,19 @@ export function buildCurrentTopology(
     {
       sourceFootprintWidth: sourceFootprint.width,
       sourceFootprintHeight: sourceFootprint.height,
+      previous,
+      visibleMemberKeys,
+      orderedMemberKeys: page?.memberKeys.map(layoutKey),
+      pageSize: page ? SOURCE_PAGE_SIZE : undefined,
     },
   );
-  return expandPairs(plan, pairs, footprints);
+  const extraMembers = new Map<string, number>();
+  for (const item of projection.primary) {
+    if (pairs.get(item.id)?.replyId !== item.id) continue;
+    const source = item.sourceId ?? "conversation:current";
+    extraMembers.set(source, (extraMembers.get(source) ?? 0) + 1);
+  }
+  return expandPairs(plan, pairs, footprints, extraMembers);
 }
 
 const PAIR_KEY_PREFIX = "pair:";
@@ -256,16 +281,16 @@ function expandPairs(
   plan: SpatialClusterLayoutPlan,
   pairs: ReadonlyMap<string, PrimaryPair>,
   footprints: ReadonlyMap<string, { readonly width: number; readonly height: number }>,
+  extraMembers: ReadonlyMap<string, number>,
 ): SpatialClusterLayoutPlan {
   if (pairs.size === 0) return plan;
   const positions = new Map(plan.positions);
+  const pairsByKey = new Map([...pairs.values()].map(pair => [`${PAIR_KEY_PREFIX}${pair.turnId}`, pair]));
   const sources = plan.sources.map((source) => {
     const { bitangent } = branePlaneBasis(source.normal);
     const memberKeys = source.memberKeys.flatMap((key) => {
       if (!key.startsWith(PAIR_KEY_PREFIX)) return [key];
-      const pair = [...pairs.values()].find(
-        (candidate) => `${PAIR_KEY_PREFIX}${candidate.turnId}` === key,
-      );
+      const pair = pairsByKey.get(key);
       const center = plan.positions.get(key);
       if (pair === undefined || center === undefined) return [];
       const prompt = footprints.get(pair.promptId)!;
@@ -282,7 +307,7 @@ function expandPairs(
       positions.delete(key);
       return [`primary:${pair.promptId}`, `primary:${pair.replyId}`];
     });
-    return { ...source, memberKeys };
+    return { ...source, count: source.count + (extraMembers.get(source.sourceId) ?? 0), memberKeys };
   });
   return { ...plan, positions, sources };
 }
@@ -310,7 +335,8 @@ function updateSourceCard(
   source: SpatialSourcePlacement,
   presentation: SpatialSourceCardPresentation,
 ): void {
-  const count = `${source.count} ${source.count === 1 ? "brane" : "branes"}`;
+  const count = `${source.count} ${source.count === 1 ? "brane" : "branes"}` +
+    (source.memberKeys.length < source.count ? `, ${source.memberKeys.length} in view` : "");
   for (const part of card.querySelectorAll<HTMLElement>(
     ".spatial-source-card__kind",
   )) part.textContent = presentation.kind;
@@ -363,18 +389,8 @@ function sourceCardFace(side: "front" | "back"): HTMLSpanElement {
 
 function sourceCardPresentation(
   source: SpatialSourcePlacement,
-  projection: SpatialRendererProjection,
+  memberByKey: ReadonlyMap<string, SpatialSourceCardMember>,
 ): SpatialSourceCardPresentation {
-  const memberByKey = new Map<string, SpatialSourceCardMember>([
-    ...projection.primary.map((item) => [
-      `primary:${item.id}`,
-      { summary: item.summary, media: item.media, files: item.files },
-    ] as const),
-    ...(projection.satellites ?? []).map((item) => [
-      `satellite:${item.id}`,
-      { summary: item.summary, media: item.media, files: item.files },
-    ] as const),
-  ]);
   const members = source.memberKeys.flatMap((key) => {
     const member = memberByKey.get(key);
     return member === undefined ? [] : [member];

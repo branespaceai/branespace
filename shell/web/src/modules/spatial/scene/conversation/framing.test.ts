@@ -62,6 +62,27 @@ describe("spatial conversation table view", () => {
 });
 
 describe("spatial conversation framing", () => {
+  test("keeps the source camera still when a new card already fits its frame", () => {
+    const { camera, conversation } = mountConversation(2, 1_000, 640);
+    const direction = new THREE.Vector3(0, 0, 1);
+    const corners = [new THREE.Vector3(-2, -1, -9), new THREE.Vector3(2, 1, -9)];
+    conversation.focusPoints(corners, direction);
+    drainConversation(conversation);
+    const position = camera.position.clone();
+    const zoom = camera.zoom;
+    const within = new THREE.Vector3(2.1, 0, -9);
+    conversation.refreshSourceFrame([...corners, within], direction);
+    drainConversation(conversation);
+    expect(camera.position.distanceTo(position)).toBeLessThan(0.002);
+    expect(camera.zoom).toBeCloseTo(zoom, 4);
+    const outside = new THREE.Vector3(30, 0, -9);
+    conversation.refreshSourceFrame([...corners, within, outside], direction);
+    drainConversation(conversation);
+    expect(camera.position.distanceTo(position)).toBeGreaterThan(1);
+    expect(Math.abs(outside.clone().project(camera).x)).toBeLessThan(1);
+    conversation.dispose();
+  });
+
   test("fits the active 3D layout and focuses a card from its world-space face", () => {
     const mounted = mountConversation(32, 960, 640);
     const { camera, conversation, items } = mounted;
@@ -283,7 +304,7 @@ describe("spatial conversation framing", () => {
     },
   );
 
-  test("frames the maximum central source helix and one selected outer cluster", () => {
+  test("frames the selected card in a populated source helix", () => {
     const { camera, conversation } = mountConversation(3, 1_000, 640);
     const plan = buildSpatialClusterLayout(
       Array.from({ length: 64 }, (_, index) => ({
@@ -313,6 +334,43 @@ describe("spatial conversation framing", () => {
 
     conversation.dispose();
   });
+
+  test.each([[1000, 640], [375, 812]])(
+    "focuses the last file page at a readable scale at %i by %i",
+    (width, height) => {
+      const { camera, conversation } = mountConversation(1, width, height);
+      const objects = Array.from({ length: 31 }, (_, index) => ({
+        key: `satellite:${index}`, id: String(index), sourceId: "files",
+        sourceTitle: "Files", kind: "satellite" as const, rank: index + 1,
+      }));
+      const page = objects.slice(24).map((entry) => entry.key);
+      const plan = buildSpatialClusterLayout(objects, "sphere", {
+        orderedMemberKeys: page, visibleMemberKeys: new Set(page), pageSize: 8,
+      });
+      const source = plan.sources[0]!;
+      conversation.focusPoints(source.focusPoints, source.normal);
+      drainConversation(conversation);
+      expectPointsInsideView(source.focusPoints, camera);
+      const bounds = new THREE.Box3().setFromPoints(source.focusPoints.map((point) => point.clone().project(camera)));
+      const extent = bounds.getSize(new THREE.Vector3());
+      expect(Math.max(extent.x, extent.y) / 2).toBeGreaterThan(0.75);
+      const cameraPosition = camera.position.clone();
+      const projected = plan.positions.get("satellite:28")!.clone().project(camera);
+      const arrival = { ...objects[0]!, key: "satellite:31", id: "31" };
+      const extended = [...page, arrival.key];
+      const after = buildSpatialClusterLayout([arrival, ...objects], "sphere", {
+        previous: plan, orderedMemberKeys: extended, visibleMemberKeys: new Set(extended), pageSize: 8,
+      });
+      const updated = after.sources[0]!;
+      conversation.refreshSourceFrame(updated.focusPoints, updated.normal);
+      drainConversation(conversation);
+      const afterProjection = after.positions.get("satellite:28")!.clone().project(camera);
+      expect(camera.position.distanceTo(cameraPosition)).toBeLessThan(1e-6);
+      expect(Math.abs(afterProjection.x - projected.x) * width / 2).toBeLessThan(0.01);
+      expect(Math.abs(afterProjection.y - projected.y) * height / 2).toBeLessThan(0.01);
+      conversation.dispose();
+    },
+  );
 
   test.each([
     {

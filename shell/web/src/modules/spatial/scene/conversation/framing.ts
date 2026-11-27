@@ -10,7 +10,9 @@ const SCENE_MIN_HALF_EXTENT = 2.6;
 export const FOCUS_MIN_DISTANCE = 5.5;
 export const FOCUS_MAX_DISTANCE = 12;
 const FOCUS_FIT_MARGIN = 1.1;
-const FOCUS_POINT_PADDING = 1.15;
+// Source focus already carries the visible cards' four corners. Leave a
+// small edge clearance on top of the proportional margin.
+const FOCUS_POINT_PADDING = 0.25;
 const FOCUS_MIN_ZOOM = 0.04;
 
 export function focusPointsFrame(
@@ -20,10 +22,7 @@ export function focusPointsFrame(
   camera: THREE.PerspectiveCamera,
   defaultCameraZoom: number,
 ): { readonly distance: number; readonly zoom: number } {
-  // Fit in the selected source's approach plane rather than around one
-  // world-space bounding sphere. The latter wastes most of the viewport on
-  // the source-to-cluster depth gap even though that gap points toward the
-  // camera. Every supplied point remains inside the perspective frustum.
+  // Fit each visible card in the selected source's approach plane.
   const right = camera.up.clone().cross(direction);
   if (right.lengthSq() <= Number.EPSILON) {
     right.set(1, 0, 0).cross(direction);

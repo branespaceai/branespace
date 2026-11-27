@@ -44,12 +44,10 @@ describe("spatial source topology", () => {
       }
       const conversationSource = plan.sources[0]!;
       const moduleChild = plan.positions.get("satellite:c")!;
+      const visibleBounds = new THREE.Box3().setFromPoints([...conversationSource.focusPoints]);
+      expect(visibleBounds.containsPoint(plan.positions.get("primary:a")!)).toBe(true);
       for (const fitPoint of plan.fitPoints) {
-        expect(
-          conversationSource.focusPoints.some((point) =>
-            point.equals(fitPoint)
-          ),
-        ).toBe(true);
+        expect(conversationSource.focusPoints).not.toContainEqual(fitPoint);
       }
       expect(
         conversationSource.focusPoints.some((point) =>

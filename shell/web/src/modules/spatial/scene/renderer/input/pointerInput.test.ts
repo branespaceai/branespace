@@ -36,7 +36,9 @@ function fakeHost() {
     onConversationHover: (id) => calls.push(`card:${id}`),
     onConversationSelect: (id) => calls.push(`selectCard:${id}`),
     onCalloutHover: (index) => calls.push(`callout:${index}`),
-    onCalloutSelect: (pick) => calls.push(`selectCallout:${pick.target.kind}:${pick.target.id}`),
+    onCalloutSelect: (pick) => calls.push(
+      "page" in pick ? "moreCallouts" : `selectCallout:${pick.target.kind}:${pick.target.id}`,
+    ),
     returnToSourceOverview: () => calls.push("overview"),
   };
   return { host, state, calls, container };
@@ -60,9 +62,14 @@ describe("spatial pointer input", () => {
     expect(container.dataset.spatialPointerTarget).toBe("callout");
     container.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 21, clientY: 10, detail: 1 }));
     expect(calls.at(-1)).toBe("selectCallout:primary:p1");
+    state.callout = { index: 6, page: true };
+    container.dispatchEvent(new MouseEvent("click", {bubbles: true, clientX: 21, clientY: 10, detail: 1}));
+    expect(calls.at(-1)).toBe("moreCallouts");
 
     // Off the plate into empty space: the hover survives the grace, then ends.
     state.callout = undefined;
+    expect(input.reconcile(21, 10, 1_020 + HOVER_GRACE_MS + 1)).toBe(false);
+    expect(state.hovered).toBe("s1");
     expect(input.reconcile(30, 10, 1_030)).toBe(true);
     expect(calls.at(-1)).toBe("callout:undefined");
     expect(input.reconcile(31, 10, 1_030 + HOVER_GRACE_MS - 1)).toBe(false);

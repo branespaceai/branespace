@@ -2,6 +2,7 @@ import { createIconElement } from "@brane-uikit";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import type {
   SpatialSemanticArtifactPreviewQuery,
+  SpatialAcquiredFilePreviewQuery,
   SpatialSemanticFilePreview,
   SpatialSemanticItem,
   SpatialSemanticNeighborhoodNode,
@@ -36,6 +37,7 @@ interface Preview {
   readonly feedbackId?: string;
   /** The explicit jump out of the scene; never taken by a hover or a click. */
   readonly action?: { readonly label: string; readonly run: () => void };
+  readonly acquisition?: { readonly label: string; readonly query: SpatialAcquiredFilePreviewQuery };
   /** Builds the exact preview query for one of this message's artifacts. */
   readonly artifactQuery?: (versionId: string, trigger: HTMLElement) => SpatialSemanticArtifactPreviewQuery;
 }
@@ -58,8 +60,10 @@ export interface SpatialInspectorActions {
   readonly openSatellite?: (node: SpatialSemanticNeighborhoodNode) => void;
   /** Closing the panel also leaves the focused state it belongs to. */
   readonly onDismiss?: () => void;
+  readonly restoreSourceFocus?: () => boolean;
   /** Opens the conversation's own file preview for one exact artifact. */
   readonly previewArtifact?: (query: SpatialSemanticArtifactPreviewQuery) => void;
+  readonly previewAcquiredFile?: (query: SpatialAcquiredFilePreviewQuery) => void;
 }
 
 /**
@@ -80,6 +84,7 @@ export class SpatialInspector {
   readonly #note = element("p", "spatial-inspector__note");
   readonly #actions = element("div", "spatial-inspector__actions");
   readonly #action = button("", "spatial-inspector__open");
+  #acquired: HTMLButtonElement | undefined;
   #actionRun: (() => void) | undefined;
   #artifactQuery: Preview["artifactQuery"];
   readonly #signal: AbortSignal;
@@ -156,6 +161,7 @@ export class SpatialInspector {
       return;
     }
     this.#dismissedKey = undefined;
+    if (this.#current?.state === "selected") { this.hide(); return; }
     const retained = this.#current && this.describe(projection, this.#shownInteraction);
     if (!retained) { this.hide(); return; }
     // Hovering/focusing the panel is an active interaction with this particle.
@@ -183,8 +189,8 @@ export class SpatialInspector {
     this.#dismissedKey = this.#current?.key;
     const focused = this.root.contains(document.activeElement);
     this.hide();
-    if (focused) this.returnFocus.focus({ preventScroll: true });
     this.actions.onDismiss?.();
+    if (focused && !this.actions.restoreSourceFocus?.()) this.returnFocus.focus({ preventScroll: true });
   }
 
   private hide(): void {
@@ -223,7 +229,7 @@ export class SpatialInspector {
     this.#summary.hidden = preview.summary.length === 0;
     this.#artifactQuery = preview.artifactQuery;
     const previewable = preview.artifactQuery !== undefined;
-    const mediaKey = `${previewable}\0${preview.media.map((item) => item.versionId).join("\0")}`;
+    const mediaKey = JSON.stringify([preview.key, previewable, preview.media.map(item => [item.versionId, item.url])]);
     if (mediaKey !== this.#mediaKey) {
       if (previewable) this.renderMedia(preview.media);
       else renderSpatialMediaStrip(this.#media, preview.media, "spatial-inspector__thumbnail");
@@ -234,7 +240,7 @@ export class SpatialInspector {
     const files = previewable
       ? preview.files.filter((file) => !shownVersionIds.has(file.versionId))
       : [];
-    const filesKey = files.map((file) => `${file.versionId}\0${file.displayName}`).join("\n");
+    const filesKey = JSON.stringify([preview.key, files]);
     if (filesKey !== this.#filesKey) {
       this.renderFiles(files);
       this.#filesKey = filesKey;
@@ -251,12 +257,33 @@ export class SpatialInspector {
     this.#actionRun = preview.action?.run;
     this.#action.textContent = preview.action?.label ?? "";
     this.#action.hidden = preview.action === undefined;
+    if (this.#current?.key !== preview.key || !preview.acquisition) {
+      this.#acquired?.remove();
+      this.#acquired = undefined;
+    }
+    if (preview.acquisition) {
+      if (!this.#acquired) {
+        const control = button("", "spatial-inspector__acquired");
+        control.dataset.size = "small";
+        control.setAttribute("aria-haspopup", "dialog");
+        control.addEventListener("click", () => {
+          const query = this.#current?.acquisition?.query;
+          if (!query || this.#acquired !== control) return;
+          const key = this.#current!.key;
+          this.actions.previewAcquiredFile?.({ ...query, trigger: control,
+            fallbackFocus: () => this.#current?.key === key ? this.#acquired : undefined });
+        }, { signal: this.#signal });
+        this.#acquired = control;
+        this.#action.before(control);
+      }
+      this.#acquired.textContent = preview.acquisition.label;
+    }
     if (this.#current?.key !== preview.key) {
       this.#feedback?.remove();
       this.#feedback = preview.feedbackId ? this.createFeedback(preview.feedbackId) : undefined;
       if (this.#feedback) this.#actions.prepend(this.#feedback);
     } else this.#feedback?.dispatchEvent(new Event("feedbackrefresh"));
-    this.#actions.hidden = preview.action === undefined && this.#feedback === undefined;
+    this.#actions.hidden = preview.action === undefined && !preview.acquisition && this.#feedback === undefined;
     this.#current = preview;
     this.root.hidden = false;
   }
@@ -266,6 +293,7 @@ export class SpatialInspector {
     this.#media.replaceChildren();
     for (const item of media) {
       const open = button("", "spatial-inspector__thumbnail-button");
+      open.dataset.versionId = item.versionId;
       open.setAttribute("aria-label", `Preview ${item.displayName}`);
       const image = document.createElement("img");
       image.className = "spatial-inspector__thumbnail";
@@ -283,6 +311,7 @@ export class SpatialInspector {
     for (const file of files) {
       const row = element("li", "spatial-inspector__file");
       const open = button("Preview", "spatial-inspector__file-open");
+      open.dataset.versionId = file.versionId;
       open.dataset.size = "small";
       open.dataset.variant = "quiet";
       open.setAttribute("aria-label", `Preview ${file.displayName}`);
@@ -298,17 +327,23 @@ export class SpatialInspector {
 
   private openArtifact(versionId: string, trigger: HTMLElement): void {
     const query = this.#artifactQuery?.(versionId, trigger);
-    if (query !== undefined) this.actions.previewArtifact?.(query);
+    if (!query) return;
+    const key = this.#current?.key;
+    this.actions.previewArtifact?.({ ...query, fallbackFocus: () => this.#current?.key === key
+      ? Array.from(this.root.querySelectorAll<HTMLButtonElement>("button[data-version-id]")).find(button => button.dataset.versionId === versionId)
+      : undefined });
   }
 
   private describe(projection: SpatialViewProjection, interaction: SpatialRendererInteraction): Preview | undefined {
-    const hovered = interaction.hoveredPrimaryId !== undefined || interaction.hoveredSatelliteId !== undefined;
-    const primaryId = interaction.hoveredPrimaryId ?? (hovered ? undefined : interaction.selectedPrimaryId);
-    const satelliteId = interaction.hoveredSatelliteId ?? (hovered ? undefined : interaction.selectedSatelliteId);
+    const pinned = interaction.selectedPrimaryId !== undefined || interaction.selectedSatelliteId !== undefined;
+    const primaryId = pinned ? interaction.selectedPrimaryId : interaction.hoveredPrimaryId;
+    const satelliteId = pinned ? interaction.selectedSatelliteId : interaction.hoveredSatelliteId;
     const item = projection.itemById.get(primaryId ?? "");
     if (item) {
       const headline = spatialHeadline(item.title, item.summary);
       const open = this.actions.openPrimary;
+      const turn = projection.turnFacts?.find(fact => (!item.target || fact.turnId === item.target.turnId)
+        && (fact.submittedMessageBraneId === item.braneId || fact.outputMessageBraneId === item.braneId));
       return {
         key: `primary:${item.id}`,
         state: interaction.selectedPrimaryId === item.id ? "selected" : "preview",
@@ -318,11 +353,16 @@ export class SpatialInspector {
         summary: headline.rest,
         media: this.media.forItem?.(item) ?? [],
         files: this.media.filesForItem?.(item) ?? [],
-        chips: [["Type", humanizeType(item.type)], ...turnFactChips(projection.turnFacts, item.braneId)],
+        chips: [["Type", humanizeType(item.type)], ...turnFactChips(turn)],
         note: "",
         ...(open === undefined || item.target === undefined
           ? {}
           : { action: { label: "Show in conversation", run: () => open(item) } }),
+        ...(this.actions.previewAcquiredFile && item.role === "assistant" && item.target && item.sourceRevision && turn &&
+          turn.acquiredArtifactCount > 0 && turn.outputMessageBraneId === item.braneId && { acquisition: {
+            label: turn.acquiredArtifactCount === 1 ? "Preview acquired file" : "Preview acquired files",
+            query: { target: item.target, sourceRevision: item.sourceRevision },
+          } }),
         ...(item.target === undefined || this.actions.previewArtifact === undefined
           ? {}
           : {
@@ -401,14 +441,7 @@ function roleLabel(role: SpatialSemanticNeighborhoodNode["role"]): string {
 }
 
 /** Core's facts about the turn that produced or consumed this message. */
-function turnFactChips(
-  turns: readonly SpatialTurnFact[] | undefined,
-  braneId: string | undefined,
-): readonly (readonly [string, string])[] {
-  if (turns === undefined || braneId === undefined) return [];
-  const turn = turns.find((candidate) =>
-    candidate.submittedMessageBraneId === braneId || candidate.outputMessageBraneId === braneId
-  );
+function turnFactChips(turn: SpatialTurnFact | undefined): readonly (readonly [string, string])[] {
   if (turn === undefined) return [];
   const rows: (readonly [string, string])[] = [
     ["State", turn.state.replace(/_/g, " ")],
@@ -416,8 +449,8 @@ function turnFactChips(
   ];
   const tools = turn.toolActivity.filter((activity) => activity.kind === "started").length;
   if (tools > 0) rows.push(["Tools", `${tools} tool${tools === 1 ? "" : "s"}`]);
-  const artifacts = turn.outputArtifactCount + turn.acquiredArtifactCount;
-  if (artifacts > 0) rows.push(["Artifacts", `${artifacts} artifact${artifacts === 1 ? "" : "s"}`]);
+  if (turn.outputArtifactCount > 0) rows.push(["Created", `${turn.outputArtifactCount} created`]);
+  if (turn.acquiredArtifactCount > 0) rows.push(["Acquired", `${turn.acquiredArtifactCount} acquired`]);
   if (turn.attachmentCount > 0) rows.push(["Attached", `${turn.attachmentCount} attached`]);
   if (turn.providerFailureCode !== null) rows.push(["Failure", turn.providerFailureCode]);
   return rows;

@@ -4,6 +4,8 @@ import {
   type ResolvedSpatialPalette,
 } from "../../geometry/spatialPalette";
 import { spatialHeadline, splitSpatialLead } from "../../../text/spatialText";
+import { compareReaderRelations, rankReaderSemanticRelations } from "../../semantics/semanticRelations";
+import { calloutSpaceContains, fitCalloutColumn, projectCalloutAnchor, type CalloutRect, type CalloutViewport } from "./calloutLayout";
 import type { SpatialRendererMode } from "../host/contracts";
 import { additiveLineMaterial, depthFade, tracePolyline } from "../layers/sceneGeometry";
 import {
@@ -16,6 +18,7 @@ import {
   type SpatialHudTarget,
 } from "./hudCallout";
 import {
+  COMPACT_BELOW_PX,
   createTelemetryTexture,
   pixelsPerUnit,
   plateDetailFor,
@@ -26,7 +29,7 @@ import {
 } from "./telemetryTexture";
 
 export const SPATIAL_RELATION_CALLOUT_NAME_PREFIX = "spatial-relation-callout:";
-/** At most this many related branes get a plate; the rest keep their lit edge only. */
+/** Keep each visible page of related branes small. */
 export const MAX_RELATION_CALLOUTS = 6;
 
 /** A plate still at its brane is sized by that brane, as the HUD plate would be. */
@@ -62,11 +65,11 @@ export interface RelationCalloutEntry {
 }
 
 /** A plate under the pointer: which slot, and the brane it stands for. */
-export interface RelationCalloutPick {
+export type RelationCalloutPick = { readonly index: number; readonly page: true } | {
   readonly index: number;
   readonly target: SpatialHudTarget;
   readonly anchorId?: string;
-}
+};
 
 /** The brane's own first phrase, short enough for one plate line. */
 function leadOf(title: string, summary: string): string {
@@ -110,21 +113,24 @@ export function relationCalloutEntries(
   facts: SpatialHudFacts,
   limit = MAX_RELATION_CALLOUTS,
 ): RelationCalloutEntry[] {
-  const incident = facts.relations
-    .filter((relation) =>
+  const incident = facts.relations.filter((relation) =>
       target.kind === "satellite"
         ? relation.satelliteId === target.id
         : relation.anchorId === target.id
-    )
-    .sort((a, b) => b.similarity - a.similarity);
+    );
+  // A satellite has multiple anchors but just one satellite ID; deduplicate
+  // by the endpoint opposite the hover, using the same provider-owned ordering.
+  const ranked = target.kind === "primary" ? rankReaderSemanticRelations(incident) : incident.sort(compareReaderRelations);
+  const primaryOrdinals = new Map(facts.primaries.map((primary, index) => [primary.id, index]));
+  const satellites = new Map(facts.satellites.map(item => [item.id, item]));
   const entries: RelationCalloutEntry[] = [];
   const seen = new Set<string>();
-  for (const relation of incident) {
+  for (const relation of ranked) {
     if (entries.length >= limit) break;
     const score = relation.similarity.toFixed(2);
     if (target.kind === "satellite") {
-      const index = facts.primaries.findIndex((primary) => primary.id === relation.anchorId);
-      if (index < 0 || seen.has(relation.anchorId)) continue;
+      const index = primaryOrdinals.get(relation.anchorId);
+      if (index === undefined || seen.has(relation.anchorId)) continue;
       seen.add(relation.anchorId);
       const primary = facts.primaries[index]!;
       const role = primary.role === "user" ? "YOU" : primary.role === "assistant" ? "ASSISTANT" : "MESSAGE";
@@ -138,7 +144,7 @@ export function relationCalloutEntries(
       });
       continue;
     }
-    const satellite = facts.satellites.find((candidate) => candidate.id === relation.satelliteId);
+    const satellite = satellites.get(relation.satelliteId);
     if (satellite === undefined || seen.has(relation.satelliteId)) continue;
     seen.add(relation.satelliteId);
     const kind = shout(satellite.type.replace(/^related\s+/iu, ""), KIND_CHARS);
@@ -222,8 +228,7 @@ export function createSpatialRelationCallouts(overlay: THREE.Scene) {
   // Each tether has its own strength: full in flight or when its plate is
   // hovered, a trace once settled.
   const tethers = lineSegments("tethers", MAX_RELATION_CALLOUTS, true);
-  const slots: CalloutSlot[] = [];
-  for (let index = 0; index < MAX_RELATION_CALLOUTS; index += 1) {
+  function createSlot(name: string): CalloutSlot {
     const material = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       alphaTest: 0.04,
@@ -233,13 +238,15 @@ export function createSpatialRelationCallouts(overlay: THREE.Scene) {
       transparent: true,
     });
     const plate = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
-    plate.name = `${SPATIAL_RELATION_CALLOUT_NAME_PREFIX}${index}`;
+    plate.name = SPATIAL_RELATION_CALLOUT_NAME_PREFIX + name;
     plate.renderOrder = 59;
     plate.frustumCulled = false;
     plate.visible = false;
     root.add(plate);
-    slots.push({ plate, key: "", texture: undefined });
+    return { plate, key: "", texture: undefined };
   }
+  const slots = Array.from({length: MAX_RELATION_CALLOUTS}, (_, index) => createSlot(String(index)));
+  const pager = createSlot("more");
   overlay.add(root);
 
   let palette = DARK_SPATIAL_PALETTE;
@@ -249,6 +256,8 @@ export function createSpatialRelationCallouts(overlay: THREE.Scene) {
   let focusKey = "";
   let entries: RelationCalloutEntry[] = [];
   let entriesStale = true;
+  let offset = 0;
+  let nextOffset = 0;
   /** The entry each visible slot shows, for picks. */
   const slotEntries: (RelationCalloutEntry | undefined)[] = [];
   /** How much light each visible tether keeps at its brane end, by depth. */
@@ -286,6 +295,7 @@ export function createSpatialRelationCallouts(overlay: THREE.Scene) {
     if (key !== focusKey) {
       focusKey = key;
       entriesStale = true;
+      offset = 0;
       elapsed = 0;
       hovered = undefined;
     }
@@ -305,11 +315,13 @@ export function createSpatialRelationCallouts(overlay: THREE.Scene) {
   /** The plate under a pointer in normalized device coordinates, if any. */
   function pick(ndc: THREE.Vector2, camera: THREE.Camera): RelationCalloutPick | undefined {
     const plates = slots.filter((slot) => slot.plate.visible).map((slot) => slot.plate);
+    if (pager.plate.visible) plates.push(pager.plate);
     if (plates.length === 0) return undefined;
     root.updateMatrixWorld(true);
     raycaster.setFromCamera(ndc, camera);
     const hit = raycaster.intersectObjects(plates, false)[0];
     if (hit === undefined) return undefined;
+    if (hit.object === pager.plate) return { index: slots.length, page: true };
     const index = slots.findIndex((slot) => slot.plate === hit.object);
     const entry = slotEntries[index];
     if (entry === undefined) return undefined;
@@ -325,10 +337,21 @@ export function createSpatialRelationCallouts(overlay: THREE.Scene) {
     rail.material.color.set(palette.hologram);
     tethers.material.color.set(palette.hologram);
     for (const slot of slots) slot.key = "";
+    pager.key = "";
   }
 
   function accentFor(role: RelationCalloutEntry["role"]): string {
     return role === "user" ? palette.user : role === "assistant" ? palette.assistant : palette.hologram;
+  }
+
+  function paint(slot: CalloutSlot, lines: readonly SpatialTelemetryLine[], accent: string): void {
+    const key = `${palette.key}\0${accent}\0${JSON.stringify(lines)}`;
+    if (key === slot.key) return;
+    slot.key = key;
+    slot.texture?.texture.dispose();
+    slot.texture = createTelemetryTexture(lines, palette, accent);
+    slot.plate.material.map = slot.texture?.texture ?? null;
+    slot.plate.material.needsUpdate = true;
   }
 
   function setSegment(
@@ -343,6 +366,7 @@ export function createSpatialRelationCallouts(overlay: THREE.Scene) {
 
   function hide(): void {
     for (const slot of slots) slot.plate.visible = false;
+    pager.plate.visible = false;
     slotEntries.fill(undefined);
     for (const lines of [rail, tethers]) {
       lines.lines.visible = false;
@@ -359,13 +383,16 @@ export function createSpatialRelationCallouts(overlay: THREE.Scene) {
     sources: SpatialHudPositionSources,
     viewportHeight = Number.POSITIVE_INFINITY,
     now = Date.now(),
+    viewport?: CalloutViewport,
+    hud?: CalloutRect,
   ): boolean {
     if (mode === "reader" || focus === undefined) {
       hide();
       return false;
     }
     if (entriesStale) {
-      entries = relationCalloutEntries(focus, facts);
+      entries = relationCalloutEntries(focus, facts, Infinity)
+        .filter(entry => positionOf(sources, entry.target, branePosition));
       entriesStale = false;
     }
     if (entries.length === 0 || !positionOf(sources, focus, focusPosition)) {
@@ -383,43 +410,74 @@ export function createSpatialRelationCallouts(overlay: THREE.Scene) {
     // The rail leaves the hovered brane's lower-right corner the way the HUD
     // plate's leader leaves its upper-right one, so the two line up.
     const focusFootprint = footprintOf(sources, focus);
-    const width = THREE.MathUtils.clamp(
+    let width = THREE.MathUtils.clamp(
       focusFootprint.width * HUD_PLATE_LAYOUT.widthRatio,
       HUD_PLATE_LAYOUT.minWidth,
       HUD_PLATE_LAYOUT.maxWidth,
     );
-    detail = plateDetailFor(width * pixelsPerUnit(camera, focusDepth, viewportHeight), detail);
+    const screen = viewport && projectCalloutAnchor(focusPosition, camera, viewport);
+    if (viewport && !screen) {
+      hide();
+      return false;
+    }
+    const verticalGap = screen ? Math.min(STACK_GAP, 8 / screen.scaleY) : STACK_GAP;
+    detail = plateDetailFor(width * (screen?.scaleX ?? pixelsPerUnit(camera, focusDepth, viewportHeight)), detail);
+    if (offset >= entries.length) offset = 0;
+    const page = entries.slice(offset, offset + MAX_RELATION_CALLOUTS);
+    let lines = page.map(entry => detail === "full" ? detailedCalloutLines(entry, facts, now) : entry.lines);
+    const column = (rows: typeof lines) => {
+      if (!viewport || !screen) return undefined;
+      const aspectScale = screen.scaleX / screen.scaleY;
+      return fitCalloutColumn(viewport, {
+        x: screen.x,
+        offsetX: (focusFootprint.width / 2 + HUD_PLATE_LAYOUT.margin + 2 * HUD_PLATE_LAYOUT.run + STACK_GAP) * screen.scaleX,
+        y: screen.y + (focusFootprint.height / 2 + HUD_PLATE_LAYOUT.margin + HUD_PLATE_LAYOUT.rise) * screen.scaleY,
+        width: width * screen.scaleX, aspects: rows.map(row => telemetryAspect(row.length) * aspectScale),
+        gap: verticalGap * screen.scaleY, footerAspect: telemetryAspect(1) * aspectScale,
+        hasOtherPages: offset > 0 || entries.length > page.length,
+        hud,
+      });
+    };
+    let fitted = column(lines);
+    if (viewport && detail === "full" && (!fitted || fitted.width < COMPACT_BELOW_PX)) {
+      lines = page.map(entry => entry.lines);
+      fitted = column(lines);
+    }
+    if (viewport && !fitted) {
+      hide();
+      return false;
+    }
+    const side = fitted?.side ?? 1;
+    if (fitted && screen) width = fitted.width / screen.scaleX;
     corner.copy(focusPosition)
-      .addScaledVector(right, focusFootprint.width * 0.5 + HUD_PLATE_LAYOUT.margin)
+      .addScaledVector(right, side * (focusFootprint.width * 0.5 + HUD_PLATE_LAYOUT.margin))
       .addScaledVector(up, -(focusFootprint.height * 0.5 + HUD_PLATE_LAYOUT.margin));
     elbow.copy(corner)
-      .addScaledVector(right, HUD_PLATE_LAYOUT.run)
+      .addScaledVector(right, side * HUD_PLATE_LAYOUT.run)
       .addScaledVector(up, -HUD_PLATE_LAYOUT.rise);
-    railTop.copy(elbow).addScaledVector(right, HUD_PLATE_LAYOUT.run);
+    railTop.copy(elbow).addScaledVector(right, side * HUD_PLATE_LAYOUT.run);
+    if (fitted && screen) {
+      const near = side > 0 ? fitted.rect.left : fitted.rect.right;
+      railTop.copy(focusPosition)
+        .addScaledVector(right, (near - screen.x) / screen.scaleX - side * STACK_GAP)
+        .addScaledVector(up, (screen.y - fitted.rect.top) / screen.scaleY);
+    }
 
     let drop = 0;
     let shown = 0;
     let lastRank = 0;
-    for (const [rank, entry] of entries.entries()) {
+    for (const [rank, entry] of page.slice(0, fitted?.count ?? page.length).entries()) {
       if (!positionOf(sources, entry.target, branePosition)) continue;
       const slot = slots[shown]!;
       slotEntries[shown] = entry;
       slotFade[shown] = depthFade(branePosition.distanceTo(cameraPosition), focusDepth);
       const braneFootprint = footprintOf(sources, entry.target);
-      const accent = accentFor(entry.role);
-      const lines = detail === "full" ? detailedCalloutLines(entry, facts, now) : entry.lines;
-      const key = `${palette.key}\0${accent}\0${JSON.stringify(lines)}`;
-      if (key !== slot.key) {
-        slot.key = key;
-        slot.texture?.texture.dispose();
-        slot.texture = createTelemetryTexture(lines, palette, accent);
-        slot.plate.material.map = slot.texture?.texture ?? null;
-        slot.plate.material.needsUpdate = true;
-      }
-      const aspect = slot.texture?.aspect ?? telemetryAspect(lines.length);
+      const row = lines[rank]!;
+      paint(slot, row, accentFor(entry.role));
+      const aspect = slot.texture?.aspect ?? telemetryAspect(row.length);
       const height = width / aspect;
       slotCenter.copy(railTop)
-        .addScaledVector(right, STACK_GAP + width * 0.5)
+        .addScaledVector(right, side * (STACK_GAP + width * 0.5))
         .addScaledVector(up, -(drop + height * 0.5));
       // Home: beside the brane itself, sized by it, however deep it sits.
       const homeWidth = THREE.MathUtils.clamp(
@@ -433,10 +491,23 @@ export function createSpatialRelationCallouts(overlay: THREE.Scene) {
         .addScaledVector(up, braneFootprint.height * 0.5 + HUD_PLATE_LAYOUT.margin + homeHeight * 0.5);
       const flight = THREE.MathUtils.clamp((elapsed - rank * STAGGER_SECONDS) / GLIDE_SECONDS, 0, 1);
       const eased = THREE.MathUtils.smoothstep(flight, 0, 1);
-      slot.plate.position.lerpVectors(home, slotCenter, eased);
+      let travel = eased;
+      if (viewport && fitted && screen && eased < 1) {
+        const start = projectCalloutAnchor(home, camera, viewport);
+        const top = fitted.rect.top + drop * screen.scaleY;
+        // A flight that crosses an edge or the inspector fades into its
+        // destination, so the plate stays readable throughout the reveal.
+        if (!start || !calloutSpaceContains(viewport, {
+          left: Math.min(fitted.rect.left, start.x - start.scaleX * homeWidth / 2),
+          right: Math.max(fitted.rect.right, start.x + start.scaleX * homeWidth / 2),
+          top: Math.min(top, start.y - start.scaleY * homeHeight / 2),
+          bottom: Math.max(top + height * screen.scaleY, start.y + start.scaleY * homeHeight / 2),
+        }, hud)) travel = 1;
+      }
+      slot.plate.position.lerpVectors(home, slotCenter, travel);
       slot.plate.scale.set(
-        THREE.MathUtils.lerp(homeWidth, width, eased),
-        THREE.MathUtils.lerp(homeHeight, height, eased),
+        THREE.MathUtils.lerp(homeWidth, width, travel),
+        THREE.MathUtils.lerp(homeHeight, height, travel),
         1,
       );
       slot.plate.quaternion.copy(cameraQuaternion);
@@ -448,12 +519,12 @@ export function createSpatialRelationCallouts(overlay: THREE.Scene) {
       tether.copy(branePosition)
         .addScaledVector(right, braneFootprint.width * 0.5)
         .addScaledVector(up, braneFootprint.height * 0.5);
-      const side = edge.copy(tether).sub(slot.plate.position).dot(right) < 0 ? -1 : 1;
-      edge.copy(slot.plate.position).addScaledVector(right, side * slot.plate.scale.x * 0.5);
+      const tetherSide = edge.copy(tether).sub(slot.plate.position).dot(right) < 0 ? -1 : 1;
+      edge.copy(slot.plate.position).addScaledVector(right, tetherSide * slot.plate.scale.x * 0.5);
       // The tether grows out of the plate toward the brane as the plate flies.
       setSegment(tethers.positions, shown, edge, traced.lerpVectors(edge, tether, eased));
       lastRank = rank;
-      drop += height + STACK_GAP;
+      drop += height + verticalGap;
       shown += 1;
     }
     for (let index = shown; index < slots.length; index += 1) {
@@ -464,7 +535,22 @@ export function createSpatialRelationCallouts(overlay: THREE.Scene) {
       hide();
       return false;
     }
-    railBottom.copy(railTop).addScaledVector(up, -(drop - STACK_GAP));
+    pager.plate.visible = false;
+    if (fitted?.footer) {
+      const remaining = entries.length - offset - shown;
+      nextOffset = remaining > 0 ? offset + shown : 0;
+      const text = remaining > 0 ? `Show more · ${remaining}` : "Back to first";
+      paint(pager, [{tone: "accent", text}], palette.hologram);
+      const height = width / telemetryAspect(1);
+      pager.plate.scale.set(width, height, 1);
+      pager.plate.quaternion.copy(cameraQuaternion);
+      pager.plate.position.copy(railTop)
+        .addScaledVector(right, side * (STACK_GAP + width * 0.5))
+        .addScaledVector(up, -(drop + height * 0.5));
+      pager.plate.visible = pager.texture !== undefined;
+      drop += height + verticalGap;
+    }
+    railBottom.copy(railTop).addScaledVector(up, -(drop - verticalGap));
     // Lines rise with the first flight; once the last plate has landed the
     // tethers settle to a trace while the rail keeps its strength. The rail
     // builds itself from the brane's corner down the stack as it rises.
@@ -503,7 +589,7 @@ export function createSpatialRelationCallouts(overlay: THREE.Scene) {
       lines.geometry.dispose();
       lines.material.dispose();
     }
-    for (const slot of slots) {
+    for (const slot of [...slots, pager]) {
       slot.plate.geometry.dispose();
       slot.plate.material.dispose();
       slot.texture?.texture.dispose();
@@ -511,5 +597,12 @@ export function createSpatialRelationCallouts(overlay: THREE.Scene) {
     }
   }
 
-  return { sync, setFocus, setHovered, pick, visible, setMode, setPalette, update, dispose };
+  function nextPage(): void {
+    if (!pager.plate.visible) return;
+    offset = nextOffset;
+    hovered = undefined;
+    elapsed = Infinity;
+  }
+
+  return { sync, setFocus, setHovered, pick, nextPage, visible, setMode, setPalette, update, dispose };
 }

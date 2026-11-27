@@ -171,13 +171,14 @@ export class SemanticParticleField {
   sync(
     satellites: readonly SemanticSatelliteInput[],
     relations: readonly SemanticRelationInput[],
+    retainEachPageMember = false,
   ): SemanticFieldProjectionStatus {
     const satellitesById = new Map<string, SemanticSatelliteInput>();
     for (const satellite of satellites) {
       if (!satellitesById.has(satellite.id)) satellitesById.set(satellite.id, satellite);
     }
     const relationKeys = new Set<string>();
-    const validRelations = relations
+    const ranked = relations
       .filter((relation) => satellitesById.has(relation.satelliteId))
       .map((relation) => ({
         ...relation,
@@ -197,8 +198,23 @@ export class SemanticParticleField {
         if (relationKeys.has(key)) return false;
         relationKeys.add(key);
         return true;
-      })
-      .slice(0, MAX_RENDERED_RELATIONS);
+      });
+    let validRelations = ranked.slice(0, MAX_RENDERED_RELATIONS);
+    if (retainEachPageMember && ranked.length > MAX_RENDERED_RELATIONS) {
+      // A member with many anchors must not crowd another member's only
+      // relationship off an explicitly opened page.
+      const first = new Map<string, SemanticRelationInput>();
+      for (const edge of ranked) {
+        if (first.size >= MAX_RENDERED_SATELLITES) break;
+        if (!first.has(edge.satelliteId)) first.set(edge.satelliteId, edge);
+      }
+      const kept = new Set(first.values());
+      for (const edge of ranked) {
+        if (kept.size >= MAX_RENDERED_RELATIONS) break;
+        kept.add(edge);
+      }
+      validRelations = ranked.filter(edge => kept.has(edge));
+    }
     const connectedIds = new Set<string>();
     for (const relation of validRelations) {
       if (

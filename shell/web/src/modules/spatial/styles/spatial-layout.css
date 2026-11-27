@@ -242,4 +242,75 @@
 .spatial-enhancement--full .spatial-readout:not([hidden]) {
   display: flex;
 }
+
+.spatial-source-navigation { display: none; }
+.spatial-enhancement--full .spatial-source-navigation:not([hidden]) {
+  position: absolute;
+  z-index: 130;
+  top: 4rem;
+  left: 1rem;
+  display: grid;
+  gap: .45rem;
+  width: min(14.5rem, calc(100% - 2rem));
+  max-height: calc(100% - 6rem);
+  padding: .65rem;
+  overflow: auto;
+  pointer-events: auto;
+  border: 1px solid var(--br-border);
+  border-radius: var(--br-radius-panel);
+  background: var(--br-surface);
+  color: var(--br-text);
+  box-shadow: var(--br-shadow-panel);
+}
+.spatial-source-navigation__header,
+.spatial-source-navigation__controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .3rem;
+}
+.spatial-source-navigation__title,
+.spatial-source-navigation__item {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.spatial-source-navigation__title { font-size: .875rem; }
+.spatial-source-navigation__controls .spatial-control,
+.spatial-source-navigation__header .spatial-control { min-height: 1.75rem; padding: .2rem .35rem; font-size: .75rem; }
+.spatial-source-navigation__controls .spatial-control { white-space: normal; line-height: 1.15; }
+.spatial-source-navigation__range { color: var(--br-text-muted); font-size: .75rem; white-space: nowrap; }
+.spatial-source-navigation__items {
+  margin: 0;
+  padding-inline-start: 2rem;
+  color: var(--br-text-muted);
+  font-size: .8rem;
+}
+.spatial-source-navigation__item {
+  display: block;
+  width: 100%;
+  padding: .3rem .4rem;
+  border: none;
+  border-radius: var(--br-radius-control);
+  background: transparent;
+  color: var(--br-text);
+  font: inherit;
+  text-align: start;
+}
+.spatial-source-navigation__item:is(:hover, [aria-current="true"]) { background: var(--br-inset); }
+.spatial-source-navigation__item:focus-visible { outline: 2px solid var(--br-focus); }
+.spatial-enhancement--full:has(.spatial-source-navigation:not([hidden])) .spatial-alternative { display: none; }
+@media (max-width: 640px) {
+  .spatial-enhancement--full .spatial-source-navigation:not([hidden]) {
+    top: auto;
+    bottom: .5rem;
+    left: .5rem;
+    width: min(14.5rem, calc(100% - 1rem));
+    max-height: 38%;
+  }
+  .spatial-enhancement--full:has(.spatial-inspector[data-spatial-inspector-state="selected"]:not([hidden])) .spatial-source-navigation:not([hidden]),
+  .spatial-enhancement--full:has(.spatial-source-navigation:not([hidden])) .spatial-inspector[data-spatial-inspector-state="preview"] {
+    display: none;
+  }
+}
 }

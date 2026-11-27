@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { fitCalloutColumn, projectCalloutAnchor, type CalloutRect, type CalloutViewport } from "./calloutLayout";
 import {
   DARK_SPATIAL_PALETTE,
   type ResolvedSpatialPalette,
@@ -346,6 +347,7 @@ export function createSpatialHudCallout(scene: THREE.Scene) {
   let plateDetail: PlateDetail = "full";
   const cameraPosition = new THREE.Vector3();
   let plateTexture: SpatialTelemetryTexture | undefined;
+  let screenBounds: CalloutRect | undefined;
   const cameraQuaternion = new THREE.Quaternion();
   const cardPosition = new THREE.Vector3();
   const platePosition = new THREE.Vector3();
@@ -410,7 +412,9 @@ export function createSpatialHudCallout(scene: THREE.Scene) {
     now = Date.now(),
     viewportHeight = Number.POSITIVE_INFINITY,
     animate = true,
+    viewport?: CalloutViewport,
   ): boolean {
+    screenBounds = undefined;
     if (mode === "reader") {
       hide();
       return false;
@@ -463,25 +467,40 @@ export function createSpatialHudCallout(scene: THREE.Scene) {
       const footprint = (target.kind === "primary"
         ? sources.primaryFootprint(target.id)
         : sources.satelliteFootprint(target.id)) ?? DEFAULT_FOOTPRINT;
-      const width = THREE.MathUtils.clamp(
+      let width = THREE.MathUtils.clamp(
         footprint.width * PLATE_WIDTH_RATIO,
         PLATE_MIN_WIDTH,
         PLATE_MAX_WIDTH,
       );
-      const widthPx = width *
-        pixelsPerUnit(camera, platePosition.distanceTo(cameraPosition), viewportHeight);
+      const screen = viewport && projectCalloutAnchor(platePosition, camera, viewport);
+      const widthPx = width * (screen?.scaleX ??
+        pixelsPerUnit(camera, platePosition.distanceTo(cameraPosition), viewportHeight));
       plateDetail = plateDetailFor(widthPx, plateDetail);
       const content = plateDetail === "compact" ? facts.slice(0, COMPACT_LINES) : facts;
       refreshPlate(content, accentFor(target));
-      const height = width / (plateTexture?.aspect ?? telemetryAspect(content.length));
-      // Leader from the top-right corner, one elbow, then the plate's corner.
+      const aspect = plateTexture?.aspect ?? telemetryAspect(content.length);
+      const fitted = viewport && screen && fitCalloutColumn(viewport, {
+        x: screen.x,
+        offsetX: (footprint.width / 2 + RETICLE_MARGIN + 2 * LEADER_RUN) * screen.scaleX,
+        y: screen.y - (footprint.height / 2 + RETICLE_MARGIN + LEADER_RISE) * screen.scaleY,
+        above: true, width: widthPx, aspects: [aspect * screen.scaleX / screen.scaleY], gap: 0,
+      });
+      const side = fitted?.side ?? 1;
+      if (fitted && screen) width = fitted.width / screen.scaleX;
+      const height = width / aspect;
       corner.copy(platePosition)
-        .addScaledVector(right, footprint.width * 0.5 + RETICLE_MARGIN)
+        .addScaledVector(right, side * (footprint.width * 0.5 + RETICLE_MARGIN))
         .addScaledVector(up, footprint.height * 0.5 + RETICLE_MARGIN);
       elbow.copy(corner)
-        .addScaledVector(right, LEADER_RUN)
+        .addScaledVector(right, side * LEADER_RUN)
         .addScaledVector(up, LEADER_RISE);
-      plateAnchor.copy(elbow).addScaledVector(right, LEADER_RUN);
+      plateAnchor.copy(elbow).addScaledVector(right, side * LEADER_RUN);
+      if (fitted && screen) {
+        const edge = side > 0 ? fitted.rect.left : fitted.rect.right;
+        plateAnchor.copy(platePosition)
+          .addScaledVector(right, (edge - screen.x) / screen.scaleX)
+          .addScaledVector(up, (screen.y - fitted.rect.bottom) / screen.scaleY);
+      }
       // The leader builds from the card's corner toward the plate as it comes in.
       const base = segment;
       tracePolyline(
@@ -490,14 +509,15 @@ export function createSpatialHudCallout(scene: THREE.Scene) {
         (index, from, to) => setSegment(base + index, from, to),
         traced,
       );
-      segment += LEADER_SEGMENTS;
+      if (viewport === undefined || fitted) segment += LEADER_SEGMENTS;
       plate.position.copy(plateAnchor)
-        .addScaledVector(right, width * 0.5)
+        .addScaledVector(right, side * width * 0.5)
         .addScaledVector(up, height * 0.5);
       plate.scale.set(width, height, 1);
       plate.quaternion.copy(cameraQuaternion);
       plateMaterial.opacity = plateReveal;
-      plate.visible = plateTexture !== undefined;
+      plate.visible = plateTexture !== undefined && (viewport === undefined || fitted !== undefined);
+      if (plate.visible) screenBounds = fitted?.rect;
       lineOpacity = Math.max(lineOpacity, plateReveal);
       moving = moving || plateReveal < 1;
     } else {
@@ -545,5 +565,5 @@ export function createSpatialHudCallout(scene: THREE.Scene) {
     plateTexture = undefined;
   }
 
-  return { sync, setFocus, setMode, setPalette, update, dispose };
+  return { sync, setFocus, setMode, setPalette, update, dispose, bounds: () => screenBounds };
 }

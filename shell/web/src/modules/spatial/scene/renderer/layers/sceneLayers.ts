@@ -1,4 +1,5 @@
 import type * as THREE from "three";
+import type { CalloutViewport } from "../callouts/calloutLayout";
 import type { SpatialClusterLayoutPlan } from "../../geometry/spatialClusterLayout";
 import type { ResolvedSpatialPalette } from "../../geometry/spatialPalette";
 import { createSpatialChronometer } from "./chronometer";
@@ -132,13 +133,15 @@ export class SceneLayers {
     animate: boolean,
     sources: SceneLayerPositionSources,
     viewportHeight = Number.POSITIVE_INFINITY,
+    viewport?: CalloutViewport,
   ): boolean {
     this.topologyGuides.update(dt, camera, animate);
     this.providerBodies.update(dt, camera, animate);
     const gyroscopesMoving = this.gyroscopes.update(dt, camera, animate, sources);
     this.provenance.update(camera, sources);
-    const hudMoving = this.hud.update(dt, camera, sources, Date.now(), viewportHeight, animate);
-    const calloutsMoving = this.callouts.update(dt, camera, animate, sources, viewportHeight);
+    const now = Date.now();
+    const hudMoving = this.hud.update(dt, camera, sources, now, viewportHeight, animate, viewport);
+    const calloutsMoving = this.callouts.update(dt, camera, animate, sources, viewportHeight, now, viewport, this.hud.bounds());
     const tetherMoving = this.instrumentTether.update(dt, camera, animate, sources);
     this.chronometer.update(camera);
     const sweeping = this.indexSweep.update(dt, animate);

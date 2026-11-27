@@ -87,6 +87,21 @@ describe("interactive semantic preview", () => {
     expect(root.hidden).toBe(true);
   });
 
+  test("keeps the pinned item and its controls while the pointer crosses another card", () => {
+    const { root, inspector, projection, createFeedback } = setup();
+    inspector.render(projection, { selectedSatelliteId: "a" }, true);
+    const button = root.querySelector("button")!;
+    button.focus();
+    inspector.render(projection, { selectedSatelliteId: "a", hoveredSatelliteId: "b" }, true);
+    expect(root.dataset.spatialInspectorState).toBe("selected");
+    expect(root.textContent).toContain("Summary a");
+    expect(root.textContent).not.toContain("Summary b");
+    expect(document.activeElement).toBe(button);
+    expect(createFeedback).toHaveBeenCalledTimes(1);
+    inspector.render(projection, { hoveredSatelliteId: "b" }, true);
+    expect(root.textContent).toContain("Summary b");
+  });
+
   test("Close and Escape dismiss a selection without reopening on the same snapshot", async () => {
     const { root, mode, inspector, projection } = setup();
     inspector.render(projection, { selectedSatelliteId: "a" }, true);
@@ -163,6 +178,8 @@ describe("spatial inspector artifact previews", () => {
       image: new Image(),
     };
     const previewArtifact = vi.fn();
+    const previewAcquiredFile = vi.fn();
+    const openPrimary = vi.fn();
     const inspector = new SpatialInspector(
       root,
       mode,
@@ -175,11 +192,18 @@ describe("spatial inspector artifact previews", () => {
           { versionId: "version-report", displayName: "ostrava-report.pdf", mediaType: "application/pdf" },
         ],
       },
-      { previewArtifact },
+      { previewArtifact, previewAcquiredFile, openPrimary },
     );
     const projection: SpatialViewProjection = {
       items: [item],
       itemById: new Map([[item.id, item]]),
+      turnFacts: [{
+        turnId: target.turnId, state: "completed", submittedMessageBraneId: "user-message",
+        outputMessageBraneId: target.messageBraneId, modelProviderId: "provider", modelProviderPluginId: "plugin",
+        modelId: "model", createdAt: item.createdAt!, startedAt: null, terminalAt: null,
+        attachmentCount: 0, outputArtifactCount: 2, acquiredArtifactCount: 1, providerFailureCode: null,
+        toolActivity: [], awaitingApproval: false,
+      }],
       satelliteById: new Map(),
       neighborhood: null,
       neighborhoodFreshness: "unavailable",
@@ -201,6 +225,7 @@ describe("spatial inspector artifact previews", () => {
       sourceRevision: 3,
       versionId: "version-image",
       trigger: thumbnail,
+      fallbackFocus: expect.any(Function),
     });
 
     // The image already shows as a thumbnail; only the other file lists.
@@ -208,13 +233,47 @@ describe("spatial inspector artifact previews", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]?.textContent).toContain("ostrava-report.pdf");
     const open = rows[0]?.querySelector<HTMLButtonElement>(".spatial-inspector__file-open");
+    open?.focus();
     open?.click();
     expect(previewArtifact).toHaveBeenLastCalledWith({
       target,
       sourceRevision: 3,
       versionId: "version-report",
       trigger: open,
+      fallbackFocus: expect.any(Function),
     });
+    const restore = previewArtifact.mock.lastCall![0].fallbackFocus;
+    // Opening turn-owned files stays in the scene and carries no file selector.
+    expect(root.querySelector('[aria-label="Acquired: 1 acquired"]')).not.toBeNull();
+    const showFiles = root.querySelector<HTMLButtonElement>(".spatial-inspector__open")!;
+    const acquired = root.querySelector<HTMLButtonElement>(".spatial-inspector__acquired")!;
+    expect(acquired.textContent).toBe("Preview acquired file");
+    expect(previewAcquiredFile).not.toHaveBeenCalled();
+    acquired.focus();
+    acquired.click();
+    expect(previewAcquiredFile).toHaveBeenCalledExactlyOnceWith({ target, sourceRevision: 3,
+      trigger: acquired, fallbackFocus: expect.any(Function) });
+    expect(openPrimary).not.toHaveBeenCalled();
+    expect(showFiles.textContent).toBe("Show in conversation");
+    showFiles.click();
+    expect(openPrimary).toHaveBeenCalledExactlyOnceWith(item);
+
+    const second = { ...item, id: "another-particle", braneId: "another-message",
+      target: { ...target, messageBraneId: "another-message" } };
+    const twoItems = { ...projection, items: [item, second], itemById: new Map([[item.id, item], [second.id, second]]) };
+    inspector.render(twoItems, { selectedPrimaryId: second.id }, true);
+    expect(restore()).toBeUndefined();
+    expect(previewAcquiredFile.mock.lastCall![0].fallbackFocus()).toBeUndefined();
+    inspector.render(twoItems, { selectedPrimaryId: item.id }, true);
+    const replacement = previewAcquiredFile.mock.lastCall![0].fallbackFocus();
+    expect(replacement).not.toBe(acquired);
+    replacement.focus();
+    expect(document.activeElement).toBe(replacement);
+    const restored = restore() as HTMLButtonElement;
+    expect(restored).not.toBe(open);
+    expect(restored.getAttribute("aria-label")).toBe("Preview ostrava-report.pdf");
+    restored.focus();
+    expect(document.activeElement).toBe(restored);
 
     // Without a preview action the thumbnails are plain images and no rows show.
     inspector.render(projection, {}, false);

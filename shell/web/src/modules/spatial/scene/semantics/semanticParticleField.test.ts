@@ -47,6 +47,20 @@ describe("semanticParticleField", () => {
     vi.restoreAllMocks();
   });
 
+  test("reserves a relation for each focused page member even when another has 192 better-ranked anchors", () => {
+    const camera = new THREE.PerspectiveCamera();
+    const canvas = document.createElement("canvas");
+    const field = new SemanticParticleField(new THREE.Scene(), camera, canvas, new DomAnchorProvider(camera, canvas));
+    const satellites = ["many", "one"].map(id => ({ id, type: "Record", title: id, summary: "" }));
+    const relations = Array.from({ length: 192 }, (_, index) => ({
+      anchorId: `m${index}`, satelliteId: "many", rank: 1, similarity: .9,
+    }));
+    relations.push({ anchorId: "m0", satelliteId: "one", rank: 2, similarity: .8 });
+    expect(field.sync(satellites, relations).renderedSatelliteIds).toEqual(["many"]);
+    expect(field.sync(satellites, relations, true).renderedSatelliteIds).toEqual(["many", "one"]);
+    field.dispose();
+  });
+
 
   test("renders only relation-backed semantic sprites and supplied edges", () => {
     const scene = new THREE.Scene();

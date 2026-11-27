@@ -4,6 +4,8 @@ import { DARK_SPATIAL_PALETTE } from "../../geometry/spatialPalette";
 import { fakeCanvasContext } from "../../semantics/fixtures.test.fixture";
 import type { SpatialRendererPrimary, SpatialRendererSatellite } from "../host/contracts";
 import type { SpatialHudFacts, SpatialHudPositionSources } from "./hudCallout";
+import { createSpatialHudCallout } from "./hudCallout";
+import { calloutSpaceContains, projectCalloutAnchor } from "./calloutLayout";
 import {
   MAX_RELATION_CALLOUTS,
   SPATIAL_RELATION_CALLOUT_NAME_PREFIX,
@@ -44,6 +46,17 @@ function facts(): SpatialHudFacts {
 }
 
 describe("relation callout entries", () => {
+  test("interleaves provider ranks even when one lane reports larger scores", () => {
+    const all = facts();
+    const relations = [0, 1, 2, 3, 4, 5].map((index) => ({
+      anchorId: "p2", satelliteId: `s${index}`, rank: Math.floor(index / 2) + 1,
+      streamOrder: index % 2, similarity: index % 2 === 0 ? 0.3 - index * 0.01 : 1,
+    }));
+    const sorted = relationCalloutEntries({kind: "primary", id: "p2"}, {...all, relations: [...relations].reverse()});
+    expect(sorted.map(entry => entry.target.id)).toEqual(relations.map(relation => relation.satelliteId));
+    const unranked = relations.map(({anchorId, satelliteId, similarity}) => ({anchorId, satelliteId, similarity}));
+    expect(relationCalloutEntries({kind: "primary", id: "p2"}, {...all, relations: unranked})[0]?.target.id).toBe("s1");
+  });
   test("rank the strongest related branes first, capped, score then identity then lead", () => {
     const all = facts();
     const forParticle = relationCalloutEntries({ kind: "satellite", id: "s0" }, all);
@@ -68,6 +81,67 @@ describe("relation callout entries", () => {
 });
 
 describe("relation callouts layer", () => {
+  test("keeps the HUD and every paged relation inside a short viewport beside the actual inspector", () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      () => fakeCanvasContext() as unknown as CanvasRenderingContext2D,
+    );
+    const overlay = new THREE.Scene();
+    const camera = new THREE.OrthographicCamera(-2, 2, 1, -1, 0.1, 100);
+    camera.updateMatrixWorld();
+    const view = {width: 360, height: 180, inspector: {left: 205, right: 357, top: 67, bottom: 177}};
+    const primaryPosition = new THREE.Vector3(1.7, -0.83, -5);
+    const sources: SpatialHudPositionSources = {
+      primaryPosition: (_, out) => { out.copy(primaryPosition); return true; },
+      satellitePosition: (_, out) => { out.set(-4, -5, -5); return true; },
+      providerPosition: () => false, sourcePosition: () => false,
+      primaryFootprint: () => ({width: 2, height: 1}), satelliteFootprint: () => ({width: 1, height: 0.4}),
+    };
+    const focus = {kind: "primary", id: "p2"} as const;
+    const hud = createSpatialHudCallout(overlay);
+    hud.sync(facts());
+    hud.setMode("sphere");
+    hud.setFocus({plate: focus});
+    hud.update(0, camera, sources, Date.now(), view.height, false, view);
+    expect(hud.bounds()).toBeDefined();
+    expect(calloutSpaceContains(view, hud.bounds()!)).toBe(true);
+    const callouts = createSpatialRelationCallouts(overlay);
+    callouts.sync(facts());
+    callouts.setMode("sphere");
+    callouts.setFocus(focus);
+    const keys = ["0", "1", "2", "3", "4", "5", "more"];
+    const found: string[] = [];
+    let firstCount = 0;
+    for (let page = 0; found.length < 8 && page < 8; page++) {
+      callouts.update(1 / 60, camera, true, sources, view.height, Date.now(), view, hud.bounds());
+      let count = 0;
+      for (const key of keys) {
+        const plate = overlay.getObjectByName(SPATIAL_RELATION_CALLOUT_NAME_PREFIX + key)!;
+        if (!plate.visible) continue;
+        const point = projectCalloutAnchor(plate.position, camera, view)!;
+        const bounds = {
+          left: point.x - point.scaleX * plate.scale.x / 2, right: point.x + point.scaleX * plate.scale.x / 2,
+          top: point.y - point.scaleY * plate.scale.y / 2, bottom: point.y + point.scaleY * plate.scale.y / 2,
+        };
+        // Projecting the world position back to CSS pixels introduces float round-off.
+        const interior = {left: bounds.left + 0.001, right: bounds.right - 0.001, top: bounds.top + 0.001, bottom: bounds.bottom - 0.001};
+        expect(calloutSpaceContains(view, interior, hud.bounds())).toBe(true);
+        const ndc = plate.position.clone().project(camera);
+        const pick = callouts.pick(new THREE.Vector2(ndc.x, ndc.y), camera)!;
+        if (key === "more") expect(pick).toEqual({index: MAX_RELATION_CALLOUTS, page: true});
+        else if ("target" in pick) { found.push(pick.target.id); count++; }
+      }
+      if (page === 0) firstCount = count;
+      expect(count).toBeGreaterThan(0);
+      callouts.nextPage();
+    }
+    expect(firstCount).toBeLessThan(MAX_RELATION_CALLOUTS);
+    expect(found).toEqual(Array.from({length: 8}, (_, index) => `s${index}`));
+    callouts.update(0, camera, false, sources, view.height, Date.now(), view, hud.bounds());
+    const first = overlay.getObjectByName(SPATIAL_RELATION_CALLOUT_NAME_PREFIX + "0")!.position.clone().project(camera);
+    expect(callouts.pick(new THREE.Vector2(first.x, first.y), camera)).toMatchObject({target: {id: "s0"}});
+    hud.dispose();
+    callouts.dispose();
+  });
   test("glides each plate from its brane into a ranked stack beside the hovered brane, then answers picks", () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
       () => fakeCanvasContext() as unknown as CanvasRenderingContext2D,

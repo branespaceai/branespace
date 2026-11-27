@@ -24,6 +24,8 @@ export function normalizeRendererProjection(
     primaryIds.has(relation.anchorId) && satelliteIds.has(relation.satelliteId)
   );
   return {
+    sourcePage: projection.sourcePage,
+    refreshingSourceKinds: projection.refreshingSourceKinds,
     readerRoot: projection.readerRoot,
     composerRoot: projection.composerRoot,
     primary,
@@ -31,5 +33,6 @@ export function normalizeRendererProjection(
     relations,
     turns: (projection.turns ?? []).slice(0, 64),
     bodies: (projection.bodies ?? []).slice(0, 8),
+    indexing: projection.indexing,
   };
 }

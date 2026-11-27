@@ -55,7 +55,8 @@ export class ArtifactPresentationController implements Disposable {
   readonly #artifactPreviewFailures = new Set<string>();
   #artifactPreviewObserver: IntersectionObserver | undefined;
   #artifactDialogSequence = 0;
-  #artifactDialogTrigger: HTMLButtonElement | undefined;
+  #artifactDialogTrigger: HTMLElement | undefined;
+  #artifactDialogFallbackFocus: (() => HTMLElement | undefined) | undefined;
   #artifactDialogTriggerIdentity:
     | {
         readonly turnId: string;
@@ -128,6 +129,7 @@ export class ArtifactPresentationController implements Disposable {
     this.#artifactDialogContent = undefined;
     this.#artifactDialogCurrentIdentity = undefined;
     this.#artifactDialogTrigger = undefined;
+    this.#artifactDialogFallbackFocus = undefined;
     this.#artifactDialogTriggerIdentity = undefined;
     this.#elements = undefined;
   }
@@ -316,6 +318,7 @@ export class ArtifactPresentationController implements Disposable {
       return;
     }
     this.#artifactDialogTrigger = trigger;
+    this.#artifactDialogFallbackFocus = undefined;
     this.#artifactDialogTriggerIdentity = {
       turnId,
       versionId,
@@ -334,9 +337,11 @@ export class ArtifactPresentationController implements Disposable {
     readonly turnId: string;
     readonly artifact: ImportedLocalArtifact;
     readonly trigger?: HTMLElement;
+    readonly fallbackFocus?: () => HTMLElement | undefined;
   }): Promise<void> {
     if (this.#elements === undefined || this.#disposed) return;
-    this.#artifactDialogTrigger = item.trigger instanceof HTMLButtonElement ? item.trigger : undefined;
+    this.#artifactDialogTrigger = item.trigger;
+    this.#artifactDialogFallbackFocus = item.fallbackFocus;
     this.#artifactDialogTriggerIdentity = undefined;
     await this.presentArtifactPreview({
       turnId: item.turnId,
@@ -827,14 +832,20 @@ export class ArtifactPresentationController implements Disposable {
 
   private restoreArtifactDialogFocus(): void {
     const trigger = this.#artifactDialogTrigger;
+    const fallback = this.#artifactDialogFallbackFocus;
     const identity = this.#artifactDialogTriggerIdentity;
     this.#artifactDialogTrigger = undefined;
+    this.#artifactDialogFallbackFocus = undefined;
     this.#artifactDialogTriggerIdentity = undefined;
-    if (trigger?.isConnected) {
+    if (trigger?.isConnected && !trigger.closest("[hidden], [inert], :disabled")) {
       trigger.focus({ preventScroll: true });
       return;
     }
-    if (identity === undefined) return;
+    if (identity === undefined) {
+      const control = fallback?.();
+      if (control?.isConnected && !control.closest("[hidden], [inert], :disabled")) control.focus({ preventScroll: true });
+      return;
+    }
     const replacement = Array.from(
       this.#elements?.history.querySelectorAll<HTMLButtonElement>(
         'button[data-artifact-preview-action="open"], button[data-output-artifact-action="preview"]',

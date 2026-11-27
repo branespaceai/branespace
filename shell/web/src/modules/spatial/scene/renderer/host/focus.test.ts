@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { afterEach, expect, test, vi } from "vitest";
 import { mountThreeSpatialRenderer } from "./threeRenderer";
+import type { SpatialRendererProjection } from "./contracts";
 
 const rendered = vi.hoisted(() => ({
   camera: undefined as THREE.PerspectiveCamera | undefined,
@@ -62,7 +63,7 @@ test("focuses a satellite through its particle position when no primary card exi
   const renderer = await mountThreeSpatialRenderer(container);
   expect(renderer).toBeDefined();
   try {
-    renderer!.syncProjection({
+    const projection: SpatialRendererProjection = {
       readerRoot: reader,
       composerRoot: composer,
       primary: [{
@@ -74,7 +75,8 @@ test("focuses a satellite through its particle position when no primary card exi
         summary: "Related durable turn", sessionId: "other-session",
       }],
       relations: [{ anchorId: "primary", satelliteId: "neighbor", similarity: 0.9 }],
-    });
+    };
+    renderer!.syncProjection(projection);
     renderer!.setMode("helix");
     const camera = rendered.camera!;
     const before = camera.position.clone();
@@ -88,6 +90,20 @@ test("focuses a satellite through its particle position when no primary card exi
     expect(Math.abs(projected.y)).toBeLessThan(1);
     expect(projected.z).toBeGreaterThan(-1);
     expect(projected.z).toBeLessThan(1);
+    const detail = camera.position.clone();
+    const localPose = camera.position.clone().sub(satellite.position);
+    renderer!.syncProjection({ ...projection, satellites: [], relations: [], refreshingSourceKinds: ["conversation"] });
+    renderer!.setInteraction({});
+    expect(camera.position.distanceTo(detail)).toBeLessThan(0.002);
+    renderer!.syncProjection(projection);
+    const restored = rendered.scene!.getObjectByName("semantic-satellite:neighbor")!;
+    expect(camera.position.clone().sub(restored.position).distanceTo(localPose)).toBeLessThan(0.002);
+    expect(camera.position.distanceTo(detail)).toBeLessThan(0.002);
+    expect(renderer!.clearFocus()).toBe(true);
+    expect(camera.position.distanceTo(before)).toBeLessThan(0.002);
+    expect(renderer!.focus("neighbor")).toBe(true);
+    renderer!.syncProjection({ ...projection, satellites: [], relations: [] });
+    expect(renderer!.clearFocus()).toBe(false);
     expect(renderer!.focus("missing")).toBe(false);
     expect(renderer!.focus("primary")).toBe(true);
   } finally {

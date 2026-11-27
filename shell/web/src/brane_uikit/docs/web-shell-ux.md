@@ -658,11 +658,10 @@ results, secrets or context selection cross it.
   anchoring messages, and what it carries. A selection alone shows only the
   bracket, because the inspector owns the details; a line with nothing to
   say is left out, and nothing on the plate is inferred.
-- **Related-brane callouts** bring the content of the strongest related
-  branes to the thing you hover, where it can be read. At most six plates,
-  ranked by similarity, stack on a short rail below the telemetry plate at
-  the hovered brane's own depth and width, so they are legible exactly when
-  the telemetry plate is. Each plate lifts off from its brane, deep in the
+- **Related-brane callouts** bring ranked results to the thing you hover.
+  The rail uses the side of the card with room and keeps the plates inside
+  the viewport, clear of the inspector. When space runs out, an overflow
+  control advances through the remaining results. Each plate lifts off from its brane, deep in the
   scene, and glides to its slot in a third of a second, strongest first,
   keeping a thin tether to the brane's corner so the relation stays visible
   in depth; once the last plate has landed the tethers settle to a faint
@@ -687,11 +686,17 @@ results, secrets or context selection cross it.
   off its top-right corner, the cue that it opens a native dialog. Hovering
   a record also threads it to the module card it came from, the way a reply
   threads to its provider.
-- **Targeting keys.** In the full scene the arrow keys walk the bracket
-  reticle across the related particles in their ranked order, previewing
-  exactly as a hover would, Enter opens the targeted one and Escape lets it
-  go; each step is announced. Typing fields and modifier chords are left
-  alone.
+- **Source focus.** Opening a source shows up to eight items at a time.
+  The range and page controls expose the full loaded group. On the last page,
+  “Load more related items” appears when more results can be fetched. New results join
+  the group without reordering surviving items. Existing source bearings
+  stay stable as sources arrive. Opening an item pins its inspector while
+  the pointer moves. Closing the inspector returns to that source page and
+  restores the viewing angle, pan and zoom.
+- **Targeting keys.** In a focused source, Left and Right move through its
+  items. Page Up and Page Down move between pages. Enter opens the target.
+  Escape steps back from the item to its source, then to the overview.
+  Typing fields and modifier chords keep their ordinary behavior.
 - **Orbit ticks.** Every cluster ring carries a tick at each of its branes'
   bearings, and the shell wears a degree scale in the horizontal plane, a
   longer tick every thirty degrees with zero toward +Z, which is where the
@@ -810,6 +815,10 @@ opens the conversation's own file preview dialog for that exact artifact —
 the same dialog, renderers and download path the reader uses, reached
 through the surface seam under the media lane's freshness fence; a related
 message's file opens from its own conversation without leaving the scene.
+For files acquired during a run, the current reply also offers “Preview
+acquired file” or “Preview acquired files.” The conversation opens its
+viewer at the first eligible file from that turn. Closing it returns to the
+spatial view. “Show in conversation” opens the reply in the reader.
 Excerpts are plain words everywhere: markdown syntax is stripped before any
 tile, pane, dock item or panel shows them. In the full scene a click selects and reads a
 particle in place; leaving the scene for its conversation ("Open

@@ -140,6 +140,10 @@ export function rendererProjection(
     relations,
     turns,
     bodies,
+    refreshingSourceKinds: [
+      ...(view.neighborhoodFreshness === "refreshing" ? ["conversation" as const] : []),
+      ...(view.domainRecordFreshness === "refreshing" ? ["module" as const] : []),
+    ],
     // Core's own word on whether relevance work is still pending here.
     indexing: { pending: semanticSourceNotice(view, undefined, () => false).pending !== "" },
   };

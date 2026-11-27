@@ -9,6 +9,7 @@ import {
   MAX_SPATIAL_MESSAGE_MEDIA_BYTES,
   MAX_SPATIAL_MESSAGE_MEDIA_ITEM_BYTES,
   MAX_SPATIAL_MESSAGE_MEDIA_ITEMS,
+  type SpatialAcquiredFilePreviewQuery,
   type SpatialSemanticArtifactPreviewQuery,
   type SpatialSemanticFilePreview,
   type SpatialSemanticMedia,
@@ -20,6 +21,7 @@ import {
   type SpatialSemanticNeighborhoodNode,
 } from "../../../../contracts/relevance/spatial";
 import type { BoundedRequest } from "../../lifecycle/requests";
+import { firstPreviewableAcquisition } from "../../artifacts/presentation/artifactPreview";
 
 const QUERY_DEADLINE_MS = 8_000;
 const ARTIFACT_CONTENT_DEADLINE_MS = 60_000;
@@ -44,6 +46,7 @@ export interface SpatialArtifactPresentationRequest {
   readonly turnId: string;
   readonly artifact: ImportedLocalArtifact;
   readonly trigger?: HTMLElement;
+  readonly fallbackFocus?: () => HTMLElement | undefined;
 }
 
 interface SpatialMessagePresentationOptions {
@@ -152,7 +155,35 @@ export class SpatialMessagePresentationReader {
       turnId: admitted.target.turnId,
       artifact,
       trigger: query.trigger,
+      ...(query.fallbackFocus && { fallbackFocus: query.fallbackFocus }),
     });
+    return true;
+  }
+
+  /** Explicit turn action. The acquired file goes directly to its own conversation's viewer. */
+  async previewAcquiredFile(query: SpatialAcquiredFilePreviewQuery): Promise<boolean> {
+    const { target, sourceRevision, signal } = query;
+    validateSpatialMediaTarget(target);
+    const { readTurn, presentArtifact } = this.options;
+    if (!readTurn || !presentArtifact || "sourceWatermark" in query || target.sessionId !== this.options.sessionId ||
+      !Number.isSafeInteger(sourceRevision) || sourceRevision <= 0) return false;
+    const ownsReply = (turn: AgentSessionTurn | undefined): turn is AgentSessionTurn => turn?.sessionId === target.sessionId
+      && turn.turnId === target.turnId && turn.revision === sourceRevision
+      && turn.outputMessageId === target.messageBraneId && turn.submittedMessageId !== target.messageBraneId;
+    const projected = this.currentMediaTurn(target, sourceRevision);
+    if (!ownsReply(projected) || !projected.acquiredArtifacts?.length) return false;
+    const exact = await this.withSpatialMediaRequest(QUERY_DEADLINE_MS, signal,
+      signal => readTurn({ sessionId: target.sessionId, turnId: target.turnId, signal }));
+    const current = this.currentMediaTurn(target, sourceRevision);
+    if (!ownsReply(exact) || !ownsReply(current)) return false;
+    const selected = firstPreviewableAcquisition(this.options.getSession(), current);
+    if (!selected) return false;
+    const artifact = exact.acquiredArtifacts?.find(file => file.sessionId === target.sessionId && file.turnId === target.turnId
+      && file.versionId === selected.versionId && file.artifactId === selected.artifactId && file.contentObjectId === selected.contentObjectId);
+    if (!artifact) return false;
+    throwIfAborted(signal);
+    await presentArtifact({ sessionId: target.sessionId, turnId: target.turnId, artifact,
+      trigger: query.trigger, fallbackFocus: query.fallbackFocus });
     return true;
   }
 
@@ -194,12 +225,6 @@ export class SpatialMessagePresentationReader {
       }
       const projectedTurn = this.currentMediaTurn(target, query.sourceRevision);
       if (projectedTurn === undefined) return undefined;
-      if (
-        projectedTurn.submittedMessageId === target.messageBraneId &&
-        !this.sessionProjectionProvesFirstAppearance(projectedTurn)
-      ) {
-        return undefined;
-      }
       const projectedArtifacts = messageArtifactsForTarget(
         projectedTurn,
         target,
@@ -281,6 +306,11 @@ export class SpatialMessagePresentationReader {
     let artifacts = messageArtifactsForTarget(turn, target, role);
     if (artifacts === undefined) return undefined;
     if (currentTarget) {
+      if (target.messageBraneId === turn.submittedMessageId) {
+        // The exact turn can prove origin even when older history is still paged out.
+        const completeHistory = this.sessionProjectionProvesFirstAppearance(turn);
+        artifacts = turn.attachments.filter((artifact) => artifact.isFirstAppearance ?? completeHistory);
+      }
       artifacts = this.firstAppearanceArtifacts(turn, artifacts);
     } else if (role === "user") {
       // An exact Core read proves origin without disclosing the related transcript.

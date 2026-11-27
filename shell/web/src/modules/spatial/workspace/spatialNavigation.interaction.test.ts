@@ -329,7 +329,7 @@ describe("Spatial semantic surface interaction", () => {
       "matchMedia",
       vi.fn(() => mediaQuery("(prefers-reduced-motion: reduce)", false)),
     );
-    const { container, navigateToTarget } = await mountNeighborhoodSurface(
+    const { container, navigateToTarget, setFreshness, setNeighborhood } = await mountNeighborhoodSurface(
       validNeighborhood(),
     );
     await flushMicrotasks();
@@ -361,6 +361,14 @@ describe("Spatial semantic surface interaction", () => {
     // A click reads the particle in place; the jump is the inspector's action.
     expect(navigateToTarget).not.toHaveBeenCalled();
     expect(inspector?.dataset.spatialInspectorState).toBe("selected");
+    setFreshness("refreshing");
+    expect(inspector?.hidden).toBe(true);
+    setNeighborhood(null);
+    expect(inspector?.hidden).toBe(true);
+    setNeighborhood(validNeighborhood());
+    setFreshness("current");
+    expect(inspector?.hidden).toBe(false);
+    expect(inspector?.dataset.spatialInspectorState).toBe("selected");
     const open = inspector?.querySelector<HTMLButtonElement>(".spatial-inspector__open");
     expect(open?.textContent).toBe("Open conversation");
     open?.click();
@@ -371,6 +379,19 @@ describe("Spatial semantic surface interaction", () => {
       messageBraneId: "brane-related",
       turnId: "turn-related",
     });
+    // A replacement that no longer contains this exact target drops the pin.
+    setNeighborhood(focusOnlyNeighborhood());
+    expect(inspector?.hidden).toBe(true);
+    setNeighborhood(validNeighborhood());
+    expect(inspector?.hidden).toBe(true);
+    callbacks?.onSatelliteSelect?.({ satelliteId: "brane-related", anchorId: "brane-current" });
+    expect(inspector?.hidden).toBe(false);
+    const original = validNeighborhood();
+    rendererTransitionState.clearFocus.mockClear();
+    setNeighborhood({ ...original, nodes: original.nodes.map(node =>
+      node.braneId === "brane-related" ? { ...node, turnId: "another-turn" } : node) });
+    expect(inspector?.hidden).toBe(true);
+    expect(rendererTransitionState.clearFocus).toHaveBeenCalledWith(true);
   });
 
   test("previews and clears a hovered current-conversation brane in full spatial mode", async () => {
@@ -437,8 +458,8 @@ describe("Spatial semantic surface interaction", () => {
 
     callbacks?.onPrimaryHover?.("message-earlier");
     expect(inspector?.hidden).toBe(false);
-    expect(inspector?.dataset.spatialInspectorState).toBe("preview");
-    expect(inspector?.textContent).toContain("Earlier answer");
+    expect(inspector?.dataset.spatialInspectorState).toBe("selected");
+    expect(inspector?.textContent).toContain("Current question");
 
     callbacks?.onPrimaryHover?.(undefined);
     expect(inspector?.hidden).toBe(false);

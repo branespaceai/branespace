@@ -1,7 +1,13 @@
 import * as THREE from "three";
 import { compareOpaqueSpatialIds } from "./spatialIdentityOrder";
+import {
+  retainedClusterCenters,
+  retainedSourceGeometry,
+  type SourceGeometry,
+  type SpatialClusterMode,
+} from "./spatialLandmarks";
 
-export type SpatialClusterMode = "helix" | "sphere";
+export type { SpatialClusterMode } from "./spatialLandmarks";
 export type SpatialTopologyMemberKind = "primary" | "satellite";
 export type SpatialSourceKind = "conversation" | "module" | "source";
 
@@ -33,7 +39,7 @@ export interface SpatialSourcePlacement {
   readonly clusterRadius: number;
   readonly count: number;
   readonly memberKeys: readonly string[];
-  /** Entire central source topology plus this source's exact outer cluster. */
+  /** Bounds of this source's visible cards, or its beacon when none are placed. */
   readonly focusPoints: readonly THREE.Vector3[];
 }
 
@@ -53,6 +59,13 @@ export interface SpatialClusterLayoutOptions {
   /** Measured source-card bounds used to keep the central geometry readable. */
   readonly sourceFootprintWidth?: number;
   readonly sourceFootprintHeight?: number;
+  /** Last plan from this view and topology mode. */
+  readonly previous?: SpatialClusterLayoutPlan;
+  /** Where the renderer can place cards this frame. Source counts use all members. */
+  readonly visibleMemberKeys?: ReadonlySet<string>;
+  /** Stable selection order and slot count of the open source page. */
+  readonly orderedMemberKeys?: readonly string[];
+  readonly pageSize?: number;
 }
 
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
@@ -78,7 +91,6 @@ const BRANE_ROW_GAP = 1.9;
 const BRANE_FOOTPRINT_GUTTER = 0.5;
 const DEFAULT_BRANE_WIDTH = BRANE_COLUMN_GAP - BRANE_FOOTPRINT_GUTTER;
 const DEFAULT_BRANE_HEIGHT = BRANE_ROW_GAP - BRANE_FOOTPRINT_GUTTER;
-const BRANE_BOUNDS_PADDING = 1.25;
 const CLUSTER_SEPARATION_GAP = 0.75;
 // Brane rows bow toward the viewer at their ends and step forward as they
 // descend: a curved console rather than a flat wall. Tangent spacing is
@@ -140,13 +152,18 @@ export function buildSpatialClusterLayout(
   const primarySourceIndex = orderedSources.findIndex(({ members }) =>
     members.some((member) => member.kind === "primary")
   );
-  const sourceGeometry = mode === "sphere"
+  const initialGeometry = () => mode === "sphere"
     ? sphereSourceGeometry(
       orderedSources.length,
       minimumSourceDistance,
       primarySourceIndex === -1 ? undefined : primarySourceIndex,
     )
     : helixSourceGeometry(orderedSources.length, minimumSourceDistance);
+  const previousSources = new Map(options.previous?.sources.map((source) => [source.sourceId, source]));
+  const sourceGeometry = retainedSourceGeometry(
+    orderedSources.map(({ sourceId }) => sourceId), previousSources, initialGeometry,
+    mode, LAYOUT_CENTER, minimumSourceDistance, orderedSources[primarySourceIndex]?.sourceId,
+  );
   const positions = new Map<string, THREE.Vector3>();
   const centralSourcePoints = sourceGeometry.map(({ position }) =>
     position.clone()
@@ -170,22 +187,28 @@ export function buildSpatialClusterLayout(
     : centralSourcePoints.map((point) => point.clone());
   const sources: SpatialSourcePlacement[] = [];
 
-  const preparedSources = orderedSources.map(
-    ({ sourceId, members }, sourceIndex) => {
-      const geometry = sourceGeometry[sourceIndex] ?? {
-        position: LAYOUT_CENTER.clone(),
-        normal: new THREE.Vector3(0, 0, 1),
-      };
-      const plane = branePlaneLayout(members, geometry.normal);
-      const clusterRadius = plane.radius;
-      return { sourceId, members, geometry, plane, clusterRadius };
-    },
+  const pageOrder = new Map(options.orderedMemberKeys?.map((key, index) => [key, index]));
+  const preparedSources = orderedSources.map(({ sourceId, members: all }, index) => {
+    const geometry = sourceGeometry[index]!;
+    const members = options.visibleMemberKeys === undefined
+      ? all
+      : all.filter(({ key }) => options.visibleMemberKeys!.has(key));
+    const onPage = members.length > 0 && pageOrder.has(members[0]!.key);
+    if (onPage) members.sort((a, b) => pageOrder.get(a.key)! - pageOrder.get(b.key)!);
+    const plane = onPage && options.pageSize !== undefined
+      ? pagedBranePlane(members, geometry.normal, options.pageSize)
+      : branePlaneLayout(members, geometry.normal);
+    return { sourceId, all, members, geometry, plane, clusterRadius: plane.radius };
+  });
+  const previousCenters = retainedClusterCenters(
+    preparedSources, previousSources, mode, LAYOUT_CENTER,
+    sourceRadius + OUTER_CLUSTER_GAP, CLUSTER_SEPARATION_GAP,
   );
-  const outerShellRadius = clusterShellRadius(preparedSources, mode);
+  const outerShellRadius = previousCenters === undefined ? clusterShellRadius(preparedSources, mode) : 0;
 
   preparedSources.forEach((prepared) => {
-    const { sourceId, members, geometry, plane, clusterRadius } = prepared;
-    const clusterCenter = clusterCenterOnShell(
+    const { sourceId, all, members, geometry, plane, clusterRadius } = prepared;
+    const clusterCenter = previousCenters?.get(sourceId) ?? clusterCenterOnShell(
       geometry,
       outerShellRadius,
       mode,
@@ -197,17 +220,10 @@ export function buildSpatialClusterLayout(
       positions.set(member.key, position);
     });
 
-    const clusterFocusPoints = sourceFocusPoints(
-      clusterCenter,
-      geometry.normal,
-      members,
-      plane,
-    );
-    const focusPoints = [
-      ...fitPoints.map((point) => point.clone()),
-      ...clusterFocusPoints,
-    ];
-    const representative = members[0]!;
+    const focusPoints = members.length === 0
+      ? [geometry.position.clone()]
+      : sourceFocusPoints(clusterCenter, geometry.normal, members, plane);
+    const representative = all[0]!;
     sources.push({
       sourceId,
       title: normalizedSourceTitle(representative.sourceTitle),
@@ -216,7 +232,7 @@ export function buildSpatialClusterLayout(
       normal: geometry.normal.clone(),
       clusterCenter,
       clusterRadius,
-      count: members.length,
+      count: all.length,
       memberKeys: members.map((member) => member.key),
       focusPoints,
     });
@@ -239,11 +255,6 @@ function sphereShellExtrema(radius: number): THREE.Vector3[] {
     new THREE.Vector3(0, 0, radius),
     new THREE.Vector3(0, 0, -radius),
   ].map((offset) => LAYOUT_CENTER.clone().add(offset));
-}
-
-interface SourceGeometry {
-  readonly position: THREE.Vector3;
-  readonly normal: THREE.Vector3;
 }
 
 function sphereSourceGeometry(
@@ -457,6 +468,25 @@ interface BranePlaneLayout {
   readonly radius: number;
 }
 
+type CardFootprint = Pick<SpatialClusterObject, "footprintWidth" | "footprintHeight">;
+
+/** A partially filled page reserves its remaining slots for arrivals. */
+function pagedBranePlane(
+  members: readonly SpatialClusterObject[],
+  normal: THREE.Vector3,
+  pageSize: number,
+): BranePlaneLayout {
+  const footprint = {
+    footprintWidth: Math.max(...members.map(memberWidth)),
+    footprintHeight: Math.max(...members.map(memberHeight)),
+  };
+  const plane = branePlaneLayout(
+    Array<CardFootprint>(Math.max(pageSize, members.length)).fill(footprint),
+    normal,
+  );
+  return { ...plane, offsets: plane.offsets.slice(0, members.length) };
+}
+
 /**
  * The in-plane frame of one source's brane plane. Child cards billboard with
  * world-up when this source is focused, so the cluster grid stays in that
@@ -475,7 +505,7 @@ export function branePlaneBasis(
 }
 
 function branePlaneLayout(
-  members: readonly SpatialClusterObject[],
+  members: readonly CardFootprint[],
   normal: THREE.Vector3,
 ): BranePlaneLayout {
   const count = members.length;
@@ -511,7 +541,7 @@ interface BranePlaneCandidate extends BranePlaneLayout {
 }
 
 function branePlaneCandidate(
-  members: readonly SpatialClusterObject[],
+  members: readonly CardFootprint[],
   tangent: THREE.Vector3,
   bitangent: THREE.Vector3,
   normal: THREE.Vector3,
@@ -578,11 +608,11 @@ function branePlaneCandidate(
   };
 }
 
-function memberWidth(member: SpatialClusterObject): number {
+function memberWidth(member: CardFootprint): number {
   return normalizedFootprint(member.footprintWidth, DEFAULT_BRANE_WIDTH);
 }
 
-function memberHeight(member: SpatialClusterObject): number {
+function memberHeight(member: CardFootprint): number {
   return normalizedFootprint(member.footprintHeight, DEFAULT_BRANE_HEIGHT);
 }
 
@@ -595,7 +625,7 @@ function normalizedFootprint(
     : fallback;
 }
 
-function memberHalfDiagonal(member: SpatialClusterObject): number {
+function memberHalfDiagonal(member: CardFootprint): number {
   return Math.hypot(memberWidth(member), memberHeight(member)) * 0.5;
 }
 
@@ -676,29 +706,33 @@ function sourceFocusPoints(
   members: readonly SpatialClusterObject[],
   plane: BranePlaneLayout,
 ): THREE.Vector3[] {
-  const points = [clusterCenter.clone()];
-  for (const [index, offset] of plane.offsets.entries()) {
-    const position = clusterCenter.clone().add(offset);
-    points.push(position);
-    const member = members[index];
-    if (member !== undefined) {
-      const halfWidth = memberWidth(member) * 0.5;
-      const halfHeight = memberHeight(member) * 0.5;
-      for (const x of [-halfWidth, halfWidth]) {
-        for (const y of [-halfHeight, halfHeight]) {
-          points.push(
-            position.clone()
-              .addScaledVector(plane.tangent, x)
-              .addScaledVector(plane.bitangent, y),
-          );
-        }
+  // A partially filled last row can gain a card inside the same page bounds.
+  // Measure in the board's axes so its apparent center stays put on oblique boards.
+  const bounds = new THREE.Box3();
+  const local = new THREE.Vector3();
+  for (const [index, member] of members.entries()) {
+    const offset = plane.offsets[index]!;
+    const x = offset.dot(plane.tangent);
+    const y = offset.dot(plane.bitangent);
+    const z = offset.dot(normal);
+    const halfWidth = memberWidth(member) / 2;
+    const halfHeight = memberHeight(member) / 2;
+    bounds.expandByPoint(local.set(x - halfWidth, y - halfHeight, z));
+    bounds.expandByPoint(local.set(x + halfWidth, y + halfHeight, z));
+  }
+  const points: THREE.Vector3[] = [];
+  for (const x of [bounds.min.x, bounds.max.x]) {
+    for (const y of [bounds.min.y, bounds.max.y]) {
+      for (const z of [bounds.min.z, bounds.max.z]) {
+        points.push(
+          clusterCenter.clone()
+            .addScaledVector(plane.tangent, x)
+            .addScaledVector(plane.bitangent, y)
+            .addScaledVector(normal, z),
+        );
       }
     }
   }
-  points.push(
-    clusterCenter.clone().addScaledVector(normal, BRANE_BOUNDS_PADDING),
-    clusterCenter.clone().addScaledVector(normal, -BRANE_BOUNDS_PADDING),
-  );
   return points;
 }
 

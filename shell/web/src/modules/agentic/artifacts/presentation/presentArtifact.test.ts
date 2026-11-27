@@ -11,7 +11,9 @@ describe("artifact presentation from another conversation", () => {
     document.body.replaceChildren();
   });
 
-  test("presents a caller-resolved artifact of a related conversation in the same dialog", async () => {
+  test.each(["connected", "detached", "hidden"])("presents a related artifact and restores focus when its trigger is %s", async state => {
+    const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    disposables.push({ dispose: () => scroll.mockRestore() });
     const urls = mockObjectUrls();
     disposables.push(urls.disposable);
     const elements = buildWorkspace("preview-from-scene");
@@ -38,13 +40,15 @@ describe("artifact presentation from another conversation", () => {
       contentSizeBytes: 3,
     };
     const trigger = document.createElement("button");
-    document.body.append(trigger);
+    const fallbackFocus = document.createElement("button");
+    document.body.append(trigger, fallbackFocus);
 
     await controller.presentArtifact({
       sessionId: "session-related",
       turnId: "turn-related",
       artifact,
       trigger,
+      fallbackFocus: () => fallbackFocus,
     });
 
     // The bytes come from the related conversation, not this view's.
@@ -59,6 +63,10 @@ describe("artifact presentation from another conversation", () => {
     expect(elements.artifactDialogImage.hidden).toBe(false);
     // A foreign artifact is not part of this conversation's file sequence.
     expect(elements.artifactDialogFileNavigation.hidden).toBe(true);
+    if (state === "detached") trigger.remove();
+    if (state === "hidden") trigger.hidden = true;
+    elements.artifactDialog.close();
+    await vi.waitFor(() => expect(document.activeElement).toBe(state === "connected" ? trigger : fallbackFocus));
     controller.dispose();
   });
 });

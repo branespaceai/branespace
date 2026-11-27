@@ -225,6 +225,10 @@
 
 .spatial-inspector__open {
   margin-inline-start: auto;
+}
+
+.spatial-inspector__open,
+.spatial-inspector__acquired {
   font-size: 0.7rem;
 }
 

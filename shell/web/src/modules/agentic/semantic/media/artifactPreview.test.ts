@@ -9,6 +9,7 @@ import {
 } from "../../interactionFixtures/sessions.test.fixture";
 import { RequestScope } from "../../lifecycle/requests";
 import { SpatialMessagePresentationReader } from "./media";
+import { deferred } from "../projection/testFixtures";
 
 describe("spatial artifact preview", () => {
   test("presents only an artifact the media lane admits for the exact target", async () => {
@@ -28,9 +29,10 @@ describe("spatial artifact preview", () => {
     const session = sessionWithTurn(emptySession(), turn);
     const present = vi.fn(async () => undefined);
     const scope = new RequestScope(new AbortController().signal);
+    const readTurn = vi.fn(async () => turn);
     const reader = new SpatialMessagePresentationReader({
       sessionId: SESSION_ID,
-      readTurn: async () => turn,
+      readTurn,
       getSession: () => session,
       getNeighborhood: () => null,
       getFreshness: () => "unavailable",
@@ -71,6 +73,18 @@ describe("spatial artifact preview", () => {
     })).resolves.toBe(false);
     await expect(reader.preview({ target, versionId: artifact.versionId })).resolves.toBe(false);
     expect(present).toHaveBeenCalledOnce();
+
+    // A resolution that comes back after another click cannot re-open the dialog.
+    const slow = deferred<AgentSessionTurn>();
+    readTurn.mockReturnValueOnce(slow.promise);
+    const superseded = new AbortController();
+    const earlier = reader.preview({ target, sourceRevision: turn.revision, versionId: artifact.versionId, signal: superseded.signal });
+    const rejected = expect(earlier).rejects.toMatchObject({ name: "AbortError" });
+    superseded.abort();
+    await reader.preview({ target, sourceRevision: turn.revision, versionId: artifact.versionId, trigger });
+    slow.resolve(turn);
+    await rejected;
+    expect(present).toHaveBeenCalledTimes(2);
 
     const withoutDialog = new SpatialMessagePresentationReader({
       sessionId: SESSION_ID,

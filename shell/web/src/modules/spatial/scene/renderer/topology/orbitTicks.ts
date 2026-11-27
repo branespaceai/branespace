@@ -98,20 +98,22 @@ export function createSpatialOrbitTicks(scene: THREE.Scene) {
       clusters.delete(sourceId);
     }
     for (const source of plan.sources) {
+      const vertices = memberTickVertices(source, plan.positions);
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
       let lines = clusters.get(source.sourceId);
       if (lines === undefined) {
-        lines = new THREE.LineSegments(new THREE.BufferGeometry(), material);
+        lines = new THREE.LineSegments(geometry, material);
         lines.name = `${SPATIAL_ORBIT_TICKS_NAME_PREFIX}${source.sourceId}`;
         lines.renderOrder = 18;
         lines.frustumCulled = false;
         root.add(lines);
         clusters.set(source.sourceId, lines);
+      } else {
+        lines.geometry.dispose();
+        lines.geometry = geometry;
       }
-      lines.geometry.dispose();
-      lines.geometry.setAttribute(
-        "position",
-        new THREE.Float32BufferAttribute(memberTickVertices(source, plan.positions), 3),
-      );
+      lines.visible = vertices.length > 0;
       lines.position.copy(source.clusterCenter);
       lines.quaternion.setFromUnitVectors(Z_AXIS, source.normal);
       lines.scale.setScalar(clusterFrameScale(source));

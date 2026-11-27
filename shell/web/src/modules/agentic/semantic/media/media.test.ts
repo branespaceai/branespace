@@ -107,19 +107,33 @@ describe("exact semantic message presentation", () => {
     expect(current.requests[0]!.abort).not.toHaveBeenCalled();
   });
 
-  test("requires complete first-appearance evidence for current user attachments", async () => {
+  test.each([true, false, null, undefined])(
+    "uses exact first-appearance evidence (%s) for a user attachment when older history is paged out",
+    async (proof) => {
+      const attachment = { ...artifactFixture(), position: 0 };
+      const projected = turnFixture({ attachments: [attachment] });
+      const exact = turnFixture({ attachments: [{ ...attachment, isFirstAppearance: proof }] });
+      const current = fixture(async () => exact);
+      current.setSession({ ...sessionFixture([projected]), hasMore: true });
+      const result = await current.reader.resolve({
+        ...current.query,
+        target: { ...current.query.target, messageBraneId: projected.submittedMessageId },
+      });
+      expect(current.readTurn).toHaveBeenCalledOnce();
+      expect(result.files).toHaveLength(proof === true ? 1 : 0);
+      expect(current.readContent).toHaveBeenCalledTimes(proof === true ? 1 : 0);
+    },
+  );
+
+  test("omits an already observed attachment without another exact read", async () => {
     const current = fixture();
     const attached = turnFixture({
       attachments: [{ ...artifactFixture(), position: 0 }],
     });
-    current.setSession({ ...sessionFixture([attached]), hasMore: true });
     const userQuery = {
       ...current.query,
       target: { ...current.query.target, messageBraneId: attached.submittedMessageId },
     };
-    expect(await current.reader.resolve(userQuery)).toEqual({ files: [], media: [] });
-    expect(current.readTurn).not.toHaveBeenCalled();
-
     const earlier = { ...attached, turnId: "earlier-turn", acceptedEventSequence: 39 };
     current.setSession(sessionFixture([earlier, attached]));
     expect(await current.reader.resolve(userQuery)).toEqual({ files: [], media: [] });

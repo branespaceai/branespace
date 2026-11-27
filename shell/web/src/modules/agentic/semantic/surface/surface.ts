@@ -17,6 +17,7 @@ interface SpatialSurfaceOptions {
   >;
   readonly resolveMessagePresentation: AgenticSpatialSurfaceV3["resolveMessagePresentation"];
   readonly previewArtifact?: NonNullable<AgenticSpatialSurfaceV3["previewArtifact"]>;
+  readonly previewAcquiredFile?: AgenticSpatialSurfaceV3["previewAcquiredFile"];
   readonly navigateToTarget?: (
     target: SpatialSemanticNavigationTarget,
   ) => Promise<boolean>;
@@ -75,6 +76,7 @@ export class SpatialSurfacePublisher {
       ...(this.options.previewArtifact === undefined
         ? {}
         : { previewArtifact: this.options.previewArtifact }),
+      ...(this.options.previewAcquiredFile && { previewAcquiredFile: this.options.previewAcquiredFile }),
       navigateToTarget: (target) =>
         this.options.navigateToTarget?.(target) ?? Promise.resolve(false),
       subscribe: (listener) => {

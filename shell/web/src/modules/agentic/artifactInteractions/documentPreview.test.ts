@@ -9,6 +9,37 @@ import type { LocalPdfPreviewRenderOptions } from "../artifacts/presentation/pdf
 describe("Agentic workspace interaction boundary", () => {
   const { disposers, renderAgentic } = createWorkspaceFixture();
 
+  test("an acquired PDF opens through the current spatial turn action and returns focus to its trigger", async () => {
+    const base = completedSessionTurn(["Show my files"], completedSubmission());
+    const pdf = { position: 1, sessionId: SESSION_ID, turnId: base.turnId,
+      artifactId: "pdf-artifact", versionId: "pdf-version", contentObjectId: "pdf-content",
+      displayName: "report.pdf", mediaType: "application/pdf", contentSizeBytes: 8 };
+    const note = { ...pdf, position: 2, artifactId: "note-artifact", versionId: "note-version",
+      contentObjectId: "note-content", displayName: "note.txt", mediaType: "text/plain", contentSizeBytes: 4 };
+    const turn = { ...base, acquiredArtifacts: [pdf, note] };
+    const read = vi.fn<NonNullable<AgenticViewOperations["getAgentSessionArtifactContent"]>>(async ({ artifact }) =>
+      new Blob([artifact.versionId === pdf.versionId ? "%PDF-1.7" : "Note"], { type: artifact.mediaType }));
+    disposers.push(mockObjectUrls().disposable);
+    const renderPage = vi.fn(async () => ({ cssWidth: 100, cssHeight: 120, pixelWidth: 100, pixelHeight: 120, scale: 1, maxScale: 4 }));
+    pdfPreviewMocks.openLocalPdfPreview.mockResolvedValue({ pageCount: 1, renderPage, destroy: vi.fn(async () => {}) });
+    const { host, getSpatialSurface } = await renderAgentic({ durableSession: sessionWithTurn(emptySession(), turn),
+      getAgentSessionTurn: async () => turn, getAgentSessionArtifactContent: read });
+    const trigger = document.createElement("button");
+    host.append(trigger);
+    trigger.focus();
+    expect(read).not.toHaveBeenCalled();
+    const surface = getSpatialSurface();
+    expect(await surface.previewAcquiredFile!({ target: { sessionId: SESSION_ID, turnId: turn.turnId,
+      messageBraneId: turn.outputMessageId! }, sourceRevision: turn.revision, trigger })).toBe(true);
+    const dialog = document.querySelector<HTMLElement>(".agentic-artifact-dialog")!;
+    await waitFor(() => renderPage.mock.calls.length > 0);
+    expect(dialog.textContent).toContain("report.pdf");
+    queryButton(dialog, "Next file")!.click();
+    await waitFor(() => dialog.textContent?.includes("note.txt") === true);
+    expect(read.mock.calls.map(([query]) => query.artifact.versionId)).toEqual(["pdf-version", "note-version"]);
+    queryButton(dialog, "Close file preview")!.click();
+    await waitFor(() => document.activeElement === trigger);
+  });
 
   test("reopens, prints through trusted browser chrome, and explicitly reuses a durable generated PDF", async () => {
     const baseTurn = completedSessionTurn(

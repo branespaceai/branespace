@@ -16,6 +16,7 @@ import {
   type SpatialSemanticNeighborhoodNode,
   type SpatialTurnFact,
   type SpatialSemanticArtifactPreviewQuery,
+  type SpatialAcquiredFilePreviewQuery,
 } from "../../../contracts/relevance/spatial";
 import { SpatialPresentationMedia } from "../media/presentationMedia";
 import type { SpatialMediaTarget } from "../media/types";
@@ -80,6 +81,18 @@ export function createSpatialModule(
   };
 }
 const READER_INTERACTIVE_SELECTOR = "a[href], button, input, select, textarea, summary, [role='button'], [role='link'], [contenteditable='true'], [tabindex]:not([tabindex='-1'])";
+
+type SelectedSatellite =
+  | { kind: "record"; id: string }
+  | {
+    kind: "message";
+    id: string;
+    focusSessionId: string;
+    sessionId: string;
+    turnId: string;
+    role: SpatialSemanticNeighborhoodNode["role"];
+  };
+
 class SpatialFallbackController implements Disposable {
   readonly #abort = new AbortController();
   readonly #surfaceSubscription: Disposable;
@@ -103,9 +116,10 @@ class SpatialFallbackController implements Disposable {
   #providerBodies: readonly SpatialProviderBody[] = [];
   #selectedId: string | undefined;
   #hoveredId: string | undefined;
-  #selectedSatelliteId: string | undefined;
+  #selectedSatellite?: SelectedSatellite;
   #hoveredSatelliteId: string | undefined;
   #semanticNavigationSequence = 0;
+  #artifactPreview: AbortController | undefined;
   #layoutFrame: number | undefined;
   #resizeObserver: ResizeObserver | undefined;
   #disposed = false;
@@ -176,7 +190,9 @@ class SpatialFallbackController implements Disposable {
       openSatellite: (id) => this.openSatellite(id),
       openPrimary: (id) => this.openPrimary(id),
       clearSelection: () => this.clearSelection(),
+      restoreSourceFocus: () => this.#perspective.focusSourceMemberControl(),
       previewArtifact: (query) => this.previewArtifact(query),
+      ...(surface.previewAcquiredFile && { previewAcquiredFile: query => this.previewArtifact(query) }),
       selectDomainRecord: (id, trigger) => this.selectDomainRecord(id, trigger),
       supportsInteractiveRecord: (id) => this.#records.supportsInteractive(id),
       openInteractiveRecord: (id, trigger) => this.openInteractiveRecord(id, trigger),
@@ -192,6 +208,13 @@ class SpatialFallbackController implements Disposable {
       loadMoreDomainRecordNeighborhood: () => this.#records.loadMoreDomainRecordNeighborhood(),
     }, () => this.scheduleLayout(), this.#abort.signal);
     this.#perspective = new SpatialPerspective(this.chrome, surface, {
+      sourceContinuation: kind => {
+        if (kind === "module" && this.#records.hasDomainRecordContinuation())
+          return () => this.#records.loadMoreDomainRecordNeighborhood();
+        if (kind === "conversation" && this.hasMessageContinuation())
+          return () => surface.loadMoreSemanticNeighborhood!();
+        return undefined;
+      },
       satelliteExists: (id) => this.#satelliteById.has(id) || this.#records.targets.has(id),
       clearPrimaryHover: () => {
         if (this.#hoveredId !== undefined)
@@ -206,7 +229,7 @@ class SpatialFallbackController implements Disposable {
         this.#hoveredSatelliteId = undefined;
         this.syncRendererInteraction();
       },
-      hasSelection: () => this.#selectedId !== undefined || this.#selectedSatelliteId !== undefined,
+      hasSelection: () => this.#selectedId !== undefined || this.#selectedSatellite !== undefined,
       clearSelection: () => this.clearSelection(),
       primaryItems: () => this.#items,
       primaryCard: (id) => this.#cards.primary.get(id),
@@ -291,6 +314,7 @@ class SpatialFallbackController implements Disposable {
     this.#disposed = true;
     this.#perspective.dispose();
     this.#abort.abort();
+    this.#artifactPreview?.abort();
     this.#feedbackVisibilitySubscription?.dispose();
     this.#presentationMedia.dispose();
     this.#records.dispose();
@@ -334,11 +358,12 @@ class SpatialFallbackController implements Disposable {
   }
 
   private interaction(): SpatialRendererInteraction {
+    const selected = this.#selectedSatellite?.id;
     return {
       hoveredPrimaryId: this.#hoveredId,
       selectedPrimaryId: this.#selectedId,
       hoveredSatelliteId: this.#hoveredSatelliteId,
-      selectedSatelliteId: this.#selectedSatelliteId
+      selectedSatelliteId: selected !== undefined && this.satelliteIsCurrent(selected) ? selected : undefined
     };
   }
 
@@ -363,7 +388,7 @@ class SpatialFallbackController implements Disposable {
   }
 
   private allowsPresentationRead(identity: string): boolean {
-    if (this.#selectedSatelliteId === identity || this.#hoveredSatelliteId === identity) return true;
+    if (this.#selectedSatellite?.id === identity || this.#hoveredSatelliteId === identity) return true;
     const edges = this.#neighborhood?.edges.filter(item => item.targetBraneId === identity);
     return !edges?.length ? this.allowsContextualPresentation(identity) :
       edges.some(edge => this.#reader.allowsContextualOffer(edge, this.#perspective.fullSpatial));
@@ -503,10 +528,9 @@ class SpatialFallbackController implements Disposable {
     }
     this.rebuildSatelliteIndex();
     this.#records.rebuildDomainRecordIndex();
-    if (this.#selectedSatelliteId !== undefined &&
-      !this.satelliteIsCurrent(this.#selectedSatelliteId)) {
-      this.#selectedSatelliteId = undefined;
-    }
+    const previousPin = this.#selectedSatellite;
+    this.reconcileSelection();
+    if (previousPin !== undefined && this.#selectedSatellite === undefined) this.#perspective.clearMemberFocus();
     if (this.#hoveredSatelliteId !== undefined &&
       !this.satelliteIsCurrent(this.#hoveredSatelliteId)) {
       this.#hoveredSatelliteId = undefined;
@@ -592,6 +616,21 @@ class SpatialFallbackController implements Disposable {
       (this.#records.targets.has(id) && this.#records.freshness === "current"));
   }
 
+  /** A pending selection holds identity only. Its controls require a current projection. */
+  private reconcileSelection(): void {
+    const pin = this.#selectedSatellite;
+    if (!pin) return;
+    if (pin.kind === "record") {
+      if (this.#records.freshness !== "refreshing" && !this.satelliteIsCurrent(pin.id)) this.#selectedSatellite = undefined;
+      return;
+    }
+    const neighborhood = this.#neighborhood;
+    if (this.#neighborhoodFreshness === "refreshing" && neighborhood === null) return;
+    const node = this.#satelliteById.get(pin.id);
+    if (neighborhood?.focusSessionId !== pin.focusSessionId || node?.sessionId !== pin.sessionId ||
+        node.turnId !== pin.turnId || node.role !== pin.role) this.#selectedSatellite = undefined;
+  }
+
   private announceNeighborhoodFreshness(previous: SpatialSemanticNeighborhoodFreshness): void {
     if (previous === this.#neighborhoodFreshness)
       return;
@@ -634,11 +673,18 @@ class SpatialFallbackController implements Disposable {
       return;
     }
     const node = this.#satelliteById.get(satelliteId);
-    if (node === undefined) {
+    if (node === undefined || this.#neighborhood === null) {
       return;
     }
     this.#selectedId = undefined;
-    this.#selectedSatelliteId = satelliteId;
+    this.#selectedSatellite = {
+      kind: "message",
+      id: satelliteId,
+      focusSessionId: this.#neighborhood.focusSessionId,
+      sessionId: node.sessionId,
+      turnId: node.turnId,
+      role: node.role,
+    };
     this.renderInspector();
     this.updateCardStates();
     this.syncRendererInteraction();
@@ -654,21 +700,43 @@ class SpatialFallbackController implements Disposable {
   }
 
   /** The conversation's own file preview, reached through the same seam as its media. */
-  private async previewArtifact(query: SpatialSemanticArtifactPreviewQuery): Promise<boolean> {
-    const preview = this.surface.previewArtifact;
-    if (typeof preview !== "function") {
+  private async previewArtifact(query: SpatialSemanticArtifactPreviewQuery | SpatialAcquiredFilePreviewQuery): Promise<boolean> {
+    if (this.#disposed || query.signal?.aborted) return false;
+    this.#artifactPreview?.abort();
+    const messageFile = "versionId" in query;
+    if (!(messageFile ? this.surface.previewArtifact : this.surface.previewAcquiredFile)) {
       this.chrome.announce("File preview is unavailable here.");
       return false;
     }
+    const request = new AbortController();
+    this.#artifactPreview = request;
+    const signal = query.signal ? AbortSignal.any([query.signal, request.signal]) : request.signal;
     let shown = false;
     try {
-      shown = await preview.call(this.surface, query);
+      const { sessionId, turnId, messageBraneId } = query.target;
+      const fallbackFocus = () => {
+        if (this.#disposed) return undefined;
+        const replacement = query.fallbackFocus?.();
+        if (replacement?.isConnected && !replacement.closest("[hidden], [inert], :disabled")) return replacement;
+        const item = this.#items.find(item => item.target?.sessionId === sessionId
+          && item.target.turnId === turnId && item.target.messageBraneId === messageBraneId);
+        const node = this.#satelliteById.get(messageBraneId);
+        const id = item?.id ?? (node?.sessionId === sessionId && node.turnId === turnId ? node.braneId : undefined);
+        const row = id === undefined ? undefined : this.#perspective.sourceItemButton(id);
+        return row?.isConnected && !row.closest("[hidden], [inert], :disabled") ? row : this.chrome.mode;
+      };
+      shown = messageFile
+        ? await this.surface.previewArtifact!({ ...query, signal, fallbackFocus })
+        : await this.surface.previewAcquiredFile!({ ...query, signal, fallbackFocus });
     }
     catch {
       shown = false;
     }
-    if (!this.#disposed && !shown) {
-      this.chrome.announce("This file cannot be previewed from here.");
+    if (this.#artifactPreview === request) this.#artifactPreview = undefined;
+    if (signal.aborted) return false;
+    if (!shown) {
+      this.chrome.announce(messageFile ? "This file cannot be previewed from here."
+        : "The acquired file is unavailable. Show this turn in the conversation to review its files.");
     }
     return shown;
   }
@@ -716,7 +784,7 @@ class SpatialFallbackController implements Disposable {
     const item = this.#itemById.get(itemId);
     if (item?.target === undefined) return;
     this.#selectedId = undefined;
-    this.#selectedSatelliteId = undefined;
+    this.#selectedSatellite = undefined;
     this.chrome.alternative.open = false;
     // The exact-message host observer can acknowledge navigation only after
     // the canonical reader is visible. Restore it before publishing the
@@ -748,7 +816,7 @@ class SpatialFallbackController implements Disposable {
     if (target === undefined)
       return;
     this.#selectedId = undefined;
-    this.#selectedSatelliteId = identity;
+    this.#selectedSatellite = { id: identity, kind: "record" };
     this.renderInspector();
     this.updateCardStates();
     this.syncRendererInteraction();
@@ -787,13 +855,13 @@ class SpatialFallbackController implements Disposable {
   }
 
   private toggleSelection(itemId: string): void {
-    this.#selectedSatelliteId = undefined;
+    this.#selectedSatellite = undefined;
     this.#selectedId = this.#selectedId === itemId ? undefined : itemId;
     this.renderInspector();
     this.updateCardStates();
     this.syncRendererInteraction();
     if (this.#selectedId === undefined) {
-      this.#perspective.clearFocus();
+      this.#perspective.clearMemberFocus();
     } else if (this.#perspective.fullSpatial) {
       this.#perspective.focus(itemId);
     }
@@ -805,15 +873,17 @@ class SpatialFallbackController implements Disposable {
 
   private clearSelection(): void {
     if (this.#selectedId === undefined &&
-      this.#selectedSatelliteId === undefined) {
+      this.#selectedSatellite === undefined) {
       return;
     }
     this.#selectedId = undefined;
-    this.#selectedSatelliteId = undefined;
+    this.#selectedSatellite = undefined;
+    this.#hoveredId = undefined;
+    this.#hoveredSatelliteId = undefined;
     this.renderInspector();
     this.updateCardStates();
     this.syncRendererInteraction();
-    this.#perspective.clearFocus();
+    this.#perspective.clearMemberFocus();
     this.chrome.announce("Spatial selection cleared.");
   }
 

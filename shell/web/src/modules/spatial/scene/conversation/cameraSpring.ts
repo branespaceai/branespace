@@ -37,6 +37,21 @@ export class CameraSpring {
     this.#zoomVelocity = 0;
   }
 
+  /** Checks the destination frame even if the camera is still flying toward it. */
+  contains(points: readonly THREE.Vector3[], camera: THREE.PerspectiveCamera): boolean {
+    const view = camera.clone();
+    view.position.copy(this.position);
+    view.zoom = this.zoom;
+    view.lookAt(this.target);
+    view.updateProjectionMatrix();
+    view.updateMatrixWorld();
+    const projected = new THREE.Vector3();
+    return points.every(point => {
+      projected.copy(point).project(view);
+      return Math.abs(projected.x) <= 0.97 && Math.abs(projected.y) <= 0.97 && Math.abs(projected.z) < 1;
+    });
+  }
+
   /** Advances pivot, position and zoom; returns true while any still moves. */
   step(
     camera: THREE.PerspectiveCamera,

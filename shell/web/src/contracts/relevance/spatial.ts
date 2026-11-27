@@ -146,7 +146,15 @@ export interface SpatialSemanticArtifactPreviewQuery {
   readonly versionId: string;
   /** Focus returns here when the dialog closes. */
   readonly trigger?: HTMLElement;
+  /** Finds the current focus control if the original particle was redrawn. */
+  readonly fallbackFocus?: () => HTMLElement | undefined;
   readonly signal?: AbortSignal;
+}
+
+/** Explicit local turn action. The host chooses the eligible acquisition from its conversation. */
+export interface SpatialAcquiredFilePreviewQuery extends Pick<SpatialSemanticArtifactPreviewQuery,
+  "target" | "trigger" | "fallbackFocus" | "signal"> {
+  readonly sourceRevision: number;
 }
 
 /**
@@ -554,6 +562,7 @@ export interface AgenticSpatialSurfaceV3 {
   ): Promise<SpatialSemanticMessagePresentation>;
   /** Resolves true once the conversation's own file preview shows the artifact. */
   previewArtifact?(query: SpatialSemanticArtifactPreviewQuery): Promise<boolean>;
+  previewAcquiredFile?(query: SpatialAcquiredFilePreviewQuery): Promise<boolean>;
   /** Resolves true only after the exact canonical message is rendered and focused. */
   navigateToTarget(target: SpatialSemanticNavigationTarget): Promise<boolean>;
   subscribe(listener: () => void): Disposable;

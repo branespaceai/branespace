@@ -322,7 +322,7 @@ describe("ThreeSpatialRenderer", () => {
       satelliteId: "neighbor-a",
       anchorId: collidingId,
     });
-    expect(sourceCard.getAttribute("aria-pressed")).toBe("false");
+    expect(sourceCard.getAttribute("aria-pressed")).toBe("true");
     rayPick.mockRestore();
     renderer?.setMode("helix");
     drainFrames(frameCallbacks);
@@ -462,7 +462,7 @@ describe("ThreeSpatialRenderer", () => {
     renderer?.dispose();
   });
 
-  test("counts and frames only the satellites admitted by the bounded GPU field", async () => {
+  test("reports all 70 source members and can render item 65 within the GPU budget", async () => {
     const container = document.createElement("div");
     mockRect(container, rect(0, 0, 1_000, 640));
     const reader = document.createElement("main");
@@ -486,17 +486,17 @@ describe("ThreeSpatialRenderer", () => {
       sourceKind: "module" as const,
     }));
 
-    renderer?.syncProjection({
+    const projection = {
       readerRoot: reader,
       composerRoot: composer,
       primary: [{
         id: "bounded-focus",
-        role: "assistant",
+        role: "assistant" as const,
         title: "Current message",
         summary: "The current-conversation lane remains independent.",
         sourceId: "conversation:current",
         sourceTitle: "Current conversation",
-        sourceKind: "conversation",
+        sourceKind: "conversation" as const,
         element: message,
         cardElement: card,
       }],
@@ -508,7 +508,8 @@ describe("ThreeSpatialRenderer", () => {
         streamOrder: 0,
         rank: index + 1,
       })),
-    });
+    };
+    renderer?.syncProjection(projection);
     renderer?.setMode("sphere");
     drainFrames(frameCallbacks);
 
@@ -519,7 +520,7 @@ describe("ThreeSpatialRenderer", () => {
     ) as (THREE.Object3D & { readonly element: HTMLButtonElement });
     expect(sourceObject.element.textContent).not.toContain("64 branes");
     expect(sourceObject.element.getAttribute("aria-label")).toContain(
-      "64 branes",
+      "70 branes, 64 in view",
     );
     expect(
       rendererState.cssObjects.some(
@@ -534,6 +535,17 @@ describe("ThreeSpatialRenderer", () => {
         .flatMap((child) => child.children)
         .filter((child) => child.name.startsWith("semantic-satellite:")),
     ).toHaveLength(64);
+
+    const pageKeys = satellites.slice(64).map(item => `satellite:${item.id}`);
+    renderer?.syncProjection({
+      ...projection,
+      sourcePage: { sourceId: "module:example.records", pageIndex: 8, memberKeys: pageKeys, total: 70 },
+    });
+    drainFrames(frameCallbacks);
+    expect(sourceObject.element.getAttribute("aria-label")).toContain("70 branes, 6 in view");
+    const visible = scene.children.flatMap(child => child.children)
+      .filter(child => child.name.startsWith("semantic-satellite:")).map(child => child.name);
+    expect(visible).toEqual(satellites.slice(64).map(item => `semantic-satellite:${item.id}`));
 
     renderer?.dispose();
   });
@@ -806,6 +818,7 @@ describe("ThreeSpatialRenderer", () => {
     drainFrames(frameCallbacks);
     expect(homeClickAccepted).toBe(false);
     expect(source.element.getAttribute("aria-pressed")).toBe("false");
+    expect(document.activeElement).toBe(source.element);
     expect(camera.position.distanceTo(homePosition)).toBeLessThan(0.001);
     expect(onPrimarySelect).not.toHaveBeenCalled();
     expect(onSatelliteSelect).not.toHaveBeenCalled();
@@ -922,8 +935,25 @@ describe("ThreeSpatialRenderer", () => {
     expect(source.element.getAttribute("aria-pressed")).toBe("true");
     expect(connector.visible).toBe(false);
 
-    renderer?.syncProjection(projection);
+    const camera = rendererState.gpuCameras.at(-1) as THREE.PerspectiveCamera;
+    renderer?.setTransform(28, 1.5);
     drainFrames(frameCallbacks);
+    const manual = camera.position.clone();
+    renderer?.syncProjection(projection);
+    renderer?.resize();
+    drainFrames(frameCallbacks);
+    expect(camera.position.distanceTo(manual)).toBeLessThan(0.001);
+    expect(renderer?.focus("message-a")).toBe(true);
+    drainFrames(frameCallbacks);
+    const detail = camera.position.clone();
+    expect(detail.distanceTo(manual)).toBeGreaterThan(0.1);
+    renderer?.syncProjection(projection);
+    renderer?.resize();
+    drainFrames(frameCallbacks);
+    expect(camera.position.distanceTo(detail)).toBeLessThan(0.001);
+    expect(renderer?.clearFocus()).toBe(true);
+    drainFrames(frameCallbacks);
+    expect(camera.position.distanceTo(manual)).toBeLessThan(0.001);
     expect(source.element.getAttribute("aria-pressed")).toBe("true");
     expect(connector.visible).toBe(false);
 

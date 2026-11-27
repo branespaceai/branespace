@@ -67,7 +67,7 @@ describe("prompt and reply pairing", () => {
     expect(delta.dot(bitangent)).toBeCloseTo((0.9 + 1.54) * 0.5 + 0.04, 6);
     // The lone prompt keeps its own slot in the same plane.
     expect(plan.positions.get("primary:u2")).toBeDefined();
-    expect(source.count).toBe(2);
+    expect(source.count).toBe(3);
   });
 
   test("never pairs across missing or duplicated messages", () => {
@@ -80,7 +80,7 @@ describe("prompt and reply pairing", () => {
     };
     const plan = buildCurrentTopology(projection, "helix", new Set(), conversation);
     expect(plan.sources[0]!.memberKeys).toEqual(["primary:u1", "primary:a1"]);
-    expect(plan.sources[0]!.count).toBe(1);
+    expect(plan.sources[0]!.count).toBe(2);
     const prompt = plan.positions.get("primary:u1")!;
     const reply = plan.positions.get("primary:a1")!;
     expect(prompt.distanceTo(reply)).toBeCloseTo((0.9 + 1.54) * 0.5 + 0.04, 6);

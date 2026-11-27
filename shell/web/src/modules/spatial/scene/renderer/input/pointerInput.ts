@@ -53,6 +53,7 @@ export class SpatialPointerInput {
   #hoveredSatelliteId: string | undefined;
   #hoveredConversationPick: SpatialPrimaryDepthPick | undefined;
   #hoveredCalloutIndex: number | undefined;
+  #pageClick: PointerPoint | undefined;
   #probe: PointerPoint | undefined;
   #sourceShellPointerDown: PointerPoint | undefined;
   #missSince: number | undefined;
@@ -145,6 +146,10 @@ export class SpatialPointerInput {
         if (callout !== undefined) {
           event.preventDefault();
           event.stopPropagation();
+          if ("page" in callout) {
+            this.#pageClick = { clientX: event.clientX, clientY: event.clientY };
+            this.#endGrace();
+          }
           host.onCalloutSelect(callout);
           return;
         }
@@ -190,11 +195,17 @@ export class SpatialPointerInput {
 
   clearProbe(): void {
     this.#probe = undefined;
+    this.#pageClick = undefined;
   }
 
   /** Re-runs hit testing at a pointer position; true when the hover changed. */
   reconcile(clientX: number, clientY: number, now = performance.now()): boolean {
     const host = this.host;
+    // A shorter next page can move its footer out from under a resting
+    // pointer. Keep the page available until the person moves again.
+    if (this.#pageClick?.clientX === clientX && this.#pageClick.clientY === clientY &&
+        host.calloutsVisible()) return false;
+    this.#pageClick = undefined;
     // A callout plate belongs to the hovered brane, so the hover it came
     // from stays while the pointer rests on it.
     const callout = host.pickCallout(clientX, clientY);
@@ -243,6 +254,7 @@ export class SpatialPointerInput {
   }
 
   clearHover(): void {
+    this.#pageClick = undefined;
     this.#endGrace();
     this.#leaveCallout();
     this.#updateConversationPick(undefined);

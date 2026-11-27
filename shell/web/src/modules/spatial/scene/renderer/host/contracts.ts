@@ -112,6 +112,8 @@ export interface SpatialRendererProviderBody {
 }
 
 export interface SpatialRendererProjection {
+  readonly sourcePage?: SpatialSourcePage;
+  readonly refreshingSourceKinds?: readonly SpatialSourceKind[];
   readonly readerRoot: HTMLElement;
   readonly composerRoot: HTMLElement;
   readonly primary: readonly SpatialRendererPrimary[];
@@ -124,6 +126,15 @@ export interface SpatialRendererProjection {
   readonly bodies?: readonly SpatialRendererProviderBody[];
   /** Core's relevance work for this view: still pending, or settled. */
   readonly indexing?: { readonly pending: boolean };
+}
+
+/** One readable window into the current source's real members. */
+export interface SpatialSourcePage {
+  readonly sourceId: string;
+  readonly pageIndex: number;
+  readonly memberKeys: readonly string[];
+  readonly total: number;
+  readonly refreshing?: boolean;
 }
 
 export interface SpatialRendererInteraction extends SemanticFieldInteraction {
@@ -156,10 +167,13 @@ export interface SpatialRendererReadout {
 }
 
 export interface SpatialRendererCallbacks {
+  readonly onSourceFocus?: (sourceId: string | undefined) => void;
   readonly onPrimaryHover?: (primaryId: string | undefined) => void;
   readonly onPrimarySelect?: (primaryId: string) => void;
   readonly onSatelliteHover?: (satelliteId: string | undefined) => void;
   readonly onSatelliteSelect?: (pick: SpatialRendererPick) => void;
+  /** Close the inspector before switching to another frame through the scene. */
+  readonly onDismissSelection?: () => void;
   /** Returns keyboard focus to a stable, visible Shell control after card removal. */
   readonly onFocusedCardRemoved?: () => void;
   /** Called once when the mounted WebGL context is irrecoverably lost. */
@@ -187,8 +201,8 @@ export interface ThreeSpatialRenderer {
   /** Flies to the table framing: high above the pivot, looking down over the grid. */
   frameTable(): void;
   focus(objectId: string): boolean;
-  /** Clears renderer-owned source focus; returns whether one was active. */
-  clearFocus(): boolean;
+  /** Goes back one level. A member-only return leaves a source or overview in place. */
+  clearFocus(memberOnly?: boolean): boolean;
   pick(clientX: number, clientY: number): SpatialRendererPick | undefined;
   /** Re-read reader DOM coordinates after scrolling or virtualized layout. */
   refreshAnchors(): void;

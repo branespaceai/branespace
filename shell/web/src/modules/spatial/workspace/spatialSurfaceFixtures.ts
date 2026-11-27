@@ -10,6 +10,7 @@ const rendererTransitionState = vi.hoisted(() => ({
   }>,
   callbacks: [] as SpatialRendererCallbacks[],
   projections: [] as SpatialRendererProjection[],
+  clearFocus: vi.fn<(memberOnly?: boolean) => void>(),
 }));
 
 vi.mock("three", async (importOriginal) => {
@@ -94,6 +95,10 @@ vi.mock("../scene/renderer/host/threeRenderer", async (importOriginal) => {
         ) === true;
       return {
         ...renderer,
+        clearFocus(memberOnly?: boolean) {
+          rendererTransitionState.clearFocus(memberOnly);
+          return renderer.clearFocus(memberOnly);
+        },
         captureReaderTransition() {
           rendererTransitionState.calls.push({
             operation: "capture",
@@ -487,7 +492,7 @@ async function mountNeighborhoodSurface(
   composerRoot: HTMLFormElement;
   message: HTMLElement;
   setFreshness(value: SpatialSemanticNeighborhoodFreshness): void;
-  setNeighborhood(value: SpatialSemanticNeighborhood): void;
+  setNeighborhood(value: SpatialSemanticNeighborhood | null): void;
   setProblem(value: "unavailable" | "permission_needed" | "indexing_needs_attention" | undefined): void;
   disposeSpatial(): Promise<void>;
 }> {
@@ -916,6 +921,7 @@ export function setupSpatialSurfaceFixtures(): void {
     rendererTransitionState.calls.length = 0;
     rendererTransitionState.callbacks.length = 0;
     rendererTransitionState.projections.length = 0;
+    rendererTransitionState.clearFocus.mockClear();
     document.body.replaceChildren();
   });
 }

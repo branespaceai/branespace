@@ -285,6 +285,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       viewId: context.view.id, isActive, getSession, neighborhood: this.#neighborhood,
       resolveMessagePresentation: (query) => media.resolve(query), navigateToTarget: bindings.onNavigateSemanticTarget,
       previewArtifact: (query) => media.preview(query),
+      previewAcquiredFile: (query) => media.previewAcquiredFile(query),
       getTurnFacts: () => spatialTurnFacts(
         getSession(), (turnId) => this.#projection?.liveActivity(turnId), this.awaitingApproval(),
       ),

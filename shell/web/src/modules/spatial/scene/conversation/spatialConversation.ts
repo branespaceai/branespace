@@ -452,7 +452,7 @@ export class SpatialConversation {
     return true;
   }
 
-  /** Frames the central source topology and one selected outer brane cluster. */
+  /** Frames the visible cards on the current source page from their reading direction. */
   focusPoints(
     points: readonly THREE.Vector3[],
     approachDirection?: THREE.Vector3,
@@ -502,6 +502,62 @@ export class SpatialConversation {
     this.#fitScene(false);
     this.#idleOrbit.restart();
     this.callbacks.onInvalidate();
+  }
+
+  /** Restores the orbit the reader left, including a pan, a dolly or a flight in progress. */
+  captureCameraFrame(): () => void {
+    const target = (this.#focusTransition ? this.#cameraSpring.target : this.controls.target).clone();
+    const position = (this.#focusTransition ? this.#cameraSpring.position : this.camera.position).clone();
+    const zoom = this.#focusTransition ? this.#cameraSpring.zoom : this.camera.zoom;
+    const intent = this.#cameraIntent;
+    const cursor = this.controls.cursor?.clone();
+    const radius = this.controls.maxTargetRadius;
+    const points = this.#focusedPoints;
+    const direction = this.#focusApproachDirection;
+    const aspect = this.camera.aspect;
+    return () => {
+      this.#settleControlMomentum();
+      if (aspect !== this.camera.aspect && intent !== "manual") {
+        if (points.length > 0) {
+          this.focusPoints(points, direction);
+          return;
+        }
+        if (intent === "home") {
+          this.clearFocus();
+          return;
+        }
+      }
+      this.#focusedPoints = points;
+      this.#focusApproachDirection = direction;
+      if (cursor !== undefined) this.controls.cursor.copy(cursor);
+      this.controls.maxTargetRadius = radius;
+      this.#beginCameraTransition(target, position, intent, false, zoom);
+      this.#idleOrbit.restart();
+      this.callbacks.onInvalidate();
+    };
+  }
+
+  translateFocus(delta: THREE.Vector3): void {
+    this.camera.position.add(delta);
+    this.controls.target.add(delta);
+    this.controls.cursor?.add(delta);
+    this.#cameraSpring.target.add(delta);
+    this.#cameraSpring.position.add(delta);
+    this.callbacks.onInvalidate();
+  }
+
+  /** Refresh a fitted source only when its geometry moved. A manual orbit owns its pose. */
+  refreshSourceFrame(points: readonly THREE.Vector3[], direction: THREE.Vector3): void {
+    if (this.#cameraIntent !== "focus" || this.#focusedPoints.length === 0) return;
+    if (this.#focusApproachDirection !== undefined && this.#focusApproachDirection.distanceToSquared(direction) < 1e-12) {
+      if (points.length === this.#focusedPoints.length &&
+        points.every((point, i) => point.distanceToSquared(this.#focusedPoints[i]!) < 1e-12)) return;
+      if (this.#cameraSpring.contains(points, this.camera)) {
+        this.#focusedPoints = points.map(point => point.clone());
+        return;
+      }
+    }
+    this.focusPoints(points, direction);
   }
 
   setExternalTransform(rotationDegrees: number, zoom: number): void {

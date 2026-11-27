@@ -166,6 +166,7 @@ describe("Spatial semantic surface interaction", () => {
       expect(previewArtifact).toHaveBeenCalledExactlyOnceWith({
         target: { sessionId: "session-related", turnId: "turn-related", messageBraneId: "brane-related" },
         sourceWatermark: 42, versionId: "version-image", trigger: imageButton, signal: expect.any(AbortSignal),
+        fallbackFocus: expect.any(Function),
       });
       expect(navigateToTarget).not.toHaveBeenCalled();
       setFreshness("current");
@@ -256,6 +257,34 @@ describe("Spatial semantic surface interaction", () => {
     expect(card.querySelectorAll(".spatial-reader-semantic-card__artifact")).toHaveLength(0);
     buttons.forEach(button => button.click());
     expect(previewArtifact).toHaveBeenCalledTimes(3);
+  });
+
+  test("a later file click supersedes a pending preview, and closing the view cancels its last read", async () => {
+    const files = ["first", "second"].map(versionId => ({
+      versionId, displayName: `${versionId}.pdf`, mediaType: "application/pdf",
+    }));
+    const mounted = await mountNeighborhoodSurface(
+      validNeighborhood(), "brane-current", undefined, async () => ({ files, media: [] }),
+    );
+    const pending: Array<{ signal: AbortSignal; finish: (shown: boolean) => void }> = [];
+    mounted.surface.previewArtifact = (query) => new Promise(resolve => {
+      pending.push({ signal: query.signal!, finish: resolve });
+    });
+    const card = mounted.container.querySelector<HTMLElement>(".spatial-reader-semantic-card")!;
+    await vi.waitFor(() => expect(card.querySelectorAll(".spatial-reader-semantic-card__artifact")).toHaveLength(2));
+    const [first, second] = card.querySelectorAll<HTMLButtonElement>(".spatial-reader-semantic-card__artifact");
+    first!.click();
+    second!.click();
+    expect(pending.map(read => read.signal.aborted)).toEqual([true, false]);
+    pending[1]!.finish(true);
+    pending[0]!.finish(false);
+    await flushMicrotasks();
+    expect(mounted.container.textContent).not.toContain("This file cannot be previewed");
+    first!.click();
+    await mounted.disposeSpatial();
+    expect(pending[2]!.signal.aborted).toBe(true);
+    pending[2]!.finish(false);
+    await flushMicrotasks();
   });
 
   test("bounds six-preview decoding to two pipelines and revokes every URL when stale", async () => {

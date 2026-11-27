@@ -13,6 +13,7 @@ import {
 import {
   type SpatialConversationItem,
 } from "../../conversation/contracts";
+import { SpatialNavigationFrames } from "../../conversation/navigationFrames";
 import type { SpatialClusterLayoutPlan } from "../../geometry/spatialClusterLayout";
 import { PrimaryCardDepthField, type SpatialPrimaryDepthPick } from "../../geometry/primaryCardDepthField";
 import { resolveSpatialPalette } from "../../geometry/spatialPalette";
@@ -33,6 +34,7 @@ import { SpatialPointerInput } from "../input/pointerInput";
 import { instrumentFontReady } from "../callouts/telemetryTexture";
 import { FrameScheduler } from "../loop/frameScheduler";
 import { retainedSourceId, spatialLayoutMaps } from "../topology/spatialLayout";
+import { calloutViewport } from "./viewport";
 import { normalizeRendererProjection } from "./projection";
 import { readerExclusions } from "./readerExclusions";
 import { ReadoutPublisher } from "../optics/readout";
@@ -46,7 +48,7 @@ import {
 } from "../optics/sceneFocus";
 import { sceneFogFor, sceneLensFor } from "../layers/sceneGeometry";
 import { SceneLayers } from "../layers/sceneLayers";
-import { SpatialSourceCards, buildCurrentTopology, PRIMARY_BRANE_SCALE } from "../topology/sourceCards";
+import { SpatialLayoutHistory, SpatialSourceCards, buildCurrentTopology, PRIMARY_BRANE_SCALE } from "../topology/sourceCards";
 
 const CAMERA_FOV = 48;
 // CSS3D cards are not GPU-frustum clipped, while semantic meshes and lines are.
@@ -132,6 +134,7 @@ export async function mountThreeSpatialRenderer(
   let hoveredSourceId: string | undefined;
   let focusedSourceId: string | undefined;
   let selectedSourceId: string | undefined;
+  let returningKeyboardFocus = false;
   let topologyPlan: SpatialClusterLayoutPlan = {
     positions: new Map(),
     fitPoints: [],
@@ -139,6 +142,8 @@ export async function mountThreeSpatialRenderer(
     sources: [],
   };
   let renderedSatelliteIds = new Set<string>();
+  const layoutHistory = new SpatialLayoutHistory();
+  let visibleCounts = { messages: 0, sources: 0 };
   const readout = new ReadoutPublisher();
   const sourceCards = new SpatialSourceCards();
   const sourceShellRaycaster = new THREE.Raycaster();
@@ -211,6 +216,7 @@ export async function mountThreeSpatialRenderer(
   function syncIdleOrbit(): void {
     conversation.setIdleOrbitSuppressed(
       resting ||
+        navigation.inspecting ||
         focusedSourceId !== undefined ||
         selectedSourceId !== undefined ||
         instrument !== undefined,
@@ -231,6 +237,7 @@ export async function mountThreeSpatialRenderer(
       onFocusedCardRemoved: callbacks.onFocusedCardRemoved,
     },
   );
+  const navigation = new SpatialNavigationFrames(conversation);
   const particles = new SemanticParticleField(
     scene,
     camera,
@@ -243,11 +250,6 @@ export async function mountThreeSpatialRenderer(
   const primaryDepth = new PrimaryCardDepthField(scene);
   // Registered after the gesture tracker and OrbitControls, before any frame.
   function selectSatellite(selected: SpatialRendererPick): void {
-    if (selectedSourceId !== undefined) {
-      selectedSourceId = undefined;
-      updateSourcePresentation();
-      applyInteraction();
-    }
     callbacks.onSatelliteSelect?.(selected);
   }
   const calloutPointer = new THREE.Vector2();
@@ -276,13 +278,17 @@ export async function mountThreeSpatialRenderer(
     },
     // A plate stands for its brane: picking it is picking the brane.
     onCalloutSelect: (picked) => {
-      if (picked.target.kind === "primary") handleConversationSelect(picked.target.id);
+      if ("page" in picked) {
+        layers.callouts.nextPage();
+        invalidate();
+      } else if (picked.target.kind === "primary") handleConversationSelect(picked.target.id);
       else if (picked.anchorId !== undefined) {
         selectSatellite({ satelliteId: picked.target.id, anchorId: picked.anchorId });
       }
     },
     returnToSourceOverview: () => {
-      returnToSourceOverview();
+      if (navigation.inspecting) callbacks.onDismissSelection?.();
+      else returnToSourceOverview();
     },
   });
   let paletteKey = "";
@@ -345,11 +351,6 @@ export async function mountThreeSpatialRenderer(
       : sourceCards.sourceIdFor(internalKey);
     if (sourceId === undefined) {
       if (internalKey !== undefined) return;
-      if (selectedSourceId !== undefined) {
-        selectedSourceId = undefined;
-        updateSourcePresentation();
-        applyInteraction();
-      }
       callbacks.onPrimarySelect?.(itemId);
       return;
     }
@@ -357,14 +358,18 @@ export async function mountThreeSpatialRenderer(
       (candidate) => candidate.sourceId === sourceId,
     );
     if (source === undefined) return;
+    if (navigation.inspecting) callbacks.onDismissSelection?.();
+    navigation.enterSource();
     selectedSourceId = sourceId;
     updateSourcePresentation();
     applyInteraction();
     conversation.focusPoints(source.focusPoints, source.normal);
+    callbacks.onSourceFocus?.(sourceId);
     invalidate();
   }
 
   function handleConversationFocus(itemId: string, internalKey?: symbol): void {
+    if (returningKeyboardFocus) return;
     const sourceId = internalKey === undefined
       ? undefined
       : sourceCards.sourceIdFor(internalKey);
@@ -372,6 +377,8 @@ export async function mountThreeSpatialRenderer(
       if (internalKey === undefined) callbacks.onPrimaryHover?.(itemId);
       return;
     }
+    if (navigation.inspecting) return;
+    navigation.enterSource();
     focusedSourceId = sourceId;
     updateSourcePresentation();
     applyInteraction();
@@ -398,9 +405,10 @@ export async function mountThreeSpatialRenderer(
     const selectedSource = topologyPlan.sources.find(
       (candidate) => candidate.sourceId === selectedSourceId,
     );
+    if (navigation.inspecting) return;
     if (selectedSource === undefined) {
-      conversation.clearFocus();
-    } else {
+      navigation.leaveSource();
+    } else if (sourceId !== selectedSourceId) {
       conversation.focusPoints(
         selectedSource.focusPoints,
         selectedSource.normal,
@@ -433,18 +441,42 @@ export async function mountThreeSpatialRenderer(
     if (!hadSourceFocus) return false;
     hoveredSourceId = undefined;
     focusedSourceId = undefined;
+    const published = selectedSourceId !== undefined;
     selectedSourceId = undefined;
+    if (published) callbacks.onSourceFocus?.(undefined);
     updateSourcePresentation();
     applyInteraction();
     return true;
   }
 
   function returnToSourceOverview(): boolean {
-    pointer.clearHover();
+    pointer.reset();
+    if (navigation.leaveMember()) {
+      updateSourcePresentation();
+      applyInteraction();
+      refreshSourceFrame();
+      invalidate();
+      return true;
+    }
+    const sourceControl = selectedSourceId;
     const clearedSourceFocus = clearSourceFocus();
-    conversation.clearFocus();
+    if (clearedSourceFocus) navigation.leaveSource();
+    if (sourceControl !== undefined) {
+      returningKeyboardFocus = true;
+      try { sourceCards.focusControl(sourceControl); }
+      finally { returningKeyboardFocus = false; }
+    }
     invalidate();
     return clearedSourceFocus;
+  }
+
+  function refreshSourceFrame(pageChanged = false): void {
+    if (navigation.inspecting) return;
+    const source = topologyPlan.sources.find(({ sourceId }) => sourceId === (focusedSourceId ?? selectedSourceId));
+    if (source !== undefined) {
+      if (pageChanged) conversation.focusPoints(source.focusPoints, source.normal);
+      else conversation.refreshSourceFrame(source.focusPoints, source.normal);
+    }
   }
 
   function currentAnchors() {
@@ -457,13 +489,19 @@ export async function mountThreeSpatialRenderer(
     return mode === "reader" ? readerExclusions(projection) : [];
   }
 
-  function applySpatialLayout(
-    plan: SpatialClusterLayoutPlan = buildCurrentTopology(projection, mode, renderedSatelliteIds, conversation),
-  ): void {
+  function currentTopology(): SpatialClusterLayoutPlan {
+    return buildCurrentTopology(projection, mode, renderedSatelliteIds, conversation,
+      layoutHistory.previous(projection.readerRoot, mode));
+  }
+
+  function applySpatialLayout(plan: SpatialClusterLayoutPlan = currentTopology()): void {
+    layoutHistory.accept(projection, mode, plan);
     topologyPlan = plan;
     hoveredSourceId = retainedSourceId(plan, hoveredSourceId);
     focusedSourceId = retainedSourceId(plan, focusedSourceId);
-    selectedSourceId = retainedSourceId(plan, selectedSourceId);
+    if (!(projection.sourcePage?.refreshing && selectedSourceId === projection.sourcePage.sourceId)) {
+      selectedSourceId = retainedSourceId(plan, selectedSourceId);
+    }
     const maps = spatialLayoutMaps(plan, projection, (id) => sourceCards.internalKeyFor(id));
     // Bound providers and the read conversation's own cluster are part of the
     // home frame: egress distance and the console below the globe must be
@@ -480,7 +518,8 @@ export async function mountThreeSpatialRenderer(
   }
 
   function applyInteraction(): void {
-    const activeSourceId = hoveredSourceId ?? focusedSourceId ?? selectedSourceId;
+    const activeSourceId = !navigation.inspecting
+      ? hoveredSourceId ?? focusedSourceId ?? selectedSourceId : undefined;
     const activeSource = topologyPlan.sources.find(
       (source) => source.sourceId === activeSourceId,
     );
@@ -571,11 +610,8 @@ export async function mountThreeSpatialRenderer(
       mode === "reader" ? undefined : {
         camera,
         pivot: conversation.controls.target,
-        messages: projection.primary.length,
+        ...visibleCounts,
         related: renderedSatelliteIds.size,
-        sources: topologyPlan.sources.filter((source) =>
-          !source.memberKeys.some((key) => key.startsWith("primary:"))
-        ).length,
         indexing: projection.indexing?.pending === true,
       },
     );
@@ -643,6 +679,9 @@ export async function mountThreeSpatialRenderer(
       animate,
       positionSources,
       canvas.clientHeight || canvas.height,
+      mode !== "reader" && (interaction.hoveredPrimaryId !== undefined ||
+        interaction.hoveredSatelliteId !== undefined || layers.callouts.visible())
+        ? calloutViewport(container) : undefined,
     );
     const focusMoving = updateRackFocus(dt, immediate);
     layers.topologyGuides.updateConnector(
@@ -695,16 +734,24 @@ export async function mountThreeSpatialRenderer(
 
   function syncProjection(next: SpatialRendererProjection): void {
     if (disposed) return;
+    const previousPage = projection.sourcePage;
+    const previouslySelected = selectedSourceId;
     const hadSourceCameraFocus =
       focusedSourceId !== undefined || selectedSourceId !== undefined;
     projection = normalizeRendererProjection(next);
+    const keys = projection.sourcePage && new Set(projection.sourcePage.memberKeys);
+    const satellites = projection.satellites ?? [];
     const semanticStatus = particles.sync(
-      projection.satellites ?? [],
+      keys ? satellites.filter(item => keys.has(`satellite:${item.id}`)) : satellites,
       projection.relations ?? [],
+      keys !== undefined,
     );
     renderedSatelliteIds = new Set(semanticStatus.renderedSatelliteIds);
-    const plan = buildCurrentTopology(projection, mode, renderedSatelliteIds, conversation);
-    const primary: readonly SpatialConversationItem[] = projection.primary.map(
+    const plan = currentTopology();
+    const visiblePrimary = keys ? projection.primary.filter(item => keys.has(`primary:${item.id}`)) : projection.primary;
+    const primarySources = new Set(projection.primary.map(item => item.sourceId ?? "conversation:current"));
+    visibleCounts = { messages: visiblePrimary.length, sources: plan.sources.filter(source => !primarySources.has(source.sourceId)).length };
+    const primary: readonly SpatialConversationItem[] = visiblePrimary.map(
       (item) => ({
         ...item,
         spatialScale: PRIMARY_BRANE_SCALE,
@@ -719,13 +766,15 @@ export async function mountThreeSpatialRenderer(
     callbacks.onSemanticProjectionStatus?.(semanticStatus);
     applySpatialLayout(plan);
     applyInteraction();
-    const focusedSource = plan.sources.find(
-      ({ sourceId }) => sourceId === (focusedSourceId ?? selectedSourceId),
-    );
-    if (focusedSource !== undefined) {
-      conversation.focusPoints(focusedSource.focusPoints, focusedSource.normal);
-    } else if (hadSourceCameraFocus) {
-      conversation.clearFocus();
+    if (!projection.sourcePage?.refreshing && navigation.reconcileMember(plan, projection.refreshingSourceKinds) === "removed") {
+      returnToSourceOverview();
+    }
+    if (hadSourceCameraFocus && focusedSourceId === undefined && selectedSourceId === undefined) {
+      navigation.leaveSource();
+      if (previouslySelected !== undefined) callbacks.onSourceFocus?.(undefined);
+    } else if (!projection.sourcePage?.refreshing) {
+      const page = projection.sourcePage;
+      refreshSourceFrame(page !== undefined && (page.sourceId !== previousPage?.sourceId || page.pageIndex !== previousPage?.pageIndex));
     }
     anchorsDirty = true;
     if (mode === "reader") {
@@ -758,6 +807,7 @@ export async function mountThreeSpatialRenderer(
     if (disposed || mode === nextMode) return;
     preserveReaderEntryFrame = mode === "reader" && nextMode !== "reader";
     pointer.reset();
+    navigation.reset();
     clearSourceFocus();
     mode = nextMode;
     scene.fog = mode === "reader" ? null : fog;
@@ -797,17 +847,9 @@ export async function mountThreeSpatialRenderer(
     camera.updateMatrixWorld();
     conversation.resize(width, height);
     if (mode !== "reader") {
-      const plan = buildCurrentTopology(projection, mode, renderedSatelliteIds, conversation);
+      const plan = currentTopology();
       applySpatialLayout(plan);
-      const focusedSource = plan.sources.find(
-        ({ sourceId }) => sourceId === (focusedSourceId ?? selectedSourceId),
-      );
-      if (focusedSource !== undefined) {
-        conversation.focusPoints(
-          focusedSource.focusPoints,
-          focusedSource.normal,
-        );
-      }
+      refreshSourceFrame();
     }
     anchorsDirty = true;
     if (mode === "reader") {
@@ -914,12 +956,19 @@ export async function mountThreeSpatialRenderer(
     setInstrument,
     frameTable,
     focus(objectId) {
-      clearSourceFocus();
-      if (conversation.hasPrimary(objectId)) return conversation.focus(objectId);
-      const focus = particles.focusPosition(objectId);
-      return focus === undefined ? false : conversation.focusPoint(focus);
+      if (mode === "reader") return false;
+      const primary = conversation.hasPrimary(objectId);
+      const point = primary ? undefined : particles.focusPosition(objectId);
+      if (!primary && point === undefined) return false;
+      const key = `${primary ? "primary" : "satellite"}:${objectId}`;
+      navigation.enterMember(key, topologyPlan.positions.get(key),
+        primary ? undefined : topologyPlan.sources.find(source => source.memberKeys.includes(key))?.kind);
+      updateSourcePresentation();
+      applyInteraction();
+      return primary ? conversation.focus(objectId) : conversation.focusPoint(point!);
     },
-    clearFocus() {
+    clearFocus(memberOnly = false) {
+      if (memberOnly && !navigation.inspecting) return false;
       return returnToSourceOverview();
     },
     pick,

@@ -58,6 +58,12 @@ describe("ThreeSpatialRenderer frame readout", () => {
     drainFrames(frameCallbacks);
     expect(onFrameReadout.mock.calls.length).toBe(calls);
 
+    for (const pending of [true, false]) {
+      renderer?.syncProjection({ readerRoot: reader, composerRoot: composer, primary, indexing: { pending } });
+      drainFrames(frameCallbacks);
+      expect(onFrameReadout.mock.calls.at(-1)?.[0]?.indexing).toBe(pending);
+    }
+
     // Moving the orbit pivot changes the bearing, so a new readout is published.
     const controls = rendererState.orbitControls.at(-1) as unknown as { readonly target: { x: number } };
     controls.target.x += 40;

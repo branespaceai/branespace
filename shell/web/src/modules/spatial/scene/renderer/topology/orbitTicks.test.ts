@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { SpatialClusterLayoutPlan } from "../../geometry/spatialClusterLayout";
 import { DARK_SPATIAL_PALETTE } from "../../geometry/spatialPalette";
 import {
@@ -34,6 +34,31 @@ function plan(): SpatialClusterLayoutPlan {
 }
 
 describe("orbit ticks", () => {
+  test("a refreshed satellite never draws with disposed tick geometry", () => {
+    const scene = new THREE.Scene();
+    const marks = createSpatialOrbitTicks(scene);
+    const layout = plan();
+    const source = layout.sources[0]!;
+    marks.updateLayout({ ...layout, positions: new Map([["satellite:a", source.clusterCenter]]) }, "sphere");
+    const cluster = scene.getObjectByName(`${SPATIAL_ORBIT_TICKS_NAME_PREFIX}crm`) as THREE.LineSegments;
+    const first = cluster.geometry;
+    const releaseFirst = vi.fn();
+    first.addEventListener("dispose", releaseFirst);
+    expect(first.getAttribute("position").count).toBe(0);
+    expect(cluster.visible).toBe(false);
+
+    marks.updateLayout(layout, "sphere");
+    expect(releaseFirst).toHaveBeenCalledOnce();
+    expect(cluster.geometry).not.toBe(first);
+    expect(cluster.geometry.getAttribute("position").count).toBe(4);
+    expect(cluster.visible).toBe(true);
+    const releaseCurrent = vi.fn();
+    cluster.geometry.addEventListener("dispose", releaseCurrent);
+    marks.dispose();
+    expect(releaseCurrent).toHaveBeenCalledOnce();
+    expect(releaseFirst).toHaveBeenCalledOnce();
+  });
+
   test("the azimuth scale has a longer tick every thirty degrees with zero toward +Z", () => {
     const vertices = azimuthScaleVertices();
     expect(vertices).toHaveLength(36 * 6);

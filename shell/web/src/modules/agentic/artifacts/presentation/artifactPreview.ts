@@ -1,6 +1,6 @@
 import hljs from "highlight.js/lib/common";
 
-import type { ImportedLocalArtifact } from "../../../../contracts/agents/agentic";
+import type { AgentSessionTurn, ImportedLocalArtifact } from "../../../../contracts/agents/agentic";
 
 export const MAX_SOURCE_HIGHLIGHT_CHARACTERS = 100_000;
 
@@ -158,6 +158,15 @@ export function conversationArtifactPreviewSequence(
     }
   }
   return result;
+}
+
+/** Match the file order and first-turn visibility of the open conversation's file viewer. */
+export function firstPreviewableAcquisition(view: ConversationArtifactPreviewSource | undefined, turn: AgentSessionTurn) {
+  const versions = new Set(conversationArtifactPreviewSequence(view)
+    .filter(item => item.turnId === turn.turnId)
+    .map(item => item.artifact.versionId));
+  return orderedByPosition(turn.acquiredArtifacts ?? []).find(file =>
+    file.sessionId === turn.sessionId && file.turnId === turn.turnId && versions.has(file.versionId));
 }
 
 export function artifactSourceLanguage(

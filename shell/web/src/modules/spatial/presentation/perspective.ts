@@ -4,8 +4,10 @@ import type { SpatialRendererInteraction, SpatialRendererProjection, ThreeSpatia
   SpatialRendererInstrument,
 } from "../scene/renderer/host/contracts";
 import { SpatialChrome } from "./chrome";
+import { SourceNavigator, type SourceContinuation } from "../instruments/sourceNavigator";
 import { clamp, restoreAttribute } from "./dom";
 interface PerspectiveInteractions {
+  readonly sourceContinuation?: SourceContinuation;
   readonly satelliteExists: (id: string) => boolean;
   readonly clearPrimaryHover: () => void;
   readonly preview: (id: string) => void;
@@ -43,10 +45,13 @@ export class SpatialPerspective {
   #dragPointer: number | undefined;
   #dragX = 0;
   #disposed = false;
+  readonly #modalKeys = new WeakSet<KeyboardEvent>();
   #threeRenderer: ThreeSpatialRenderer | undefined;
   #rendererSettled = false;
   #accelerationLost = false;
   #gpuOmittedSemanticIds = new Set<string>();
+  #renderedSatelliteIds?: readonly string[];
+  readonly #source: SourceNavigator;
   #projection: SpatialRendererProjection | undefined;
   #interaction: SpatialRendererInteraction = {};
   #instrument: SpatialRendererInstrument | undefined;
@@ -59,7 +64,25 @@ export class SpatialPerspective {
     private readonly chrome: SpatialChrome,
     private readonly surface: Pick<AgenticSpatialSurfaceV3, "readerRoot" | "composerRoot">,
     private readonly callbacks: PerspectiveInteractions
-  ) { }
+  ) {
+    this.#source = new SourceNavigator(
+      () => {
+        if (this.callbacks.hasSelection()) this.callbacks.clearSelection();
+        this.callbacks.clearHover();
+        this.projectPage();
+      },
+      item => item.kind === "primary" ? this.callbacks.preview(item.id) : this.callbacks.previewSatellite(item.id),
+      item => { void (item.kind === "primary" ? this.callbacks.selectPrimary(item.id) : this.callbacks.selectSatellite(item.id)); },
+      () => {
+        if (this.callbacks.hasSelection()) {
+          this.callbacks.clearSelection();
+          this.#source.focusMemberControl();
+        } else this.#threeRenderer?.clearFocus();
+      },
+      this.callbacks.sourceContinuation,
+    );
+    this.chrome.root.append(this.#source.root);
+  }
 
   get fullSpatial(): boolean { return this.#fullSpatial; }
 
@@ -72,6 +95,12 @@ export class SpatialPerspective {
   mount(signal: AbortSignal): void {
     this.updateModeControl(false);
     void mountThreeSpatialRenderer(this.chrome.field, {
+      onSourceFocus: (id) => {
+        if (this.#disposed || id === this.#source.sourceId) return;
+        if (id && this.#projection) this.#source.update(this.#projection, id);
+        else this.#source.clear();
+        this.projectPage();
+      },
       onPrimaryHover: (primaryId) => {
         if (primaryId === undefined) {
           this.callbacks.clearPrimaryHover();
@@ -82,15 +111,17 @@ export class SpatialPerspective {
       onPrimarySelect: (primaryId) => this.callbacks.selectPrimary(primaryId),
       onSatelliteHover: (satelliteId) => this.callbacks.previewSatellite(satelliteId),
       onSatelliteSelect: ({ satelliteId }) => this.callbacks.selectSatellite(satelliteId),
+      onDismissSelection: () => this.callbacks.clearSelection(),
       onFocusedCardRemoved: () => {
         if (!this.#disposed)
           this.chrome.mode.focus({ preventScroll: true });
       },
       onAccelerationLost: () => this.handleAccelerationLoss(),
       onFrameReadout: (readout) => this.chrome.setReadout(readout),
-      onSemanticProjectionStatus: ({ omittedSatelliteIds }) => {
+      onSemanticProjectionStatus: ({ omittedSatelliteIds, renderedSatelliteIds }) => {
         if (this.#disposed)
           return;
+        this.#renderedSatelliteIds = renderedSatelliteIds;
         this.#gpuOmittedSemanticIds = new Set(
           omittedSatelliteIds.filter(
             (id) => this.callbacks.satelliteExists(id)
@@ -175,18 +206,38 @@ export class SpatialPerspective {
       { signal }
     );
     this.chrome.field.addEventListener("pointerup", (event) => this.onPointerUp(event), { signal });
+    window.addEventListener("keydown", event => {
+      // Disabling the focused PDF pagination button can move focus to body.
+      // Remember the modal before its Escape handler removes it from the DOM.
+      if (this.#fullSpatial && document.querySelector('dialog[open],[aria-modal="true"]:not([hidden])')) {
+        this.#modalKeys.add(event);
+      }
+    }, { capture: true, signal });
     window.addEventListener("keydown", (event) => this.onWindowKeyDown(event), { signal });
     this.#reducedMotion?.addEventListener?.("change", this.#onReducedMotionChange);
   }
 
   syncProjection(projection: SpatialRendererProjection): void {
     this.#projection = projection;
-    this.#threeRenderer?.syncProjection(projection);
+    this.#source.update(projection);
+    this.projectPage();
     this.#threeRenderer?.setMode(this.#fullSpatial ? this.#layoutMode : "reader");
   }
 
+  private projectPage(): void {
+    if (this.#projection) this.#threeRenderer?.syncProjection({
+      ...this.#projection, sourcePage: this.#source.page,
+    });
+  }
+
+  focusSourceMemberControl(): boolean { return this.#source.focusMemberControl(); }
+  sourceItemButton(id: string): HTMLButtonElement | undefined { return this.#source.buttonFor(id); }
+
   syncInteraction(interaction: SpatialRendererInteraction): void {
     this.#interaction = interaction;
+    this.#source.setPinned(!!(interaction.selectedPrimaryId || interaction.selectedSatelliteId));
+    if (interaction.selectedSatelliteId) this.#source.remember(`satellite:${interaction.selectedSatelliteId}`);
+    else if (interaction.selectedPrimaryId) this.#source.remember(`primary:${interaction.selectedPrimaryId}`);
     this.#threeRenderer?.setInteraction(interaction);
   }
 
@@ -198,7 +249,7 @@ export class SpatialPerspective {
 
   focus(id: string): void { this.#threeRenderer?.focus(id); }
 
-  clearFocus(): void { this.#threeRenderer?.clearFocus(); }
+  clearMemberFocus(): void { this.#threeRenderer?.clearFocus(true); }
 
   refreshAnchors(): void { this.#threeRenderer?.refreshAnchors(); }
 
@@ -309,6 +360,8 @@ export class SpatialPerspective {
       return;
     }
     this.#fullSpatial = false;
+    const hadSourcePage = this.#source.sourceId !== undefined;
+    this.#source.clear();
     const restore = this.#readerRestore;
     this.#readerRestore = undefined;
     if (restore !== undefined) {
@@ -321,6 +374,7 @@ export class SpatialPerspective {
     }
     this.chrome.root.classList.remove("spatial-enhancement--full");
     this.#threeRenderer?.setMode("reader");
+    if (hadSourcePage) this.projectPage();
     this.callbacks.setCardsHidden(true);
     this.callbacks.clearHover();
     this.callbacks.renderInspector();
@@ -539,7 +593,16 @@ export class SpatialPerspective {
   }
 
   private onWindowKeyDown(event: KeyboardEvent): void {
-    if (!this.isVisible()) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+    if (this.#modalKeys.has(event) || event.defaultPrevented || !this.isVisible() || event.composedPath().some(node =>
+      node instanceof Element && node.matches('dialog,[role="dialog"],[role="alertdialog"]'))) {
+      return;
+    }
+    if (this.#fullSpatial && event.key === "Escape" && this.callbacks.hasSelection()) {
+      event.preventDefault();
+      this.callbacks.clearHover();
+      this.callbacks.clearSelection();
+      this.focusSourceMemberControl();
       return;
     }
     if (this.#fullSpatial && this.onTargetingKey(event)) {
@@ -562,11 +625,7 @@ export class SpatialPerspective {
       this.chrome.announce("Spatial source focus cleared.");
       return;
     }
-    if (this.callbacks.hasSelection()) {
-      this.callbacks.clearSelection();
-    } else {
-      this.exitFullSpatial(true);
-    }
+    this.exitFullSpatial(true);
   }
 
   /**
@@ -576,23 +635,34 @@ export class SpatialPerspective {
    * are left alone, and the walk previews exactly as a hover would.
    */
   private onTargetingKey(event: KeyboardEvent): boolean {
-    if (event.altKey || event.ctrlKey || event.metaKey || isEditable(event.target)) {
+    if (isEditable(event.target)) {
       return false;
     }
-    const satellites = this.#projection?.satellites ?? [];
+    if (event.key === "Enter" && event.target instanceof Element &&
+      event.target.closest("button, a, summary, [role='button']")) return false;
     const targeted = this.#interaction.hoveredSatelliteId;
+    if (this.#source.sourceId) {
+      const current = targeted ? `satellite:${targeted}`
+        : this.#interaction.hoveredPrimaryId ? `primary:${this.#interaction.hoveredPrimaryId}` : undefined;
+      if (this.#source.keydown(event, current)) return true;
+      if (["Enter", "Escape", "ArrowLeft", "ArrowRight"].includes(event.key)) return false;
+    }
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-      if (satellites.length === 0) {
+      const satellites = this.#projection?.satellites ?? [];
+      const ids = this.#renderedSatelliteIds ?? satellites.map(item => item.id);
+      if (ids.length === 0) {
         return false;
       }
       const step = event.key === "ArrowRight" ? 1 : -1;
       const current = targeted ?? this.#interaction.selectedSatelliteId;
-      const index = current === undefined ? -1 : satellites.findIndex((satellite) => satellite.id === current);
-      const nextIndex = (index + step + satellites.length * 2) % satellites.length;
-      const next = satellites[nextIndex]!;
+      const index = current === undefined ? -1 : ids.indexOf(current);
+      const nextIndex = index < 0 ? (step > 0 ? 0 : ids.length - 1) :
+        (index + step + ids.length) % ids.length;
+      const next = satellites.find(item => item.id === ids[nextIndex]);
+      if (!next) return false;
       event.preventDefault();
       this.callbacks.previewSatellite(next.id);
-      this.chrome.announce(`Target ${nextIndex + 1} of ${satellites.length}: ${next.title}.`);
+      this.chrome.announce(`Target ${nextIndex + 1} of ${ids.length}: ${next.title}.`);
       return true;
     }
     if (event.key === "t" || event.key === "T") {
