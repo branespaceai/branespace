@@ -124,16 +124,74 @@ describe("reviewed local plugin update batches", () => {
     expect(h.onSettled).toHaveBeenCalledExactlyOnceWith(["first"]);
   });
 
-  test("verification updates the interrupted row without resuming the batch", async () => {
+  test.each(["continue", "changed source", "changed sibling"])("checks the verified plan before continuing after offline preparation (%s)", async (action) => {
+    const h = harness([plugin("studio"), plugin("editor")]);
+    const apply = h.execute.getMockImplementation()!;
+    h.execute.mockImplementation(async (entry, operation) => {
+      const result = await apply(entry, operation);
+      if (entry.pluginId === "studio" && operation === "activate") {
+        h.batch.preparing("studio");
+        expect(h.batch.state()?.items[0]?.status).toContain("Preparing database");
+        return undefined;
+      }
+      return result;
+    });
+    await h.batch.start();
+    expect(h.execute).toHaveBeenCalledTimes(5);
+    await h.batch.start();
+    expect(h.execute).toHaveBeenCalledTimes(5);
+    h.batch.recordVerified("studio", h.current());
+    expect(h.batch.state()).toMatchObject({ phase: "stopped", canContinue: true });
+    expect(h.batch.state()?.items.map((item) => item.status)).toEqual(["Updated · active", "Updated · activation pending"]);
+    expect(h.onSettled).not.toHaveBeenCalled();
+    expect(h.execute).toHaveBeenCalledTimes(5);
+    if (action !== "continue") {
+      h.replace(inventory(h.current().entries.map((p) => p.pluginId !== "editor" ? p
+        : action === "changed source" ? { ...p, sourceManifestDigest: "changed" } : { ...p, enabled: false })));
+    }
+    await Promise.all([h.batch.start(), h.batch.start()]);
+    if (action === "continue") {
+      expect(h.batch.state()?.phase).toBe("complete");
+      expect(h.execute.mock.calls.slice(4).map(([p, op]) => [p.pluginId, op])).toEqual([["studio", "activate"], ["editor", "activate"]]);
+    } else {
+      expect(h.batch.state()).toMatchObject({ phase: "stopped", canContinue: false });
+      expect(h.execute).toHaveBeenCalledTimes(5);
+    }
+  });
+
+  test("read-only verification of the last pending operation finishes the batch", async () => {
+    const h = harness([plugin("disabled", { enabled: false, activated: false, lifecycleState: "disabled" })]);
+    const apply = h.execute.getMockImplementation()!;
+    h.execute.mockImplementation(async (p, op) => { await apply(p, op); return undefined; });
+    await h.batch.start();
+    h.batch.recordVerified("disabled", h.current());
+    expect(h.batch.state()).toMatchObject({ phase: "complete", canContinue: false });
+    expect(h.batch.state()?.items[0]?.status).toBe("Updated · disabled");
+    expect(h.execute).toHaveBeenCalledOnce();
+  });
+
+  test("an inventory that does not prove the interrupted operation cannot advance it", async () => {
     const h = harness([plugin("interrupted")]);
     h.execute.mockResolvedValue(undefined);
     await h.batch.start();
-    h.batch.recordVerified("interrupted");
-    expect(h.batch.state()?.phase).toBe("stopped");
-    expect(h.batch.state()?.items[0]?.status).toBe("Operation verified · review remaining steps");
-    expect(h.batch.state()?.message).toContain("Remaining updates are still stopped");
-    expect(h.batch.state()?.interruptedPluginId).toBeUndefined();
-    expect(h.onSettled).not.toHaveBeenCalled();
+    h.batch.recordVerified("interrupted", h.current());
+    expect(h.batch.state()).toMatchObject({ phase: "stopped", canContinue: false });
+    await h.batch.start();
+    expect(h.execute).toHaveBeenCalledOnce();
+  });
+
+  test("respects Stop remaining updates even when the interrupted command verifies later", async () => {
+    const h = harness([plugin("first"), plugin("second")]);
+    const apply = h.execute.getMockImplementation()!;
+    h.execute.mockImplementation(async (entry, operation) => {
+      h.batch.close();
+      await apply(entry, operation);
+      return undefined;
+    });
+    await h.batch.start();
+    h.batch.recordVerified("first", h.current());
+    expect(h.batch.state()).toMatchObject({ phase: "stopped", canContinue: false, stopRequested: true });
+    await h.batch.start();
     expect(h.execute).toHaveBeenCalledOnce();
   });
 
@@ -226,7 +284,7 @@ describe("reviewed local plugin update batches", () => {
     batch.review(current);
     await batch.start();
     batch.close();
-    batch.recordVerified("recovering");
+    batch.recordVerified("recovering", current);
     expect(settled).not.toHaveBeenCalled();
     maySettle = true;
     batch.settle();

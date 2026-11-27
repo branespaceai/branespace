@@ -387,7 +387,12 @@ Run the approved lifecycle actions sequentially through the existing command
 controls. Each action retains its own reconciliation hold and exact generation
 verification before the next action starts. Stop on a rejection or uncertain
 outcome, preserve completed results, and offer the existing inspection/recovery
-action. Do not replay a mutation, roll back completed updates, or treat page
+action. When Core accepts offline database preparation, show that step while
+waiting for the replacement runtime. If verification is interrupted, checking
+again only reads the current state. Once the exact operation is verified, offer
+**Continue updates** for outstanding steps in the same review. Recheck the
+reviewed releases and their current states before sending the next command.
+Do not replay a mutation, roll back completed updates, or treat page
 reload as permission to continue. This composes the existing
 [lifecycle commands](../../../../../docs/adr/decisions/surfaces/ADR-040-local-http-command-authority-and-bounded-idempotency-registry.md)
 and [runtime reconciliation](../../../../../docs/adr/decisions/surfaces/ADR-164-supervisor-owned-controlled-runtime-generation-rollover.md).

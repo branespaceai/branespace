@@ -33,15 +33,18 @@ export function PluginUpdateBatchDialog(props: {
         <Button variant="secondary" disabled={props.verificationBusy}
           onClick={() => props.onInspect?.(props.state.interruptedPluginId!)}>Review plugin</Button>
       </Show>
-      <Button variant={reviewing() || running() ? "quiet" : "primary"} onClick={props.onClose} disabled={running() && props.state.stopRequested}>
+      <Button variant={reviewing() || running() || props.state.canContinue ? "quiet" : "primary"} onClick={props.onClose} disabled={running() && props.state.stopRequested}>
         {reviewing() ? "Cancel" : running() ? props.state.stopRequested ? "Stopping…" : "Stop remaining updates" : "Done"}
       </Button>
       <Show when={reviewing()}><Button variant="primary" onClick={props.onConfirm}>Update {props.state.items.length} plugins</Button></Show>
+      <Show when={props.state.phase === "stopped" && props.state.canContinue}>
+        <Button variant="primary" disabled={props.verificationBusy} onClick={props.onConfirm}>Continue updates</Button>
+      </Show>
     </div>}>
     <p>These releases are available from configured local sources. Previously enabled plugins will be enabled again, and previously active plugins will be activated again. Disabled plugins will stay disabled.</p>
     <Show when={reviewing()}><UiAlert severity="warning">Activation may apply plugin migrations. Branespace may reconnect more than once. Stopping leaves completed changes applied; it does not roll them back.</UiAlert></Show>
     <Show when={props.state.phase === "stopped" ? props.lifecycleError ?? props.lifecycleStatus ?? props.state.message : props.state.message}>{(message) => <UiAlert role="status"
-      severity={props.state.phase === "stopped" ? "warning" : props.state.phase === "complete" ? "success" : "info"}>
+      severity={props.state.phase === "stopped" && !props.state.canContinue ? "warning" : props.state.phase === "complete" ? "success" : "info"}>
       {message()}
       <Show when={props.state.phase === "stopped" && (props.lifecycleError || props.lifecycleStatus)}>
         <p>Remaining updates are stopped. No command was retried.</p>

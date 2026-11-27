@@ -333,11 +333,20 @@ describe("Reviewed plugin batches and recovery", () => {
         return;
       }
       clickButton(dialog, "Retry runtime verification");
-      await waitFor(() => document.querySelector('[role="dialog"]')?.textContent?.includes("Operation verified · review remaining steps"));
+      await waitFor(() => document.querySelector('[role="dialog"]')?.textContent?.includes("Continue updates"));
       expect(onSettled).not.toHaveBeenCalled();
+      if (mode === "pending") {
+        const resume = [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Continue updates")!;
+        await waitFor(() => !resume.disabled);
+        resume.click();
+        await waitFor(() => dialog.textContent?.includes("All reviewed updates are verified"));
+        expect(reconcile.mock.calls.map(([request]) => request.kind === "mutation" ? request.operation : request.kind))
+          .toEqual(["install", "install", "verification", "enable", "activate"]);
+        expect(onSettled).not.toHaveBeenCalled();
+      }
       clickButton(document, "Done");
       await waitFor(() => onSettled.mock.calls.length === 1);
-      expect(reconcile.mock.calls.map(([request]) => request.kind === "mutation" ? request.operation : request.kind))
+      if (mode !== "pending") expect(reconcile.mock.calls.map(([request]) => request.kind === "mutation" ? request.operation : request.kind))
         .toEqual(["install", "install", "verification"]);
       expect(onSettled).toHaveBeenCalledExactlyOnceWith([`${PLUGIN_ID}.p0`, `${PLUGIN_ID}.p1`]);
       return;

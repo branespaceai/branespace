@@ -10,12 +10,21 @@ export interface PluginUpdateBatchItem {
   readonly status: string;
 }
 
+type UpdateOperation = Extract<PluginLifecycleOperation, "install" | "enable" | "activate">;
+
+interface ReviewedUpdate {
+  readonly original: PluginLifecycleProjection;
+  current: PluginLifecycleProjection;
+  completed?: UpdateOperation;
+}
+
 export interface PluginUpdateBatchState {
   readonly phase: "review" | "running" | "complete" | "stopped";
   readonly items: readonly PluginUpdateBatchItem[];
   readonly message?: string;
   readonly stopRequested: boolean;
   readonly interruptedPluginId?: string;
+  readonly canContinue?: boolean;
 }
 
 export function localPluginUpdates(inventory: PluginInventory | undefined): readonly PluginLifecycleProjection[] {
@@ -62,7 +71,9 @@ export function createPluginUpdateBatch(options: {
   const [state, setState] = createSignal<PluginUpdateBatchState>();
   let cancelled = false;
   let disposed = false;
-  let changed = new Set<string>();
+  const changed = new Set<string>();
+  const plan = new Map<string, ReviewedUpdate>();
+  let pending: { plugin: PluginLifecycleProjection; operation: UpdateOperation } | undefined;
   onCleanup(() => { disposed = true; cancelled = true; });
 
   function review(inventory: PluginInventory | undefined): void {
@@ -70,6 +81,9 @@ export function createPluginUpdateBatch(options: {
     const candidates = localPluginUpdates(inventory);
     if (candidates.length === 0) return;
     cancelled = false;
+    pending = undefined;
+    plan.clear();
+    for (const plugin of candidates) plan.set(plugin.pluginId, { original: plugin, current: plugin });
     setState({ phase: "review", stopRequested: false, items: candidates.map((plugin) => ({ plugin, status: "Not started" })) });
   }
 
@@ -97,68 +111,115 @@ export function createPluginUpdateBatch(options: {
     // Keep verified changes remembered without navigating away from inspection.
   }
 
-  function recordVerified(pluginId: string): void {
+  function announceVerified(pluginId: string): void {
     changed.add(pluginId);
-    if (!disposed) setState((current) => current?.phase === "stopped" && current.interruptedPluginId === pluginId
-      ? { ...current, interruptedPluginId: undefined,
-        message: "The interrupted operation was verified. Remaining updates are still stopped; no command was repeated.",
-        items: current.items.map((item) => item.plugin.pluginId === pluginId
-          ? { ...item, status: "Operation verified · review remaining steps" } : item) }
-      : current);
     if (!disposed) options.onVerified?.(pluginId);
-    // Recovery verifies only the interrupted command. It never restarts this batch.
+  }
+
+  function updateItem(pluginId: string, status: string): void {
+    setState((current) => current && {
+      ...current, items: current.items.map((item) => item.plugin.pluginId === pluginId ? { ...item, status } : item),
+    });
+  }
+
+  function validate(inventory: PluginInventory | undefined, changedId?: string): PluginInventory {
+    if (!inventory || !inventoryUsable(inventory)) throw new Error("Current plugin state could not be verified. Refresh plugins before reviewing another update batch.");
+    for (const [id, update] of plan) {
+      if (id === changedId) continue;
+      const next = inventory.entries.find((entry) => entry.pluginId === id);
+      if (!next || !sameReviewedState(update.current, next)) throw new Error("A reviewed plugin release or its saved state changed. Remaining updates were stopped; review the current releases again.");
+    }
+    return inventory;
+  }
+
+  function finalOperation(plugin: PluginLifecycleProjection): UpdateOperation {
+    return restoresPluginActivation(plugin) ? "activate" : plugin.enabled ? "enable" : "install";
+  }
+
+  function accept(inventory: PluginInventory, plugin: PluginLifecycleProjection, operation: UpdateOperation): void {
+    validate(inventory, plugin.pluginId);
+    const update = plan.get(plugin.pluginId);
+    const next = inventory.entries.find((entry) => entry.pluginId === plugin.pluginId);
+    if (!update || !next || !pluginRuntimeReconciliationVerified(inventory, plugin, operation, undefined)) {
+      throw new Error("The reviewed plugin release or runtime state changed during the update. Review its current state.");
+    }
+    update.current = next;
+    update.completed = operation;
+    const original = update.original;
+    updateItem(plugin.pluginId, operation === "activate" ? "Updated · active" : operation === "enable"
+      ? restoresPluginActivation(original) ? "Updated · activation pending" : "Updated · enabled"
+      : original.enabled ? "Updated · enabling pending" : "Updated · disabled");
+    pending = undefined;
+  }
+
+  function finish(inventory: PluginInventory): void {
+    for (const { current, original } of plan.values()) {
+      if (!pluginRuntimeReconciliationVerified(inventory, current, finalOperation(original), undefined)) {
+        updateItem(original.pluginId, "Updated · runtime needs attention");
+        throw new Error("An updated plugin's final runtime state could not be verified. Inspect plugin status before finishing setup.");
+      }
+    }
+    setState((current) => current && { ...current, phase: "complete", canContinue: false, interruptedPluginId: undefined,
+      message: "All reviewed updates are verified. Previously enabled and active states have been restored." });
+  }
+
+  function recordVerified(pluginId: string, inventory: PluginInventory): void {
+    announceVerified(pluginId);
+    const current = state();
+    if (!disposed && current?.phase === "stopped" && current.interruptedPluginId === pluginId && pending?.plugin.pluginId === pluginId) {
+      try {
+        accept(inventory, pending.plugin, pending.operation);
+        if ([...plan.values()].every((item) => item.completed === finalOperation(item.original))) {
+          finish(inventory);
+        } else {
+          setState((row) => row && { ...row, interruptedPluginId: undefined, canContinue: !cancelled,
+            message: cancelled ? "Updates stopped. Completed changes remain applied."
+              : "The interrupted update is verified. Continue to finish the remaining updates." });
+        }
+      } catch (error) {
+        stop(error);
+      }
+    }
     settle();
+  }
+
+  function stop(error: unknown): void {
+    if (disposed) return;
+    const interruptedPluginId = pending?.plugin.pluginId;
+    if (interruptedPluginId) updateItem(interruptedPluginId, "Stopped · inspect current state");
+    setState((current) => current && { ...current, phase: "stopped", interruptedPluginId, canContinue: false,
+      message: error instanceof Error ? error.message : "Updates stopped because the current state could not be verified." });
   }
 
   async function start(): Promise<void> {
     const review = state();
-    if (!review || review.phase !== "review") return;
-    setState({ ...review, phase: "running" });
-    const expected = new Map(review.items.map(({ plugin }) => [plugin.pluginId, plugin]));
-    const originals = review.items.map(({ plugin }) => plugin);
-    let currentPluginId: string | undefined;
-    const updateItem = (pluginId: string, status: string) => setState((current) => current && {
-      ...current, items: current.items.map((item) => item.plugin.pluginId === pluginId ? { ...item, status } : item),
-    });
-    function validate(inventory: PluginInventory | undefined, changedId?: string): PluginInventory {
-      if (!inventory || !inventoryUsable(inventory)) throw new Error("Current plugin state could not be verified. Refresh plugins before reviewing another update batch.");
-      for (const [id, previous] of expected) {
-        if (id === changedId) continue;
-        const next = inventory.entries.find((entry) => entry.pluginId === id);
-        if (!next || !sameReviewedState(previous, next)) throw new Error("A reviewed plugin release or its saved state changed. Remaining updates were stopped; review the current releases again.");
-      }
-      return inventory;
-    }
+    if (disposed || !review || (review.phase !== "review" && !(review.phase === "stopped" && review.canContinue))) return;
+    setState({ ...review, phase: "running", message: undefined, canContinue: false, interruptedPluginId: undefined });
     async function read(): Promise<PluginInventory> {
       if (cancelled || disposed) throw new Error("Updates stopped. Completed changes remain applied; no remaining command was sent.");
       const inventory = validate(await options.readInventory());
       if (cancelled || disposed) throw new Error("Updates stopped. Completed changes remain applied; no remaining command was sent.");
       return inventory;
     }
-    async function apply(pluginId: string, operation: PluginLifecycleOperation, inventory: PluginInventory): Promise<void> {
-      currentPluginId = pluginId;
+    async function apply(pluginId: string, operation: UpdateOperation, inventory: PluginInventory): Promise<void> {
       const plugin = inventory.entries.find((entry) => entry.pluginId === pluginId)!;
+      pending = { plugin, operation };
       updateItem(pluginId, operation === "install" ? "Installing reviewed release…" : operation === "enable" ? "Restoring enabled state…" : "Restoring activation…");
       const result = await options.execute(plugin, operation);
       if (!result) throw new Error("The last operation could not be verified. Remaining updates were stopped. Inspect the plugin status before making another change; no command was retried.");
-      changed.add(pluginId);
-      if (!disposed) options.onVerified?.(pluginId);
-      const refreshed = validate(result, pluginId);
-      const next = refreshed.entries.find((entry) => entry.pluginId === pluginId);
-      if (!next || next.sourceVersion !== plugin.sourceVersion || next.sourceManifestDigest !== plugin.sourceManifestDigest) {
-        throw new Error("The reviewed release changed during the update. Remaining updates were stopped.");
-      }
-      expected.set(pluginId, next);
-      const original = originals.find((item) => item.pluginId === pluginId)!;
-      updateItem(pluginId, operation === "activate" ? "Updated · active" : operation === "enable"
-        ? restoresPluginActivation(original) ? "Updated · activation pending" : "Updated · enabled"
-        : original.enabled ? "Updated · enabling pending" : "Updated · disabled");
-      currentPluginId = undefined;
+      announceVerified(pluginId);
+      accept(result, plugin, operation);
     }
     try {
-      for (const plugin of originals) await apply(plugin.pluginId, "install", await read());
-      for (const plugin of originals.filter((item) => item.enabled)) await apply(plugin.pluginId, "enable", await read());
-      const activate = new Set(originals.filter(restoresPluginActivation).map((item) => item.pluginId));
+      for (const [id, item] of plan) {
+        if (!item.completed) await apply(id, "install", await read());
+      }
+      for (const [id, item] of plan) {
+        if (item.original.enabled && item.completed === "install") await apply(id, "enable", await read());
+      }
+      const activate = new Set([...plan.values()]
+        .filter((item) => restoresPluginActivation(item.original) && item.completed !== "activate")
+        .map((item) => item.original.pluginId));
       while (activate.size > 0) {
         const inventory = await read();
         const eligible = inventory.entries.find((entry) => activate.has(entry.pluginId) && entry.preflightState === "eligible");
@@ -166,22 +227,13 @@ export function createPluginUpdateBatch(options: {
         await apply(eligible.pluginId, "activate", inventory);
         activate.delete(eligible.pluginId);
       }
-      const finalInventory = await read();
-      for (const plugin of originals) {
-        const operation = restoresPluginActivation(plugin) ? "activate" : plugin.enabled ? "enable" : "install";
-        if (!pluginRuntimeReconciliationVerified(finalInventory, expected.get(plugin.pluginId)!, operation, undefined)) {
-          updateItem(plugin.pluginId, "Updated · runtime needs attention");
-          throw new Error("An updated plugin's final runtime state could not be verified. Inspect plugin status before finishing setup.");
-        }
-      }
-      if (cancelled || disposed) throw new Error("Updates stopped. Completed changes remain applied; no remaining command was sent.");
-      setState((current) => current && { ...current, phase: "complete", message: "All reviewed updates are verified. Previously enabled and active states have been restored." });
+      finish(await read());
     } catch (error) {
-      if (currentPluginId) updateItem(currentPluginId, "Stopped · inspect current state");
-      if (!disposed) setState((current) => current && { ...current, phase: "stopped",
-        interruptedPluginId: currentPluginId,
-        message: error instanceof Error ? error.message : "Updates stopped because the current state could not be verified." });
+      stop(error);
     }
   }
-  return { state, review, start, close, closeForInspection, settle, recordVerified, running: () => state()?.phase === "running" };
+  function preparing(pluginId: string): void {
+    if (state()?.phase === "running" && pending?.plugin.pluginId === pluginId) updateItem(pluginId, "Preparing database · waiting for Core to reconnect…");
+  }
+  return { state, review, start, close, closeForInspection, settle, recordVerified, preparing, running: () => state()?.phase === "running" };
 }

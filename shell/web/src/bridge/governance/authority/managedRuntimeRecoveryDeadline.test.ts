@@ -5,10 +5,82 @@ import {
   createStableShellAuthorityController,
   ManagedRuntimeReconciliationPendingError,
 } from "./stableShellAuthority";
-import { deferred, fakeRecovery, fakeSession, MUTATION_OPTIONS } from "./stableShellAuthority.test.fixture";
+import { deferred, fakeRecovery, fakeSession, mutationResult, MUTATION_OPTIONS } from "./stableShellAuthority.test.fixture";
 import type { TrustedShellSession } from "./trustedShellSession";
 
 describe("managed runtime recovery deadline", () => {
+  test.each([false, true])("waits for accepted database preparation through a slow restart (early invalidation: %s)", async (earlyInvalidation) => {
+    vi.useFakeTimers();
+    const receipt = mutationResult({ preparationAccepted: true, activated: null });
+    const response = deferred<typeof receipt>();
+    const first = fakeSession("first", { lifecycleMutation: () => response.promise });
+    const fresh = fakeSession("fresh");
+    const started = performance.now();
+    const recovery = fakeRecovery(async () => {
+      if (performance.now() - started < 89_000) throw new ShellAuthorityRecoveryError("transient");
+      return fresh.session;
+    });
+    const controller = createStableShellAuthorityController(first.session, recovery.value);
+    try {
+      const verify = vi.fn(async () => true);
+      const onPreparationAccepted = vi.fn();
+      const result = controller.reconcileManagedRuntime({
+        kind: "mutation", operation: "activate", options: MUTATION_OPTIONS, verify, onPreparationAccepted,
+      }).catch((error) => error);
+      await vi.advanceTimersByTimeAsync(0);
+      if (earlyInvalidation) first.invalidate();
+      response.resolve(receipt);
+      await vi.advanceTimersByTimeAsync(75_001);
+      expect(controller.snapshot().state).toBe("reconnecting");
+      expect(recovery.clearManagedRuntimeHold).not.toHaveBeenCalled();
+      expect(verify).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(await result).toMatchObject({ resolution: "verified", result: receipt });
+      expect(onPreparationAccepted).toHaveBeenCalledOnce();
+      expect(verify).toHaveBeenCalledExactlyOnceWith(fresh.session.commands, fresh.session.runtimeGenerationId, receipt);
+      expect(first.activatePlugin).toHaveBeenCalledOnce();
+      expect(recovery.clearManagedRuntimeHold).toHaveBeenCalledOnce();
+    } finally {
+      controller.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  test.each(["offline", "old generation"])("a stalled database preparation supports read-only verification (%s)", async (condition) => {
+    vi.useFakeTimers();
+    const receipt = mutationResult({ preparationAccepted: true, activated: null });
+    const first = fakeSession("first", { lifecycleMutation: async () => receipt });
+    const fresh = fakeSession("fresh");
+    let ready = false;
+    const recovery = fakeRecovery(async () => {
+      if (!ready && condition === "old generation") return fakeSession("old", { runtimeGenerationId: first.session.runtimeGenerationId }).session;
+      if (!ready) throw new ShellAuthorityRecoveryError("transient");
+      return fresh.session;
+    });
+    const controller = createStableShellAuthorityController(first.session, recovery.value);
+    try {
+      const verify = vi.fn(async () => true);
+      let settled = false;
+      const pending = controller.reconcileManagedRuntime({
+        kind: "mutation", operation: "activate", options: MUTATION_OPTIONS, verify,
+      }).catch((error) => { settled = true; return error; });
+      await vi.advanceTimersByTimeAsync(5 * 60_000 - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await pending).toBeInstanceOf(ManagedRuntimeReconciliationPendingError);
+      expect(verify).not.toHaveBeenCalled();
+      expect(recovery.clearManagedRuntimeHold).not.toHaveBeenCalled();
+      ready = true;
+      const retry = controller.reconcileManagedRuntime({ kind: "verification", verify });
+      await vi.advanceTimersByTimeAsync(250);
+      expect(await retry).toMatchObject({ resolution: "verified", result: receipt });
+      expect(first.activatePlugin).toHaveBeenCalledOnce();
+    } finally {
+      controller.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   test("a sibling waits beyond30s for its owner's hold to clear without claiming it", async () => {
     vi.useFakeTimers();
     const first = fakeSession("sibling");

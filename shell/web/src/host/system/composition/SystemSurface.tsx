@@ -408,6 +408,10 @@ export function SystemSurface(props: SystemSurfaceProps) {
     retryManagedRuntimeVerification = undefined;
     setManagedRuntimeRetryAvailable(false);
     let keepManagedHold = false;
+    let preparationAccepted = false;
+    const pendingRuntimeMessage = () => preparationAccepted
+      ? `Core accepted database preparation for ${plugin.name}. Its activation is awaiting verification. Check again when Core reconnects.`
+      : "The replacement plugin runtime is not ready yet. The workspace remains locked; retry verification.";
     let sourceChangedDuringVerification = false;
     const completionMessage = operation === "uninstall" ? `${plugin.name} was uninstalled.`
       : `${lifecycleOperationLabel(operation, plugin)} completed for ${plugin.pluginId}.`;
@@ -481,6 +485,12 @@ export function SystemSurface(props: SystemSurfaceProps) {
           kind: "mutation",
           operation,
           options: { plugin, signal: controller.signal },
+          onPreparationAccepted: () => {
+            if (sequence !== lifecycleSequence) return;
+            preparationAccepted = true;
+            setLifecycleStatus({ kind: "progress", message: `Preparing the database for ${plugin.name}. Waiting for Core to reconnect…` });
+            if (reviewedBatch) updateBatch.preparing(plugin.pluginId);
+          },
           verify,
         });
         setManagedRuntimeReconciliationPending(false);
@@ -580,7 +590,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
                 verify,
               });
               if (reviewedBatch && outcome.resolution === "verified" && verifiedInventory) {
-                updateBatch.recordVerified(plugin.pluginId);
+                updateBatch.recordVerified(plugin.pluginId, verifiedInventory);
               }
               retryManagedRuntimeVerification = undefined;
               setManagedRuntimeRetryAvailable(false);
@@ -611,7 +621,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
               } else {
                 setLifecycleError(
                   retryError instanceof ManagedRuntimeReconciliationPendingError
-                    ? "The replacement plugin runtime is not ready yet. The workspace remains locked; retry verification."
+                    ? pendingRuntimeMessage()
                     : systemErrorMessage(retryError),
                 );
               }
@@ -622,8 +632,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           setManagedRuntimeRetryAvailable(true);
         }
         setLifecycleError(
-          sourceChangedDuringVerification ? sourceChangedMessage
-            : "The replacement plugin runtime is not ready yet. The workspace remains locked; retry verification.",
+          sourceChangedDuringVerification ? sourceChangedMessage : pendingRuntimeMessage(),
         );
       } else if (error instanceof ApiClientError && error.status === 409) {
         setManagedRuntimeReconciliationPending(false);
@@ -912,7 +921,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
         lifecycleError={batchFeedbackCurrent() ? lifecycleError() : undefined}
         lifecycleStatus={batchFeedbackCurrent() && lifecycleBusyPluginId() !== undefined ? lifecycleStatus()?.message : undefined}
         verificationAvailable={batchFeedbackCurrent() && managedRuntimeRetryAvailable()}
-        verificationBusy={batchFeedbackCurrent() && lifecycleBusyPluginId() !== undefined}
+        verificationBusy={lifecycleBusyPluginId() !== undefined}
         onVerify={() => { void retryManagedRuntimeVerification?.(); }}
         onInspect={(pluginId) => {
           updateBatch.closeForInspection();

@@ -73,6 +73,8 @@ const MANAGED_ROLLOVER_FIRST_RENEWAL_DELAY_MS = 250;
 // One bounded wait for the old Core to drain and its replacement to start.
 // Successful renewal of the old generation does not restart this window.
 const MANAGED_RECOVERY_WINDOW_MS = 75_000;
+// Native record preparation runs offline between the two Core generations.
+const MANAGED_PREPARATION_RECOVERY_WINDOW_MS = 5 * 60_000;
 const MANAGED_VERIFICATION_RETRY_DELAYS_MS = [250, 1_000, 2_500, 5_000] as const;
 const MANAGED_RUNTIME_HELD_GUIDANCE = Object.freeze({
   kind: "managed_runtime_held" as const,
@@ -255,11 +257,10 @@ export function createStableShellAuthorityController(
 
   function startManagedRecoveryWindow(): number {
     if (managedRecoveryDeadline === undefined) {
-      managedRecoveryDeadline = performance.now() + MANAGED_RECOVERY_WINDOW_MS;
-      managedRecoveryDeadlineTimer = window.setTimeout(
-        expireManagedRecovery,
-        MANAGED_RECOVERY_WINDOW_MS,
-      );
+      const windowMs = heldMutationResult?.preparationAccepted
+        ? MANAGED_PREPARATION_RECOVERY_WINDOW_MS : MANAGED_RECOVERY_WINDOW_MS;
+      managedRecoveryDeadline = performance.now() + windowMs;
+      managedRecoveryDeadlineTimer = window.setTimeout(expireManagedRecovery, windowMs);
     }
     return managedRecoveryDeadline;
   }
@@ -539,6 +540,16 @@ export function createStableShellAuthorityController(
       heldRuntimeGenerationId = startingGenerationId;
       heldMutationResult = result;
       heldMutationResponseLost = false;
+      if (result.preparationAccepted) {
+        // Invalidation can start the ordinary reconnect timer before the receipt arrives.
+        clearManagedRecoveryDeadline();
+        managedRecoveryError = undefined;
+        try {
+          request.onPreparationAccepted?.();
+        } catch {
+          // A progress observer cannot interrupt verification of an accepted command.
+        }
+      }
       retireActiveForManagedRecovery();
       return await verifyHeldManagedRuntime(request.verify);
     } finally {
@@ -583,7 +594,9 @@ export function createStableShellAuthorityController(
         clearManagedRecoveryDeadline();
         break;
       }
-      managedRecoveryExpiryError = new ManagedRuntimeGenerationUnchangedError();
+      if (!heldMutationResult?.preparationAccepted) {
+        managedRecoveryExpiryError = new ManagedRuntimeGenerationUnchangedError();
+      }
       afterGeneration = candidate.generation;
       retireManagedRecoveryCandidate(candidate);
       candidate = undefined;

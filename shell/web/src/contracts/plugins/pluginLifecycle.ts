@@ -61,6 +61,7 @@ export type ManagedRuntimeReconciliationRequest =
       readonly kind: "mutation";
       readonly operation: PluginLifecycleOperation;
       readonly options: PluginLifecycleMutationOptions;
+      readonly onPreparationAccepted?: () => void;
       readonly verify: (
         inventory: PluginInventoryOperations,
         runtimeGenerationId: string,
