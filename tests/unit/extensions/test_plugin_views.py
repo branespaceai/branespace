@@ -237,12 +237,23 @@ class PluginViewTypeTests(unittest.TestCase):
 
 
 class ToolResultOfferTests(unittest.TestCase):
-    def offers(self, captures, *, rejected=()):
+    def offers(self, captures, *, rejected=(), conversation_available=True):
         storage = MagicMock()
         session = storage.session.return_value.__enter__.return_value
+        conversation_id = str(UUID(int=1))
+        session.conversations.get_private_session.return_value = (
+            object() if conversation_available else None
+        )
+        session.relevance_messages.focus_revision.return_value = (None, 7)
         events = [
             SimpleNamespace(
-                payload={"result_id": n, "content_object_id": body, "binding": source, "view": view}
+                payload={
+                    "conversation_id": conversation_id,
+                    "result_id": n,
+                    "content_object_id": body,
+                    "binding": source,
+                    "view": view,
+                }
             )
             for n, (body, source, view) in enumerate(captures)
         ]
@@ -251,7 +262,8 @@ class ToolResultOfferTests(unittest.TestCase):
             home=".", source_roots=(), mounted_runtime=None, storage_provider=storage
         )
 
-        def eligible(session, event, renderers):
+        def eligible(session, event, renderers, selected_conversation):
+            self.assertEqual(selected_conversation, event.payload["conversation_id"])
             result = event.payload["result_id"]
             if result in rejected:
                 raise ValueError("ineligible capture")
@@ -260,7 +272,17 @@ class ToolResultOfferTests(unittest.TestCase):
         service._eligible = MagicMock(side_effect=eligible)
         service._require_current = MagicMock()
         service._result_renderers = MagicMock()
-        result = service.list(conversation_id=str(UUID(int=1)))
+        result = service.list(conversation_id=conversation_id)
+        if captures:
+            session.conversations.get_private_session.assert_called_once()
+        if result["items"]:
+            session.relevance_messages.focus_revision.assert_called_once_with(conversation_id)
+            for item in result["items"]:
+                self.assertEqual(item["focus_version_id"], conversation_id + "@messages:7")
+        else:
+            session.relevance_messages.focus_revision.assert_not_called()
+        if not conversation_available:
+            service._result_renderers.assert_not_called()
         session.structured_content.read.assert_not_called()
         return [row["result_id"] for row in result["items"]], service._eligible.call_count
 
@@ -276,6 +298,10 @@ class ToolResultOfferTests(unittest.TestCase):
     def test_ineligible_duplicate_cannot_suppress_an_eligible_older_capture(self):
         capture = ("body", {"provider": "crm"}, {"type": "chart"})
         self.assertEqual(self.offers([capture] * 3, rejected={0}), ([1], 2))
+
+    def test_unavailable_conversation_skips_all_captures_after_one_lookup(self):
+        capture = ("body", {"provider": "crm"}, {"type": "chart"})
+        self.assertEqual(self.offers([capture] * 3, conversation_available=False), ([], 0))
 
     def test_identical_content_from_distinct_sources_or_views_keeps_its_own_slot(self):
         captures = [

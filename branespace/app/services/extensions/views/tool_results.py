@@ -172,12 +172,16 @@ class ToolViewResultService(ConversationViewSource):
             events = session.plugin_view_results.read(
                 principal_scope=principal, conversation_id=conversation_id
             )
+            if events:
+                try:
+                    self._require_conversation(session, conversation_id)
+                except ValueError, RuntimeError:
+                    events = ()
             # An empty canonical capture inventory has no renderer to resolve.
             # Do not hold scarce storage while validating unrelated UI bundles.
             if events:
                 renderers = self._result_renderers(session)
                 shown = []
-                conversation_checked = False
                 focus_version_id = None
                 for event in events:
                     # The immutable object, source and view identify the same presentation
@@ -187,9 +191,6 @@ class ToolViewResultService(ConversationViewSource):
                     if presentation in shown:
                         continue
                     try:
-                        if not conversation_checked:
-                            self._require_conversation(session, conversation_id)
-                            conversation_checked = True
                         item = self._eligible(session, event, renderers, conversation_id)
                         if focus_version_id is None:
                             _, revision = session.relevance_messages.focus_revision(conversation_id)
