@@ -6,6 +6,9 @@ Date: 2026-07-26
 
 Accepted
 
+Clarified in place on 2026-11-27 with ADR-153 for local presentation of
+committed file acquisitions in their conversation.
+
 Amended in place 2026-11-25 for explicit Web Shell consent to repeat a
 reviewed computer command within the current request. The same live Run,
 worker generation, presenter, delegation, predicate, resource, executable,
@@ -857,6 +860,11 @@ bearer authority or a second permission system. Host-mediated delivery to
 Memory, durable storage, another plugin/agent, an alternate model/egress, or
 an external destination remains forbidden without a separate contract and
 authority.
+
+A confirmed file acquisition under the exact read review establishes custody
+of that immutable version in its conversation. ADR-153 v7 may present it
+through the matching verified local renderer. Selecting it for model input
+requires the separate recipient-bound disclosure review.
 
 ### Killable per-Run engine worker
 

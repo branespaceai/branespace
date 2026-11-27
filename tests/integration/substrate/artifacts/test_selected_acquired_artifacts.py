@@ -150,7 +150,9 @@ class SelectedAcquisitionContract:
         self.addCleanup(custody.close)
         return custody
 
-    def acquire(self, content=b"private acquired snapshot"):
+    def acquire(
+        self, content=b"private acquired snapshot", *, name="private.txt", media_type="text/plain"
+    ):
         with self.storage.session() as writer:
             receipt = SimpleNamespace(
                 execution_profile=PROFILE,
@@ -170,8 +172,8 @@ class SelectedAcquisitionContract:
         self.content = content
         self.artifact = self.custody.admit_acquired(
             content=content,
-            display_name="private.txt",
-            media_type="text/plain",
+            display_name=name,
+            media_type=media_type,
             acquisition_operation_id=operation,
             source_binding_digest=DIGEST,
         )
@@ -320,8 +322,8 @@ class SelectedAcquisitionContract:
         transaction = manager_type.transaction
 
         @contextmanager
-        def lose_ack(manager):
-            with transaction(manager) as scope:
+        def lose_ack(manager, **options):
+            with transaction(manager, **options) as scope:
                 yield scope
             with self.storage.session(readonly=True) as reader:
                 acquired = reader.events.list_events_for_run_by_type(

@@ -3,9 +3,11 @@ import type { DomainRecordOperations } from "../../../contracts/records/domainRe
 import type { DomainRecordAuthorityOperations } from "../../../contracts/records/domainRecordAuthorities";
 import type { PluginViewOperations } from "../../../contracts/plugins/pluginViews";
 import type { FeedbackOperations } from "../../../contracts/feedback/feedback";
+import type { FilePreviewSlot } from "../../../host/contextualViews/FilePreviewHost";
 import { type SpatialSemanticRecordOperations } from "../../../contracts/relevance/spatial";
 
 export interface SpatialModuleOptions {
+  readonly filePreviewSlot?: FilePreviewSlot;
   readonly domainRecords?: () => DomainRecordOperations | undefined;
   readonly domainRecordAuthorities?: () => DomainRecordAuthorityOperations | undefined;
   readonly pluginViews?: () => PluginViewOperations | undefined;

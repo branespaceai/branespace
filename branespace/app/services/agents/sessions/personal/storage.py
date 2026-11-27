@@ -77,7 +77,7 @@ PERSONAL_SEQUENTIAL_SETTLEMENT_PROFILES = (
     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
 )
 SELECTED_TURN_VIEW_PROFILES = (*SELECTED_SINGLE_MOVE_PROFILES, *SELECTED_FUNCTION_TOOL_PROFILES)
-_LEGACY_PERSONAL_PROFILES = tuple(
+RECORDED_PERSONAL_TURN_PROFILES = tuple(
     dict.fromkeys(
         (
             *AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,
@@ -108,13 +108,19 @@ class PersonalExecutionStorage:
 
     @property
     def allowed_profiles(self):
-        return _LEGACY_PERSONAL_PROFILES if self._legacy_allowed else SELECTED_SINGLE_MOVE_PROFILES
+        return (
+            RECORDED_PERSONAL_TURN_PROFILES
+            if self._legacy_allowed
+            else SELECTED_SINGLE_MOVE_PROFILES
+        )
 
     @property
     def view_profiles(self):
         # Read/cancel admission never lets the background single-Move owner
         # claim a turn belonging to the foreground function-tool owner.
-        return _LEGACY_PERSONAL_PROFILES if self._legacy_allowed else SELECTED_TURN_VIEW_PROFILES
+        return (
+            RECORDED_PERSONAL_TURN_PROFILES if self._legacy_allowed else SELECTED_TURN_VIEW_PROFILES
+        )
 
     def require_legacy(self):
         if not self._legacy_allowed:

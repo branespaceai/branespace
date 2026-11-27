@@ -145,6 +145,14 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+On 2026-11-27 the owner accepted an in-place ADR-153 amendment coordinated
+with ADR-123. Bridge v7 permits automatic local presentation of one exact
+file version already held by the displayed private conversation. The first
+eligible card can open its verified preview. The person can select Text per
+file. The Shell admits one live file preview within its shared contextual
+frame budget. Existing attachment and acquisition custody and separate model
+disclosure approval govern the source. No ADR identity retires.
+
 The 2026-11-26 clarification to ADR-171 permits a candidate label to advertise
 Memory observation or recall configured on the exact saved destination. ADR-121
 permits an observing plugin to suppress equivalent active propositions in its

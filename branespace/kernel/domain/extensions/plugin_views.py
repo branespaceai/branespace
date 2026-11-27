@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -15,6 +16,9 @@ from branespace.kernel.domain.capabilities.contract_declarations import (
 from branespace.kernel.domain.capabilities.contract_encoding import (
     canonical_json_bytes,
     is_capability_contract_unpadded,
+)
+from branespace.kernel.domain.capabilities.contract_manifests import (
+    capability_contract_reference_manifest_value,
 )
 from branespace.kernel.domain.capabilities.contract_primitives import (
     CapabilityContractDeclarationValidationError,
@@ -141,16 +145,8 @@ class PluginViewRecordAccessDeclaration:
             tuple(operation.value for operation in parsed_operations),
         )
         object.__setattr__(self, "record_type_id", record_type_id)
-        object.__setattr__(
-            self,
-            "operations",
-            tuple(
-                sorted(
-                    parsed_operations,
-                    key=_VIEW_RECORD_OPERATION_ORDER.__getitem__,
-                )
-            ),
-        )
+        ordered = sorted(parsed_operations, key=_VIEW_RECORD_OPERATION_ORDER.__getitem__)
+        object.__setattr__(self, "operations", tuple(ordered))
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,6 +162,52 @@ class PluginViewSubjectAccessDeclaration:
         except ValueError as exc:
             raise ViewTypeValidationError(str(exc)) from exc
         object.__setattr__(self, "record_type_id", record_type_id)
+
+
+@dataclass(frozen=True, slots=True)
+class PluginViewFileSubject:
+    kind: str
+    media_type: str
+    extensions: tuple[str, ...]
+    magic: str
+    max_bytes: int
+
+    def __post_init__(self):
+        if (
+            self.kind != "file_version"
+            or type(self.media_type) is not str
+            or len(self.media_type) > 127
+            or not re.fullmatch(r"[a-z0-9][a-z0-9.+_-]*/[a-z0-9][a-z0-9.+_-]*", self.media_type)
+        ):
+            raise ViewTypeValidationError("File previews require an exact media type.")
+        extensions = _bounded_sequence(
+            "preview extensions", self.extensions, maximum_items=8, require_non_empty=True
+        )
+        if any(
+            type(ext) is not str
+            or len(ext) > 64
+            or not re.fullmatch(r"(?:\.[a-z0-9][a-z0-9_-]*)+", ext)
+            for ext in extensions
+        ):
+            raise ViewTypeValidationError("File previews require literal lowercase extensions.")
+        _reject_duplicates("preview extensions", tuple(extensions))
+        object.__setattr__(self, "extensions", tuple(sorted(extensions)))
+        if (
+            type(self.magic) is not str
+            or not re.fullmatch(r"[ -~]{1,64}", self.magic)
+            or type(self.max_bytes) is not int
+            or not len(self.magic) <= self.max_bytes <= 16 * 1024 * 1024
+        ):
+            raise ViewTypeValidationError("File preview prefix or size limit is invalid.")
+
+    def manifest_value(self):
+        return {
+            "kind": self.kind,
+            "media_type": self.media_type,
+            "extensions": list(self.extensions),
+            "magic": self.magic,
+            "max_bytes": self.max_bytes,
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,16 +245,13 @@ class PluginViewToolResultAccessDeclaration:
 
 
 def tool_result_access_manifest_value(access):
-    reference = access.contract_reference
     return {
         "provider_id": access.provider_id,
         "capability_name": access.capability_name,
         "response_field": access.response_field,
-        "contract_reference": {
-            "steward_plugin_id": reference.steward_plugin_id,
-            "contract_id": reference.contract_id,
-            "contract_digest": reference.contract_digest,
-        },
+        "contract_reference": capability_contract_reference_manifest_value(
+            access.contract_reference
+        ),
     }
 
 
@@ -274,7 +313,7 @@ class PluginViewTypeDeclaration:
     bridge_version: int = 1
     placement: str = "workspace"
     operation_access: tuple[PluginViewOperationDeclaration, ...] = ()
-    subject_access: tuple[PluginViewSubjectAccessDeclaration, ...] = ()
+    subject_access: tuple[PluginViewSubjectAccessDeclaration | PluginViewFileSubject, ...] = ()
     tool_result_access: PluginViewToolResultAccessDeclaration | None = None
     file_access: tuple[str, ...] = ()
     worker_access: bool = False
@@ -282,12 +321,14 @@ class PluginViewTypeDeclaration:
     agent_access: PluginViewAgentAccess | None = None
 
     def __post_init__(self) -> None:
-        if type(self.bridge_version) is not int or self.bridge_version not in (1, 2, 3, 4, 5, 6):
+        if type(self.bridge_version) is not int or self.bridge_version not in (1, 2, 3, 4, 5, 6, 7):
             raise ViewTypeValidationError("view_types.bridge_version is unsupported.")
         if self.placement not in ("workspace", "system.module", "contextual"):
             raise ViewTypeValidationError("view_types.placement is unsupported.")
-        if (self.bridge_version in (3, 4)) != (self.placement == "contextual"):
-            raise ViewTypeValidationError("v3 views require contextual placement exclusively.")
+        if (self.bridge_version in (3, 4, 7)) != (self.placement == "contextual"):
+            raise ViewTypeValidationError(
+                "Contextual bridges require contextual placement exclusively."
+            )
         if self.bridge_version in (5, 6) and self.placement != "workspace":
             raise ViewTypeValidationError("Application views require workspace placement.")
         if self.bridge_version == 6:
@@ -331,19 +372,31 @@ class PluginViewTypeDeclaration:
             "view_types.subject_access",
             self.subject_access,
             maximum_items=MAX_PLUGIN_VIEW_SUBJECT_ACCESS,
-            require_non_empty=self.bridge_version == 3,
+            require_non_empty=self.bridge_version in (3, 7),
         )
-        if subjects and self.bridge_version != 3:
-            raise ViewTypeValidationError("subject_access requires the v3 contextual profile.")
-        if not all(type(item) is PluginViewSubjectAccessDeclaration for item in subjects):
-            raise ViewTypeValidationError("view_types.subject_access is invalid.")
-        _reject_duplicates(
-            "view_types.subject_access record_type_id",
-            tuple(item.record_type_id for item in subjects),
-        )
-        object.__setattr__(
-            self, "subject_access", tuple(sorted(subjects, key=lambda item: item.record_type_id))
-        )
+        if self.bridge_version == 7:
+            if (
+                len(subjects) != 1
+                or type(subjects[0]) is not PluginViewFileSubject
+                or self.record_access
+                or self.operation_access
+            ):
+                raise ViewTypeValidationError("v7 permits only one file subject and no effects.")
+            object.__setattr__(self, "subject_access", tuple(subjects))
+        elif subjects:
+            if self.bridge_version != 3 or not all(
+                type(item) is PluginViewSubjectAccessDeclaration for item in subjects
+            ):
+                raise ViewTypeValidationError("Record subjects require the v3 contextual profile.")
+            _reject_duplicates(
+                "view_types.subject_access record_type_id",
+                tuple(item.record_type_id for item in subjects),
+            )
+            object.__setattr__(
+                self,
+                "subject_access",
+                tuple(sorted(subjects, key=lambda item: item.record_type_id)),
+            )
         operations = _bounded_sequence(
             "view_types.operation_access",
             self.operation_access,
@@ -414,7 +467,9 @@ class PluginViewTypeDeclaration:
             "view_types.record_access record_type_id",
             tuple(access.record_type_id for access in record_access),
         )
-        subject_type_ids = {subject.record_type_id for subject in subjects}
+        subject_type_ids = {
+            subject.record_type_id for subject in subjects if subject.kind == "domain_record"
+        }
         readable_type_ids = {
             access.record_type_id
             for access in record_access
@@ -574,6 +629,8 @@ def view_type_declaration_manifest_value(
             {"kind": access.kind, "record_type_id": access.record_type_id}
             for access in declaration.subject_access
         ]
+    if declaration.bridge_version == 7:
+        value["subject_access"] = [declaration.subject_access[0].manifest_value()]
     if declaration.agent_access is not None:
         value["agent_access"] = declaration.agent_access.manifest_value()
     if declaration.bridge_version in (5, 6):
@@ -589,16 +646,13 @@ def view_type_declaration_manifest_value(
 
 
 def view_operation_manifest_value(operation: PluginViewOperationDeclaration) -> dict[str, Any]:
-    reference = operation.contract_reference
     return {
         "operation_id": operation.operation_id,
         "provider_id": operation.provider_id,
         "capability_name": operation.capability_name,
-        "contract_reference": {
-            "steward_plugin_id": reference.steward_plugin_id,
-            "contract_id": reference.contract_id,
-            "contract_digest": reference.contract_digest,
-        },
+        "contract_reference": capability_contract_reference_manifest_value(
+            operation.contract_reference
+        ),
     }
 
 
@@ -667,8 +721,8 @@ def _parse_view_type_declaration(value: Any) -> PluginViewTypeDeclaration:
     )
     if "style_path" in mapping and mapping["style_path"] is None:
         raise ViewTypeValidationError("view_types.style_path must be omitted rather than null.")
-    if "subject_access" in mapping and mapping.get("bridge_version", 1) != 3:
-        raise ViewTypeValidationError("subject_access requires the v3 contextual profile.")
+    if "subject_access" in mapping and mapping.get("bridge_version", 1) not in (3, 7):
+        raise ViewTypeValidationError("subject_access requires a contextual subject bridge.")
     if "agent_access" in mapping and mapping.get("bridge_version") != 6:
         raise ViewTypeValidationError("App Agent access requires v6.")
     if mapping.get("bridge_version", 1) not in (5, 6) and any(
@@ -790,7 +844,14 @@ def _parse_view_record_access(value: Any) -> PluginViewRecordAccessDeclaration:
     )
 
 
-def _parse_view_subject_access(value: Any) -> PluginViewSubjectAccessDeclaration:
+def _parse_view_subject_access(
+    value: Any,
+) -> PluginViewSubjectAccessDeclaration | PluginViewFileSubject:
+    if isinstance(value, Mapping) and value.get("kind") == "file_version":
+        fields = {"kind", "media_type", "extensions", "magic", "max_bytes"}
+        return PluginViewFileSubject(
+            **_closed_mapping("file_version", value, required=fields, allowed=fields)
+        )
     mapping = _closed_mapping(
         "view_types.subject_access item",
         value,

@@ -60,6 +60,7 @@ export class SpatialSurfacePublisher {
           .find((candidate) => candidate.state === "completed");
         return {
           sessionId: selected.summary.sessionId,
+          ...(selected.summary.archived ? { archived: true } : {}),
           sourceTitle: selected.summary.title,
           ...(latestCompletedTurn === undefined ? {} : {
             turnId: latestCompletedTurn.turnId,

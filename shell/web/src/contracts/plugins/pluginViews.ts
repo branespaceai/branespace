@@ -50,6 +50,27 @@ export interface PluginViewSubjectAccess {
   readonly declarationDigest: string;
 }
 
+export interface FilePreviewSubject {
+  readonly mediaType: string;
+  readonly extensions: readonly string[];
+  readonly magic: string;
+  readonly maxBytes: number;
+}
+
+export interface PluginFilePreviewOffer {
+  readonly conversationId: string;
+  readonly turnId: string;
+  readonly versionId: string;
+  readonly name: string;
+  readonly mediaType: string;
+  readonly sizeBytes: number;
+  readonly sha256: string;
+  readonly capturedAt: string;
+  readonly view: PluginViewTypeDescriptor;
+}
+
+export type PluginFilePreview = Pick<PluginFilePreviewOffer, "name" | "mediaType" | "sizeBytes" | "sha256" | "capturedAt"> & { readonly blob: Blob };
+
 export function isWorkspaceAppVersion(version: unknown): version is 5 | 6 {
   return version === 5 || version === 6;
 }
@@ -59,7 +80,8 @@ export function isWorkspaceAppVersion(version: unknown): version is 5 | 6 {
  * catalog data only; it carries neither executable bytes nor browser authority.
  */
 export interface PluginViewTypeDescriptor {
-  readonly bridgeVersion?: 2 | 3 | 4 | 5 | 6;
+  readonly bridgeVersion?: 2 | 3 | 4 | 5 | 6 | 7;
+  readonly fileSubject?: FilePreviewSubject;
   readonly agentAccess?: { readonly describe: string; readonly propose: string };
   readonly fileAccess?: readonly PluginViewFileAccess[];
   readonly workerAccess?: boolean;
@@ -111,6 +133,8 @@ export interface PluginToolResultOffer {
 
 /** Narrow trusted-host facade for the ADR-153 catalog and exact asset read. */
 export interface PluginViewOperations {
+  listFilePreviews?(options: { conversationId: string; turnIds: readonly string[]; signal?: AbortSignal }): Promise<readonly PluginFilePreviewOffer[]>;
+  readFilePreview?(options: { offer: PluginFilePreviewOffer; signal?: AbortSignal }): Promise<PluginFilePreview>;
   listPluginViewToolResults?(options: { readonly conversationId: string; readonly signal?: AbortSignal }): Promise<readonly PluginToolResultOffer[]>;
   readPluginViewToolResult?(options: { readonly offer: PluginToolResultOffer; readonly signal?: AbortSignal; readonly includeRecordLabels?: true }): Promise<Readonly<Record<string, JsonValue>>>;
   invokePluginViewOperation?(options: {

@@ -13,6 +13,7 @@ from branespace.app.services.extensions.views.catalog import (
     list_activated_plugin_view_types,
     read_activated_plugin_view_asset,
 )
+from branespace.app.services.extensions.views.file_previews import FilePreviewService
 from branespace.app.services.extensions.views.operations import PluginViewOperationService
 from branespace.app.services.extensions.views.tool_results import ToolViewResultService
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
@@ -36,6 +37,12 @@ class AppPluginViewEndpoint:
         self._app_home = Path(app_home)
         self._storage_provider = storage_provider
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        self._file_previews = FilePreviewService(
+            home=self._app_home,
+            source_roots=self._plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            storage_provider=storage_provider,
+        )
         self._tool_results = ToolViewResultService(
             home=self._app_home,
             source_roots=self._plugin_source_roots,
@@ -99,6 +106,18 @@ class AppPluginViewEndpoint:
             authority_scope=authority_scope,
             action_id=action_id,
         )
+
+    def list_file_previews(self, **request):
+        try:
+            return self._file_previews.offers(**request)
+        except Exception as exc:
+            raise PluginViewEndpointUnavailable("File previews are unavailable.") from exc
+
+    def read_file_preview(self, **request):
+        try:
+            return self._file_previews.read(**request)
+        except Exception as exc:
+            raise PluginViewEndpointUnavailable("File preview is unavailable.") from exc
 
     def list_view_types(self) -> PluginViewTypeCatalogProjection:
         try:

@@ -8,6 +8,7 @@ export const SANDBOX_VIEW_PROTOCOL_V4 = "branespace.sandbox_view.bridge.v4";
 export const SANDBOX_VIEW_PROTOCOL_V3 = "branespace.sandbox_view.bridge.v3";
 export const SANDBOX_VIEW_PROTOCOL_V5 = "branespace.sandbox_view.bridge.v5";
 export const SANDBOX_VIEW_PROTOCOL_V6 = "branespace.sandbox_view.bridge.v6";
+export const SANDBOX_VIEW_PROTOCOL_V7 = "branespace.sandbox_view.bridge.v7";
 function isAppProtocol(protocol: unknown): boolean {
   return protocol === SANDBOX_VIEW_PROTOCOL_V5 || protocol === SANDBOX_VIEW_PROTOCOL_V6;
 }
@@ -116,6 +117,7 @@ export function parseRequest(value: unknown, mountNonce: string, protocol = SAND
   const record = requireObject(value);
   if (isAppProtocol(protocol)) acceptV5RequestSequence(record.request_id, 0);
   const method = requireEnum(record.method, METHODS);
+  if (protocol === SANDBOX_VIEW_PROTOCOL_V7 && method !== "context.read" && method !== "host.appearance.subscribe") throw new TypeError();
   if (method === "files.open" || method === "files.save" || method === "files.export" || method === "files.release" || method === "assets.read") {
     const common = ["protocol", "kind", "mount_nonce", "request_id", "method"];
     requireExactKeys(record, [...common,
@@ -144,7 +146,7 @@ export function parseRequest(value: unknown, mountNonce: string, protocol = SAND
     const labels = protocol === SANDBOX_VIEW_PROTOCOL_V4 && method === "context.read" && record.include_record_labels === true;
     requireExactKeys(record, ["protocol", "kind", "mount_nonce", "request_id", "method",
       ...(labels ? ["include_record_labels"] : []), ...(method === "context.read" ? [] : ["expected_revision", "document"])]);
-    if ((protocol !== SANDBOX_VIEW_PROTOCOL_V3 && !(protocol === SANDBOX_VIEW_PROTOCOL_V4 && method === "context.read")) || record.protocol !== protocol ||
+    if ((protocol !== SANDBOX_VIEW_PROTOCOL_V3 && !((protocol === SANDBOX_VIEW_PROTOCOL_V4 || protocol === SANDBOX_VIEW_PROTOCOL_V7) && method === "context.read")) || record.protocol !== protocol ||
         record.kind !== "request" || record.mount_nonce !== mountNonce) throw new TypeError();
     const requestId = requireText(record.request_id, 1, MAX_REQUEST_ID_LENGTH);
     if (method === "context.read") return { method, requestId, ...(labels ? { includeRecordLabels: true as const } : {}) };
@@ -275,6 +277,19 @@ function blobMetadata(value: unknown): Readonly<Record<string, unknown>> {
 function blobMessageMetadata(value: unknown): unknown {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
   const record = value as Record<string, unknown>;
+  if (record.protocol === SANDBOX_VIEW_PROTOCOL_V7 && record.kind === "response" && record.method === "context.read" && record.outcome === "completed") {
+    requirePlainDataObject(record);
+    const result = requireObject(record.result);
+    requirePlainDataObject(result);
+    requireExactKeys(result, ["name", "mediaType", "sizeBytes", "sha256", "capturedAt", "blob"]);
+    const native = blobMetadata(result.blob);
+    requireMatchingText(result.sha256, /^[0-9a-f]{64}$/);
+    requireText(result.capturedAt, 1, 64);
+    const name = requireText(result.name, 1, 255);
+    if (Object.hasOwn(native, "name") || native.size !== requireInteger(result.sizeBytes, 1, 16 * 1024 * 1024) ||
+        native.type !== requireText(result.mediaType, 1, 127) || /[/\\\x00-\x1f\x7f]/.test(name)) throw new TypeError();
+    return { ...record, result: { ...result, blob: native } };
+  }
   if (!isAppProtocol(record.protocol)) return value;
   if (record.kind === "request" && (record.method === "files.save" || record.method === "files.export")) {
     requirePlainDataObject(record);

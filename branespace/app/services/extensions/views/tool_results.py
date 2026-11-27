@@ -1,7 +1,6 @@
 """Opt-in presentation custody, separate from ephemeral raw tool transcripts."""
 
 from collections.abc import Mapping
-from pathlib import Path
 
 from branespace.app.services.agents.runs.function_tools.inspection.turn_facts import (
     require_function_tool_turn,
@@ -9,20 +8,16 @@ from branespace.app.services.agents.runs.function_tools.inspection.turn_facts im
 from branespace.app.services.agents.tools.preparation.services import prepare_tool_services
 from branespace.app.services.agents.tools.preparation.tools import resolve_typed_tool_projection
 from branespace.app.services.extensions.runtime import current_runtime_loading_result
-from branespace.app.services.extensions.runtime.loading.storage import runtime_facts_in_snapshot
 from branespace.app.services.extensions.views.catalog import (
     activated_plugin_view_type_value,
-    project_activated_plugin_view_types,
 )
+from branespace.app.services.extensions.views.conversation_source import ConversationViewSource
 from branespace.app.services.extensions.views.record_labels import historical_result_labels
 from branespace.app.services.extensions.views.result_renderers import ResultRenderers
-from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.plugin_views import PLUGIN_VIEW_RESULT_BRANE_TYPE
-from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.objects import ObjectId, StoredObject
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
@@ -30,50 +25,7 @@ from branespace.kernel.domain.tools.agent.values.primitives import require_corre
 MAX_PRESENTATION_BYTES = 32768
 
 
-class ToolViewResultService:
-    def __init__(self, *, home, source_roots, mounted_runtime, storage_provider):
-        self.home, self.roots, self.runtime = Path(home), tuple(source_roots), mounted_runtime
-        self.storage_provider = storage_provider
-        if storage_provider is None:
-            raise TypeError("tool results require a storage provider")
-        self._history, self._principal = None, None
-        if mounted_runtime is not None:
-            publication = current_runtime_loading_result(mounted_runtime)._publication_metadata
-            if publication is None or publication.home != resolve_home(self.home):
-                raise CoreStorageUnavailable("Tool-result runtime storage is unavailable.")
-            self._history = publication.history
-
-    def _require_current(self, session, scope=None):
-        if scope is not None:
-            session.require_participants(scope)
-        history = session.history.require_current(self._history, scope=scope)
-        identity = session.local_identity.read()
-        if identity is None:
-            raise CoreStorageUnavailable("Tool-result personal authority is unavailable.")
-        principal = PrincipalScope(identity.principal_id, identity.private_space_id)
-        session.ownership.require_private_scope(principal)
-        if self._principal is not None and principal != self._principal:
-            raise CoreStorageUnavailable("Tool-result personal authority changed.")
-        self._history, self._principal = history, principal
-        return principal
-
-    def _require_conversation(self, session, conversation_id):
-        if session.conversations.get_private_session(conversation_id, self._principal) is None:
-            raise CoreStorageUnavailable("Tool-result conversation is unavailable.")
-
-    def _views(self, session):
-        _, records, statuses, _ = runtime_facts_in_snapshot(session, expected_history=self._history)
-        return tuple(
-            view
-            for view in project_activated_plugin_view_types(
-                app_home=self.home,
-                plugin_source_roots=self.roots,
-                lifecycle_records=records,
-                activation_statuses=statuses,
-            )
-            if view.bridge_version == 4
-        )
-
+class ToolViewResultService(ConversationViewSource):
     def _result_renderers(self, session):
         return ResultRenderers(self.home, session, self._views(session))
 

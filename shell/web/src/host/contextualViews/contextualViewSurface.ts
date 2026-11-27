@@ -1,4 +1,5 @@
 import { createParticleMenu, createParticleSizeMenu } from "../ui/particleMenu";
+import { fileFaceControl, type FileFace } from "./filePreviewFace";
 
 let surfaceSequence = 0;
 /** Trusted rich-card chrome. Expanding changes layout, never the frame's parent. */
@@ -12,7 +13,8 @@ export function createContextualViewSurface(options: {
   onLayoutChanged?: () => void;
   focusOnOpen?: boolean;
   /** What the view is, stamped on the article so a surrounding scene can place it. */
-  kind?: "record" | "tool-result";
+  kind?: "record" | "tool-result" | "file-version";
+  onFileFace?: (face: FileFace) => void;
   /** The record a view shows, stamped as plain facts; the scene composes identity itself. */
   record?: { readonly recordTypeId: string; readonly recordId: string; readonly revision: number };
 }) {
@@ -56,8 +58,11 @@ export function createContextualViewSurface(options: {
     return [{ id: enabled ? "revoke-automatic" : "enable-automatic", label: automaticLabel(enabled), icon: "eye" as const,
       run: () => options.automaticView!.change(!enabled) }];
   };
+  const faces = options.onFileFace ? fileFaceControl(options.title, options.onFileFace) : undefined;
   const menu = createParticleMenu({ owner: element, label: () => `Particle options: ${options.title}`, size,
     actions: () => [
+      ...(faces ? [{ id: "file-face", label: faces.face() === "3d" ? "Show text" : "Show 3D preview", icon: "eye" as const,
+        run: () => options.onFileFace!(faces.face() === "3d" ? "text" : "3d") }] : []),
       { id: "expand", label: element.classList.contains("contextual-view--expanded") ? "Collapse" : "Expand", icon: "grid",
         run: () => setExpanded(!element.classList.contains("contextual-view--expanded")) },
       { id: "close", label: "Close view", icon: "close", disabled: Boolean(close.hidden), run: options.onClose },
@@ -74,6 +79,7 @@ export function createContextualViewSurface(options: {
     captured.setAttribute("aria-label", `Captured ${captured.textContent}`);
     header.append(captured);
   }
+  if (faces) header.append(faces.element);
   header.append(expand, close, size.element, menu.element);
   const attribution = document.createElement("div");
   attribution.className = "contextual-view__attribution";
@@ -100,7 +106,7 @@ export function createContextualViewSurface(options: {
   for (const event of ["click", "pointerdown", "wheel", "keydown"]) {
     element.addEventListener(event, (value) => {
       // Kobalte uses Solid's document delegation; do not swallow its trigger events.
-      if (value.target instanceof Element && value.target.closest(".particle-menu, .particle-size")) return;
+      if (value.target instanceof Element && value.target.closest(".particle-menu, .particle-size, .contextual-view__faces")) return;
       value.stopPropagation();
     });
   }
@@ -119,6 +125,7 @@ export function createContextualViewSurface(options: {
     element, body, attribution, status, footer,
     close: options.onClose,
     setExpanded,
+    setFileFace: (face: FileFace) => { faces?.setFace(face); menu.update(); },
     setCompact: (compact: boolean) => {
       if (compact) setExpanded(false);
       element.classList.toggle("contextual-view--compact", compact);
@@ -130,7 +137,7 @@ export function createContextualViewSurface(options: {
       menu.update();
     },
     focus: () => (readerMode() ? menu.trigger : close).focus({ preventScroll: true }),
-    dispose: () => { size.dispose(); menu.dispose(); element.remove(); },
+    dispose: () => { faces?.dispose(); size.dispose(); menu.dispose(); element.remove(); },
     displayMode: () => element.classList.contains("contextual-view--expanded")
       ? "expanded" as const : "inline" as const,
   };

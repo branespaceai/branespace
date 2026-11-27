@@ -1,6 +1,6 @@
 import { isWorkspaceAppVersion } from "../../contracts/plugins/pluginViews";
 import {
-  SANDBOX_VIEW_PROTOCOL, SANDBOX_VIEW_PROTOCOL_V2, SANDBOX_VIEW_PROTOCOL_V3, SANDBOX_VIEW_PROTOCOL_V4, SANDBOX_VIEW_PROTOCOL_V5, SANDBOX_VIEW_PROTOCOL_V6,
+  SANDBOX_VIEW_PROTOCOL, SANDBOX_VIEW_PROTOCOL_V2, SANDBOX_VIEW_PROTOCOL_V3, SANDBOX_VIEW_PROTOCOL_V4, SANDBOX_VIEW_PROTOCOL_V5, SANDBOX_VIEW_PROTOCOL_V6, SANDBOX_VIEW_PROTOCOL_V7,
   SANDBOX_VIEW_HOST_PROTOCOL, parseRequest, safeRequestAddress, isReadyMessage,
   messageWithinBound, hostMessage, acceptV5RequestSequence, type ParsedRequest, type SandboxViewMethod,
 } from "./sandboxViewProtocol";
@@ -22,6 +22,7 @@ import type {
   PluginViewRecordOperation,
   PluginViewTypeDescriptor,
   PluginViewOperationResult,
+  PluginFilePreview,
 } from "../../contracts/plugins/pluginViews";
 import type { JsonValue } from "../../contracts/plugins/pluginSettings";
 import { MAX_PLUGIN_VIEW_OPERATION_REPLY_BYTES, MAX_PLUGIN_VIEW_OPERATION_RESULT_BYTES } from "../../contracts/plugins/pluginViews";
@@ -95,6 +96,7 @@ export interface SandboxedPluginViewOptions {
   };
   readonly presentations: SandboxedPluginPresentationGateway;
   readonly contextual?: SandboxedPluginContextualGateway;
+  readonly filePreview?: { read(signal: AbortSignal): Promise<PluginFilePreview> };
   readonly toolResult?: {
     readonly resultId: string;
     readonly conversationId: string;
@@ -148,6 +150,7 @@ export class SandboxedPluginViewController implements Disposable {
   constructor(readonly options: SandboxedPluginViewOptions) {}
 
   private get protocol(): string {
+    if (this.options.view.bridgeVersion === 7) return SANDBOX_VIEW_PROTOCOL_V7;
     return this.options.view.bridgeVersion === 6 ? SANDBOX_VIEW_PROTOCOL_V6 :
       this.options.view.bridgeVersion === 5 ? SANDBOX_VIEW_PROTOCOL_V5 :
       this.options.view.bridgeVersion === 4 ? SANDBOX_VIEW_PROTOCOL_V4 :
@@ -518,6 +521,15 @@ export class SandboxedPluginViewController implements Disposable {
           blob: new Blob([new Uint8Array(bytes).buffer], { type: asset.role === "worker" ? "text/javascript" : "application/octet-stream" }) });
         return;
       }
+      if (request.method === "context.read" && this.options.view.bridgeVersion === 7) {
+        const gateway = this.options.filePreview;
+        if (!gateway) throw new NotCurrentError();
+        const value = await gateway.read(controller.signal);
+        await this.revalidateCurrent(controller.signal);
+        if (!controller.signal.aborted) this.postResponse(request, value);
+        else if (timedOut) this.postError(request.requestId, "deadline_exceeded", "The file preview request timed out.");
+        return;
+      }
       if (request.method === "context.read" && this.options.view.bridgeVersion === 4) {
         const gateway = this.options.toolResult;
         if (!gateway || !this.options.view.toolResultAccess) throw new NotCurrentError();
@@ -684,7 +696,10 @@ export class SandboxedPluginViewController implements Disposable {
     ) {
       throw new NotCurrentError();
     }
-    if (currentView.bridgeVersion === 4) {
+    if (currentView.bridgeVersion === 7) {
+      if (!this.options.filePreview || !currentView.fileSubject || currentView.placement !== "contextual" ||
+          currentView.recordAccess.length || currentView.operationAccess?.length) throw new NotCurrentError();
+    } else if (currentView.bridgeVersion === 4) {
       if (!this.options.toolResult || !currentView.toolResultAccess || currentView.recordAccess.length || currentView.operationAccess?.length)
         throw new NotCurrentError();
     } else if (currentView.placement === "contextual") this.requireContextualGateway(false);

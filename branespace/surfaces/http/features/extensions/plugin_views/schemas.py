@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -86,6 +86,37 @@ class PluginViewToolResultReadRequest(BaseModel):
     )
     source_binding_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     view: dict[str, Any]
+
+
+PreviewId = Annotated[
+    str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+]
+
+
+class FilePreviewOfferRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    conversation_id: PreviewId
+    turn_ids: list[PreviewId] = Field(min_length=1, max_length=8)
+
+
+class FilePreviewRenderer(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    declaring_plugin_id: str
+    plugin_version: str
+    view_type_id: str
+    declaration_digest: str
+    manifest_digest: str
+    activation_lifecycle_revision: int = Field(ge=1)
+    runtime_artifact_revision: str
+
+
+class FilePreviewReadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    conversation_id: PreviewId
+    turn_id: PreviewId
+    version_id: PreviewId
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    view: FilePreviewRenderer
 
 
 class PluginViewAssetResponse(BaseModel):

@@ -40,6 +40,20 @@ class PluginViewAssetProjection:
 
 
 class PluginViewEndpoint(Protocol):
+    def list_file_previews(
+        self, *, conversation_id: str, turn_ids: list[str]
+    ) -> Mapping[str, Any]: ...
+
+    def read_file_preview(
+        self,
+        *,
+        conversation_id: str,
+        turn_id: str,
+        version_id: str,
+        sha256: str,
+        view: Mapping[str, Any],
+    ) -> bytes: ...
+
     def list_tool_results(self, *, conversation_id: str) -> Mapping[str, Any]: ...
 
     def read_tool_result(

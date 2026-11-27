@@ -9,6 +9,7 @@ import { reviewDomainRecordChange } from "../recordPresentations/domainRecordCha
 import { action, createContextualViewSurface } from "./contextualViewSurface";
 import "./contextual-views.css";
 import { ToolResultViewHost, type ToolResultFeedback } from "./ToolResultViewHost";
+import { FilePreviewHost, FilePreviewSlot, type PreviewTurn } from "./FilePreviewHost";
 
 export interface ContextualViewTarget {
   readonly reference: DomainRecordTypeReference;
@@ -22,6 +23,7 @@ export interface ContextualViewTarget {
 }
 
 interface ContextualViewHostOptions {
+  readonly filePreviewSlot?: FilePreviewSlot;
   readonly toolResultFeedback?: ToolResultFeedback;
   readonly overlayOwner: HTMLElement;
   readonly contextualOwner: HTMLElement;
@@ -63,12 +65,16 @@ export class ContextualPluginViewHost implements Disposable {
   #automaticTarget: string | undefined;
   readonly #operationHost: PluginOperationHost;
   readonly #toolResults: ToolResultViewHost;
+  readonly #files: FilePreviewHost;
+  #fileCatalogReady = false;
+  #fileCatalogRevision = 0;
   #catalog: readonly PluginViewTypeDescriptor[] = [];
   #conversation: string | undefined;
   #epoch = 0;
   #disposed = false;
   #refresh: Promise<void> | undefined;
   #refreshEpoch = -1;
+  #refreshRevision = -1;
   #timer: number | undefined;
   readonly #resize: ResizeObserver | undefined;
 
@@ -83,11 +89,28 @@ export class ContextualPluginViewHost implements Disposable {
     this.#resize?.observe(this.#dock);
     this.#toolResults = new ToolResultViewHost({ owner: this.#dock, pluginViews: options.pluginViews,
       feedback: options.toolResultFeedback,
-      onChanged: () => this.updateVisibility(), capacity: () => MAX_ACTIVE_VIEWS - this.#instances.size });
+      onChanged: () => this.updateVisibility(), capacity: () => MAX_ACTIVE_VIEWS - this.#instances.size - this.#files.size });
+    this.#files = new FilePreviewHost({
+      owner: this.#dock, slot: options.filePreviewSlot ?? new FilePreviewSlot(), operations: options.pluginViews,
+      hasCapacity: () => this.#instances.size + this.#toolResults.size < MAX_ACTIVE_VIEWS,
+      changed: () => this.updateVisibility(),
+    });
     this.#operationHost = new PluginOperationHost({ authority: options.pluginViews, onPendingChanged: () => this.showOutstandingActions() });
   }
 
   refreshToolResults(): void { this.#toolResults.invalidateResults(); }
+
+  setFileSources(active: boolean, turns: readonly PreviewTurn[], catalogRevision = 0): void {
+    if (this.#fileCatalogRevision !== catalogRevision) {
+      this.#fileCatalogRevision = catalogRevision;
+      this.#fileCatalogReady = false;
+    }
+    this.#files.setSources(active ? this.#conversation : undefined, active ? turns : []);
+    if (active && turns.length && !this.#fileCatalogReady) {
+      this.#fileCatalogReady = true;
+      void this.refreshCatalog();
+    }
+  }
 
   refreshFeedbackVisibility(): void { this.#toolResults.refreshFeedbackVisibility(); }
   refreshResultAssessments(): void { this.#toolResults.refreshAssessments(); }
@@ -110,19 +133,23 @@ export class ContextualPluginViewHost implements Disposable {
   async refreshCatalog(): Promise<void> {
     if (this.#disposed) return;
     if (this.#refresh !== undefined) {
-      if (this.#refreshEpoch === this.#epoch) return this.#refresh;
+      if (this.#refreshEpoch === this.#epoch && this.#refreshRevision === this.#fileCatalogRevision) return this.#refresh;
       await this.#refresh;
       return this.refreshCatalog();
     }
     const epoch = this.#epoch;
+    const revision = this.#fileCatalogRevision;
     this.#refreshEpoch = epoch;
+    this.#refreshRevision = revision;
     const run = async () => {
       const operations = this.options.pluginViews();
       try {
         const catalog = await operations?.listPluginViewTypes();
-        if (this.#disposed || this.#epoch !== epoch) return;
+        if (this.#disposed || this.#epoch !== epoch || this.#fileCatalogRevision !== revision) return;
         if (operations !== this.options.pluginViews()) throw new Error();
         this.#toolResults.setConversation(this.#conversation);
+        this.#fileCatalogReady = true;
+        this.#files.setCatalog(catalog?.viewTypes ?? []);
         this.#catalog = catalog?.viewTypes.filter((view) => view.bridgeVersion === 3 && view.placement === "contextual") ?? [];
         this.#operationHost.reconcile(this.#catalog);
         for (const instance of this.#instances.values()) {
@@ -133,8 +160,9 @@ export class ContextualPluginViewHost implements Disposable {
           }
         }
       } catch {
-        if (this.#epoch !== epoch || this.#disposed) return;
+        if (this.#epoch !== epoch || this.#disposed || this.#fileCatalogRevision !== revision) return;
         this.#catalog = [];
+        this.#files.setCatalog([]);
         for (const instance of this.#instances.values()) this.fail(instance, "The installed interface could not be verified.");
       }
     };
@@ -172,7 +200,7 @@ export class ContextualPluginViewHost implements Disposable {
       if (!automatic) existing.surface.focus();
       return true;
     }
-    if (this.#instances.size + this.#toolResults.size >= MAX_ACTIVE_VIEWS) {
+    if (this.#instances.size + this.#toolResults.size + this.#files.size >= MAX_ACTIVE_VIEWS) {
       if (!automatic) {
         this.#notice.textContent = "Close an interactive view before opening another (maximum three).";
         this.updateVisibility();
@@ -216,6 +244,9 @@ export class ContextualPluginViewHost implements Disposable {
     this.#epoch += 1;
     this.#grants.clear();
     this.#toolResults.invalidate();
+    this.#files.clear();
+    this.#files.setCatalog([]);
+    this.#fileCatalogReady = false;
     for (const key of [...this.#instances.keys()]) this.close(key);
     this.showOutstandingActions();
     this.#operationHost.clear();
@@ -225,6 +256,7 @@ export class ContextualPluginViewHost implements Disposable {
     this.#disposed = true;
     this.#toolResults.dispose();
     this.invalidate();
+    this.#files.dispose();
     window.clearTimeout(this.#timer);
     this.#resize?.disconnect();
     this.#dock.remove();
@@ -430,7 +462,8 @@ export class ContextualPluginViewHost implements Disposable {
 
   private updateVisibility(): void {
     this.#notice.hidden = this.#notice.textContent === "";
-    this.options.contextualOwner.hidden = this.#instances.size === 0 && this.#toolResults.visibleSize === 0 && this.#notice.hidden;
+    this.options.contextualOwner.hidden = this.#instances.size === 0 && this.#toolResults.visibleSize === 0 &&
+      this.#files.visibleSize === 0 && this.#notice.hidden;
     this.options.onLayoutChanged?.();
   }
 }

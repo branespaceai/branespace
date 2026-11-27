@@ -1,9 +1,29 @@
 import { expect, test, vi } from "vitest";
 import {
   acceptV5RequestSequence, messageWithinBound, parseRequest,
-  SANDBOX_VIEW_PROTOCOL_V4 as protocol, SANDBOX_VIEW_PROTOCOL_V5,
+  SANDBOX_VIEW_PROTOCOL_V4 as protocol, SANDBOX_VIEW_PROTOCOL_V5, SANDBOX_VIEW_PROTOCOL_V7,
 } from "./sandboxViewProtocol";
 const request = { protocol, kind: "request", mount_nonce: "nonce", request_id: "one", method: "context.read" };
+test("v7 accepts one bound file Blob and argument-free context and appearance requests", () => {
+  const preview = { ...request, protocol: SANDBOX_VIEW_PROTOCOL_V7 };
+  const result = { name: "Table.shumbark", capturedAt: "2026-11-27T10:00:00Z", sizeBytes: 8,
+    sha256: "a".repeat(64), mediaType: "application/x-scene",
+    blob: new Blob(["SHUMBARK"], { type: "application/x-scene" }) };
+  const response = { ...preview, kind: "response", outcome: "completed", result };
+  for (const method of ["context.read", "host.appearance.subscribe"]) {
+    expect(parseRequest({ ...preview, method }, "nonce", preview.protocol).method).toBe(method);
+  }
+  for (const change of [{ method: "files.open" }, { method: "assets.read" }, { method: "plugin.operation" },
+    { method: "domain_records.query" }, { method: "agent.propose" }, { version_id: "different" }, { include_record_labels: true }]) {
+    expect(() => parseRequest({ ...preview, ...change }, "nonce", preview.protocol)).toThrow();
+  }
+  expect(messageWithinBound(response)).toBe(true);
+  for (const change of [{ protocol }, { kind: "request" }, { method: "files.open" },
+    { result: { ...result, sizeBytes: 9 } }, { result: { ...result, path: "file" } },
+    { result: { ...result, blob: new File(["SHUMBARK"], "other", { type: result.mediaType }) } }]) {
+    expect(messageWithinBound({ ...response, ...change })).toBe(false);
+  }
+});
 test("only v4 can request names for the mounted result's own rows", () => {
   const named = { ...request, include_record_labels: true };
   expect(parseRequest(named, "nonce", protocol)).toEqual({ method: "context.read", requestId: "one", includeRecordLabels: true });

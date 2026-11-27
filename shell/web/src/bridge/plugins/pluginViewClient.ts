@@ -13,6 +13,8 @@ import type {
   PluginViewOperationResult,
   PluginViewSubjectAccess,
   PluginToolResultOffer,
+  PluginFilePreviewOffer,
+  FilePreviewSubject,
 } from "../../contracts/plugins/pluginViews";
 import type { JsonValue } from "../../contracts/plugins/pluginSettings";
 import { MAX_PLUGIN_VIEW_OPERATION_REPLY_BYTES } from "../../contracts/plugins/pluginViews";
@@ -49,6 +51,50 @@ export function createPluginViewOperations(
   let currentViews = new Map<string, PluginViewTypeDescriptor>();
 
   const operations: PluginViewOperations = {
+    async listFilePreviews({ conversationId, turnIds, signal }) {
+      const response = requireRecord(await client.post("/api/v1/plugin-view-file-previews", {
+        body: { conversation_id: conversationId, turn_ids: turnIds }, signal, maxResponseBytes: MAX_RESPONSE_BYTES,
+      }), "File preview offers");
+      requireKeys(response, ["schema_version", "items"]);
+      if (response.schema_version !== 1) throw new TypeError("Invalid preview offers.");
+      const items = requireArray(response.items, 64, "File previews").map((value): PluginFilePreviewOffer => {
+        const item = requireRecord(value, "File preview");
+        requireKeys(item, ["conversation_id", "turn_id", "version_id", "name", "media_type", "size_bytes", "sha256", "captured_at", "view"]);
+        const view = parseViewType(item.view);
+        const subject = view.fileSubject;
+        const turnId = requireRouteId(item.turn_id, "Turn identity");
+        const name = requireText(item.name, 1, 255, "File name");
+        if (!subject || view.bridgeVersion !== 7 || item.conversation_id !== conversationId || !turnIds.includes(turnId) ||
+            /[/\\\x00-\x1f\x7f]/.test(name) || item.media_type !== subject.mediaType ||
+            !subject.extensions.some(ext => name.toLowerCase().endsWith(ext))) throw new TypeError("File preview does not match its declaration.");
+        return { conversationId, turnId, versionId: requireRouteId(item.version_id, "Version identity"), name, mediaType: subject.mediaType,
+          sizeBytes: requireInteger(item.size_bytes, subject.magic.length, subject.maxBytes, "Preview size"),
+          sha256: requireMatchingText(item.sha256, /^[0-9a-f]{64}$/, "File digest"),
+          capturedAt: requireUnpaddedUtf8Text(item.captured_at, 1, 64, "Capture time"), view };
+      });
+      requireUnique(items.map(item => item.versionId), "Duplicate file previews.");
+      return items;
+    },
+    async readFilePreview({ offer, signal }) {
+      const view = requireCurrentView(offer.view, currentViews);
+      if (view.bridgeVersion !== 7 || !view.fileSubject || !client.postJsonBinary) throw new TypeError("File preview is unavailable.");
+      const { name, mediaType, sizeBytes, sha256, capturedAt } = offer;
+      const response = await client.postJsonBinary("/api/v1/plugin-view-file-previews/read", {
+        body: { conversation_id: offer.conversationId, turn_id: offer.turnId, version_id: offer.versionId, sha256,
+          view: { declaring_plugin_id: view.declaringPluginId, plugin_version: view.pluginVersion, view_type_id: view.viewTypeId,
+            declaration_digest: view.declarationDigest, manifest_digest: view.manifestDigest,
+            activation_lifecycle_revision: view.activationLifecycleRevision, runtime_artifact_revision: view.runtimeArtifactRevision } },
+        signal, maxResponseBytes: sizeBytes,
+      });
+      if (response.size !== sizeBytes || sizeBytes > view.fileSubject.maxBytes) throw new TypeError("File preview size changed.");
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const actual = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+      if (Array.from(actual, b => b.toString(16).padStart(2, "0")).join("") !== sha256 ||
+          !new TextEncoder().encode(view.fileSubject.magic).every((b, i) => b === bytes[i])) {
+        throw new TypeError("File preview content changed.");
+      }
+      return { name, mediaType, sizeBytes, sha256, capturedAt, blob: response.slice(0, sizeBytes, mediaType) };
+    },
     async listPluginViewToolResults(options): Promise<readonly PluginToolResultOffer[]> {
       const response = requireRecord(await client.get(`/api/v1/plugin-view-results?conversation_id=${encodeURIComponent(options.conversationId)}`, {
         signal: options.signal, maxResponseBytes: 256 * 1024,
@@ -190,8 +236,8 @@ function parseCatalog(value: unknown): PluginViewTypeCatalog {
 function parseViewType(value: unknown): PluginViewTypeDescriptor {
   const record = requireRecord(value, "Plugin view type");
   requireKeys(record, [
-    ...(record.bridge_version === 2 || record.bridge_version === 3 || record.bridge_version === 4 || isWorkspaceAppVersion(record.bridge_version) ? ["bridge_version", "placement", "operation_access"] : []),
-    ...(record.bridge_version === 3 ? ["subject_access"] : []),
+    ...(record.bridge_version === 2 || record.bridge_version === 3 || record.bridge_version === 4 || record.bridge_version === 7 || isWorkspaceAppVersion(record.bridge_version) ? ["bridge_version", "placement", "operation_access"] : []),
+    ...(record.bridge_version === 3 || record.bridge_version === 7 ? ["subject_access"] : []),
     ...(record.bridge_version === 6 ? ["agent_access"] : []),
     ...(record.bridge_version === 4 ? ["tool_result_access"] : []),
     ...(isWorkspaceAppVersion(record.bridge_version) ? ["file_access", "worker_access"] : []),
@@ -239,7 +285,8 @@ function parseViewType(value: unknown): PluginViewTypeDescriptor {
     throw new TypeError("Record proposals require a declared contextual subject.");
   }
   return {
-    ...(record.bridge_version === 2 || record.bridge_version === 3 || record.bridge_version === 4 || isWorkspaceAppVersion(record.bridge_version) ? parseOperationAccess(record) : {}),
+    ...(record.bridge_version === 2 || record.bridge_version === 3 || record.bridge_version === 4 || record.bridge_version === 7 || isWorkspaceAppVersion(record.bridge_version) ? parseOperationAccess(record) : {}),
+    ...(record.bridge_version === 7 ? { fileSubject: parseFileSubject(record) } : {}),
     ...(isWorkspaceAppVersion(record.bridge_version) ? parseAppAccess(record, assets) : {}),
     ...(subjectAccess === undefined ? {} : { subjectAccess }),
     ...(record.bridge_version === 6 ? { agentAccess: parseAgentAccess(record.agent_access) } : {}),
@@ -299,11 +346,28 @@ function parseAgentAccess(value: unknown): NonNullable<PluginViewTypeDescriptor[
   return { describe, propose };
 }
 
+function parseFileSubject(record: Record<string, unknown>): FilePreviewSubject {
+  const [value] = requireArray(record.subject_access, 1, "File type");
+  const subject = requireRecord(value, "File type");
+  requireKeys(subject, ["kind", "media_type", "extensions", "magic", "max_bytes"]);
+  if (subject.kind !== "file_version") throw new TypeError("Invalid preview subject.");
+  requireArray(record.operation_access, 0, "Preview operations");
+  requireArray(record.record_access, 0, "Preview records");
+  const mediaType = requireMatchingText(subject.media_type, /^(?=.{1,127}$)[a-z0-9][a-z0-9.+_-]*\/[a-z0-9][a-z0-9.+_-]*$/, "File type");
+  const extensions = requireArray(subject.extensions, 8, "File extensions").map(ext =>
+    requireMatchingText(ext, /^(?=.{1,64}$)(?:\.[a-z0-9][a-z0-9_-]*)+$/, "File extension"));
+  if (!extensions.length) throw new TypeError("Missing file extension.");
+  requireUnique(extensions, "Duplicate file extension.");
+  const magic = requireMatchingText(subject.magic, /^[ -~]{1,64}$/, "File signature");
+  return { mediaType, extensions, magic, maxBytes: requireInteger(subject.max_bytes, magic.length, MAX_APP_ASSET_BYTES, "Preview size limit") };
+}
+
 function parseOperationAccess(record: Record<string, unknown>): Pick<PluginViewTypeDescriptor, "bridgeVersion" | "placement" | "operationAccess"> {
   if (isWorkspaceAppVersion(record.bridge_version) && record.placement !== "workspace") throw new TypeError("App views require workspace placement.");
-  if ((record.bridge_version === 3 || record.bridge_version === 4) && record.placement !== "contextual") throw new TypeError("Invalid contextual view placement.");
+  const contextual = record.bridge_version === 3 || record.bridge_version === 4 || record.bridge_version === 7;
+  if (contextual && record.placement !== "contextual") throw new TypeError("Invalid contextual view placement.");
   if (record.placement !== "workspace" && record.placement !== "system.module" &&
-      !((record.bridge_version === 3 || record.bridge_version === 4) && record.placement === "contextual")) throw new TypeError("Invalid view placement.");
+      !(contextual && record.placement === "contextual")) throw new TypeError("Invalid view placement.");
   const declaringPluginId = requireRouteId(record.declaring_plugin_id, "Plugin identity");
   const operations: PluginViewOperation[] = requireArray(record.operation_access, 16, "View operations").map((value) => {
     const item = requireRecord(value, "View operation");
@@ -321,7 +385,7 @@ function parseOperationAccess(record: Record<string, unknown>): Pick<PluginViewT
     };
   });
   requireUnique(operations.map((item) => item.operationId), "Duplicate view operation.");
-  return { bridgeVersion: record.bridge_version as 2 | 3 | 4 | 5 | 6, placement: record.placement as PluginViewTypeDescriptor["placement"], operationAccess: operations };
+  return { bridgeVersion: record.bridge_version as PluginViewTypeDescriptor["bridgeVersion"], placement: record.placement as PluginViewTypeDescriptor["placement"], operationAccess: operations };
 }
 
 function parseSubjectAccess(record: Record<string, unknown>, recordAccess: readonly PluginViewRecordAccess[]): readonly PluginViewSubjectAccess[] {
@@ -479,6 +543,7 @@ function sameViewCoordinate(
     JSON.stringify(left.fileAccess) === JSON.stringify(right.fileAccess) &&
     JSON.stringify(left.operationAccess) === JSON.stringify(right.operationAccess) &&
     JSON.stringify(left.subjectAccess) === JSON.stringify(right.subjectAccess) &&
+    JSON.stringify(left.fileSubject) === JSON.stringify(right.fileSubject) &&
     JSON.stringify(left.toolResultAccess) === JSON.stringify(right.toolResultAccess) &&
     left.declaringPluginId === right.declaringPluginId &&
     left.pluginVersion === right.pluginVersion &&

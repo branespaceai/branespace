@@ -43,12 +43,15 @@ import {
   validateTurnFacts
 } from "./validation";
 
+import { FilePreviewSlot } from "../../../host/contextualViews/FilePreviewHost";
+
 export function createSpatialModule(
   options: SpatialModuleOptions = {}
 ): FrontendContributionModule {
   return {
     apiVersion: 1,
     activate(context): FrontendModuleRuntime {
+      const workspaceOptions = { ...options, filePreviewSlot: new FilePreviewSlot() };
       context.extensions.contribute<AgenticSpatialSurfaceV3>({
         id: "ai.branespace.shell.spatial.agentic-surface",
         target: AGENTIC_SPATIAL_EXTENSION_TARGET,
@@ -59,7 +62,7 @@ export function createSpatialModule(
             container,
             surface,
             extensionContext,
-            options
+            workspaceOptions
           );
           controller.mount();
           return controller;
@@ -347,6 +350,7 @@ class SpatialFallbackController implements Disposable {
       focus: this.surface.getSemanticFocus?.(),
       neighborhood: this.#neighborhood,
       neighborhoodFreshness: this.#neighborhoodFreshness,
+      turnFacts: this.#turnFacts,
       items: this.#items
     });
   }

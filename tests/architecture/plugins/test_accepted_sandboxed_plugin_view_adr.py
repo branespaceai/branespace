@@ -24,6 +24,23 @@ def _decision() -> str:
 
 
 class AcceptedSandboxedPluginViewAdrTests(unittest.TestCase):
+    def test_file_previews_bind_local_presentation_to_conversation_custody(self) -> None:
+        view = _decision()
+        for phrase in (
+            "`kind: file_version`",
+            "reviewed Agent acquisition in the displayed private conversation",
+            "before releasing bytes",
+            "argument-free `context.read`",
+            "Only one file frame may be live in the Shell",
+        ):
+            self.assertIn(phrase, view)
+        records = {number: contents for number, _, contents in adr_records()}
+        custody = " ".join(markdown_section(records["123"], "Decision").split())
+        self.assertIn(
+            "Selecting it for model input requires the separate recipient-bound disclosure review",
+            custody,
+        )
+
     def test_live_app_sdk_and_run_decisions_share_one_explicit_boundary(self) -> None:
         view = _decision()
         records = {number: contents for number, _, contents in adr_records()}

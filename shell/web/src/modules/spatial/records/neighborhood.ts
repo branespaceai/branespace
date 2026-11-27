@@ -8,6 +8,7 @@ import {
   SpatialRelevanceIndexingPending,
   type SpatialSemanticFocus,
   type SpatialSemanticItem,
+  type SpatialTurnFact,
   type SpatialSemanticNeighborhood,
   type SpatialSemanticNeighborhoodFreshness,
   type SpatialSemanticRecordNeighborhood,
@@ -35,6 +36,7 @@ const MAX_DOMAIN_RECORD_NEIGHBORS = 24;
 // currentness). This is a UI wait bound, not renewed provider authority.
 const DOMAIN_RECORD_QUERY_DEADLINE_MS = 45_000;
 interface RecordQueryContext {
+  readonly turnFacts?: readonly SpatialTurnFact[];
   readonly active: boolean;
   readonly turnActive?: boolean;
   readonly focus: SpatialSemanticFocus | undefined;
@@ -95,6 +97,7 @@ export class SpatialRecordNeighborhood {
     this.#contextualViewHost = new ContextualPluginViewHost({
       overlayOwner,
       contextualOwner,
+      filePreviewSlot: this.options.filePreviewSlot,
       toolResultFeedback: this.toolResultFeedback,
       onLayoutChanged: onContextualLayout,
       pluginViews: () => this.options.pluginViews?.(),
@@ -127,6 +130,7 @@ export class SpatialRecordNeighborhood {
     this.#context = context;
     this.#contextualViewHost?.setConversation(context.focus?.sessionId);
     if (this.options.pluginViews?.() === undefined) this.#contextualViewHost?.invalidate();
+    else this.syncFileSources(context);
     if ((!context.active || context.turnActive) && this.#domainRecordRetryTimer !== undefined) {
       window.clearTimeout(this.#domainRecordRetryTimer);
       this.#domainRecordRetryTimer = undefined;
@@ -139,6 +143,24 @@ export class SpatialRecordNeighborhood {
   }
 
   refreshFeedbackVisibility(): void { this.#contextualViewHost?.refreshFeedbackVisibility(); }
+
+  private syncFileSources(context: RecordQueryContext): void {
+    const active = context.active && !!context.focus && !context.focus.archived;
+    const turns = active ? context.turnFacts?.filter(t => t.attachmentCount || t.acquiredArtifactCount) ?? [] : [];
+    const summaries = new Map<string, string>();
+    if (turns.length) {
+      for (const item of context.items) {
+        if (item.target && item.target.sessionId === context.focus?.sessionId && item.role === "assistant") {
+          summaries.set(item.target.messageBraneId, item.summary);
+        }
+      }
+    }
+    const sources = turns.map(turn => ({
+      id: turn.turnId, attachments: turn.attachmentCount, acquired: turn.acquiredArtifactCount,
+      text: summaries.get(turn.outputMessageBraneId ?? "") ?? "",
+    }));
+    this.#contextualViewHost?.setFileSources(active, sources, this.options.catalogRevision?.() ?? 0);
+  }
 
   get neighborhood() { return this.#domainRecordNeighborhood; }
 
@@ -234,10 +256,10 @@ export class SpatialRecordNeighborhood {
     const operations = this.options.domainRecords?.();
     const revision = this.options.catalogRevision?.() ?? 0;
     if (operations === undefined) {
+      if (this.#domainRecordCatalogRevision !== undefined) this.#contextualViewHost?.invalidate();
       this.#domainRecordCatalogRevision = undefined;
       this.#domainRecordCatalogRefresh = undefined;
       this.#domainRecordHost?.releaseCatalog();
-      this.#contextualViewHost?.invalidate();
       this.clearDomainRecordProjection();
       return;
     }

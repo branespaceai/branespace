@@ -18,6 +18,7 @@
 
         var HOST_PROTOCOL = "branespace.sandbox_view.host.v1";
         var APPLICATION_PROTOCOL = "branespace.sandbox_view.bridge.v1";
+        var FILE_PREVIEW_PROTOCOL = "branespace.sandbox_view.bridge.v7";
         var MAX_SCRIPT_BYTES = 4 * 1024 * 1024;
         var MAX_STYLE_BYTES = 1024 * 1024;
         var CHALLENGE = /^[A-Za-z0-9_-]{32}$/;
@@ -108,6 +109,54 @@
           controlPort = null;
         }
 
+        function installFilePreviewApi(port, nonce) {
+          var pending = new Map();
+          var listeners = new Set();
+          var next = 0;
+          var start;
+          var ready = new Promise(function (resolve) { start = resolve; });
+          var post = port.postMessage.bind(port);
+          async function request(method) {
+            if (arguments.length !== 1 || (method !== "context.read" && method !== "host.appearance.subscribe")) {
+              throw new TypeError("This file preview supports reading its file and appearance.");
+            }
+            await ready;
+            var id = String(++next);
+            return new Promise(function (resolve, reject) {
+              pending.set(id, { method: method, resolve: resolve, reject: reject });
+              try {
+                post({ protocol: FILE_PREVIEW_PROTOCOL, kind: "request", mount_nonce: nonce, request_id: id, method: method });
+              } catch (error) { pending.delete(id); reject(error); }
+            });
+          }
+          port.onmessage = function (event) {
+            var reply = event.data;
+            if (!reply || reply.protocol !== FILE_PREVIEW_PROTOCOL || reply.mount_nonce !== nonce) return;
+            if (reply.kind === "host_appearance_changed") {
+              listeners.forEach(function (listener) { listener(reply.appearance); });
+              return;
+            }
+            var call = pending.get(reply.request_id);
+            if (!call) return;
+            pending.delete(reply.request_id);
+            if (reply.kind === "response" && reply.method === call.method && reply.outcome === "completed") call.resolve(reply.result);
+            else call.reject(new Error("The saved file preview is unavailable."));
+          };
+          port.start();
+          Object.defineProperty(window, "braneView", { value: Object.freeze({
+            ready: ready,
+            request: request,
+            subscribeAppearance: async function (listener) {
+              if (typeof listener !== "function") throw new TypeError("An appearance listener is required.");
+              listeners.add(listener);
+              try { listener(await request("host.appearance.subscribe")); }
+              catch (error) { listeners.delete(listener); throw error; }
+              return function () { listeners.delete(listener); };
+            },
+          }) });
+          return function () { post({ protocol: FILE_PREVIEW_PROTOCOL, kind: "ready", mount_nonce: nonce }); start(); };
+        }
+
         function install(event) {
           var value = event.data;
           if (
@@ -128,7 +177,8 @@
             (value.application_protocol !== undefined &&
               value.application_protocol !== "branespace.sandbox_view.bridge.v2" &&
               value.application_protocol !== "branespace.sandbox_view.bridge.v3" &&
-              value.application_protocol !== "branespace.sandbox_view.bridge.v4") ||
+              value.application_protocol !== "branespace.sandbox_view.bridge.v4" &&
+              value.application_protocol !== FILE_PREVIEW_PROTOCOL) ||
             value.protocol !== HOST_PROTOCOL ||
             value.kind !== "install" ||
             value.challenge !== challenge ||
@@ -156,6 +206,8 @@
               style.textContent = styleText;
               document.head.appendChild(style);
             }
+            var previewReady = applicationProtocol === FILE_PREVIEW_PROTOCOL
+              ? installFilePreviewApi(applicationPort, value.mount_nonce) : null;
             var indirectEvaluate = (0, eval);
             indirectEvaluate(source);
             source = "";
@@ -168,7 +220,8 @@
               controlPort = null;
               return;
             }
-            trustedDispatch(
+            if (previewReady) previewReady();
+            else trustedDispatch(
               new trustedMessageEvent("message", {
                 data: {
                   protocol: applicationProtocol,

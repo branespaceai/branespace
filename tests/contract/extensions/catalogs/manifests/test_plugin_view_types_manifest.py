@@ -16,6 +16,63 @@ from branespace.kernel.services.extensions.plugins.activation import (
 
 
 class PluginViewTypesManifestTests(unittest.TestCase):
+    def test_file_preview_has_exact_digest_bound_type_and_no_other_access(self):
+        subject = dict(
+            kind="file_version",
+            media_type="application/x-scene",
+            extensions=[".scene"],
+            magic="SCENE",
+            max_bytes=16777216,
+        )
+        view = valid_view_type() | dict(
+            bridge_version=7,
+            placement="contextual",
+            operation_access=[],
+            record_access=[],
+            subject_access=[subject],
+        )
+
+        def parse(**changes):
+            return PluginManifest.from_source_mapping(manifest_data(view_types=[view | changes]))
+
+        original = parse()
+        self.assertEqual(original.view_types[0].subject_access[0].manifest_value(), subject)
+        for change in (
+            dict(media_type="application/json"),
+            dict(magic="other"),
+            dict(max_bytes=300),
+            dict(extensions=[".cutroom.json"]),
+        ):
+            with self.subTest(change=change):
+                self.assertNotEqual(
+                    manifest_contract_digest(original),
+                    manifest_contract_digest(parse(subject_access=[subject | change])),
+                )
+        for change in (
+            dict(placement="workspace"),
+            dict(bridge_version=3),
+            dict(subject_access=[]),
+            dict(subject_access=[subject, subject]),
+            dict(record_access=[valid_record_access()]),
+            dict(worker_access=True),
+            dict(file_access=["save"]),
+            dict(resources=[]),
+            dict(agent_access={}),
+            *(
+                dict(subject_access=[subject | field])
+                for field in (
+                    dict(magic=""),
+                    dict(max_bytes=16777217),
+                    dict(extensions=["*.scene"]),
+                    dict(media_type="image/*"),
+                    dict(path="/tmp/file"),
+                    dict(max_bytes=True),
+                )
+            ),
+        ):
+            with self.subTest(change=change), self.assertRaises(PluginManifestValidationError):
+                parse(**change)
+
     def test_app_contracts_have_portable_object_schemas_and_can_acknowledge_a_preview(self):
         view = valid_view_type() | {
             "bridge_version": 6,

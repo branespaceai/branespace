@@ -422,6 +422,7 @@ export type SpatialSemanticRecordPagedQueryOptions =
 
 export interface SpatialSemanticFocus {
   readonly sessionId: string;
+  readonly archived?: boolean;
   /** Bounded display title for the disposable source projection. */
   readonly sourceTitle?: string;
   readonly turnId?: string;

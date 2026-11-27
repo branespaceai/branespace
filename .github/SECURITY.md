@@ -1756,6 +1756,13 @@ Branespace is currently a local-first, same-user, trusted-host system:
   closing its frame does not cancel an already dispatched effect. This profile
   admits neither newly generated executable assets nor remote view URLs and
   does not strengthen the iframe containment claims below.
+- ADR-153 v7 permits a verified local preview frame to receive one immutable,
+  type-matched file from its displayed conversation. The trusted host checks
+  the exact active renderer, private turn, attachment or acquisition proof,
+  size and content identity. Choosing Text disposes the frame. Only the
+  presentation preference persists in the browser. The plugin receives no
+  path, conversation transcript, file handle, workspace capability or model
+  permission. Installed frame code remains inside the documented trust limit.
 - ADR-153 v4 views may consume one declared, bounded presentation snapshot from
   a successfully settled, secretless local typed tool. Only that opt-in field is
   retained as a content object with canonical invocation/conversation provenance;

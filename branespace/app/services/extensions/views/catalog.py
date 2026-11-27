@@ -27,6 +27,7 @@ from branespace.kernel.domain.extensions.plugin_views import (
     MAX_ACTIVATED_PLUGIN_VIEW_TYPES,
     MAX_PLUGIN_VIEW_TYPE_CATALOG_BYTES,
     PluginViewAgentAccess,
+    PluginViewFileSubject,
     PluginViewOperationDeclaration,
     PluginViewToolResultAccessDeclaration,
     PluginViewTypeDeclaration,
@@ -102,7 +103,7 @@ class ActivatedPluginViewType:
     bridge_version: int = 1
     placement: str = "workspace"
     operation_access: tuple[PluginViewOperationDeclaration, ...] = ()
-    subject_access: tuple[PluginViewSubjectAccessCoordinate, ...] = ()
+    subject_access: tuple[PluginViewSubjectAccessCoordinate | PluginViewFileSubject, ...] = ()
     tool_result_access: PluginViewToolResultAccessDeclaration | None = None
     file_access: tuple[str, ...] = ()
     worker_access: bool = False
@@ -135,7 +136,7 @@ def list_activated_plugin_view_types(
 
 
 def project_activated_plugin_view_types(
-    *, app_home, plugin_source_roots, lifecycle_records, activation_statuses
+    *, app_home, plugin_source_roots, lifecycle_records, activation_statuses, bridge_version=None
 ) -> tuple[ActivatedPluginViewType, ...]:
     """Verify view assets against supplied runtime facts without opening storage."""
     source_roots = tuple(Path(root) for root in plugin_source_roots)
@@ -147,7 +148,12 @@ def project_activated_plugin_view_types(
     )
     records: list[ActivatedPluginViewType] = []
     for plugin in activated:
-        if not plugin.manifest.view_types:
+        declarations = plugin.manifest.view_types
+        if bridge_version is not None:
+            declarations = tuple(
+                view for view in declarations if view.bridge_version == bridge_version
+            )
+        if not declarations:
             continue
         status = activation_statuses.get(plugin.plugin_id)
         if status is None or status.event_sequence < 1 or plugin.runtime_artifact_revision is None:
@@ -169,7 +175,7 @@ def project_activated_plugin_view_types(
                     activation_lifecycle_revision=status.event_sequence,
                     verified_assets=verified_assets,
                 )
-                for declaration in plugin.manifest.view_types
+                for declaration in declarations
             )
         except (
             PluginRuntimeArtifactError,
@@ -377,7 +383,9 @@ def _activated_view(
         worker_access=declaration.worker_access,
         agent_access=declaration.agent_access,
         subject_access=tuple(
-            PluginViewSubjectAccessCoordinate(
+            access
+            if isinstance(access, PluginViewFileSubject)
+            else PluginViewSubjectAccessCoordinate(
                 kind=access.kind,
                 record_type_id=access.record_type_id,
                 declaration_digest=domain_record_declaration_digest(
@@ -403,6 +411,11 @@ def _activated_view(
 
 def activated_plugin_view_type_value(view: ActivatedPluginViewType) -> dict[str, object]:
     return {
+        **(
+            {"subject_access": [view.subject_access[0].manifest_value()]}
+            if view.bridge_version == 7
+            else {}
+        ),
         **(
             {"file_access": list(view.file_access), "worker_access": view.worker_access}
             if view.bridge_version in (5, 6)

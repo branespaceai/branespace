@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Annotated, NoReturn
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
@@ -19,6 +19,8 @@ from branespace.surfaces.http.features.extensions.plugin_views.contracts import 
     PluginViewEndpointUnavailable,
 )
 from branespace.surfaces.http.features.extensions.plugin_views.schemas import (
+    FilePreviewOfferRequest,
+    FilePreviewReadRequest,
     PluginViewAssetReadRequest,
     PluginViewAssetResponse,
     PluginViewOperationRequest,
@@ -34,6 +36,53 @@ router = APIRouter(prefix="/api/v1", tags=["plugin-views"])
 
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 MAX_PLUGIN_VIEW_ASSET_REQUEST_BYTES = 16 * 1_024
+
+
+async def _file_request(request, schema, services, authorization):
+    require_authority(services, authorization)
+    data = await parse_bounded_json_body(
+        request, maximum_bytes=16 * 1024, reject_duplicate_keys=True, headers=NO_STORE_HEADERS
+    )
+    try:
+        return schema.model_validate(data).model_dump()
+    except ValidationError:
+        raise_http_error(422, "File preview request is invalid.")
+
+
+@router.post("/plugin-view-file-previews")
+async def list_file_previews(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    data = await _file_request(request, FilePreviewOfferRequest, services, authorization)
+    try:
+        result = await run_in_threadpool(require_endpoint(services).list_file_previews, **data)
+    except PluginViewEndpointUnavailable:
+        raise_http_error(503, "File previews are unavailable.")
+    return JSONResponse(content=dict(result), headers=NO_STORE_HEADERS)
+
+
+@router.post("/plugin-view-file-previews/read")
+async def read_file_preview(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> Response:
+    data = await _file_request(request, FilePreviewReadRequest, services, authorization)
+    try:
+        content = await run_in_threadpool(require_endpoint(services).read_file_preview, **data)
+    except PluginViewEndpointUnavailable:
+        raise_http_error(404, "This saved file preview is no longer available.")
+    return Response(
+        content,
+        media_type="application/octet-stream",
+        headers={
+            **NO_STORE_HEADERS,
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": "attachment",
+        },
+    )
 
 
 @router.get("/plugin-view-results")

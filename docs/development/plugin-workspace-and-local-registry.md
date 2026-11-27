@@ -887,6 +887,51 @@ invalidate access. Ranking refresh keeps an open editor's subject stable; it
 does not authorize another record or replace unsaved work. Verify this lifecycle
 in disposable development data before preparing any release change.
 
+### Previewing a conversation file
+
+An installed plugin can render a file held by the open conversation in a related
+card. Include the self-contained script in the same release's `runtime_artifacts`
+and add an entry to `view_types`. Shumbark's declaration is
+
+```json
+{
+  "view_type_id": "shumbark.scene.preview.v1",
+  "title": "3D scene",
+  "description": "Explore a saved Shumbark scene.",
+  "bridge_version": 7,
+  "placement": "contextual",
+  "script_path": "web/shumbark-preview.js",
+  "record_access": [],
+  "operation_access": [],
+  "subject_access": [{
+    "kind": "file_version",
+    "media_type": "application/vnd.branespace.shumbark",
+    "extensions": [".shumbark"],
+    "magic": "SHUMBARK",
+    "max_bytes": 16777216
+  }]
+}
+```
+
+In the frame, read the saved version once when it mounts.
+
+```js
+const { name, mediaType, sizeBytes, sha256, capturedAt, blob } =
+  await braneView.request("context.read");
+```
+
+`blob` is a browser `Blob` with the declared media type. `sha256` is its
+lowercase hexadecimal digest and `capturedAt` is the saved version's timestamp.
+Use `braneView.subscribeAppearance` for theme and motion preferences. The host
+checks the current release and the file's conversation, ownership, suffix, size,
+type and signature. If two renderers match the same file, neither receives it
+automatically. An attachment or a reviewed file acquisition establishes custody.
+Sending that file to a model requires its own approval.
+
+The first eligible card opens in 3D. Readers can switch between Text and 3D in
+the header or the particle menu. Selecting another scene releases the previous
+frame. The browser remembers the choice for each conversation and file version.
+
 ## Development seed and publication maturity
 
 The next safe development-seed command should consume a reviewed lock whose

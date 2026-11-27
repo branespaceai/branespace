@@ -6,6 +6,10 @@ Date: 2026-08-29
 
 Accepted
 
+Amended in place on 2026-11-27 with the owner's approval. Bridge v7 adds
+file versions to the subjects eligible for automatic contextual presentation.
+ADR-123 governs how Core acquires and retains the exact version.
+
 Amended in place on 2026-11-26 at the owner's request. An app command may
 ask the presenter to show or focus its window's dedicated conversation during
 the person's own action in that window, for its current open document.
@@ -599,6 +603,33 @@ teardown. Code may also mislead inside its frame or consume the browser's main
 thread. Product copy and security documentation must present installation and
 view-scoped data release as trust decisions and must not claim network-proof
 containment.
+
+### Exact conversation file previews (v7, 2026-11-27)
+
+A verified installed contextual view may declare one file type in
+`subject_access`, with `kind: file_version`, `media_type`, `extensions`,
+`magic` (a nonempty printable ASCII byte prefix) and `max_bytes` up to
+16 MiB. Each field participates in declaration identity. The name's complete
+suffix, size and exact byte prefix must match. A specific stored media type
+must agree. An absent or generic binary media type uses the other three
+checks. Ambiguous renderer matches have no automatic disclosure.
+
+Only an exact version attached to an accepted turn or committed under its
+reviewed Agent acquisition in the displayed private conversation qualifies.
+Core checks ownership, turn provenance, content digest and the current exact
+renderer release before releasing bytes. Listing a path or describing an
+open document supplies no file. Opening a preview never reads a source path.
+The frame's argument-free `context.read` returns `name`, `mediaType`,
+`sizeBytes`, `sha256` (lowercase hex), `capturedAt` and one read-only
+`blob`. It may subscribe to appearance. It has no other data, operation,
+worker, file-system or Agent authority. A preview does not select model input.
+
+The trusted Shell displays Text or 3D for each file. The first eligible
+file can open automatically. A person's selection persists per conversation
+and version in this browser. Selecting another 3D card disposes the previous
+frame. Only one file frame may be live in the Shell, within the shared limit
+of three contextual frames. Leaving the conversation or losing renderer or
+subject authority retires the frame. The installed-code trust limit applies.
 
 ### Contextual Plugin Views (2026-09-25)
 

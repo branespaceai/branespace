@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { Blob as NodeBlob } from "node:buffer";
 import { describe, expect, test, vi } from "vitest";
 
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
@@ -9,6 +11,36 @@ const DIGEST_C = `sha256:${"c".repeat(64)}`;
 const DIGEST_D = `sha256:${"d".repeat(64)}`;
 
 describe("trusted plugin-view asset facade", () => {
+  test("a v7 read checks the bound release, byte signature and digest before delivery", async () => {
+    const mediaType = "application/x-scene";
+    const descriptor = { ...catalog().view_types[0]!, bridge_version: 7, placement: "contextual",
+      record_access: [], operation_access: [], subject_access: [{
+        kind: "file_version", media_type: mediaType, extensions: [".scene"], magic: "SCENE", max_bytes: 1024,
+      }] };
+    const content = "SCENE-one";
+    const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+    const item = { conversation_id: "conversation", turn_id: "turn", version_id: "version",
+      name: "My.scene", media_type: mediaType, sha256: digest(content), size_bytes: content.length,
+      captured_at: "2026-11-27T00:00:00Z", view: descriptor };
+    const get = vi.fn().mockResolvedValue({ schema_version: 1, view_types: [descriptor] });
+    const post = vi.fn().mockResolvedValue({ schema_version: 1, items: [item] });
+    const postJsonBinary = vi.fn().mockResolvedValue(new NodeBlob([content]));
+    const operations = createPluginViewOperations({ get, post, postJsonBinary } as unknown as TrustedRouteClient);
+    await operations.listPluginViewTypes();
+    const [offer] = await operations.listFilePreviews!({ conversationId: "conversation", turnIds: ["turn"] });
+    const read = await operations.readFilePreview!({ offer: offer! });
+    expect(read.blob.type).toBe(mediaType);
+    expect(await read.blob.text()).toBe(content);
+    postJsonBinary.mockResolvedValue(new NodeBlob(["SCENE-two"]));
+    await expect(operations.readFilePreview!({ offer: offer! })).rejects.toThrow("content changed");
+    postJsonBinary.mockResolvedValue(new NodeBlob(["OTHER-one"]));
+    await expect(operations.readFilePreview!({ offer: { ...offer!, sha256: digest("OTHER-one") } })).rejects.toThrow("content changed");
+    get.mockResolvedValue({ schema_version: 1, view_types: [] });
+    await operations.listPluginViewTypes();
+    await expect(operations.readFilePreview!({ offer: offer! })).rejects.toThrow("current activated catalog");
+    expect(postJsonBinary).toHaveBeenCalledTimes(3);
+  });
+
   test("v5 reads exact named resources and keeps human file eligibility in currentness", async () => {
     const get = vi.fn().mockResolvedValue(appCatalog());
     const post = vi.fn().mockResolvedValue({ ...assetResponse(), asset_role: "worker", resource_id: "geometry.worker", path: "web/geometry.js" });
