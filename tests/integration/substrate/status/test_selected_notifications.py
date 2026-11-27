@@ -573,7 +573,7 @@ class SelectedInboxContract:
         self.assertEqual(self.events(), before)
 
     def test_foreign_participant_cannot_join_read_or_writer(self):
-        with self.reopen().session() as first, self.reopen().session() as second:
+        with self.reopen().session() as first, self.reopen().session(readonly=True) as second:
             first.notifications = second.notifications
             with self.assertRaises(TransactionScopeError), first.read_snapshot():
                 self.fail("mixed inbox participant entered read snapshot")

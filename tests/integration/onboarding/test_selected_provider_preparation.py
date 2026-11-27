@@ -5,10 +5,12 @@ import json
 import os
 import tempfile
 import threading
+import tomllib
 import unittest
 from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -30,6 +32,33 @@ from tests.integration.onboarding import test_first_run_runtime_expansion as fix
 from tests.integration.substrate.status import test_selected_notifications as native
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
 from tests.support.secrets.recording_vault import RecordingReadWriteVault
+
+
+class FirstRunCatalogTests(unittest.TestCase):
+    def test_development_group_covers_relevance_plugin_dependencies(self):
+        with (fixture.REPOSITORY_ROOT / "pyproject.toml").open("rb") as source:
+            group = tomllib.load(source)["dependency-groups"]["plugin-tests"]
+        plugin = fixture.EXTERNAL_PLUGIN_SOURCE_ROOT / "relevance.local_vector" / "pyproject.toml"
+        with plugin.open("rb") as source:
+            required = tomllib.load(source)["project"]["dependencies"]
+        self.assertLessEqual(set(required), set(group))
+
+    def test_catalog_stages_only_the_computer_provider_for_the_host(self):
+        for host, family in (("darwin", "macos"), ("linux", "linux"), ("win32", "windows")):
+            with (
+                self.subTest(host=host),
+                tempfile.TemporaryDirectory() as directory,
+                patch(
+                    "branespace.app.runtime.computer.platforms.sys", SimpleNamespace(platform=host)
+                ),
+            ):
+                roots = fixture.stage_first_run_bundle_catalogs(Path(directory))
+                (computer_root,) = (root for root in roots if root.name == "computer")
+                ids = [
+                    json.loads(manifest.read_bytes())["id"]
+                    for manifest in computer_root.glob("*/plugin.json")
+                ]
+                self.assertEqual(ids, [f"ai.branespace.provider.computer.local_{family}"])
 
 
 class SelectedProviderPreparationContract:

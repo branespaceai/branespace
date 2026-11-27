@@ -587,8 +587,13 @@ Install the development environment from the repository root:
 ```sh
 python3.14 -m venv .venv
 source .venv/bin/activate
-python -m pip install -e ".[dev]"
+python -m pip install -e ".[dev]" --group plugin-tests
 ```
+
+Integration tests that start a standard agent load the starter plugins from
+the sibling `branespace_plugins` checkout. Set `BRANESPACE_TEST_ENGINE_ROOT`
+if that checkout lives elsewhere. The `plugin-tests` group installs the native
+Python dependencies used by Local Vector Relevance.
 
 Keep the feedback loop narrow while developing. Exercise the closest real
 interface, then run the smallest relevant test module. For example:

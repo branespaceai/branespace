@@ -596,7 +596,10 @@ class SelectedWorkPageContract:
             self.read(expected_history=foreign)
 
     def test_foreign_work_reader_cannot_join_snapshot(self):
-        with self.reopen().session() as first, self.reopen().session() as second:
+        with (
+            self.reopen().session(readonly=True) as first,
+            self.reopen().session(readonly=True) as second,
+        ):
             first.background_work = second.background_work
             with self.assertRaises(TransactionScopeError), first.read_snapshot():
                 self.fail("mixed work participant entered snapshot")
@@ -663,7 +666,10 @@ class PostgreSQLWorkPageTests(SelectedWorkPageContract, unittest.TestCase):
     reopen = inbox.PostgreSQLInboxTests.reopen
 
     def test_relevance_reader_from_another_session_cannot_join_work_snapshot(self):
-        with self.reopen().session() as first, self.reopen().session() as second:
+        with (
+            self.reopen().session(readonly=True) as first,
+            self.reopen().session(readonly=True) as second,
+        ):
             for name, replacement in (
                 ("_relevance_projections", second.relevance_projections),
                 ("_idempotency", second.idempotency),

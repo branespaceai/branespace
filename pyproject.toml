@@ -71,6 +71,13 @@ server = [
 [project.scripts]
 branespace = "branespace.app.cli.main:main"
 
+[dependency-groups]
+# The integration fixtures load the real Local Vector Relevance starter plugin.
+plugin-tests = [
+    "numpy==2.5.2",
+    "usearch==2.26.2",
+]
+
 [tool.setuptools]
 include-package-data = false
 

@@ -20,6 +20,7 @@ from branespace.app.services.onboarding import (
     compile_onboarding_plan,
     inspect_onboarding,
 )
+from branespace.app.services.onboarding.observation import OnboardingObservation
 from branespace.app.services.onboarding.provider_catalog import (
     LOCAL_COMPUTER_PLUGIN_ID,
     LOCAL_COMPUTER_PROVIDER_ID,
@@ -140,31 +141,19 @@ class OnboardingHostPlatformTests(TestCase):
         with (
             patch(PLATFORMS, SimpleNamespace(platform="unknown-host")),
             patch(
-                f"{QUERIES}.list_plugins",
-                return_value=SimpleNamespace(
-                    entries=(), lifecycle_error=None, activation_error=None
+                f"{QUERIES}.acquire_onboarding_observation",
+                return_value=OnboardingObservation(
+                    activation_facts=(),
+                    connections=(),
+                    connection_defaults=(),
+                    inference_default=None,
+                    inference_record=None,
+                    embedding_default=None,
+                    embedding_record=None,
+                    sequential_default=None,
+                    memory_settings=None,
+                    lifecycle_records=(),
                 ),
-            ),
-            patch(f"{QUERIES}.list_connections", return_value=SimpleNamespace(connections=())),
-            patch(
-                f"{QUERIES}.list_agent_run_composition_presets",
-                return_value=SimpleNamespace(default=None),
-            ),
-            patch(
-                f"{QUERIES}.list_model_embedding_target_presets",
-                return_value=SimpleNamespace(default=None),
-            ),
-            patch(
-                f"{QUERIES}.list_sequential_agent_run_composition_presets",
-                return_value=SimpleNamespace(default=None),
-            ),
-            patch(
-                f"{QUERIES}.resolve_global_default_connection",
-                return_value=SimpleNamespace(available=False),
-            ),
-            patch(
-                f"{QUERIES}.inspect_standard_memory_settings_currentness",
-                return_value=SimpleNamespace(state="missing"),
             ),
         ):
             status = inspect_onboarding(

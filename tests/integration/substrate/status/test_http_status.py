@@ -11,16 +11,15 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.inspection.status import local_status_service
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
     install_plugin,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database_with_result,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.status import (
@@ -28,9 +27,11 @@ from branespace.kernel.domain.substrate.status import (
     StatusCheck,
     StatusState,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from tests.support.http.fakes import StaticStatusService
+from tests.support.substrate.home import initialized_home
 
 
 class HttpStatusSurfaceTests(unittest.TestCase):
@@ -145,21 +146,19 @@ class HttpStatusSurfaceTests(unittest.TestCase):
         from branespace.app.server.application.main import create_server_app
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            ensure_home(app_home)
-            initialize_database_with_result(app_home)
-
-            response = TestClient(create_server_app(app_home=app_home)).get("/api/v1/status")
+            app_home = initialized_home(Path(tmpdir))
+            with TestClient(create_server_app(app_home=app_home)) as client:
+                response = client.get("/api/v1/status")
 
             self.assertEqual(response.status_code, 200)
             body = response.json()
             self.assertTrue(body["healthy"])
             self.assertIn(
-                {"name": "database", "state": "pass", "detail": "reachable"},
+                {"name": "database", "state": "pass", "detail": "selected store reachable"},
                 body["checks"],
             )
             self.assertIn(
-                {"name": "brane registry", "state": "pass", "detail": "present"},
+                {"name": "brane registry", "state": "pass", "detail": "selected graph readable"},
                 body["checks"],
             )
             self.assertIn(
@@ -175,49 +174,46 @@ class HttpStatusSurfaceTests(unittest.TestCase):
                 body["checks"],
             )
 
-    def test_server_lifespan_reports_missing_database_without_creating_it(self) -> None:
+    def assert_storage_unavailable(self, app_home: Path) -> None:
         from branespace.app.server.application.main import create_server_app
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            ensure_home(app_home)
-
-            with TestClient(create_server_app(app_home=app_home)) as client:
-                response = client.get("/api/v1/status")
-
-            self.assertEqual(response.status_code, 200)
-            self.assertFalse(response.json()["healthy"])
-            self.assertIn(
-                {"name": "database", "state": "fail", "detail": "missing"},
-                response.json()["checks"],
-            )
-            self.assertFalse(database_path(app_home).exists())
-
-    def test_server_lifespan_fails_closed_for_internally_inconsistent_ready_database(
-        self,
-    ) -> None:
-        from branespace.app.server.application.main import create_server_app
-        from branespace.app.services.memory.revectorizations.execution.wake_worker import (
-            MemoryRevectorizationWakeWorkerUnavailable,
+        with self.assertRaises(CoreStorageUnavailable):
+            create_server_app(app_home=app_home)
+        services = HttpServices(status_service=local_status_service(app_home))
+        with TestClient(create_asgi_app(services=services)) as client:
+            response = client.get("/api/v1/status")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["healthy"])
+        self.assertIn(
+            {
+                "name": "database",
+                "state": "fail",
+                "detail": "selected Core storage unavailable; recovery required",
+            },
+            response.json()["checks"],
         )
 
+    def test_missing_selected_database_is_reported_and_startup_cannot_recreate_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            ensure_home(app_home)
-            initialize_database_with_result(app_home)
+            app_home = initialized_home(Path(tmpdir))
+            path = database_path(app_home)
+            path.unlink()
+            self.assert_storage_unavailable(app_home)
+            self.assertFalse(path.exists())
+
+    def test_server_rejects_structurally_incomplete_selected_database_before_startup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
             with closing(connect_existing_database(database_path(app_home))) as connection:
                 connection.execute("DROP TABLE memory_revectorization_job_authorizations")
-
-            app = create_server_app(app_home=app_home)
-            with self.assertRaises(MemoryRevectorizationWakeWorkerUnavailable), TestClient(app):
-                pass
+            self.assert_storage_unavailable(app_home)
 
     def test_server_status_endpoint_reports_explicit_plugin_source_catalog(self) -> None:
         from branespace.app.server.application.main import create_server_app
 
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            app_home = root / ".branespace"
+            app_home = initialized_home(root)
             plugin_source_root = root / "plugin-sources"
             write_manifest(
                 plugin_source_root / "fixture.provider" / "plugin.json",
@@ -225,15 +221,10 @@ class HttpStatusSurfaceTests(unittest.TestCase):
                 provides=("fixture.echo",),
                 settings_schema={"type": "object"},
             )
-            ensure_home(app_home)
-            initialize_database_with_result(app_home)
-
-            response = TestClient(
-                create_server_app(
-                    app_home=app_home,
-                    plugin_source_roots=(plugin_source_root,),
-                )
-            ).get("/api/v1/status")
+            with TestClient(
+                create_server_app(app_home=app_home, plugin_source_roots=(plugin_source_root,))
+            ) as client:
+                response = client.get("/api/v1/status")
 
             self.assertEqual(response.status_code, 200)
             body = response.json()
@@ -276,12 +267,11 @@ class HttpStatusSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
+            app_home = initialized_home(root)
             plugin_source_root = root / "plugin-sources"
             plugin_dir = plugin_source_root / "fixture.provider"
             plugin_id = "ai.branespace.fixture.provider"
             runtime_marker = root / "runtime-register-count.txt"
-            initialize_database_with_result(app_home)
             write_runtime_module(
                 plugin_dir,
                 "activated_runtime",
@@ -319,20 +309,21 @@ class HttpStatusSurfaceTests(unittest.TestCase):
                 plugin_id=plugin_id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-            activate_plugin(
+            activation = activate_plugin(
                 home=app_home,
                 plugin_id=plugin_id,
                 plugin_source_roots=(plugin_source_root,),
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
+            self.assertTrue(activation.activated, activation.failure_code)
 
             app = create_server_app(
                 app_home=app_home,
                 plugin_source_roots=(plugin_source_root,),
             )
-            client = TestClient(app)
-            first_response = client.get("/api/v1/status")
-            second_response = client.get("/api/v1/status")
+            with TestClient(app) as client:
+                first_response = client.get("/api/v1/status")
+                second_response = client.get("/api/v1/status")
 
             self.assertEqual(first_response.status_code, 200)
             body = first_response.json()
@@ -362,22 +353,12 @@ class HttpStatusSurfaceTests(unittest.TestCase):
                 body["checks"],
             )
 
-    def test_server_status_endpoint_reports_missing_home_without_creating_data(self) -> None:
-        from branespace.app.server.application.main import create_server_app
-
+    def test_server_rejects_missing_home_without_creating_data(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
             db_path = database_path(app_home)
 
-            response = TestClient(create_server_app(app_home=app_home)).get("/api/v1/status")
-
-            self.assertEqual(response.status_code, 200)
-            body = response.json()
-            self.assertFalse(body["healthy"])
-            self.assertIn(
-                {"name": "database", "state": "fail", "detail": "missing"},
-                body["checks"],
-            )
+            self.assert_storage_unavailable(app_home)
             self.assertFalse(app_home.exists())
             self.assertFalse(db_path.exists())
 
@@ -387,9 +368,9 @@ class HttpStatusSurfaceTests(unittest.TestCase):
         before_modules = set(sys.modules)
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-
-            TestClient(create_server_app(app_home=app_home)).get("/api/v1/status")
+            app_home = initialized_home(Path(tmpdir))
+            with TestClient(create_server_app(app_home=app_home)) as client:
+                self.assertEqual(client.get("/api/v1/status").status_code, 200)
 
         loaded_plugin_modules = sorted(
             module
@@ -417,12 +398,13 @@ class HttpStatusSurfaceTests(unittest.TestCase):
                 raise ImportError("surface import bug")
             return original_import(name, globals, locals, fromlist, level)
 
-        with (
-            tempfile.TemporaryDirectory() as tmpdir,
-            patch("builtins.__import__", side_effect=guarded_import),
-            self.assertRaisesRegex(ImportError, "surface import bug"),
-        ):
-            create_server_app(app_home=Path(tmpdir) / ".branespace")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            with (
+                patch("builtins.__import__", side_effect=guarded_import),
+                self.assertRaisesRegex(ImportError, "surface import bug"),
+            ):
+                create_server_app(app_home=app_home)
 
 
 class CountingStartupService:

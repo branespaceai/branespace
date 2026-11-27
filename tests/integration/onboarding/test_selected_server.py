@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.computer.platforms import resolve_local_computer_platform
 from branespace.app.server.application import main
 from branespace.app.services.extensions.management.skills.catalog import (
     installed_skills,
@@ -150,7 +151,7 @@ class SelectedServerContract:
                     foundation.OLLAMA_PLUGIN_ID,
                     foundation.LOCAL_MEMORY_PLUGIN_ID,
                     foundation.LOCAL_RELEVANCE_PLUGIN_ID,
-                    foundation.LOCAL_COMPUTER_PLUGIN_ID,
+                    resolve_local_computer_platform().plugin_id,
                 ):
                     with self.subTest(plugin_id=plugin_id):
                         self.assertTrue(entries[plugin_id]["activated"])

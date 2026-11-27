@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.computer.platforms import resolve_local_computer_platform
 from branespace.app.runtime.storage.selection import initialize_selected_core as initialize_database
 from branespace.app.server.application.main import create_server_app
 from branespace.app.services.extensions.management.lifecycle.commands import (
@@ -38,7 +39,6 @@ LOCAL_RELEVANCE_PLUGIN_ID = "ai.branespace.relevance.local_vector"
 LOCAL_MEMORY_PLUGIN_ID = "ai.branespace.memory.local_vector"
 COMPACTION_PLUGIN_ID = "ai.branespace.context.compaction"
 COMPACTION_PROVIDER_ID = "ai.branespace.context.compaction.default"
-LOCAL_COMPUTER_PLUGIN_ID = "ai.branespace.provider.computer.local_macos"
 TOOLS_STEWARD_PLUGIN_ID = "ai.branespace.core.tools"
 BRAVE_PLUGIN_ID = "ai.branespace.search.brave"
 BRAVE_PROVIDER_ID = "ai.branespace.search.brave.web_search"
@@ -89,6 +89,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
         reconcile_standard.assert_not_called()
 
     def test_memory_already_mounted_generation_mounts_new_computer_foundation(self) -> None:
+        computer_plugin_id = resolve_local_computer_platform().plugin_id
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             home = ensure_home(root / ".branespace")
@@ -132,18 +133,18 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                     (),
                 )
 
-                admit(LOCAL_COMPUTER_PLUGIN_ID)
+                admit(computer_plugin_id)
                 expanded = expand_mounted_onboarding_runtime(
                     home=home,
                     plugin_source_roots=source_roots,
                     mounted_runtime=mounted,
-                    required_plugin_ids=(LOCAL_COMPUTER_PLUGIN_ID,),
+                    required_plugin_ids=(computer_plugin_id,),
                 )
 
                 self.assertTrue(expanded.changed)
                 self.assertEqual(
                     expanded.expanded_plugin_ids,
-                    (LOCAL_COMPUTER_PLUGIN_ID,),
+                    (computer_plugin_id,),
                 )
                 self.assertTrue(mounted.loading_result.memory_active_generation_pin_resolvers)
                 self.assertEqual(
@@ -438,6 +439,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
     def test_blank_http_node_prepares_ollama_and_discovers_models_without_restart(
         self,
     ) -> None:
+        computer_plugin_id = resolve_local_computer_platform().plugin_id
         with tempfile.TemporaryDirectory() as directory, ollama_fixture() as ollama_url:
             root = Path(directory)
             home = ensure_home(root / ".branespace")
@@ -564,7 +566,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                     applied.json()["completed_steps"],
                 )
                 self.assertIn(
-                    f"runtime:{LOCAL_COMPUTER_PLUGIN_ID}:loaded",
+                    f"runtime:{computer_plugin_id}:loaded",
                     applied.json()["completed_steps"],
                 )
 
@@ -592,7 +594,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                         LOCAL_RELEVANCE_PLUGIN_ID,
                         LOCAL_MEMORY_PLUGIN_ID,
                         COMPACTION_PLUGIN_ID,
-                        LOCAL_COMPUTER_PLUGIN_ID,
+                        computer_plugin_id,
                         "ai.branespace.scheduler.local",
                     },
                 )
@@ -701,6 +703,7 @@ def stage_first_run_bundle_catalogs(bundle_root: Path) -> tuple[Path, ...]:
 
     catalogs = bundle_root / "catalogs"
     core = catalogs / "core"
+    computer = f"provider.computer.local_{resolve_local_computer_platform().platform_family}"
     for directory in (
         "core.conversations",
         "core.artifacts",
@@ -738,9 +741,8 @@ def stage_first_run_bundle_catalogs(bundle_root: Path) -> tuple[Path, ...]:
             catalogs / "memory/memory",
         ),
         (
-            EXTERNAL_PLUGIN_SOURCE_ROOT
-            / "agentic_computer_resource_local/plugins/provider.computer.local_macos",
-            catalogs / "computer/provider.computer.local_macos",
+            EXTERNAL_PLUGIN_SOURCE_ROOT / "agentic_computer_resource_local/plugins" / computer,
+            catalogs / "computer" / computer,
         ),
     )
     for source, destination in external:

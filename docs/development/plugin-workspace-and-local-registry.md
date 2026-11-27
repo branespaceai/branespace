@@ -156,7 +156,7 @@ Prepare Core and the Web Shell once:
 cd "$BRANESPACE_CORE"
 python3.14 -m venv .venv
 source .venv/bin/activate
-python -m pip install -e ".[dev]"
+python -m pip install -e ".[dev]" --group plugin-tests
 npm --prefix shell/web ci
 branespace init --home "$BRANESPACE_DEV_HOME"
 ```
