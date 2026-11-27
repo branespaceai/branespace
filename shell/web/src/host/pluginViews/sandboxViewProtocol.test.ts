@@ -13,6 +13,9 @@ test("v7 accepts one bound file Blob and argument-free context and appearance re
   for (const method of ["context.read", "host.appearance.subscribe"]) {
     expect(parseRequest({ ...preview, method }, "nonce", preview.protocol).method).toBe(method);
   }
+  for (const hostMethod of ["listFilePreviews", "readFilePreview"]) {
+    expect(() => parseRequest({ ...preview, method: hostMethod }, "nonce", preview.protocol)).toThrow();
+  }
   for (const change of [{ method: "files.open" }, { method: "assets.read" }, { method: "plugin.operation" },
     { method: "domain_records.query" }, { method: "agent.propose" }, { version_id: "different" }, { include_record_labels: true }]) {
     expect(() => parseRequest({ ...preview, ...change }, "nonce", preview.protocol)).toThrow();

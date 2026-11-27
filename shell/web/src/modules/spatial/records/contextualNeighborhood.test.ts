@@ -18,6 +18,7 @@ const contextual = vi.hoisted(() => ({
   invalidate: vi.fn(),
   refreshResultAssessments: vi.fn(),
   setConversation: vi.fn(),
+  setFileSources: vi.fn(),
   dispose: vi.fn(),
 }));
 vi.mock("../../../host/contextualViews/ContextualPluginViewHost", () => ({
@@ -29,6 +30,7 @@ vi.mock("../../../host/contextualViews/ContextualPluginViewHost", () => ({
     invalidate = contextual.invalidate;
     refreshResultAssessments = contextual.refreshResultAssessments;
     setConversation = contextual.setConversation;
+    setFileSources = contextual.setFileSources;
     dispose = contextual.dispose;
   },
 }));
@@ -118,6 +120,7 @@ describe("contextual record particles", () => {
     await vi.waitFor(() => expect(owner.targets.size).toBe(1));
     expect(owner.supportsInteractive(identity)).toBe(true);
     expect(contextual.setConversation).toHaveBeenLastCalledWith("session");
+    expect(contextual.setFileSources).toHaveBeenLastCalledWith(true, [], 1);
     const trigger = document.createElement("button");
     expect(await owner.open(identity, trigger)).toBe(true);
     expect(contextual.open).toHaveBeenCalledWith({
