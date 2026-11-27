@@ -6,6 +6,10 @@ Date: 2026-08-23
 
 Accepted
 
+Clarified with ADR-159 on 2026-11-27. A file acquired for local preview remains
+outside model input. The model can receive the acquisition receipt through the
+existing tool exchange. Inspecting the bytes requires separate disclosure approval.
+
 Amended by ADR-159 on 2026-10-02 only for additive unified-callable v4 model
 presentation and correlation. Existing role ownership, approvals, grants, limits,
 byte custody and historical packages retain their meanings.

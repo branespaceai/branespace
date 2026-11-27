@@ -20,7 +20,6 @@ from branespace.app.services.agents.tools.execution.artifact_custody import (
 )
 from branespace.kernel.domain.computer.resources.artifact_acquisition import (
     COMPUTER_ARTIFACT_ACQUISITION_MAX_DEADLINE_NS,
-    ComputerArtifactAcquisitionRequest,
     ComputerArtifactAcquisitionResponse,
 )
 from branespace.kernel.domain.computer.resources.artifact_approvals import (
@@ -28,7 +27,7 @@ from branespace.kernel.domain.computer.resources.artifact_approvals import (
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.tools.agent.execution.artifact_acquisition import (
-    ComputerArtifactAcquisitionResult,
+    AgentComputerArtifactRequest,
 )
 from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
     ACQUISITION_MOVE_METADATA_SCHEMA_ID,
@@ -67,7 +66,10 @@ class ComputerArtifactAcquisitionCallback:
         )
 
     def invoke(self, request):
-        exact = ComputerArtifactAcquisitionRequest(request)
+        requested = AgentComputerArtifactRequest(request)
+        identity = self._model._bound.identity
+        requested.require_profile(identity.execution_profile)
+        exact = requested.read_request
         operation_id = str(uuid4())
         operation = None
         facts = None
@@ -75,7 +77,6 @@ class ComputerArtifactAcquisitionCallback:
             maximum_bytes = self.custody.maximum_acquisition_bytes
             approval_id = self._approvals.review_read(operation_id=operation_id, path=exact.path)
             operation = self._source.prepare(operation_id)
-            identity = self._model._bound.identity
             with self._model._storage.read("artifact_delegation") as phase:
                 revision = self._live.require_callback_delegation_revision(
                     **{
@@ -154,7 +155,7 @@ class ComputerArtifactAcquisitionCallback:
             if not operation._closed:
                 operation.close_settled()
             if result.value.outcome != "acquired":
-                return self._result("unavailable")
+                return requested.result("unavailable")
             self._facts[operation_id] = facts
             draft = result.value.payload["artifact"]
             artifact = self.custody.admit_acquired(
@@ -164,9 +165,13 @@ class ComputerArtifactAcquisitionCallback:
                 acquisition_operation_id=operation_id,
                 source_binding_digest=self._source.binding_digest,
             )
+            if requested.preview_only:
+                return requested.result(
+                    "attached_to_conversation", artifact=artifact.worker_metadata()
+                )
             disclosure = self._approvals.review_disclosure(artifact)
             self.custody.admit_disclosure(artifact.artifact_version_id, approval_id=disclosure)
-            return self._result("admitted", artifact=artifact.worker_metadata())
+            return requested.result("admitted", artifact=artifact.worker_metadata())
         except ComputerArtifactApprovalOutcomeUnknown, TransactionOutcomeUnknownError:
             raise SequentialMoveOutcomeUnknown("computer_artifact_approval_unknown") from None
         except (
@@ -174,7 +179,7 @@ class ComputerArtifactAcquisitionCallback:
             ComputerArtifactSourceUnavailable,
             RunArtifactCustodyUnavailable,
         ):
-            return self._result("unavailable")
+            return requested.result("unavailable")
         finally:
             if operation is not None and not operation._closed:
                 if not operation._claimed:
@@ -214,10 +219,3 @@ class ComputerArtifactAcquisitionCallback:
                 "response_data_persisted": False,
             }
         )
-
-    @staticmethod
-    def _result(state, *, artifact=None):
-        payload = {"schema_version": 1, "state": state}
-        if artifact is not None:
-            payload["artifact"] = artifact
-        return ComputerArtifactAcquisitionResult(payload).payload

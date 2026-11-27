@@ -33,9 +33,6 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_requirement
 from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AgentRunSequentialCallbackError,
 )
-from branespace.kernel.domain.computer.resources.artifact_acquisition import (
-    ComputerArtifactAcquisitionRequest,
-)
 from branespace.kernel.domain.computer.resources.computer_resources import (
     validate_computer_execution_response_payload,
 )
@@ -47,6 +44,7 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
 )
 from branespace.kernel.domain.tools.agent.execution.artifact_acquisition import (
     COMPUTER_ARTIFACT_CALLBACK_ERROR_SCHEMA_ID,
+    AgentComputerArtifactRequest,
     ComputerArtifactAcquisitionResult,
 )
 from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
@@ -461,7 +459,7 @@ def _admit_operation_request(
             or set(payload) != {"request"}
         ):
             raise ValueError("computer artifact acquisition is unavailable.")
-        ComputerArtifactAcquisitionRequest.from_payload(payload["request"])
+        AgentComputerArtifactRequest(payload["request"]).require_profile(profile)
         return
     if request.operation in _FUNCTION_TOOL_OPERATIONS:
         if not function_tools:
@@ -617,7 +615,9 @@ def _validate_and_record_operation_result(
         elif request.operation == "web_search":
             _require_web_search_result(payload)
         elif request.operation == "computer_artifact_acquisition":
-            ComputerArtifactAcquisitionResult(payload)
+            ComputerArtifactAcquisitionResult.for_request(
+                AgentComputerArtifactRequest(request.payload["request"]), payload
+            )
         elif request.operation == "computer_execution":
             _require_computer_result(
                 payload,

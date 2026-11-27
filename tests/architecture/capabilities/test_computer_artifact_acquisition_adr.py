@@ -51,6 +51,16 @@ class ComputerArtifactAcquisitionAdrTests(unittest.TestCase):
             COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_DIGEST,
         )
 
+    def test_local_preview_is_owned_by_acquisition_and_preserves_the_model_boundary(self):
+        register = (ADR_DIRECTORY / "README.md").read_text()
+        self.assertIn("amended ADR-159 for local file previews", register)
+        companion = (
+            ADR_DIRECTORY / "companions/2026-09-06-profile-bound-agent-tools-v1-contract.md"
+        ).read_text()
+        self.assertIn("`attached_to_conversation`", companion)
+        owner = next(ADR_DIRECTORY.rglob("ADR-136-*.md")).read_text()
+        self.assertIn("Inspecting the bytes requires separate disclosure approval", owner)
+
     def test_existing_owners_declare_canonical_input_and_approval_provenance(self):
         conversations = json.loads(
             (REPOSITORY_ROOT / "plugins/core.conversations/plugin.json").read_text()

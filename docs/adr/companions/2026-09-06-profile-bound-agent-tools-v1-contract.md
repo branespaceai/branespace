@@ -8493,6 +8493,17 @@ with the existing serial operation ordinal and one closed `request` field.
 The request is `{schema_version: 1, path: <absolute path>}`; no provider, model,
 resource, permission or byte limit is caller-selected.
 
+For newly offered unified v4 acquisition proposals, the version 2 worker request
+also requires `purpose`, either `preview` or `inspect`. The host binds the purpose
+and exact path in the proposal. Both use the same version 1 computer-provider
+read. For `preview`, the host returns `attached_to_conversation` after the
+canonical capture and skips model disclosure. For `inspect`, it returns
+`admitted` only after separate disclosure approval. Version 2 results carry
+the same bounded artifact metadata for those two positive outcomes. Denied or
+unavailable results carry only the version and state. A preview receipt proves
+attachment, not rendering, model inspection, or delivery to anyone else.
+Version 1 retains its original inspection semantics.
+
 The inert `ai.branespace.core.computer_resources` steward owns the separate
 `computer.artifact.acquire.v1` package for capability `computer.artifact.acquire`
 at critical risk. Its package digest is

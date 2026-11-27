@@ -145,6 +145,11 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+On 2026-11-27 the owner amended ADR-159 for local file previews. In a unified
+Run, a request to show a file uses the approved read and conversation attachment.
+Inspecting file contents with a model requires a separate disclosure review.
+ADR-153 governs display and ADR-136 governs the bytes admitted to model input.
+
 On 2026-11-27 the owner accepted an in-place ADR-153 amendment coordinated
 with ADR-123. Bridge v7 permits automatic local presentation of one exact
 file version already held by the displayed private conversation. The first

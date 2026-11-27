@@ -63,6 +63,23 @@ class UnifiedOperationCustodyTests(unittest.TestCase):
         self.assertEqual(len({item["tool_alias"] for item in custody.definitions}), 37)
         self.assertEqual(len(self.custody(web=False).definitions), 1)
 
+    def test_file_proposal_requires_an_explicit_purpose_and_binds_it_to_the_read(self):
+        custody = self.custody(acquisition=True)
+        request = {"schema_version": 2, "path": "/fixture/scene.project", "purpose": "preview"}
+        for invalid in (
+            {"schema_version": 1, "path": request["path"]},
+            {key: value for key, value in request.items() if key != "purpose"},
+            request | {"purpose": "send"},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.propose(custody, alias="operation_0004", arguments=invalid)
+        self.propose(custody, alias="operation_0004", arguments=request)
+        with self.assertRaises(ValueError):
+            custody.require_operation(
+                "computer_artifact_acquisition", {"request": request | {"purpose": "inspect"}}
+            )
+        custody.require_operation("computer_artifact_acquisition", {"request": request})
+
     def test_result_is_not_released_until_delivery_acknowledgment(self):
         custody = self.custody()
         model, frame = self.propose(custody)

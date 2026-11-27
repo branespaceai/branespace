@@ -163,6 +163,7 @@
 "tests.integration.agents.function_tools.storage.test_terminal" = "integration"
 "tests.integration.agents.function_tools.storage.test_typed" = "integration"
 "tests.integration.agents.function_tools.unified.test_computer" = "integration"
+"tests.integration.agents.function_tools.unified.test_conversation_file_preview" = "integration"
 "tests.integration.agents.function_tools.unified.test_custody" = "integration"
 "tests.integration.agents.function_tools.unified.test_image_arguments" = "integration"
 "tests.integration.agents.function_tools.unified.test_image_proposals" = "integration"

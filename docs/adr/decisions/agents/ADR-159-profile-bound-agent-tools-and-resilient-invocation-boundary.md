@@ -5,11 +5,11 @@ Date: 2026-09-06
 ## Status
 Accepted
 
-Clarified 2026-11-22 with ADR-071. A stateless model provider may present the
-already authorized, correlated tool exchange as quoted history on a fresh model
+Amended 2026-11-27 for unified file acquisition. Showing a file ends at the approved local capture. Model inspection requires separate disclosure under ADR-136. ADR-153 governs presenting the captured version.
+
+Clarified 2026-11-22 with ADR-071. A stateless model provider may present the already authorized, correlated tool exchange as quoted history on a fresh model
 request. Only a newly returned native tool proposal can reach Core admission.
 Private reasoning items stay inside the provider adapter.
-
 
 Owner-approved in-place amendment, 2026-11-16, coordinated with ADR-175/160: the former 2026-11-12 ten-second, host-only and model-request-claim limits are replaced by ADR-175's prompt-owned change proof.
 Profile, roles, consent, saved-binding, catalog and resource-input derivations may be reused only with complete local dependency and current database change evidence. Irreversible exits read direct grant, consent, binding, turn-state and cancellation rows fresh; writers check their changed rows.

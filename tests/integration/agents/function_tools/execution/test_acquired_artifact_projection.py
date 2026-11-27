@@ -223,6 +223,10 @@ class AcquiredArtifactProjectionTests(unittest.TestCase):
             record=self.record,
         )
 
+    def turn_view(self):
+        with self.context.session.read_snapshot():
+            return queries._turn_view(self.home, self.record, context=self.context)
+
     def test_private_owner_loss_withholds_acquired_metadata(self):
         artifact, *_ = self.acquire()
         self.connection.execute(
@@ -239,7 +243,7 @@ class AcquiredArtifactProjectionTests(unittest.TestCase):
             with self.subTest(state=state):
                 self.record.state = state
                 self.assertEqual(self.project(), (artifact.attachment(),))
-                view = queries._turn_view(self.home, self.record, context=self.context)
+                view = self.turn_view()
                 self.assertIsNone(view.acquired_artifacts_error)
                 self.assertEqual(
                     view.acquired_artifacts[0].artifact_version_id, artifact.artifact_version_id
@@ -276,7 +280,7 @@ class AcquiredArtifactProjectionTests(unittest.TestCase):
         self.assertEqual(self.project(), ())
         self.receipt(b"read but import never committed")
         self.assertEqual(self.project(), ())
-        view = queries._turn_view(self.home, self.record, context=self.context)
+        view = self.turn_view()
         self.assertEqual(view.acquired_artifacts, ())
         self.assertIsNone(view.acquired_artifacts_error)
 
@@ -327,7 +331,7 @@ class AcquiredArtifactProjectionTests(unittest.TestCase):
             queries._read_acquired_artifacts(self.home, self.record, context=self.context),
             ((), "Acquired file metadata could not be verified."),
         )
-        view = queries._turn_view(self.home, self.record, context=self.context)
+        view = self.turn_view()
         self.assertEqual(view.acquired_artifacts, ())
         self.assertEqual(
             view.acquired_artifacts_error, "Acquired file metadata could not be verified."

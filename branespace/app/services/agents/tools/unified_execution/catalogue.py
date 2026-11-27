@@ -89,12 +89,20 @@ def bound_operation_definitions(*, computer, image, web, acquisition, skills):
             acquisition,
             "operation_0004",
             "computer.acquire_artifact",
-            "Read a computer file as a model attachment",
-            "Acquire an existing regular file at an absolute path on the selected computer. "
-            "Use this after finding an image or document that must be inspected as an attachment. "
-            "Reading the file and disclosing its content to the selected model retain separate "
-            "approvals. The returned metadata does not itself contain the file bytes.",
-            _object({"schema_version": version, "path": _text(4096)}),
+            "Show a file in the conversation or inspect its contents",
+            "Capture an existing file at its absolute path on the selected computer. "
+            "Choose preview when the user wants to see, open or attach the file here. "
+            "When the result is attached_to_conversation, the file is available here and the "
+            "preview request is complete. Its contents stay local. "
+            "Choose inspect only when the user asks you to read, describe or analyze its "
+            "contents. Inspection requires separate approval to share the file with the model.",
+            _object(
+                {
+                    "schema_version": {"type": "integer", "const": 2, "minimum": 2, "maximum": 2},
+                    "path": _text(4096),
+                    "purpose": {**_text(7), "enum": ["preview", "inspect"]},
+                }
+            ),
         ),
         (
             skills,

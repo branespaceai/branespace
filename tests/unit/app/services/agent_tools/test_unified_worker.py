@@ -212,6 +212,42 @@ class UnifiedWorkerTests(unittest.TestCase):
                         context.invoke_bound_tool(proposal=object(), tool=object(), arguments={})
                 self.assertEqual(len(exchange.calls), before)
 
+    def test_file_purpose_and_positive_receipt_are_bound_to_the_proposal(self):
+        operation = "computer_artifact_acquisition"
+        preview = {"schema_version": 2, "path": "/fixture/desk.scene", "purpose": "preview"}
+        artifact = {
+            "artifact_id": str(uuid4()),
+            "version_id": str(uuid4()),
+            "display_name": "desk.scene",
+            "media_type": "application/octet-stream",
+            "content_size_bytes": 32,
+        }
+        for requested, received in (
+            ("preview", "admitted"),
+            ("inspect", "attached_to_conversation"),
+        ):
+            with self.subTest(requested=requested):
+                values = build()
+                context, exchange, _, _ = values
+                arguments = preview | {"purpose": requested}
+                exchange.responses[OPERATION] = frame(operation, arguments=arguments)
+                model(values)
+                exchange.responses[operation] = {
+                    "schema_version": 2,
+                    "state": received,
+                    "artifact": artifact,
+                }
+                with self.assertRaises(RuntimeError):
+                    invoke(context, operation, arguments)
+        values = build()
+        context, exchange, _, _ = values
+        exchange.responses[OPERATION] = frame(operation, arguments=preview)
+        model(values)
+        before = len(exchange.calls)
+        with self.assertRaises(RuntimeError):
+            invoke(context, operation, preview | {"purpose": "inspect"})
+        self.assertEqual(len(exchange.calls), before)
+
     def test_skill_preparation_precedes_models_but_later_reads_require_proposals(self):
         values = build()
         context, exchange, _, _ = values

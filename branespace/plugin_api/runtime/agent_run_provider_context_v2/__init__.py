@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Protocol
 
-from branespace.kernel.domain.computer.resources.artifact_acquisition import (
-    ComputerArtifactAcquisitionRequest,
+from branespace.kernel.domain.tools.agent.execution.artifact_acquisition import (
+    AgentComputerArtifactRequest as ComputerArtifactAcquisitionRequest,
 )
 from branespace.kernel.domain.tools.agent.execution.artifact_acquisition import (
     ComputerArtifactAcquisitionResult,
@@ -47,7 +47,7 @@ class AgentComputerArtifactContextV1(Protocol):
     def computer_artifact_acquisition_available(self) -> bool: ...
 
     def acquire_computer_artifact(self, request: Mapping[str, Any], /) -> Mapping[str, Any]:
-        """Acquire and separately admit one exact artifact; only metadata crosses back."""
+        """Capture an exact file for the conversation or request separate model inspection."""
         ...
 
 

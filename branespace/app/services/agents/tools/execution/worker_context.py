@@ -23,9 +23,6 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_requirement
 )
 from branespace.kernel.domain.agents.skills.skill_resources import validate_skill_result
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.computer.resources.artifact_acquisition import (
-    ComputerArtifactAcquisitionRequest,
-)
 from branespace.kernel.domain.governance.agent_run_policy import (
     HISTORICAL_MAXIMUM_MODEL_ROUNDS,
     AgentRunPolicy,
@@ -44,6 +41,7 @@ from branespace.kernel.domain.tools.agent.declarations.definitions import (
 )
 from branespace.kernel.domain.tools.agent.execution.artifact_acquisition import (
     COMPUTER_ARTIFACT_CALLBACK_ERROR_SCHEMA_ID,
+    AgentComputerArtifactRequest,
     ComputerArtifactAcquisitionCallbackError,
     ComputerArtifactAcquisitionResult,
 )
@@ -216,14 +214,15 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
         def operation():
             if not self.computer_artifact_acquisition_available:
                 raise _ContextProtocolViolation("computer artifact acquisition is unavailable.")
-            selected = ComputerArtifactAcquisitionRequest.from_payload(request)
+            selected = AgentComputerArtifactRequest(request)
+            selected.require_profile(self.execution_profile)
             result = self._exchange_once(
                 "computer_artifact_acquisition", {"request": selected.payload}
             )
             if result.get("schema_id") == COMPUTER_ARTIFACT_CALLBACK_ERROR_SCHEMA_ID:
                 ComputerArtifactAcquisitionCallbackError(result)
                 raise _ContextProtocolViolation("computer artifact acquisition failed.")
-            return ComputerArtifactAcquisitionResult(result).payload
+            return ComputerArtifactAcquisitionResult.for_request(selected, result).payload
 
         return self._perform(operation, callback=True)
 

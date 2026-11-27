@@ -9,6 +9,8 @@ Accepted
 Amended in place on 2026-11-27 with the owner's approval. Bridge v7 adds
 file versions to the subjects eligible for automatic contextual presentation.
 ADR-123 governs how Core acquires and retains the exact version.
+Under ADR-159's 2026-11-27 amendment, a Run can capture that version for local
+presentation alone. Model inspection uses its own disclosure review.
 
 Amended in place on 2026-11-26 at the owner's request. An app command may
 ask the presenter to show or focus its window's dedicated conversation during

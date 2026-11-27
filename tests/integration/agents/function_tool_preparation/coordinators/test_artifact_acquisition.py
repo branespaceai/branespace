@@ -27,6 +27,7 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
 from tests.integration.agents.function_tool_preparation.coordinators import (
     test_coordinator as run_fixture,
@@ -77,12 +78,18 @@ def _proof(session, approval, decision):
 )
 class ComputerArtifactHostedHttpTests(unittest.TestCase):
     def arrange(
-        self, *, actual_engine=False, profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE, folder=False
+        self,
+        *,
+        actual_engine=False,
+        profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        folder=False,
+        filename="synthetic.txt",
+        content=b"Exact acquisition fixture bytes. No account or private data.",
     ):
         temporary = tempfile.TemporaryDirectory(prefix="branespace-artifact-http-")
         self.addCleanup(temporary.cleanup)
-        self.path = Path(temporary.name).resolve() / "synthetic.txt"
-        self.content = b"Exact acquisition fixture bytes. No account or private data."
+        self.path = Path(temporary.name).resolve() / filename
+        self.content = content
         self.path.write_bytes(self.content)
         provider_root = Path(os.environ[PLUGIN_ROOT_ENV]).resolve(strict=True)
         provider_id = json.loads((provider_root / "plugin.json").read_text())["id"]
@@ -156,7 +163,7 @@ def handle(request, context):
             fixture.setUp()
         self.f = fixture
         self.f.h.set_response(run_fixture.worker_fixture.FINAL)
-        if actual_engine:
+        if actual_engine and profile != UNIFIED_FUNCTION_TOOLS_PROFILE:
             action = {
                 "schema_id": "agentic_engine.action.v1",
                 "schema_version": 1,
@@ -311,19 +318,7 @@ def handle(request, context):
 
         return approve
 
-    def exercise(
-        self,
-        *,
-        read="approve",
-        disclosure="approve",
-        actual_engine=False,
-        profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
-        folder=False,
-    ):
-        fixture = self.arrange(actual_engine=actual_engine, profile=profile, folder=folder)
-        approve_folder = self.observe_folder_review(fixture) if folder else None
-        accepted = fixture.submit()
-        turn = accepted.turn
+    def review_session(self, fixture, turn):
         current = fixture.initial(turn)
         for _ in range(10):
             if current["state"] != "preparing" and current["tool_presenter_ready"]:
@@ -343,6 +338,22 @@ def handle(request, context):
                 "sha256",
             )
         }
+        return current, session
+
+    def exercise(
+        self,
+        *,
+        read="approve",
+        disclosure="approve",
+        actual_engine=False,
+        profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        folder=False,
+    ):
+        fixture = self.arrange(actual_engine=actual_engine, profile=profile, folder=folder)
+        approve_folder = self.observe_folder_review(fixture) if folder else None
+        turn = fixture.submit().turn
+        current, session = self.review_session(fixture, turn)
+        job = current["job_id"]
         read_revision = 0
         submitted_read = None
         if approve_folder is not None:
