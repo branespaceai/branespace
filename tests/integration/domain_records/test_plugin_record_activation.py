@@ -2,8 +2,14 @@ from __future__ import annotations
 
 import os
 import unittest
+from contextlib import closing
 from dataclasses import replace
 
+from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
+    connect_readonly_database,
+    database_path,
+)
 from branespace.kernel.domain.extensions.domain_records import (
     MAX_DOMAIN_RECORD_TYPE_CATALOG_BYTES,
     domain_record_declaration_digest,
@@ -474,7 +480,7 @@ class SQLiteRecordSchemaPreparationTests(unittest.TestCase):
             manifest.domain_record_types,
         )
         self.plan = schema_plan(self.request)
-        self.selected = select_core_storage(self.home)
+        self.selected = self.enterContext(select_core_storage(self.home))
         self.storage = self.selected.conversation_storage()
         install_plugin(
             home=self.home,
@@ -510,9 +516,10 @@ class SQLiteRecordSchemaPreparationTests(unittest.TestCase):
         )
 
     def catalog_count(self):
-        with self.storage.session(readonly=True) as session, session.read_snapshot():
+        # Inspect the fixture even while incomplete schema work blocks runtime access.
+        with closing(connect_readonly_database(database_path(self.home))) as connection:
             names = tuple(obj.name for objects in self.plan.objects for obj in objects)
-            return session._connection.execute(
+            return connection.execute(
                 "SELECT COUNT(*) FROM sqlite_schema WHERE name IN ("
                 + ",".join("?" for _ in names)
                 + ")",
@@ -567,6 +574,7 @@ class SQLiteRecordSchemaPreparationTests(unittest.TestCase):
         from branespace.app.services.backups.commands import create_node_snapshot
         from branespace.app.services.backups.queries import verify_node_snapshot
         from branespace.data_layer.sqlite.extensions.domain_records.preparation import SchemaJournal
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
         with (
             patch.object(
@@ -576,8 +584,10 @@ class SQLiteRecordSchemaPreparationTests(unittest.TestCase):
         ):
             self.prepare()
         self.assertEqual(self.catalog_count(), 0)
-        with self.storage.session(readonly=True) as session, session.read_snapshot():
-            pending = session._connection.execute(
+        with self.assertRaises(ConversationStorageError), self.storage.session(readonly=True):
+            self.fail("Incomplete schema preparation admitted an ordinary session.")
+        with closing(connect_readonly_database(database_path(self.home))) as connection:
+            pending = connection.execute(
                 "SELECT completion_event_id FROM plugin_record_schema_preparations"
             ).fetchall()
             self.assertEqual(tuple(map(tuple, pending)), ((None,),))
@@ -597,8 +607,8 @@ class SQLiteRecordSchemaPreparationTests(unittest.TestCase):
 
         original = SQLiteRecordSchemaMaintenance.prepare
 
-        def lose_reply(port, request):
-            original(port, request)
+        def lose_reply(port, request, *, expected_inputs):
+            original(port, request, expected_inputs=expected_inputs)
             raise RuntimeError("fixture-lost-acknowledgement")
 
         with (
@@ -613,23 +623,27 @@ class SQLiteRecordSchemaPreparationTests(unittest.TestCase):
             self.assertEqual(len(session.events.list_events()), before)
 
     def test_missing_completed_object_is_never_silently_rebuilt(self):
+        from branespace.app.services.extensions.management.lifecycle.commands import (
+            PluginActivationCommandError,
+        )
         from branespace.data_layer.sqlite.extensions.domain_records.field_schema import identifier
         from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
 
         self.prepare()
         trigger = next(obj for obj in self.plan.objects[0] if obj.kind == "trigger")
-        with self.storage.session() as session, session.transaction():
-            session._connection.execute("DROP TRIGGER " + identifier(trigger.name))
+        with closing(connect_existing_database(database_path(self.home))) as connection:
+            connection.execute("DROP TRIGGER " + identifier(trigger.name))
         with self.assertRaises(RecordSchemaUnavailable):
             self.prepare()
-        self.assertFalse(self.activate().activated)
+        with self.assertRaisesRegex(PluginActivationCommandError, "storage is unavailable"):
+            self.activate()
         self.assertEqual(self.catalog_count(), sum(map(len, self.plan.objects)) - 1)
 
     def test_unowned_even_exact_object_is_not_adopted(self):
         from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
 
-        with self.storage.session() as session, session.transaction():
-            session._connection.execute(self.plan.objects[0][0].sql)
+        with closing(connect_existing_database(database_path(self.home))) as connection:
+            connection.execute(self.plan.objects[0][0].sql)
         with self.assertRaises(RecordSchemaUnavailable):
             self.prepare()
         with self.storage.session(readonly=True) as session, session.read_snapshot():
@@ -704,8 +718,8 @@ class SQLiteRecordSchemaPreparationTests(unittest.TestCase):
         self.prepare()
         self.assertTrue(self.activate().activated)
         trigger = next(obj for obj in self.plan.objects[0] if obj.kind == "trigger")
-        with self.storage.session() as session, session.transaction():
-            session._connection.execute("DROP TRIGGER " + identifier(trigger.name))
+        with closing(connect_existing_database(database_path(self.home))) as connection:
+            connection.execute("DROP TRIGGER " + identifier(trigger.name))
         with (
             patch(
                 "branespace.app.services.extensions.runtime.loading.runtime_loading.load_runtime_contribution",
