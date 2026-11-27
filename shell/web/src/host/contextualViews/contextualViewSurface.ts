@@ -1,11 +1,13 @@
 import { createParticleMenu, createParticleSizeMenu } from "../ui/particleMenu";
 import { fileFaceControl, type FileFace } from "./filePreviewFace";
+import { createCardMoveGrip } from "./contextualCardOrder";
 
 let surfaceSequence = 0;
 /** Trusted rich-card chrome. Expanding changes layout, never the frame's parent. */
 export function createContextualViewSurface(options: {
   owner: HTMLElement;
   title: string;
+  orderKey?: string;
   capturedAt?: string;
   onClose: () => void;
   onRevoke: () => void;
@@ -20,6 +22,7 @@ export function createContextualViewSurface(options: {
 }) {
   const element = document.createElement("article");
   element.className = "contextual-view";
+  if (options.orderKey) element.dataset.orderKey = options.orderKey;
   element.setAttribute("aria-label", `Interactive context: ${options.title}`);
   if (options.kind !== undefined) element.dataset.viewKind = options.kind;
   if (options.record !== undefined) {
@@ -80,7 +83,9 @@ export function createContextualViewSurface(options: {
     header.append(captured);
   }
   if (faces) header.append(faces.element);
-  header.append(expand, close, size.element, menu.element);
+  header.append(expand, close);
+  if (options.orderKey) header.append(createCardMoveGrip(options.title));
+  header.append(size.element, menu.element);
   const attribution = document.createElement("div");
   attribution.className = "contextual-view__attribution";
   const body = document.createElement("div");

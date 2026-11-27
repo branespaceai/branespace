@@ -16,6 +16,7 @@ const paths = {
   expandHorizontal: ["M3 5v14M21 5v14M8 8l-4 4 4 4m8-8 4 4-4 4M4 12h16"],
   collapseHorizontal: ["M3 5v14M21 5v14M4 12h6m-3-3 3 3-3 3m13-3h-6m3-3-3 3 3 3"],
   resize: ["M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"],
+  grip: ["M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01"],
   density: ["M5 5.5h14M5 10h14M5 14.5h14M5 19h14"],
   layers: ["m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5"],
   sliders: ["M5 3v6m0 4v8M12 3v12m0 4v2M19 3v2m0 4v12M2 9h6m1 6h6m1-10h6"],
@@ -51,7 +52,7 @@ export type IconName = keyof typeof paths;
 
 export function Icon(props: { name: IconName; class?: string }) {
   return <svg class={`br-icon ${props.class ?? ""}`} viewBox="0 0 24 24" fill="none"
-    stroke="currentColor" stroke-width={props.name === "more" ? 3.5 : 1.5}
+    stroke="currentColor" stroke-width={props.name === "more" || props.name === "grip" ? 3.5 : 1.5}
     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <For each={paths[props.name]}>{(d) => <path d={d} />}</For>
   </svg>;
@@ -63,7 +64,7 @@ export function createIconElement(name: IconName, className = ""): SVGSVGElement
   const icon = document.createElementNS(namespace, "svg");
   for (const [attribute, value] of Object.entries({
     class: `br-icon ${className}`, viewBox: "0 0 24 24", fill: "none",
-    stroke: "currentColor", "stroke-width": name === "more" ? "3.5" : "1.5",
+    stroke: "currentColor", "stroke-width": name === "more" || name === "grip" ? "3.5" : "1.5",
     "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true",
   })) icon.setAttribute(attribute, value);
   for (const d of paths[name]) {

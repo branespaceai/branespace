@@ -7,6 +7,7 @@ import { SandboxedPluginViewController, type SandboxedPluginContextualSubject } 
 import { PluginOperationHost } from "../pluginViews/pluginOperationHost";
 import { reviewDomainRecordChange } from "../recordPresentations/domainRecordChangeReview";
 import { action, createContextualViewSurface } from "./contextualViewSurface";
+import { ContextualCardOrder } from "./contextualCardOrder";
 import "./contextual-views.css";
 import { ToolResultViewHost, type ToolResultFeedback } from "./ToolResultViewHost";
 import { FilePreviewHost, FilePreviewSlot, type PreviewTurn } from "./FilePreviewHost";
@@ -58,6 +59,7 @@ const MAX_ACTIVE_VIEWS = 3;
  */
 export class ContextualPluginViewHost implements Disposable {
   readonly #dock = document.createElement("aside");
+  readonly #cardOrder = new ContextualCardOrder(this.#dock);
   readonly #notice = document.createElement("span");
   readonly #instances = new Map<string, Instance>();
   readonly #grants = new Set<string>();
@@ -119,6 +121,7 @@ export class ContextualPluginViewHost implements Disposable {
     if (this.#conversation === conversationId) { this.#toolResults.setConversation(conversationId); return; }
     this.invalidate();
     this.#conversation = conversationId;
+    this.#cardOrder.setConversation(conversationId);
     this.#toolResults.setConversation(conversationId);
     this.#dismissed.clear();
     this.#automaticTarget = undefined;
@@ -214,6 +217,7 @@ export class ContextualPluginViewHost implements Disposable {
     this.options.contextualOwner.hidden = false;
     const surface = createContextualViewSurface({
       owner: this.#dock, title: target.title,
+      orderKey: JSON.stringify(["record", target.reference.declaringPluginId, target.authorityId, target.reference.recordTypeId, target.recordId]),
       onClose: () => this.close(key, true),
       onRevoke: () => this.revoke(key),
       focusOnOpen: !automatic,
@@ -259,6 +263,7 @@ export class ContextualPluginViewHost implements Disposable {
     this.#files.dispose();
     window.clearTimeout(this.#timer);
     this.#resize?.disconnect();
+    this.#cardOrder.dispose();
     this.#dock.remove();
   }
 
@@ -464,6 +469,7 @@ export class ContextualPluginViewHost implements Disposable {
     this.#notice.hidden = this.#notice.textContent === "";
     this.options.contextualOwner.hidden = this.#instances.size === 0 && this.#toolResults.visibleSize === 0 &&
       this.#files.visibleSize === 0 && this.#notice.hidden;
+    this.#cardOrder.refresh();
     this.options.onLayoutChanged?.();
   }
 }

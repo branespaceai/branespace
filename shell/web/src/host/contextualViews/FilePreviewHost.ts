@@ -165,6 +165,7 @@ export class FilePreviewHost {
   private add(offer: PluginFilePreviewOffer) {
     const surface = createContextualViewSurface({
       owner: this.options.owner, kind: "file-version", title: offer.name, capturedAt: offer.capturedAt,
+      orderKey: `file:${offer.versionId}`,
       focusOnOpen: false, onLayoutChanged: this.options.changed, onRevoke: () => this.closeFrame(card),
       onClose: () => {
         this.#closed.add(offer.versionId);

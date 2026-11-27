@@ -25,6 +25,31 @@
   font-size: 12px;
   color: var(--br-text-muted);
 }
+.spatial-enhancement:not(.spatial-enhancement--full) .contextual-view-cards {
+  reading-flow: grid-rows;
+}
+.spatial-enhancement:not(.spatial-enhancement--full) .contextual-view-cards > .contextual-view {
+  order: var(--contextual-card-order, 0);
+}
+.contextual-view__move.br-icon-button {
+  display: none;
+  flex: none;
+  --br-icon-button-size: 28px;
+  background: var(--br-raised);
+  border-color: var(--br-border);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.spatial-enhancement:not(.spatial-enhancement--full)
+  .contextual-view-cards:not(:has(> .contextual-view--expanded)):has(> [data-order-key]:not([hidden], [inert]) ~ [data-order-key]:not([hidden], [inert]))
+  .contextual-view__move { display: inline-flex; }
+.contextual-view__move .br-icon { width: 14px; height: 14px; pointer-events: none; }
+.contextual-view__move[aria-pressed="true"] { color: var(--br-accent); cursor: grabbing; }
+.contextual-view-cards > .contextual-view[data-move-source] { outline: 1px solid var(--br-border-strong); outline-offset: -1px; }
+.contextual-view-cards > [data-move-target] { outline: 2px solid var(--br-accent); outline-offset: -2px; }
+/* An opaque plugin frame is part of its card's drop target only during a host grip drag. */
+.contextual-view-cards[data-moving-card] iframe { pointer-events: none; }
 /* Fixed cards cannot escape the stage's isolated stack on their own. Keep
    expansion above navigation (80), below the recovery region (110). */
 .product-stage:has(.contextual-view--expanded) { z-index: 100; }

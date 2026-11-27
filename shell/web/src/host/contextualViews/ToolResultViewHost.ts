@@ -175,6 +175,7 @@ export class ToolResultViewHost implements Disposable {
   private offer(offer: PluginToolResultOffer): void {
     const surface = createContextualViewSurface({ owner: this.options.owner,
       title: offer.view.title, capturedAt: offer.capturedAt,
+      orderKey: `result:${offer.resultId}`,
       focusOnOpen: false, onLayoutChanged: this.options.onChanged, kind: "tool-result",
       onClose: () => { this.collapse(instance); instance.surface.body.querySelector("button")?.focus(); },
       onRevoke: () => {

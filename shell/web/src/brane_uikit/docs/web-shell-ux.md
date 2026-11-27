@@ -836,7 +836,12 @@ reached by several relations states the strongest score among them, compared
 exactly. A card without complete cosine evidence states no score, and an
 unreadable time, or one more than a minute ahead, states no age. Interactive
 app cards keep their titled header with
-the same size and ellipsis menus. Message text, thumbnails and file tiles sit
+the same size and ellipsis menus. When two or more interactive cards are
+visible, a six-dot grip beside Card size moves a card to another card’s slot.
+Drag onto the destination card, select the two grips in turn, or use the arrow
+keys on a focused grip. Escape cancels a pending move. The browser remembers
+the order for that conversation. Moving a card keeps its chosen size, mounted
+interface, and current preview face. Message text, thumbnails and file tiles sit
 directly on that surface without inset background panels, in both light and
 dark skins. Keep the content preview readable without repeating its lead: the
 lead runs into the rest of the excerpt as one paragraph under one clamp, and it
