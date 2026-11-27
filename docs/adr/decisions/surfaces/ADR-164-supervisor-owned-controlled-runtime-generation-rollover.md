@@ -8,8 +8,7 @@ Accepted
 
 Amended by ADR-175 on 2026-10-25 for a separate pending native record-preparation
 handoff before activation success; ordinary post-success rollover remains unchanged.
-Amended with ADR-175 on 2026-11-27 to admit measured progress, a cooperative
-stop and explicit recovery through the original supervised preparation.
+Amended with ADR-175 on 2026-11-27 to admit measured progress, a cooperative stop and explicit recovery through the original supervised preparation.
 Amended by ADR-174 on 2026-10-05 for separate managed namespace/maintenance authority; local supervisor rollover cannot elect a service or run enterprise DDL.
 
 Accepted on 2026-09-05 to remove manual restarts after plugin replacement.
@@ -112,39 +111,17 @@ response as failure.
 
 ### Native record preparation before activation (2026-10-25 amendment)
 
-An authenticated exact Web activation may admit one pending native preparation handoff
-when ADR-013/175 require record-schema maintenance; this is not activation success.
-Before responding, it reserves idle admission, exempting only the initiating HTTP response;
-all other finite HTTP work, workers and agents must settle. The native owner captures the
-exact request. After response handling it proves graceful shutdown and releases shared
-storage custody, then acquires exclusive maintenance and revalidates exact instance/history,
-plugin source/artifact/declarations and preserved HTTP actor/Origin authority. It invokes
-shared adapter preparation and activation rules once, never substituting CLI authority.
-Only supported installed or fixed-origin development supervisors with proven custody
-transition may own this handoff; unsupported or unsupervised hosts refuse actionably before effects.
-Only durable activation outcome and verified new-runtime correspondence prove success.
-Lost or cancelled responses and ambiguous settlement never authorize automatic replay.
+An authenticated exact Web activation may admit one pending native preparation handoff when ADR-013/175 require record-schema maintenance; this is not activation success.
+Before responding, it reserves idle admission, exempting only the initiating HTTP response; all other finite HTTP work, workers and agents must settle. The native owner captures the exact request. After response handling it proves graceful shutdown and releases shared
+storage custody, then acquires exclusive maintenance and revalidates exact instance/history, plugin source/artifact/declarations and preserved HTTP actor/Origin authority. It invokes shared adapter preparation and activation rules once, never substituting CLI authority.
+Only supported installed or fixed-origin development supervisors with proven custody transition may own this handoff; unsupported or unsupervised hosts refuse actionably before effects.
+Only durable activation outcome and verified new-runtime correspondence prove success. Lost or cancelled responses and ambiguous settlement never authorize automatic replay.
 
-For an admitted preparation the native owner has no elapsed-time deadline. It
-serves measured steps or the current phase on the reserved loopback listener,
-including while ordinary Core is offline. The initiating Shell binds a random
-operation-only credential to its protected browser hold before dispatch. The
-native owner keeps only the verifier and exact intent in owner-private recovery
-storage. Only the exact Shell origin with that credential can inspect progress,
-request a stop, or explicitly resume this operation. No command credential,
-SQL, selector, plugin content or general runtime control crosses that channel.
-If the browser has lost its operation credential, a local desktop Open action
-may issue a short-lived, one-use recovery handoff for the retained operation
-and original Shell origin. The first-party recovery page scrubs the launch
-fragment before any request and exchanges it for update-only access. It
-requires an explicit decision to act. The host retains only verifiers and
-protects issuance with the native same-user launch boundary. Neither opening
-a page nor restarting a host resumes database work.
-An interrupted preparation keeps its committed steps and offers guided recovery.
-An explicit resume requires renewed exclusive custody and reconciliation of the
-original actor, decision, source, storage and journal. Activation that already
-settled goes directly to verification. A conflicting identity remains closed.
-Ordinary rollover and individual transport attempts retain their existing bounds.
+For an admitted preparation the native owner has no elapsed-time deadline. It serves measured steps or the current phase on the reserved loopback listener, including while ordinary Core is offline. The initiating Shell binds a random operation-only credential to its protected browser hold before dispatch. The
+native owner keeps only the verifier and exact intent in owner-private recovery storage. Only the exact Shell origin with that credential can inspect progress, request a stop, or explicitly resume this operation. No command credential, SQL, selector, plugin content or general runtime control crosses that channel.
+If the browser has lost its operation credential, a local desktop Open action may issue a short-lived, one-use recovery handoff for the retained operation and original Shell origin. The first-party recovery page scrubs the launch fragment before any request and exchanges it for update-only access. It
+requires an explicit decision to act. The host retains only verifiers and protects issuance with the native same-user launch boundary. Neither opening a page nor restarting a host resumes database work. An interrupted preparation keeps its committed steps and offers guided recovery.
+An explicit resume requires renewed exclusive custody and reconciliation of the original actor, decision, source, storage and journal. Activation that already settled goes directly to verification. A conflicting identity remains closed. Ordinary rollover and individual transport attempts retain their existing bounds.
 
 ### One-Shot Post-Response Rollover
 
