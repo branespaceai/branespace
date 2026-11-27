@@ -34,7 +34,8 @@ class SchedulerPluginTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             home = ensure_home(Path(temp) / "home")
             initialize_selected_core(home)
-            self.exercise(home, select_core_storage(home).conversation_storage())
+            with select_core_storage(home) as selected:
+                self.exercise(home, selected.conversation_storage())
 
     def exercise(self, home, provider):
         repository = Path(__file__).resolve().parents[4]

@@ -27,10 +27,6 @@ from branespace.app.services.governance.managed_access.node_credentials import (
     NodeCredentialTarget,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
-    SQLiteConversationStorageProvider,
-)
-from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDocument,
 )
@@ -325,10 +321,10 @@ class SQLiteManagedTurnAdmissionTests(ManagedTurnAdmissionContract, unittest.Tes
         from branespace.data_layer.sqlite.runtime.namespace import SQLiteManagedNamespace
 
         initialize_selected_core(self.home)
-        path = database_path(self.home)
-        self.provider = SQLiteConversationStorageProvider(path)
+        selected = self.enterContext(select_core_storage(self.home))
+        self.provider = selected.conversation_storage()
         self.namespace = SQLiteManagedNamespace(
-            path, expected_store_id=select_core_storage(self.home).binding.identity.store_id
+            self.provider.path, expected_store_id=selected.binding.identity.store_id
         )
         self.namespace.provision()
 

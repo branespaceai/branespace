@@ -840,7 +840,6 @@ class SQLitePersonalPendingTests(PersonalPendingContract, unittest.TestCase):
 
     def setUp(self):
         turn_fixture.SQLitePersonalTurnTests.setUp(self)
-        self.addCleanup(self.storage.connection_owner.close)
 
 
 class PostgreSQLPersonalPendingTests(

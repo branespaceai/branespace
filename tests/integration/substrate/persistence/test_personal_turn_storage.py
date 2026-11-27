@@ -682,7 +682,7 @@ class PersonalTurnContract:
                         SQLiteManagedNamespace,
                     )
 
-                    selected = select_core_storage(owner.home)
+                    selected = self.enterContext(select_core_storage(owner.home))
                     self.namespace = SQLiteManagedNamespace(
                         selected.conversation_storage().path,
                         expected_store_id=selected.binding.identity.store_id,
@@ -907,7 +907,7 @@ class SQLitePersonalTurnTests(PersonalTurnContract, unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.initialize()
 
     def test_worker_entry_continues_past_its_first_page_and_expires_at_mutation(self):
@@ -922,7 +922,6 @@ class SQLitePersonalTurnTests(PersonalTurnContract, unittest.TestCase):
             admitted_worker_rows,
         )
 
-        self.addCleanup(self.storage.connection_owner.close)
         self._cancel_for_history(self.create())
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             history = session.history.current()

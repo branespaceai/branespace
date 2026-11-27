@@ -776,7 +776,6 @@ class QueuePromptDomainTests(QueuePromptDomainChecks, unittest.TestCase):
 
     def setUp(self):
         test_queue.SQLitePersonalPendingTests.setUp(self)
-        self.addCleanup(self.storage.connection_owner.close)
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             history = session.history.current()
         self.storage = replace(self.storage, expected_history=history)

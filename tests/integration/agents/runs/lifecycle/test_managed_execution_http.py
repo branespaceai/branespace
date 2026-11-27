@@ -113,6 +113,7 @@ class ManagedExecutionHttpContract:
         self.certificate, key = _certificate(self.home)
         for plugin_id in (
             origin_fixture.plugins.MODEL_PLUGIN_ID,
+            "ai.branespace.context.compaction",
             origin_fixture.plugins.EXTERNAL_AGENT_PLUGIN_ID,
         ):
             options = dict(
@@ -124,7 +125,8 @@ class ManagedExecutionHttpContract:
             )
             install_plugin(**options)
             enable_plugin(**options)
-            self.assertTrue(activate_plugin(**options).activated)
+            activation = activate_plugin(**options)
+            self.assertTrue(activation.activated, activation.failure_detail)
         contracts = load_managed_runtime_contracts(
             home=self.home,
             storage_provider=self.provider,

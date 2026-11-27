@@ -126,7 +126,8 @@ class ManagedQueueExecutionContract:
         if self.origin_storage is None:
             from branespace.app.runtime.storage.selection import select_core_storage
 
-            self.origin_storage = select_core_storage(self.origin_home).conversation_storage()
+            selected = self.enterContext(select_core_storage(self.origin_home))
+            self.origin_storage = selected.conversation_storage()
         self.human = ManagedMetadataClient(
             ManagedServiceConfiguration(
                 self.service_origin,
@@ -339,8 +340,8 @@ class ManagedQueueExecutionContract:
                 def __bool__(self):
                     return False
 
-                def session(self, *, readonly=False):
-                    return provider.session(readonly=readonly)
+                def __getattr__(self, name):
+                    return getattr(provider, name)
 
             services = compose_local_managed_services(
                 home=self.origin_home,
