@@ -2,7 +2,7 @@ import { isWorkspaceAppVersion } from "../../contracts/plugins/pluginViews";
 import {
   SANDBOX_VIEW_PROTOCOL, SANDBOX_VIEW_PROTOCOL_V2, SANDBOX_VIEW_PROTOCOL_V3, SANDBOX_VIEW_PROTOCOL_V4, SANDBOX_VIEW_PROTOCOL_V5, SANDBOX_VIEW_PROTOCOL_V6, SANDBOX_VIEW_PROTOCOL_V7,
   SANDBOX_VIEW_HOST_PROTOCOL, parseRequest, safeRequestAddress, isReadyMessage,
-  messageWithinBound, hostMessage, acceptV5RequestSequence, type ParsedRequest, type SandboxViewMethod,
+  messageWithinBound, toolResultReplyWithinBound, hostMessage, acceptV5RequestSequence, type ParsedRequest, type SandboxViewMethod,
 } from "./sandboxViewProtocol";
 export { SANDBOX_VIEW_PROTOCOL, SANDBOX_VIEW_PROTOCOL_V2, SANDBOX_VIEW_PROTOCOL_V3, SANDBOX_VIEW_PROTOCOL_V4, SANDBOX_VIEW_PROTOCOL_V5, SANDBOX_VIEW_PROTOCOL_V6, SANDBOX_VIEW_HOST_PROTOCOL } from "./sandboxViewProtocol";
 import { PluginFileHost } from "./pluginFileHost";
@@ -537,7 +537,7 @@ export class SandboxedPluginViewController implements Disposable {
         await this.revalidateCurrent(controller.signal);
         const subject = value.subject as Record<string, JsonValue> | undefined;
         if (!subject || subject.kind !== "tool_result" || subject.result_id !== gateway.resultId ||
-            subject.conversation_id !== gateway.conversationId || !messageWithinBound(value)) throw new NotCurrentError();
+            subject.conversation_id !== gateway.conversationId) throw new NotCurrentError();
         if (timedOut) this.postError(request.requestId, "deadline_exceeded", "The view request deadline elapsed.");
         else this.postResponse(request, value);
         return;
@@ -735,8 +735,11 @@ export class SandboxedPluginViewController implements Disposable {
       outcome: "completed",
       result,
     };
-    if (!this.#disposed && messageWithinBound(response)) this.#port?.postMessage(response);
-    else if (!this.#disposed) this.postError(request.requestId, "internal_error", "The view returned invalid data.");
+    if (this.#disposed) return;
+    const withinBound = this.protocol === SANDBOX_VIEW_PROTOCOL_V4 && request.method === "context.read"
+      ? toolResultReplyWithinBound(response) : messageWithinBound(response);
+    if (withinBound) this.#port?.postMessage(response);
+    else this.postError(request.requestId, "internal_error", "The view returned invalid data.");
   }
 
   private postPresentationResponse(

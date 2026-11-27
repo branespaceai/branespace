@@ -14,15 +14,27 @@ from branespace.app.services.extensions.views.catalog import (
 from branespace.app.services.extensions.views.conversation_source import ConversationViewSource
 from branespace.app.services.extensions.views.record_labels import historical_result_labels
 from branespace.app.services.extensions.views.result_renderers import ResultRenderers
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.plugin_views import PLUGIN_VIEW_RESULT_BRANE_TYPE
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.substrate.json_values import (
+    encode_sorted_json_bytes,
+    freeze_json_like,
+    to_json_compatible,
+)
 from branespace.kernel.domain.substrate.objects import ObjectId, StoredObject
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
-from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
+from branespace.kernel.domain.tools.agent.values.json_values import decode_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 
 MAX_PRESENTATION_BYTES = 32768
+
+
+def _presentation_object(source):
+    data = decode_bounded_json(
+        source, maximum_bytes=MAX_PRESENTATION_BYTES, allow_finite_decimals=True
+    )
+    if not isinstance(data, dict):
+        raise ValueError("presentation_result_not_object")
+    return data
 
 
 class ToolViewResultService(ConversationViewSource):
@@ -88,10 +100,7 @@ class ToolViewResultService(ConversationViewSource):
             if selected == "":
                 continue
             self._require_binding(binding, view)
-            data = parse_bounded_json(selected, maximum_bytes=MAX_PRESENTATION_BYTES)
-            if not isinstance(data, Mapping):
-                raise ValueError("presentation_result_not_object")
-            content = canonical_json_bytes(data)
+            content = encode_sorted_json_bytes(_presentation_object(selected))
             if len(content) > MAX_PRESENTATION_BYTES:
                 raise ValueError("presentation_result_too_large")
             with self.storage_provider.session() as session, session.transaction() as scope:
@@ -259,7 +268,7 @@ class ToolViewResultService(ConversationViewSource):
             self._require_current(session)
         if raw is None or len(raw) != event.payload["content_size_bytes"]:
             raise ValueError("presentation_result_content_unavailable")
-        data = parse_bounded_json(raw.decode("utf-8"), maximum_bytes=MAX_PRESENTATION_BYTES)
+        data = freeze_json_like(_presentation_object(raw.decode("utf-8")))
         # Parsing holds no database snapshot. Recheck the capture, private scope
         # and renderer together in fresh state before disclosure.
         with self.storage_provider.session(readonly=True) as session, session.read_snapshot():

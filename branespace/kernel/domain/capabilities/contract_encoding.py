@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from collections.abc import (
     Iterator,
@@ -19,18 +18,10 @@ from branespace.kernel.domain.capabilities.contract_primitives import (
 from branespace.kernel.domain.substrate.json_values import (
     FrozenJsonArray,
     JsonValueValidationError,
+    encode_sorted_json_bytes,
     to_json_compatible,
 )
 
-# Consume escaped backslash pairs so literal backslash+n stays distinct from newline.
-_JSON_SHORT_ESCAPE = re.compile(r"\\(?:\\|[bfnrt])")
-_JSON_SHORT_ESCAPE_REPLACEMENTS = {
-    "\\b": "\\u0008",
-    "\\f": "\\u000c",
-    "\\n": "\\u000a",
-    "\\r": "\\u000d",
-    "\\t": "\\u0009",
-}
 _UNICODE_SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 
@@ -42,19 +33,7 @@ def canonical_json_bytes(value: Any) -> bytes:
             "canonical JSON input must be JSON-compatible."
         ) from exc
     _validate_canonical_json(compatible)
-    # Normalization already produced an owned, acyclic tree of builtin values.
-    encoded = json.dumps(
-        compatible,
-        ensure_ascii=False,
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        check_circular=False,
-    )
-    # v1 uses six-byte escapes even where JSON permits short control escapes.
-    return _JSON_SHORT_ESCAPE.sub(
-        lambda match: _JSON_SHORT_ESCAPE_REPLACEMENTS.get(match[0], match[0]), encoded
-    ).encode("utf-8")
+    return encode_sorted_json_bytes(compatible)
 
 
 def is_capability_contract_unpadded(value: str) -> bool:

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import math
+import re
 from collections.abc import Iterator, Mapping, Sequence
 from copy import copy
 from dataclasses import fields, is_dataclass
@@ -15,6 +17,32 @@ class JsonValueValidationError(ValueError):
 
 
 MAX_JSON_NESTING_DEPTH = 128
+
+
+# Consume escaped backslash pairs so a literal backslash+n stays distinct from a newline.
+_JSON_SHORT_ESCAPE = re.compile(r"\\(?:\\|[bfnrt])")
+_JSON_SHORT_ESCAPE_REPLACEMENTS = {
+    "\\b": "\\u0008",
+    "\\f": "\\u000c",
+    "\\n": "\\u000a",
+    "\\r": "\\u000d",
+    "\\t": "\\u0009",
+}
+
+
+def encode_sorted_json_bytes(value: Any) -> bytes:
+    """Encode an owned JSON tree with stable key order and six-byte control escapes."""
+    encoded = json.dumps(
+        value,
+        ensure_ascii=False,
+        allow_nan=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        check_circular=False,
+    )
+    return _JSON_SHORT_ESCAPE.sub(
+        lambda match: _JSON_SHORT_ESCAPE_REPLACEMENTS.get(match[0], match[0]), encoded
+    ).encode("utf-8")
 
 
 def json_object_without_duplicate_keys(

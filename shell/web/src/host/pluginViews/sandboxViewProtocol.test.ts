@@ -1,9 +1,27 @@
 import { expect, test, vi } from "vitest";
 import {
-  acceptV5RequestSequence, messageWithinBound, parseRequest,
+  acceptV5RequestSequence, messageWithinBound, parseRequest, toolResultReplyWithinBound,
   SANDBOX_VIEW_PROTOCOL_V4 as protocol, SANDBOX_VIEW_PROTOCOL_V5, SANDBOX_VIEW_PROTOCOL_V7,
 } from "./sandboxViewProtocol";
 const request = { protocol, kind: "request", mount_nonce: "nonce", request_id: "one", method: "context.read" };
+
+test("v4 result data carries finite coordinates while its envelope and commands stay strict", () => {
+  const reply = { ...request, kind: "response", outcome: "completed",
+    result: { schema_version: 1, data: { position: [1.6, -0.125, 0], label: "Š" } } };
+  const bytes = new TextEncoder().encode(JSON.stringify(reply)).length;
+  expect(toolResultReplyWithinBound(reply, bytes)).toBe(true);
+  expect(toolResultReplyWithinBound(reply, bytes - 1)).toBe(false);
+  expect(messageWithinBound(reply)).toBe(false);
+  expect(toolResultReplyWithinBound({ ...reply, result: { ...reply.result, schema_version: 1.5 } })).toBe(false);
+  for (const value of [NaN, Infinity, 2n, Number.MAX_SAFE_INTEGER + 1, "\ud800", Array(2)]) {
+    expect(toolResultReplyWithinBound({ ...reply, result: { data: { value } } })).toBe(false);
+  }
+  const getter = vi.fn(() => 1);
+  const positions = Object.defineProperty([0], "0", { get: getter, enumerable: true });
+  expect(toolResultReplyWithinBound({ ...reply, result: { data: { positions } } })).toBe(false);
+  expect(getter).not.toHaveBeenCalled();
+});
+
 test("v7 accepts one bound file Blob and argument-free context and appearance requests", () => {
   const preview = { ...request, protocol: SANDBOX_VIEW_PROTOCOL_V7 };
   const result = { name: "Table.shumbark", capturedAt: "2026-11-27T10:00:00Z", sizeBytes: 8,

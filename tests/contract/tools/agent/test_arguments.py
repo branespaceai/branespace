@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.substrate.json_values import encode_sorted_json_bytes
 from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
 from branespace.kernel.domain.tools.agent.declarations.definitions import (
     AgentToolDefinition,
@@ -44,6 +45,33 @@ def definition(alias="tool_0001"):
 
 
 class AgentToolArgumentsTests(unittest.TestCase):
+    def test_finite_display_numbers_are_separate_from_canonical_arguments(self):
+        source = '{"position":[1.6,-1.25e-2,-0]}'
+        display = json_values.decode_bounded_json(
+            source, maximum_bytes=80, allow_finite_decimals=True
+        )
+        self.assertEqual(display, {"position": [1.6, -0.0125, 0]})
+        self.assertEqual(json.loads(encode_sorted_json_bytes(display)), display)
+        with self.assertRaises(AgentToolContractValidationError):
+            parse_bounded_json(source)
+        with self.assertRaises(ValueError):
+            canonical_json_bytes(display)
+        for token in ("NaN", "Infinity", "-Infinity", "1e999", "9223372036854775808"):
+            with self.subTest(token=token), self.assertRaises(AgentToolContractValidationError):
+                json_values.decode_bounded_json(token, maximum_bytes=40, allow_finite_decimals=True)
+        for invalid in ('{"x":0.1,"x":2}', "[" * 17 + "0.1" + "]" * 17, " " * 81):
+            with self.subTest(invalid=invalid), self.assertRaises(AgentToolContractValidationError):
+                json_values.decode_bounded_json(
+                    invalid, maximum_bytes=80, allow_finite_decimals=True
+                )
+        # Existing integer-only captures must retain their original content identity.
+        historical = {"z": ["\t\n", r"\n", 42], "a": "Š"}
+        self.assertEqual(encode_sorted_json_bytes(historical), canonical_json_bytes(historical))
+        self.assertEqual(
+            encode_sorted_json_bytes(historical),
+            '{"a":"Š","z":["\\u0009\\u000a","\\\\n",42]}'.encode(),
+        )
+
     def test_normalized_schema_and_definition_have_stable_golden_digests(self):
         schema = AgentToolArgumentsSchema(object_schema({"message": {"type": "string"}}))
         self.assertEqual(

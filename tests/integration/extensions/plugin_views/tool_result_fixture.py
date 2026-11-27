@@ -57,7 +57,7 @@ class ToolResultFixture(SelectedWorkerFixture):
         ):
             yield
 
-    def setup_result(self, setup):
+    def setup_result(self, setup, *, presentation=PRESENTATION):
         original_declaration, original_install = contracts.declaration, options._install
 
         def declaration():
@@ -117,7 +117,7 @@ class ToolResultFixture(SelectedWorkerFixture):
                     ),
                 )
                 source = source.replace(
-                    '"private_trace":', f'"title": {json.dumps(PRESENTATION)!r}, "private_trace":'
+                    '"private_trace":', f'"title": {json.dumps(presentation)!r}, "private_trace":'
                 )
             return original_install(
                 root, home, plugin_id, manifest, source, extra_files=extra_files

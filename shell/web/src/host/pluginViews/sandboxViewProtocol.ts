@@ -1,6 +1,6 @@
 import type { JsonValue } from "../../contracts/plugins/pluginSettings";
 import type { DomainRecordDocument } from "../../contracts/records/domainRecords";
-import { canonicalJsonV1Bytes, type CanonicalJsonValue } from "../../presenter/canonicalJson";
+import { canonicalJsonV1Bytes, presentationJsonByteLength, type CanonicalJsonValue } from "../../presenter/canonicalJson";
 
 export const SANDBOX_VIEW_PROTOCOL = "branespace.sandbox_view.bridge.v1";
 export const SANDBOX_VIEW_PROTOCOL_V2 = "branespace.sandbox_view.bridge.v2";
@@ -236,6 +236,19 @@ export function messageWithinBound(value: unknown, maximumBytes = MAX_MESSAGE_BY
     requireStrictJson(metadata);
     return canonicalJsonV1Bytes(metadata as CanonicalJsonValue).byteLength <=
       maximumBytes;
+  } catch {
+    return false;
+  }
+}
+
+export function toolResultReplyWithinBound(response: Record<string, unknown>, maximumBytes = MAX_MESSAGE_BYTES): boolean {
+  try {
+    const result = requireObject(response.result);
+    requirePlainDataObject(result);
+    const data = requireObject(result.data);
+    const dataBytes = presentationJsonByteLength(data as CanonicalJsonValue);
+    // Count the strict envelope separately, replacing the display object with the four bytes of null.
+    return messageWithinBound({ ...response, result: { ...result, data: null } }, maximumBytes - dataBytes + 4);
   } catch {
     return false;
   }

@@ -19,17 +19,16 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.services.extensions.registry_acquisition.facts import AcquisitionState
 from tests.integration.agents.function_tool_preparation.storage import test_profile
 from tests.integration.extensions.plugin_views.test_http_plugin_views import AUTHORIZATION
-from tests.integration.extensions.plugin_views.tool_result_fixture import (
-    PRESENTATION,
-    ToolResultFixture,
-)
+from tests.integration.extensions.plugin_views.tool_result_fixture import ToolResultFixture
+
+PRESENTATION = {"rows": [{"position": [1.6, -0.125, 0], "label": "One\ntile"}]}
 
 
 class ResultRendererUpdateTests(ToolResultFixture, unittest.TestCase):
     reopen = test_profile.SQLiteProfileTests.reopen
 
     def setUp(self):
-        self.setup_result(test_profile.SQLiteProfileTests.setUp)
+        self.setup_result(test_profile.SQLiteProfileTests.setUp, presentation=PRESENTATION)
         self.conversation = self.run_result().conversation_id
         self.client, self.service = self.result_client()
         (self.original,) = self.offers()

@@ -20,7 +20,15 @@ export function canonicalJsonV1Bytes(
   return new Uint8Array(new TextEncoder().encode(canonicalJsonV1(value)));
 }
 
-function encodeValue(value: CanonicalJsonValue): string {
+/** Private display data uses JSON numbers. Signed command envelopes use canonicalJsonV1. */
+export function presentationJsonByteLength(value: CanonicalJsonValue): number {
+  return new TextEncoder().encode(encodeValue(value, 0)).byteLength;
+}
+
+function encodeValue(value: CanonicalJsonValue, presentationDepth?: number): string {
+  if (presentationDepth !== undefined && presentationDepth > 32) {
+    throw new TypeError("Presentation data is too deeply nested.");
+  }
   if (value === null) {
     return "null";
   }
@@ -31,20 +39,26 @@ function encodeValue(value: CanonicalJsonValue): string {
     return encodeString(value);
   }
   if (typeof value === "number") {
+    if (presentationDepth !== undefined && Number.isFinite(value) &&
+        (!Number.isInteger(value) || Object.is(value, -0))) {
+      return JSON.stringify(value);
+    }
     if (!Number.isSafeInteger(value) || Object.is(value, -0)) {
       throw new TypeError("Canonical JSON v1 accepts only exact integers.");
     }
     return value.toString(10);
   }
   if (typeof value === "bigint") {
+    if (presentationDepth !== undefined) throw new TypeError("Presentation data must be JSON.");
     if (value < SIGNED_64_MIN || value > SIGNED_64_MAX) {
       throw new TypeError("Canonical JSON v1 integer is outside signed 64-bit.");
     }
     return value.toString(10);
   }
+  const childDepth = presentationDepth === undefined ? undefined : presentationDepth + 1;
   if (Array.isArray(value)) {
-    requireCanonicalArray(value);
-    return `[${value.map((item) => encodeValue(item)).join(",")}]`;
+    requireCanonicalArray(value, presentationDepth !== undefined);
+    return `[${value.map((item) => encodeValue(item, childDepth)).join(",")}]`;
   }
   if (!isPlainRecord(value)) {
     throw new TypeError("Canonical JSON v1 accepts only plain objects.");
@@ -53,7 +67,7 @@ function encodeValue(value: CanonicalJsonValue): string {
   const keys = Object.keys(value);
   keys.sort(compareUnicodeScalarSequences);
   return `{${keys
-    .map((key) => `${encodeString(key)}:${encodeValue(value[key])}`)
+    .map((key) => `${encodeString(key)}:${encodeValue(value[key], childDepth)}`)
     .join(",")}}`;
 }
 
@@ -78,7 +92,7 @@ function encodeString(value: string): string {
   return `${result}"`;
 }
 
-function requireCanonicalArray(value: readonly CanonicalJsonValue[]): void {
+function requireCanonicalArray(value: readonly CanonicalJsonValue[], presentation: boolean): void {
   const keys = Reflect.ownKeys(value);
   if (
     keys.some((key) => typeof key !== "string") ||
@@ -94,6 +108,10 @@ function requireCanonicalArray(value: readonly CanonicalJsonValue[]): void {
   for (let index = 0; index < value.length; index += 1) {
     if (!Object.hasOwn(value, index)) {
       throw new TypeError("Canonical JSON v1 arrays cannot contain holes.");
+    }
+    if (presentation) {
+      const item = Object.getOwnPropertyDescriptor(value, index);
+      if (!item?.enumerable || !("value" in item)) throw new TypeError("Invalid presentation array element.");
     }
   }
 }

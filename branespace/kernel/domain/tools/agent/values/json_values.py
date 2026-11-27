@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Any
@@ -108,6 +109,21 @@ def parse_bounded_json(
     maximum_depth: int = MAX_VALUE_DEPTH,
     require_canonical: bool = False,
 ) -> Any:
+    decoded = decode_bounded_json(value, maximum_bytes=maximum_bytes, maximum_depth=maximum_depth)
+    frozen = bounded_json_value(decoded, maximum_bytes=maximum_bytes, maximum_depth=maximum_depth)
+    if require_canonical and canonical_json_bytes(frozen).decode("utf-8") != value:
+        raise AgentToolContractValidationError("noncanonical_json")
+    return frozen
+
+
+def decode_bounded_json(
+    value: object,
+    *,
+    maximum_bytes: int,
+    maximum_depth: int = MAX_VALUE_DEPTH,
+    allow_finite_decimals: bool = False,
+) -> Any:
+    """Decode bounded source text before applying the caller's encoding contract."""
     source = bounded_text(value, maximum_bytes, minimum=1)
     _preflight_json(source, maximum_depth)
 
@@ -120,7 +136,7 @@ def parse_bounded_json(
         return result
 
     def integer(source: str) -> int:
-        if source == "-0" or len(source) > 20:
+        if (source == "-0" and not allow_finite_decimals) or len(source) > 20:
             raise AgentToolContractValidationError("invalid_integer")
         result = int(source)
         if not SIGNED_64_MIN <= result <= SIGNED_64_MAX:
@@ -130,20 +146,22 @@ def parse_bounded_json(
     def reject_number(_: str) -> None:
         raise AgentToolContractValidationError("invalid_number")
 
+    def finite_decimal(token: str) -> float:
+        number = float(token)
+        if not math.isfinite(number):
+            raise AgentToolContractValidationError("invalid_number")
+        return number
+
     try:
-        decoded = json.loads(
+        return json.loads(
             source,
             object_pairs_hook=pairs,
             parse_int=integer,
-            parse_float=reject_number,
+            parse_float=finite_decimal if allow_finite_decimals else reject_number,
             parse_constant=reject_number,
         )
     except json.JSONDecodeError, RecursionError, UnicodeError:
         raise AgentToolContractValidationError("invalid_json") from None
-    frozen = bounded_json_value(decoded, maximum_bytes=maximum_bytes, maximum_depth=maximum_depth)
-    if require_canonical and canonical_json_bytes(frozen).decode("utf-8") != source:
-        raise AgentToolContractValidationError("noncanonical_json")
-    return frozen
 
 
 def _preflight_json(source: str, maximum_depth: int) -> None:

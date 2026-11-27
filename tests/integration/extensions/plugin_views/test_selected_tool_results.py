@@ -593,7 +593,7 @@ class CapturedToolResultContract(ToolResultFixture):
                 )
             },
         )
-        original, disabled = tool_results.parse_bounded_json, []
+        original, disabled = tool_results._presentation_object, []
 
         def revoke_before_return(*args, **kwargs):
             data = original(*args, **kwargs)
@@ -607,7 +607,7 @@ class CapturedToolResultContract(ToolResultFixture):
             disabled.append(True)
             return data
 
-        with patch.object(tool_results, "parse_bounded_json", revoke_before_return):
+        with patch.object(tool_results, "_presentation_object", revoke_before_return):
             response = client.post(
                 "/api/v1/plugin-view-results/read", headers=AUTHORIZATION, json=body
             )
