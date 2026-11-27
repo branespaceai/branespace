@@ -399,7 +399,11 @@ class OracleFirstBudgetTests(unittest.TestCase):
         transaction = next(
             node
             for node in ast.walk(source)
-            if isinstance(node, ast.FunctionDef) and node.name == "transaction"
+            if isinstance(node, ast.FunctionDef) and node.name == "_native_transaction"
+        )
+        self.assertEqual(
+            budgets._QUEUE_CLAIM_BUSY_ORIGIN[-1],
+            f"branespace.data_layer.oracle.transactions.unit_of_work:{transaction.name}",
         )
         assignments = [
             node
@@ -508,11 +512,13 @@ class OracleFirstBudgetTests(unittest.TestCase):
             ),
             dict(
                 source_sites=self.busy_failure()["source_sites"][:-1]
-                + ["branespace.data_layer.oracle.transactions.unit_of_work:transaction:0"]
+                + ["branespace.data_layer.oracle.transactions.unit_of_work:_native_transaction:0"]
             ),
             dict(
                 source_sites=self.busy_failure()["source_sites"][:-1]
-                + ["branespace.data_layer.oracle.transactions.unit_of_work:transaction:unknown"]
+                + [
+                    "branespace.data_layer.oracle.transactions.unit_of_work:_native_transaction:unknown"
+                ]
             ),
             dict(source_sites=None),
             dict(unknown_extra_proof=True),

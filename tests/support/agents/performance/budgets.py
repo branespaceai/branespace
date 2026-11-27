@@ -311,12 +311,13 @@ _QUEUE_CLAIM_BUSY_ORIGIN = (
     "branespace.app.server.features.agents.agent_sessions.pending_inputs:_claim_inventory",
     "branespace.app.services.agents.sessions.inputs.service:content_transaction",
     "branespace.app.services.agents.sessions.personal.storage:personal_turn_session",
-    "branespace.data_layer.common.transactions.phase:admitted_transaction",
-    "branespace.data_layer.common.transactions.phase:_admitted_phase",
-    "branespace.data_layer.common.transactions.phase:observation_phase",
+    "branespace.data_layer.common.transactions.phase.deferred:admitted_transaction",
+    "branespace.data_layer.common.transactions.phase.deferred:_admitted_phase",
+    "branespace.data_layer.common.transactions.phase.deferred:observation_phase",
     "branespace.data_layer.common.transactions.phase:native_observation_phase",
-    "branespace.data_layer.common.transactions.connections:observed",
     "branespace.data_layer.oracle.transactions.unit_of_work:transaction",
+    "branespace.data_layer.common.transactions.connections.local_changes:observed",
+    "branespace.data_layer.oracle.transactions.unit_of_work:_native_transaction",
 )
 
 

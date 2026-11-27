@@ -219,10 +219,16 @@ class RuntimeStorageAdmissionTests(unittest.TestCase):
 
         def launch(**kwargs):
             self.assert_runtime_held()
-            self.assertNotIn("storage_setup", kwargs)
+            self.assertFalse(kwargs["storage_setup"])
+            self.assertIsNotNone(kwargs["storage_custody"])
             return 0
 
-        with patch.object(cli, "run_server", side_effect=launch), redirect_stdout(StringIO()):
+        with (
+            patch.object(
+                development_supervisor, "_run_development_server", side_effect=launch
+            ) as run,
+            redirect_stdout(StringIO()),
+        ):
             self.assertEqual(
                 cli.main(
                     [
@@ -235,6 +241,7 @@ class RuntimeStorageAdmissionTests(unittest.TestCase):
                 ),
                 0,
             )
+        run.assert_called_once()
         self.assert_runtime_released()
 
     def test_setup_flag_without_native_shell_cannot_launch(self):
