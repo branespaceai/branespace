@@ -174,7 +174,7 @@ def read_projection(
             or accepted.event_type != AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE
             or accepted.source != AGENT_SESSION_TURN_EVENT_SOURCE
             or accepted.payload.get("turn_id") != turn_id
-            or to_json_compatible(accepted.payload.get("attachments", ())) != []
+            or to_json_compatible(accepted.payload.get("attachments", [])) != []
             or accepted.payload.get("attachment_egress_confirmed", False) is not False
             or row["has_attachment_edges"]
         ):

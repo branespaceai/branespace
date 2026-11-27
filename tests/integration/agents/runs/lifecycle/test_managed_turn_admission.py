@@ -187,6 +187,11 @@ class ManagedTurnAdmissionContract:
             accepted.turn.claimed_generation_id, self.arguments["origin_generation_id"]
         )
         with self.provider.session(readonly=True) as session, session.read_snapshot():
+            event = session.events.get_event(accepted.turn.accepted_event_id)
+            self.assertNotIn("attachments", event.payload)
+            saved = session.turns.get(accepted.turn.turn_id)
+            self.assertEqual(saved.attachments, ())
+            self.assertFalse(saved.attachment_egress_confirmed)
             job = session.runtime.get_job(accepted.lifecycle.job_id)
             self.assertEqual(job.payload["initiator"]["managed"]["node_id"], self.node.node_id)
             self.assertEqual(job.payload["initiator"]["managed"]["turn_id"], accepted.turn.turn_id)

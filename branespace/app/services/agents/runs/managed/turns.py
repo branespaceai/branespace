@@ -61,6 +61,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     CORE_CONVERSATION_TURN_BRANE_TYPE,
     AgentSessionTurnRecord,
     AgentSessionTurnState,
+    AgentSessionTurnValidationError,
     turn_event_payload,
     validate_agent_session_turn_attachments,
     validate_uuid,
@@ -318,7 +319,10 @@ def accept_managed_turn_in_transaction(
     )
     duplicate_id = _duplicate_invocation_id(reservation)
     if duplicate_id is not None:
-        turn = session.turns.get(duplicate_id)
+        try:
+            turn = session.turns.get(duplicate_id)
+        except AgentSessionTurnValidationError:
+            raise ManagedTurnUnavailable("Managed turn receipt is inconsistent.") from None
         if (
             turn is None
             or turn.conversation_id != conversation_id
