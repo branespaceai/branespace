@@ -354,7 +354,8 @@ try {
     CreateOrdinaryAccount
     $arguments = '-I -S -B "{0}" "{1}" "{2}"' -f (Join-Path $bin 'client.py'),(Get-Location).Path,$shared
     $client = StartChild (Join-Path $env:pythonLocation 'python.exe') $arguments $true 'ordinary-owner'
-    Line $client 'ready'
+    # Ready follows private profile setup, the first scheduler publication and activation.
+    Line $client 'ready' 90000
     Record 'ordinary-owner-published-real-private-selection-and-task'
     if ($Scope -ceq 'removal') {
         . (Join-Path $fixtures '..\windows_removal\native_owner.ps1')

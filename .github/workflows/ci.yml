@@ -273,7 +273,9 @@ jobs:
     if: ${{ needs.change-scope.outputs.runtime_checks == 'true' && (inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-chocolatey' || inputs.focused_check == 'windows-chocolatey-custody') }}
     name: Windows / Chocolatey lifecycle (unqualified)
     runs-on: windows-2025
-    timeout-minutes: 8
+    # The 2-minute custody and 6-minute lifecycle checks run sequentially.
+    # Allow four more minutes for checkout, Python provisioning and cleanup.
+    timeout-minutes: 12
     steps:
       - name: Check out the exact revision
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -325,9 +327,9 @@ jobs:
       fail-fast: false
       matrix:
         scope: ${{ fromJSON(inputs.focused_check == 'windows-registration' && '["registration"]' || inputs.focused_check == 'windows-inspection' && '["inspection", "preparation"]' || inputs.focused_check == 'windows-files' && '["files"]' || inputs.focused_check == 'windows-recovery' && '["recovery"]' || inputs.focused_check == 'windows-pending-recovery' && '["pending"]' || inputs.focused_check == 'windows-early-recovery' && '["early"]' || inputs.focused_check == 'windows-completion' && '["completion"]' || inputs.focused_check == 'windows-continuation' && '["continuation"]' || inputs.focused_check == 'windows-removal' && '["removal"]' || '["inspection", "preparation", "recovery", "pending", "early", "completion", "continuation", "removal"]') }}
-    # Includes cold MSVC setup and disposable Windows account/profile creation.
-    # Per-channel and process deadlines remain bounded by the fixture itself.
-    timeout-minutes: 9
+    # Inspection runs the 4-minute channel check and 6-minute lifecycle check.
+    # Checkout, dependency setup and cleanup need their own time.
+    timeout-minutes: 14
     steps:
       - name: Check out the exact revision
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -585,6 +587,7 @@ jobs:
         run: >-
           python -B -m unittest -v
           tests.unit.app.desktop.test_windows.WindowsOperationalNativeTests
+          tests.unit.app.desktop.test_windows.WindowsTaskLogicTests
           tests.unit.app.desktop.test_inputs
           tests.integration.extensions.runtime_core.test_plugin_windows_security
           tests.integration.extensions.runtime_core.test_plugin_windows_artifacts

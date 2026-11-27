@@ -392,9 +392,28 @@ class WindowsTaskLogicTests(unittest.TestCase):
         self.assertNotIn(str(self.paths.home), windows._TASK_SCRIPT)
         self.assertNotIn("-ExecutionPolicy", command)
         self.assertLess(len(subprocess.list2cmdline(command)), 32767)
-        self.assertEqual(options["timeout"], 15)
         self.assertEqual(options["creationflags"], 0x08000000)
         self.assertIs(options["stderr"], subprocess.DEVNULL)
+
+    def test_cold_publication_can_outlast_routine_scheduler_requests(self):
+        def slow_scheduler(command, *, timeout, **kwargs):
+            if timeout < 20:
+                raise subprocess.TimeoutExpired(command, timeout)
+            return SimpleNamespace(
+                returncode=0, stdout='{"registered":true,"enabled":true,"state":3,"instances":0}'
+            )
+
+        with patch.object(subprocess, "run", side_effect=slow_scheduler) as run:
+            self.agent.publish(self.selection)
+            run.assert_called_once()
+        for operation in ("inspect", "start", "cancel", "remove"):
+            with (
+                self.subTest(operation=operation),
+                patch.object(subprocess, "run", side_effect=slow_scheduler) as run,
+                self.assertRaisesRegex(files.DesktopServiceError, "^service_operation_unverified$"),
+            ):
+                windows._task_request(self.paths, operation, self.selection)
+            run.assert_called_once()
 
     def test_fixed_application_layout_and_private_inputs_precede_execution(self):
         with patch.object(subprocess, "run") as run:
@@ -470,12 +489,16 @@ class WindowsTaskLogicTests(unittest.TestCase):
                 windows._task_request(self.paths, "start", self.selection)
             run.assert_called_once()
         for error in (OSError("private native detail"), subprocess.TimeoutExpired("native", 15)):
-            with (
-                patch.object(subprocess, "run", side_effect=error) as run,
-                self.assertRaisesRegex(files.DesktopServiceError, "^service_operation_unverified$"),
-            ):
-                windows._task_request(self.paths, "start", self.selection)
-            run.assert_called_once()
+            for operation in ("publish", "start"):
+                with (
+                    self.subTest(operation=operation, error=type(error)),
+                    patch.object(subprocess, "run", side_effect=error) as run,
+                    self.assertRaisesRegex(
+                        files.DesktopServiceError, "^service_operation_unverified$"
+                    ),
+                ):
+                    windows._task_request(self.paths, operation, self.selection)
+                run.assert_called_once()
         with (
             patch.object(
                 subprocess,

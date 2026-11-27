@@ -504,6 +504,9 @@ def _task_request(paths, operation: str, selection) -> dict[str, object]:
         "-EncodedCommand",
         base64.b64encode(_TASK_SCRIPT.encode("utf-16-le")).decode("ascii"),
     ]
+    # First publication includes cold PowerShell and Task Scheduler initialization,
+    # registration, and readback. Give that single request time to settle.
+    timeout = 60 if operation == "publish" else 15
     try:
         result = subprocess.run(
             command,
@@ -511,7 +514,7 @@ def _task_request(paths, operation: str, selection) -> dict[str, object]:
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             encoding="utf-8",
-            timeout=15,
+            timeout=timeout,
             check=False,
             creationflags=0x08000000,
         )
